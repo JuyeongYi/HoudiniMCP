@@ -116,6 +116,16 @@ houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/__init__.py
 houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/<모듈>.py
 ```
 
+Claude Code 플러그인(스킬·서브에이전트)은 **같은 팩 폴더 안**에 둔다. 영어로 쓰고, 루트의
+`.claude-plugin/marketplace.json` 에 항목을 더한다. 툴을 바꾸면 스킬도 같이 고치고 플러그인
+`version` 을 올린다([docs/claude-plugins.md](docs/claude-plugins.md)).
+
+```
+houdini_mcp_<도메인>/.claude-plugin/plugin.json          플러그인 (이름 houdini-mcp-<도메인>)
+houdini_mcp_<도메인>/skills/<스킬>/SKILL.md
+houdini_mcp_<도메인>/agents/<에이전트>.md                 필요할 때만
+```
+
 ## 툴 작성 규칙
 
 ### 씬을 바꾸는 툴은 `@undoable` 로 감싼다

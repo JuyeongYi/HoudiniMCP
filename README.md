@@ -83,7 +83,7 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 ## Claude Code 플러그인
 
 팩마다 툴을 언제·어떻게 쓰는지 알려 주는 스킬과 서브에이전트를 플러그인으로 묶어 이
-저장소에서 마켓플레이스로 제공한다(`claude-plugins/`, 영어). 공통 플러그인 `houdini-mcp` 가
+저장소에서 마켓플레이스로 제공한다(각 팩 폴더 안, 영어). 공통 플러그인 `houdini-mcp` 가
 MCP 서버 연결도 맡는다.
 
 Houdini 가 쓰는 **같은 클론**을 로컬 마켓플레이스로 추가한다. GitHub URL 로 추가하면 저장소가
@@ -95,7 +95,7 @@ Houdini 가 쓰는 **같은 클론**을 로컬 마켓플레이스로 추가한�
 ```
 
 프로젝트 `.mcp.json` 에도 같은 서버가 있으면 툴이 두 번 보이므로 한쪽만 쓴다. 자세한 내용과
-갱신 방법은 [claude-plugins/README.md](claude-plugins/README.md).
+갱신 방법은 [docs/claude-plugins.md](docs/claude-plugins.md).
 
 ## 툴 팩
 
