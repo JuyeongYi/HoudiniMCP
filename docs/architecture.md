@@ -53,6 +53,7 @@ houdini_mcp                  서버 + 레지스트리 (툴 없음)
 ├─ houdini_mcp_io            내보내기·가져오기
 ├─ houdini_mcp_vex           VEX 검증·wrangle
 ├─ houdini_mcp_cop           COP(Copernicus)
+├─ houdini_mcp_jev_judge     판정 - 수치로 못 가르는 것을 TypeSafe 에 묻는다(외부 API)
 └─ houdini_mcp_example       팩 작성 예시
 ```
 
@@ -247,6 +248,7 @@ MCP 로 노출된다(핫 리로드).
 | `HOUDINI_MCP_LOG_CONSOLE` | `0` | `1` 이면 Houdini 콘솔에도 출력 |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | `1` (서버 JSON 의 `env`) | `import mcp` 의 OpenSSL legacy 경고 원인을 끈다 |
 | `FFMPEG_BIN_PATH` | 없음 | ffmpeg·ffprobe 가 든 bin 디렉토리. 영상 툴(base `video`)만 쓰고, 없으면 그 툴만 시작 전에 에러를 낸다. drawtext·libx264 가 든 빌드를 권한다 |
+| `ENABLE_TYPESAFE_API` · `TYPESAFE_API_KEY` | 없음 | 판정 팩(`houdini_mcp_jev_judge`)만 쓴다. 패키지 JSON 의 `env` 로 선언한다. 키가 든 파일은 커밋하지 않는다 |
 
 MCP SDK(`mcp>=2.2,<3`)는 Houdini 의 파이썬에 설치한다: `hython -m pip install -r requirements.txt`.
 개발용 실행은 `scripts/run-houdini.ps1` — `packages/` 를 `HOUDINI_PACKAGE_DIR` 앞에 붙여 모든

@@ -181,7 +181,9 @@ def load_pack(pack_json: Path) -> PackInfo:
 
 
 def load_packs() -> list[PackInfo]:
-    return [load_pack(p) for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json"))]
+    # `houdini_mcp_x.example.json` 같은 예시 파일은 팩이 아니다. 점이 든 stem 을 뺀다.
+    found = [p for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json")) if "." not in p.stem]
+    return [load_pack(p) for p in found]
 
 
 # --------------------------------------------------------------------------

@@ -1,0 +1,58 @@
+{
+  "pack": "houdini_mcp_jev_judge",
+  "overview": {
+    "text": {
+      "source": "판정 팩 - 수치로 못 가르는 것을 TypeSafe(System One) 에 물어본다.\n\n우리 툴은 사실을 수치로 돌려준다. 점 수, NaN 개수, 프레임별 이동 거리 같은\n것들이다. 그런데 **그 수치가 문제인지 의도인지**는 수치만으로 갈리지 않는다.\n밤 장면은 원래 어둡고, 폭발 프레임은 원래 밝기가 튄다. 지금까지 그 해석은\n고정 문턱값이 하거나(오탐) 모델이 문장으로 했다(기록에 안 남는다).\n\n이 팩은 그 해석만 맡는다. 이미 뽑아 둔 수치와 사용자가 말한 의도를 state 로\n보내고, 타입이 정해진 답(Choice/Score/Noul)과 확률·신뢰도를 받는다.\n\n    ask        TypeSafe 호출 게이트와 공통 헬퍼 (툴 없음)\n    review     judge_render, judge_flicker - 결과물 해석\n    lookup     suggest_node_type - 후보 중에서 고르기\n\n쓰려면 둘이 필요하다. `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY`. 없으면\n툴은 아무것도 보내지 않고 설정 방법을 알려 준다. 외부 API 를 쓰는 팩은 이것\n하나뿐이라, 네트워크를 쓰지 않으려면 이 팩만 빼면 된다.\n\n판정에 쓰는 사실은 **우리가 이미 측정한 값**이어야 한다. 모델에게 사실을\n만들게 하지 않는다. 질문과 state 는 영어로 쓴다(Jev 의 주 훈련 언어).\n\n여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩\n격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.",
+      "source_hash": "e70faa76f3de",
+      "en": "Judgement pack - asks TypeSafe (System One) what numbers alone cannot settle.\n\nOur tools return facts as numbers: point counts, NaN counts, per-frame displacement. But\n**whether a number is a problem or the intent** does not follow from the number. A night\nshot is meant to be dark; an explosion frame is meant to spike. Until now that reading was\ndone by fixed thresholds (false alarms) or by the model in prose (not recorded).\n\nThis pack does only that reading. It sends numbers we already measured, plus the intent the\nuser stated, and gets back a typed answer (Choice/Score/Noul) with probabilities and confidence.\n\n    ask        TypeSafe gate and shared helpers (no tools)\n    review     judge_render, judge_flicker - reading results\n    lookup     suggest_node_type - picking from candidates\n\nTwo settings are required: `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY`, both declared in a\nHoudini package JSON (`packages/houdini_mcp_jev_judge.json`). Without them the tools send nothing and\nexplain the setup. This is the only pack that uses an external API, so leaving it out keeps\neverything offline.\n\nFacts used for judgement must be **values we measured**. The model is never asked to invent\nthem. Questions and state are written in English (Jev's primary training language).\n\nModules are not imported here. register_pack reads TOOL_MODULES and loads each module in\nisolation, so one broken module does not stop the other tools from registering."
+    }
+  },
+  "modules": {
+    "review": {
+      "source": "결과물을 해석하는 툴 - 수치는 우리가 재고, 의도인지 문제인지는 물어본다.",
+      "source_hash": "546fb98dd894",
+      "en": "Tools that read results - we measure the numbers, the model says whether they are the intent or a problem."
+    },
+    "lookup": {
+      "source": "후보 중에서 고르는 툴 - Houdini 노드 타입 이름은 짐작으로 못 맞힌다.",
+      "source_hash": "48238e3ff259",
+      "en": "Tools that pick from candidates - Houdini node type names cannot be guessed."
+    }
+  },
+  "tools": {
+    "judge_render": {
+      "source": "렌더 결과 통계가 의도한 그림인지 판정한다. 고정 문턱값 대신 샷 의도로 가른다.\nstats: `image_info` 의 응답(또는 같은 모양의 dict). 채널별 min/max/평균, NaN·Inf 개수, 해상도가 들어 있으면 된다.\nintent: 이 샷이 어떤 그림이어야 하는지. 영어로 쓴다. 예: \"Night shot of a castle lit only by moonlight; the silhouette should read.\"\nmodel: 쓸 모델 이름. 생략하면 SDK 기본값.",
+      "source_hash": "33cca7015bd4",
+      "summary": "Judges whether a rendered frame's statistics match the intended picture, using the shot intent instead of fixed thresholds.",
+      "args": {
+        "stats": "The response from image_info (or a dict of the same shape): per-channel min/max/mean, NaN and Inf counts, resolution.",
+        "intent": "What this shot should look like, in English. Example: \"Night shot of a castle lit only by moonlight; the silhouette should read.\"",
+        "model": "Model name to use. The SDK default if omitted."
+      }
+    },
+    "judge_flicker": {
+      "source": "밝기가 튄 프레임이 깜빡임인지, 샷에서 의도한 변화인지 프레임마다 판정한다.\nframes: 프레임별 밝기. [{\"frame\": 12, \"mean\": 0.31}, ...] 모양이면 된다. `image_sequence_report` 의 frames 를 그대로 넣어도 된다.\nsuspects: 판정할 프레임 번호들. 최대 16개.\nintent: 이 구간에서 무엇이 일어나야 하는지. 영어로. 예: \"The castle explodes at frame 24; dust rises afterwards.\"\nmodel: 쓸 모델 이름. 생략하면 SDK 기본값.",
+      "source_hash": "47baeb6526b5",
+      "summary": "Decides frame by frame whether a brightness jump is unintended flicker or a change the shot calls for.",
+      "args": {
+        "frames": "Per-frame brightness, for example [{\"frame\": 12, \"mean\": 0.31}, ...]. The frames list from image_sequence_report works as is.",
+        "suspects": "Frame numbers to judge. Up to 16.",
+        "intent": "What should happen over this range, in English. Example: \"The castle explodes at frame 24; dust rises afterwards.\"",
+        "model": "Model name to use. The SDK default if omitted."
+      }
+    },
+    "suggest_node_type": {
+      "source": "하려는 일을 적으면 그 일을 하는 노드 타입을 후보 중에서 골라 준다.\ndescription: 하려는 일. 영어로 쓴다. 예: \"break a mesh into pieces for a rigid body destruction\"\ncategory: 노드 카테고리. Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top.\npattern: 후보를 좁히는 문자열. 이름이나 라벨에 들어 있으면 남는다. 예: \"fracture\"\ncandidates: 후보 타입 이름들을 직접 준다. 주면 pattern 은 무시한다. 예: [\"scatter\", \"scatterandalign\", \"copytopoints\"]\nlimit: 후보 수 상한. 최대 60.\nmodel: 쓸 모델 이름. 생략하면 SDK 기본값.",
+      "source_hash": "c04fec570830",
+      "summary": "Describe the job and it picks the node type that does it, out of candidates that exist in this installation.",
+      "args": {
+        "description": "The job to do, in English. Example: \"scatter points on a surface\"",
+        "category": "Node category: Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top.",
+        "pattern": "String that narrows the candidates; kept when it appears in the name or the label. Example: \"fracture\"",
+        "candidates": "Candidate type names given directly. Overrides pattern. Example: [\"scatter\", \"scatterandalign\", \"copytopoints\"]",
+        "limit": "Maximum number of candidates. Up to 60.",
+        "model": "Model name to use. The SDK default if omitted."
+      }
+    }
+  }
+}

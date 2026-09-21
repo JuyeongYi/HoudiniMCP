@@ -24,6 +24,7 @@ check the results as images.
 | Python | 3.13 as shipped with Houdini |
 | MCP Python SDK | `mcp>=2.2,<3` (installed into Houdini's Python) |
 | ffmpeg (optional) | Needed only by the video tools. Set `FFMPEG_BIN_PATH` to the bin directory containing ffmpeg and ffprobe. A build with drawtext and libx264 is recommended |
+| TypeSafe (optional) | Needed only by the judgement pack. `hython -m pip install typesafe-sdk`, then declare `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY` in a package JSON (see `packages/houdini_mcp_jev_judge.example.json`) |
 
 Development and verification were done on Houdini 22.0.368 / Windows 11. The code is written to
 support Windows, Linux and macOS.
@@ -119,6 +120,7 @@ Details and updating: [docs/claude-plugins.md](docs/claude-plugins.md).
 | `houdini_mcp_io` | export (USD, Alembic, FBX) and import | [README](houdini_mcp_io/README.en.md) |
 | `houdini_mcp_vex` | VEXpression compile validation, wrangles | [README](houdini_mcp_vex/README.en.md) |
 | `houdini_mcp_cop` | checking COP (Copernicus) images | [README](houdini_mcp_cop/README.en.md) |
+| `houdini_mcp_jev_judge` | asks TypeSafe what numbers cannot settle (external API) | [README](houdini_mcp_jev_judge/README.en.md) |
 | `houdini_mcp_example` | minimal example for writing a new pack | [README](houdini_mcp_example/README.en.md) |
 
 Each pack README is generated from the code by `scripts/gen_pack_readmes.py`; the English versions

@@ -16,3 +16,6 @@ docs/research/
 # 로그 (HOUDINI_MCP_LOG_DIR 을 repo 안으로 지정했을 때)
 log/
 houdini_mcp.jsonl*
+
+# TypeSafe 키가 든 로컬 패키지. packages/houdini_mcp_jev_judge.example.json 를 복사해서 만든다.
+packages/houdini_mcp_jev_judge.json

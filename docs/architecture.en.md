@@ -55,6 +55,7 @@ houdini_mcp                  server + registry (no tools)
 ├─ houdini_mcp_io            export / import
 ├─ houdini_mcp_vex           VEX validation and wrangles
 ├─ houdini_mcp_cop           COP (Copernicus)
+├─ houdini_mcp_jev_judge     judgement - asks TypeSafe what numbers cannot settle (external API)
 └─ houdini_mcp_example       minimal pack example
 ```
 
@@ -257,6 +258,7 @@ The full rules are in the repository's `CLAUDE.md` (Korean).
 | `HOUDINI_MCP_LOG_CONSOLE` | `0` | `1` also prints to the Houdini console |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | `1` (server JSON `env`) | removes the cause of the OpenSSL legacy warning on `import mcp` |
 | `FFMPEG_BIN_PATH` | unset | bin directory containing ffmpeg and ffprobe. Used only by the video tools (base `video`); without it, only those tools fail before doing anything. A build with drawtext and libx264 is recommended |
+| `ENABLE_TYPESAFE_API` · `TYPESAFE_API_KEY` | unset | Used only by the judgement pack (`houdini_mcp_jev_judge`). Declared in a package JSON `env`; the file holding the key is not committed |
 
 The MCP SDK (`mcp>=2.2,<3`) is installed into Houdini's Python:
 `hython -m pip install -r requirements.txt`. For development, `scripts/run-houdini.ps1`

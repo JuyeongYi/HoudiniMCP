@@ -1,0 +1,18 @@
+{
+    "requires": [
+        "houdini_mcp",
+        "houdini_mcp_base"
+    ],
+    "env": [
+        {
+            "HOUDINI_MCP_JEV_JUDGE": "$HOUDINI_PACKAGE_PATH/../houdini_mcp_jev_judge"
+        },
+        {
+            "ENABLE_TYPESAFE_API": "1"
+        },
+        {
+            "TYPESAFE_API_KEY": "apikey_...."
+        }
+    ],
+    "hpath": "$HOUDINI_MCP_JEV_JUDGE"
+}

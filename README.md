@@ -22,6 +22,7 @@ SideFX Houdini **안에서** 도는 [MCP](https://modelcontextprotocol.io) 서�
 | Python | Houdini 에 들어 있는 3.13 |
 | MCP Python SDK | `mcp>=2.2,<3` (Houdini 의 파이썬에 설치) |
 | ffmpeg (선택) | 영상 툴에만 필요. ffmpeg·ffprobe 가 든 bin 디렉토리를 `FFMPEG_BIN_PATH` 로 지정한다. drawtext·libx264 가 든 빌드를 권한다 |
+| TypeSafe (선택) | 판정 팩에만 필요. `hython -m pip install typesafe-sdk` 후 `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY` 를 패키지 JSON 에 선언한다(`packages/houdini_mcp_jev_judge.example.json` 참고) |
 
 개발과 검증은 Houdini 22.0.368 / Windows 11 에서 했다. 코드는 Windows·Linux·macOS 를 모두
 지원하도록 쓴다.
@@ -115,6 +116,7 @@ Houdini 가 쓰는 **같은 클론**을 로컬 마켓플레이스로 추가한�
 | `houdini_mcp_io` | 내보내기(USD·Alembic·FBX)·가져오기 | [README](houdini_mcp_io/README.md) |
 | `houdini_mcp_vex` | VEXpression 컴파일 검증·wrangle | [README](houdini_mcp_vex/README.md) |
 | `houdini_mcp_cop` | COP(Copernicus) 이미지 확인 | [README](houdini_mcp_cop/README.md) |
+| `houdini_mcp_jev_judge` | 수치로 못 가르는 것을 TypeSafe 에 물어 판정 (외부 API) | [README](houdini_mcp_jev_judge/README.md) |
 | `houdini_mcp_example` | 새 팩을 만드는 최소 예시 | [README](houdini_mcp_example/README.md) |
 
 각 팩 README 는 `scripts/gen_pack_readmes.py` 가 코드에서 만든다. 툴 이름·설명·인자는
