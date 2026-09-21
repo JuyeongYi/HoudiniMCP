@@ -199,8 +199,8 @@
       }
     },
     "write_sim_cache": {
-      "source": "시뮬을 프레임 범위만큼 돌리면서 프레임마다 .sim 파일로 굽는다.\ndopnet: DOP 네트워크 경로.\ndirectory: .sim 파일을 담을 디렉토리. 없으면 만든다. $HIP 같은 변수를 그대로 쓴다 - File DOP 에 원문으로 걸려 씬을 옮겨도 풀린다.\nstart: 시작 프레임.\nend: 끝 프레임.\ncomment: File DOP 에 달 코멘트. 필수. 씬에 저장되므로 영어로. 예: \"Bake tower collapse, frames 1-120\"\nfilename: 파일 이름 패턴. 생략하면 \"<dopnet 이름>.$SF.sim\". 프레임 번호 자리에 $SF(시뮬 프레임)를 넣어야 한다.\ncompress: .sim 파일을 압축할지. 끄면 커지지만 읽기가 조금 빠르다.\ndeep_fields: 프레임 리포트에 필드 히스토그램까지 넣을지.",
-      "source_hash": "388c125794ac",
+      "source": "시뮬을 프레임 범위만큼 돌리면서 프레임마다 .sim 파일로 굽는다.\ndopnet: DOP 네트워크 경로.\ndirectory: .sim 파일을 담을 디렉토리. 없으면 만든다. $HIP 같은 변수를 그대로 쓴다 - File DOP 에 원문으로 걸려 씬을 옮겨도 풀린다.\nstart: 시작 프레임.\nend: 끝 프레임.\ncomment: File DOP 에 달 코멘트. 필수. 씬에 저장되므로 영어로. 예: \"Bake tower collapse, frames 1-120\"\nfilename: 파일 이름 패턴. 생략하면 \"<dopnet 이름>.$SF.sim\". 프레임 번호 자리에 $SF(시뮬 프레임)를 넣어야 한다.\ncompress: .sim 파일을 압축할지. 끄면 커지지만 읽기가 조금 빠르다.\ndeep_fields: 프레임 리포트에 필드 히스토그램까지 넣을지.\nbackground: True 면 /out 의 Dynamics ROP 으로 넘겨 별도 프로세스에서 굽는다. 긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 완료를 기다리지 않으므로 프레임별 리포트는 없다. 진행은 job.log 로, 결과는 sim_cache_status 로 본다.",
+      "source_hash": "c118c498c84b",
       "summary": "Runs the simulation over a frame range and bakes each frame to a .sim file.",
       "args": {
         "dopnet": "DOP network path.",
@@ -210,7 +210,8 @@
         "comment": "Comment for the File DOP. Required. Stored in the scene, so write it in English. Example: \"Bake tower collapse, frames 1-120\"",
         "filename": "File name pattern. Defaults to \"<dopnet name>.$SF.sim\". Must contain $SF (simulation frame) for the frame number.",
         "compress": "Whether to compress .sim files. Uncompressed files are larger but read slightly faster.",
-        "deep_fields": "Whether to include field histograms in the frame report."
+        "deep_fields": "Whether to include field histograms in the frame report.",
+        "background": "True hands the bake to a Dynamics ROP in /out, run in a separate process. Use it for long ranges, which would otherwise hit the 120 s main-thread limit. It does not wait, so there is no per-frame report: follow job.log and check the result with sim_cache_status."
       }
     },
     "sim_cache_status": {

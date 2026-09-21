@@ -62,7 +62,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 #### write_geometry
 
 ```python
-write_geometry(path: str, file_path: str, overwrite: bool = False, frame_range: Sequence[float] | None = None, verify: bool = True)
+write_geometry(path: str, file_path: str, overwrite: bool = False, frame_range: Sequence[float] | None = None, verify: bool = True, background: bool = False, comment: str | None = None)
 ```
 
 SOP 지오메트리를 네이티브 포맷으로 쓰고, 다시 읽어 맞는지 확인한다.
@@ -74,6 +74,8 @@ SOP 지오메트리를 네이티브 포맷으로 쓰고, 다시 읽어 맞는지
 | `overwrite` | `bool` | `False` | 이미 있는 파일을 덮어쓸 때 True. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 주면 프레임마다 쿡해서 쓴다. 이때 file_path 에 $F4 같은 프레임 토큰이 있어야 한다. |
 | `verify` | `bool` | `True` | False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다. |
+| `background` | `bool` | `False` | True 면 Geometry ROP 을 만들어 별도 프로세스에서 굽는다. 긴 시퀀스를 메인 스레드에서 돌리면 120초 제한에 걸리므로 그때 쓴다. 씬이 저장돼 있어야 하고, 이 호출은 완료를 기다리지 않아 검증도 하지 않는다. 끝난 뒤 probe_file 로 확인한다. |
+| `comment` | `str \| None` | `None` | background=True 일 때 만들 ROP 에 달 코멘트. 그때는 필수. 씬에 저장되므로 영어로. 예: "Bake wall geometry, frames 1-120" |
 
 #### export_formats
 

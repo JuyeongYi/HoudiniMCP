@@ -34,7 +34,7 @@ import hou
 
 from houdini_mcp import tool
 
-from houdini_mcp_base import paths
+from houdini_mcp_base import paths, rop
 
 from ._common import (
     DELEGATED_FORMATS,
@@ -89,6 +89,53 @@ def _write_one(geo: hou.Geometry, target: Path, verify: bool) -> dict[str, Any]:
     return entry
 
 
+ROP_NETWORK = "/out"
+"""ROP 을 만들 네트워크. 씬에 남아 사용자가 같은 작업을 다시 돌릴 수 있다."""
+
+
+def _write_with_rop(
+    node: hou.SopNode,
+    file_path: str,
+    frame_range: Sequence[float] | None,
+    comment: str | None,
+) -> dict[str, Any]:
+    """Geometry ROP 으로 백그라운드에서 굽는다. 완료를 기다리지 않는다."""
+    if not comment or not comment.strip():
+        raise ValueError(
+            "background=True 면 comment 가 필요합니다. 만들어지는 ROP 이 씬에 남으므로 "
+            "무엇을 굽는지 영어로 적어 주세요. 예: \"Bake wall geometry, frames 1-120\""
+        )
+    frames = frame_list(frame_range)
+    if frames is not None and not paths.has_sequence_token(file_path):
+        raise ValueError(
+            f"frame_range 를 줬는데 file_path 에 프레임 토큰이 없습니다: {file_path!r}. "
+            f"프레임마다 같은 파일을 덮어쓰게 됩니다. $F4 를 넣으세요."
+        )
+
+    driver = rop.ensure_rop(ROP_NETWORK, "geometry", f"{node.name()}_geo_rop", comment.strip())
+    driver.parm("soppath").set(node.path())
+    raw = rop.set_output(driver, "sopoutput", file_path)
+    window = (
+        rop.set_range(driver, None, None)
+        if frames is None
+        else rop.set_range(driver, frames[0], frames[-1], frame_range[2] if len(frame_range) > 2 else 1.0)
+    )
+    started = rop.press(driver, True, f"{node.path()} 내보내기")
+    return {
+        "path": node.path(),
+        "comment": node.comment(),
+        "rop": driver.path(),
+        "output": raw,
+        "frames": window,
+        "job": started,
+        "verified": False,
+        "next": (
+            "굽는 동안 Houdini 는 멈추지 않습니다. 끝나면 probe_file 로 파일을 열어 "
+            "점·프리미티브 수를 확인하세요."
+        ),
+    }
+
+
 @tool()
 def write_geometry(
     path: str,
@@ -96,6 +143,8 @@ def write_geometry(
     overwrite: bool = False,
     frame_range: Sequence[float] | None = None,
     verify: bool = True,
+    background: bool = False,
+    comment: str | None = None,
 ) -> dict[str, Any]:
     """SOP 지오메트리를 네이티브 포맷으로 쓰고, 다시 읽어 맞는지 확인한다.
 
@@ -120,8 +169,16 @@ def write_geometry(
         frame_range: [start, end] 또는 [start, end, step]. 주면 프레임마다 쿡해서
             쓴다. 이때 file_path 에 $F4 같은 프레임 토큰이 있어야 한다.
         verify: False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다.
+        background: True 면 Geometry ROP 을 만들어 별도 프로세스에서 굽는다.
+            긴 시퀀스를 메인 스레드에서 돌리면 120초 제한에 걸리므로 그때 쓴다.
+            씬이 저장돼 있어야 하고, 이 호출은 완료를 기다리지 않아 검증도 하지
+            않는다. 끝난 뒤 probe_file 로 확인한다.
+        comment: background=True 일 때 만들 ROP 에 달 코멘트. 그때는 필수.
+            씬에 저장되므로 영어로. 예: "Bake wall geometry, frames 1-120"
     """
     node = require_sop(path)
+    if background:
+        return _write_with_rop(node, file_path, frame_range, comment)
     frames = frame_list(frame_range)
 
     probe = paths.to_path(file_path)

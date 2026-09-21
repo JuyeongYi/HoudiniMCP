@@ -31,15 +31,17 @@
   },
   "tools": {
     "write_geometry": {
-      "source": "SOP 지오메트리를 네이티브 포맷으로 쓰고, 다시 읽어 맞는지 확인한다.\npath: 내보낼 SOP 노드 경로.\nfile_path: 저장할 경로. $HIP 같은 Houdini 변수를 써도 된다. 쓸 수 있는 확장자: .bgeo.sc(권장) / .bgeo / .geo / .obj / .ply / .stl / .vdb\noverwrite: 이미 있는 파일을 덮어쓸 때 True.\nframe_range: [start, end] 또는 [start, end, step]. 주면 프레임마다 쿡해서 쓴다. 이때 file_path 에 $F4 같은 프레임 토큰이 있어야 한다.\nverify: False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다.",
-      "source_hash": "0af05ac7a889",
+      "source": "SOP 지오메트리를 네이티브 포맷으로 쓰고, 다시 읽어 맞는지 확인한다.\npath: 내보낼 SOP 노드 경로.\nfile_path: 저장할 경로. $HIP 같은 Houdini 변수를 써도 된다. 쓸 수 있는 확장자: .bgeo.sc(권장) / .bgeo / .geo / .obj / .ply / .stl / .vdb\noverwrite: 이미 있는 파일을 덮어쓸 때 True.\nframe_range: [start, end] 또는 [start, end, step]. 주면 프레임마다 쿡해서 쓴다. 이때 file_path 에 $F4 같은 프레임 토큰이 있어야 한다.\nverify: False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다.\nbackground: True 면 Geometry ROP 을 만들어 별도 프로세스에서 굽는다. 긴 시퀀스를 메인 스레드에서 돌리면 120초 제한에 걸리므로 그때 쓴다. 씬이 저장돼 있어야 하고, 이 호출은 완료를 기다리지 않아 검증도 하지 않는다. 끝난 뒤 probe_file 로 확인한다.\ncomment: background=True 일 때 만들 ROP 에 달 코멘트. 그때는 필수. 씬에 저장되므로 영어로. 예: \"Bake wall geometry, frames 1-120\"",
+      "source_hash": "870116ad1dc6",
       "summary": "Writes SOP geometry in a native format and reads it back to confirm it matches.",
       "args": {
         "path": "SOP node path to export.",
         "file_path": "Path to save to. Houdini variables such as $HIP are allowed. Supported extensions: .bgeo.sc (recommended) / .bgeo / .geo / .obj / .ply / .stl / .vdb",
         "overwrite": "True to overwrite an existing file.",
         "frame_range": "[start, end] or [start, end, step]. If given, each frame is cooked and written; file_path must then contain a frame token such as $F4.",
-        "verify": "False skips reading back. Use only for very large caches."
+        "verify": "False skips reading back. Use only for very large caches.",
+        "background": "True creates a Geometry ROP and bakes in a separate process. Use it for long sequences, which would otherwise hit the 120 s main-thread limit. The scene must be saved, and this call does not wait for completion, so it does not verify either. Check the files with probe_file afterwards.",
+        "comment": "Comment for the ROP created when background=True; required then. Stored in the scene, so write it in English. Example: \"Bake wall geometry, frames 1-120\""
       }
     },
     "export_formats": {

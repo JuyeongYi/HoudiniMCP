@@ -10,6 +10,11 @@ DOP 캐시는 SOP 캐시(`houdini_mcp_base` 의 `write_cache`)와 다르다. 지
 
 대신 File DOP 을 write 모드로 체인 끝에 끼우고 프레임을 우리가 진행시킨다.
 그러면 프레임별 리포트도 함께 나온다.
+
+긴 범위는 그 방식이 메인 스레드를 오래 잡는다(120초 제한). 그때는
+`background=True` 로 `/out` 의 Dynamics ROP 에 맡긴다. 이 ROP 은 Output DOP 과
+달리 **자기 f1/f2 를 지킨다**(실측: 1~5 를 주니 .sim 5개). 대신 프레임별
+리포트는 나오지 않는다.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from typing import Any
 import hou
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base import paths
+from houdini_mcp_base import paths, rop
 
 from ._common import (
     create_in,
@@ -77,6 +82,7 @@ def write_sim_cache(
     filename: str | None = None,
     compress: bool = True,
     deep_fields: bool = False,
+    background: bool = False,
 ) -> dict[str, Any]:
     """시뮬을 프레임 범위만큼 돌리면서 프레임마다 .sim 파일로 굽는다.
 
@@ -104,6 +110,10 @@ def write_sim_cache(
             프레임 번호 자리에 $SF(시뮬 프레임)를 넣어야 한다.
         compress: .sim 파일을 압축할지. 끄면 커지지만 읽기가 조금 빠르다.
         deep_fields: 프레임 리포트에 필드 히스토그램까지 넣을지.
+        background: True 면 /out 의 Dynamics ROP 으로 넘겨 별도 프로세스에서 굽는다.
+            긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다.
+            완료를 기다리지 않으므로 프레임별 리포트는 없다. 진행은 job.log 로,
+            결과는 sim_cache_status 로 본다.
     """
     net = require_dopnet(dopnet)
     if not comment or not comment.strip():
@@ -135,6 +145,31 @@ def write_sim_cache(
             f"'{net.name()}.$SF.sim' 처럼 $SF 를 넣으세요. 없으면 한 파일만 덮어씁니다."
         )
     full_pattern = str(PurePosixPath(paths.to_parm(directory)) / pattern)
+
+    if background:
+        driver = rop.ensure_rop(
+            "/out", "dop", f"{net.name()}_sim_rop", comment.strip()
+        )
+        driver.parm("doppath").set(net.path())
+        rop.set_output(driver, "dopoutput", full_pattern)
+        initsim = driver.parm("initsim")
+        if initsim is not None:
+            initsim.set(1)  # 굽기 전에 시뮬을 초기화한다. 앞선 캐시가 섞이지 않게.
+        window = rop.set_range(driver, float(start), float(end), 1.0)
+        job = rop.press(driver, True, f"{net.path()} 시뮬 캐시")
+        return {
+            "dopnet": net.path(),
+            "rop": driver.path(),
+            "directory": paths.describe(directory),
+            "pattern": full_pattern,
+            "range": [start, end],
+            "frames": window,
+            "job": job,
+            "note": (
+                "Dynamics ROP 이 별도 프로세스에서 굽습니다. 프레임별 리포트는 없습니다. "
+                "진행은 job.log, 결과는 sim_cache_status 로 확인하세요."
+            ),
+        }
 
     output = net.displayNode()
     if output is None:

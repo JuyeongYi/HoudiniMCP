@@ -10,8 +10,8 @@ English: [README.en.md](README.en.md)
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| 툴 | 104개 |
-| 모듈 (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `transform`, `context`, `explain`, `analyze`, `geometry`, `cache`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `portability`, `takes`, `diagnose`, `anim`, `execute` |
+| 툴 | 105개 |
+| 모듈 (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `transform`, `context`, `explain`, `analyze`, `geometry`, `cache`, `rop`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `portability`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## 개요
 
@@ -30,6 +30,7 @@ English: [README.en.md](README.en.md)
     analyze    네트워크 전체를 훑는다 - 요약, 쿡 순서, 비싼 노드, 스냅샷 비교
     geometry   지오메트리 통계·어트리뷰트 - SOP 뿐 아니라 DOP 등에서도 필요하다
     cache      디스크 캐시 - 쓰고, 최신인지 보고, 지운다
+    rop        ROP 실행 - 타입을 가리지 않고 굽는다. 긴 작업은 백그라운드로
     viewport   뷰포트 캡처와 프레이밍 - 만든 결과를 눈으로 확인한다
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
@@ -117,6 +118,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`list_caches`](#list_caches) | `cache` | 씬에 있는 캐시 노드를 전부 찾는다. |  |
 | [`cache_status`](#cache_status) | `cache` | 캐시가 있는지, 낡았는지 본다. |  |
 | [`clear_cache`](#clear_cache) | `cache` | 캐시를 비운다. 메모리와 디스크는 따로 다룬다. |  |
+| [`run_rop`](#run_rop) | `rop` | ROP 을 실행한다. 타입을 가리지 않는다 - Geometry, Dynamics, Comp, Alembic, 렌더. | ✓ |
 | [`viewport_snapshot`](#viewport_snapshot) | `viewport` | 현재 뷰포트를 캡처해서 그림으로 돌려준다. |  |
 | [`viewport_sequence`](#viewport_sequence) | `viewport` | 여러 프레임을 한 장에 모아 캡처한다. 시간에 따라 무엇이 일어나는지 볼 때. |  |
 | [`frame_all`](#frame_all) | `viewport` | 뷰포트를 씬 전체가 보이도록 맞춘다. |  |
@@ -895,7 +897,7 @@ attribute_values(path: str, name: str, owner: str = 'point', count: int = 10, st
 #### write_cache
 
 ```python
-write_cache(source: str, comment: str, file_path: str | None = None, frame_start: float | None = None, frame_end: float | None = None, name: str | None = None)
+write_cache(source: str, comment: str, file_path: str | None = None, frame_start: float | None = None, frame_end: float | None = None, name: str | None = None, background: bool = False)
 ```
 
 지오메트리를 디스크에 캐시로 굽는다. 굽고 나서 파일이 생겼는지 확인해 준다.
@@ -908,6 +910,7 @@ write_cache(source: str, comment: str, file_path: str | None = None, frame_start
 | `frame_start` | `float \| None` | `None` | 시작 프레임. 생략하면 현재 프레임 하나만. |
 | `frame_end` | `float \| None` | `None` | 끝 프레임. |
 | `name` | `str \| None` | `None` | 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로. |
+| `background` | `bool` | `False` | True 면 File Cache SOP 의 "Save to Disk in Background" 로 굽는다. 긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 이 호출은 완료를 기다리지 않으므로 파일 확인은 cache_status 로 한다. |
 
 #### list_caches
 
@@ -947,6 +950,25 @@ clear_cache(path: str | None = None, memory: bool = True, delete_files: bool = F
 | `path` | `str \| None` | `None` | 디스크 파일을 지울 캐시 노드 경로. delete_files 와 함께 쓴다. |
 | `memory` | `bool` | `True` | Houdini 의 메모리 캐시를 비운다. |
 | `delete_files` | `bool` | `False` | path 가 가리키는 캐시의 디스크 파일을 **영구히 지운다**. |
+
+### `rop`
+
+ROP 으로 굽는다 - 범용 실행 툴 하나와 팩들이 함께 쓰는 헬퍼.
+
+#### run_rop
+
+```python
+run_rop(path: str, frame_range: list[float] | None = None, background: bool = False, output: str | None = None)
+```
+
+ROP 을 실행한다. 타입을 가리지 않는다 - Geometry, Dynamics, Comp, Alembic, 렌더.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `path` | `str` | 필수 | ROP 노드 경로. 예: /out/wall_geo_rop, /stage/usdrender_rop1 |
+| `frame_range` | `list[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 생략하면 ROP 에 걸린 범위 그대로. |
+| `background` | `bool` | `False` | True 면 별도 프로세스에서 굽고 완료를 기다리지 않는다. |
+| `output` | `str \| None` | `None` | 출력 경로를 덮어쓴다. 원문 그대로 걸린다($HIP 같은 변수 사용 가능). |
 
 ### `viewport`
 

@@ -133,6 +133,7 @@ def write_cache(
     frame_start: float | None = None,
     frame_end: float | None = None,
     name: str | None = None,
+    background: bool = False,
 ) -> dict[str, Any]:
     """지오메트리를 디스크에 캐시로 굽는다. 굽고 나서 파일이 생겼는지 확인해 준다.
 
@@ -154,6 +155,9 @@ def write_cache(
         frame_start: 시작 프레임. 생략하면 현재 프레임 하나만.
         frame_end: 끝 프레임.
         name: 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로.
+        background: True 면 File Cache SOP 의 "Save to Disk in Background" 로 굽는다.
+            긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다.
+            이 호출은 완료를 기다리지 않으므로 파일 확인은 cache_status 로 한다.
     """
     if not comment or not comment.strip():
         raise ValueError(
@@ -213,10 +217,13 @@ def write_cache(
         if trange is not None:
             trange.set("off")
 
-    execute = cache.parm("execute")
+    # 백그라운드는 File Cache SOP 의 전용 버튼을 쓴다(실측으로 동작 확인). ROP 의
+    # executebackground 와 달리 이 버튼은 실제로 굽는다.
+    button_name = "cookoutputnode" if background else "execute"
+    execute = cache.parm(button_name)
     if execute is None:
         raise ValueError(
-            f"{cache.path()} 에 execute 버튼이 없습니다. 이 타입은 write_cache 로 "
+            f"{cache.path()} 에 {button_name} 버튼이 없습니다. 이 타입은 write_cache 로 "
             f"구울 수 없습니다."
         )
     try:
@@ -239,11 +246,17 @@ def write_cache(
         "files": files,
         "written_count": len(written),
         "total_bytes": sum(f.get("bytes", 0) for f in written),
+        "background": background,
     }
+    if background:
+        result["note"] = (
+            "백그라운드로 굽습니다. 이 호출은 완료를 기다리지 않으므로 위의 파일 "
+            "목록은 아직 비어 있을 수 있습니다. cache_status 로 확인하세요."
+        )
     errors = [e for e in cache.errors() if e.strip()]
     if errors:
         result["errors"] = [e[:1200] for e in errors[:5]]
-    if not written:
+    if not written and not background:
         result["warning"] = (
             "파일이 하나도 생기지 않았습니다. 경로에 쓸 권한이 있는지, 입력 "
             "지오메트리가 비어 있지 않은지 확인하세요."

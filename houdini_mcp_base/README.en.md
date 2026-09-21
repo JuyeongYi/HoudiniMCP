@@ -10,8 +10,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| Tools | 104 |
-| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `transform`, `context`, `explain`, `analyze`, `geometry`, `cache`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `portability`, `takes`, `diagnose`, `anim`, `execute` |
+| Tools | 105 |
+| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `transform`, `context`, `explain`, `analyze`, `geometry`, `cache`, `rop`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `portability`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## Overview
 
@@ -30,6 +30,7 @@ Holds what is used regardless of context or task. Split into modules only.
     analyze    scans a whole network - summary, cook order, expensive nodes, snapshot comparison
     geometry   geometry statistics and attributes - needed in DOPs and elsewhere, not just SOPs
     cache      disk caches - write them, check they are current, delete them
+    rop        running ROPs - bake regardless of type; long jobs go to the background
     viewport   viewport capture and framing - see the result with your own eyes
     video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH
     visualize  attribute visualizers - see how values are distributed as colors
@@ -117,6 +118,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`list_caches`](#list_caches) | `cache` | Finds every cache node in the scene. |  |
 | [`cache_status`](#cache_status) | `cache` | Shows whether a cache exists and whether it is stale. |  |
 | [`clear_cache`](#clear_cache) | `cache` | Clears caches. Memory and disk are handled separately. |  |
+| [`run_rop`](#run_rop) | `rop` | Runs a ROP of any type - Geometry, Dynamics, Comp, Alembic, render. | ✓ |
 | [`viewport_snapshot`](#viewport_snapshot) | `viewport` | Captures the current viewport and returns it as a picture. |  |
 | [`viewport_sequence`](#viewport_sequence) | `viewport` | Captures several frames onto one sheet, to see what happens over time. |  |
 | [`frame_all`](#frame_all) | `viewport` | Fits the viewport so the whole scene is visible. |  |
@@ -895,7 +897,7 @@ Tools that write disk caches, check their status and clear them.
 #### write_cache
 
 ```python
-write_cache(source: str, comment: str, file_path: str | None = None, frame_start: float | None = None, frame_end: float | None = None, name: str | None = None)
+write_cache(source: str, comment: str, file_path: str | None = None, frame_start: float | None = None, frame_end: float | None = None, name: str | None = None, background: bool = False)
 ```
 
 Bakes geometry to a disk cache and confirms the files were created.
@@ -908,6 +910,7 @@ Bakes geometry to a disk cache and confirms the files were created.
 | `frame_start` | `float \| None` | `None` | Start frame. Only the current frame if omitted. |
 | `frame_end` | `float \| None` | `None` | End frame. |
 | `name` | `str \| None` | `None` | Node name when creating a new one, showing its role, in English. |
+| `background` | `bool` | `False` | True bakes through the File Cache SOP's "Save to Disk in Background" button. Use it for long ranges, which would otherwise hit the 120 s main-thread limit. The call does not wait, so check the files with cache_status. |
 
 #### list_caches
 
@@ -947,6 +950,25 @@ Clears caches. Memory and disk are handled separately.
 | `path` | `str \| None` | `None` | Path of the cache node whose disk files to delete. Used with delete_files. |
 | `memory` | `bool` | `True` | Clear Houdini's memory cache. |
 | `delete_files` | `bool` | `False` | **Permanently deletes** the disk files of the cache that path points to. |
+
+### `rop`
+
+Run ROPs - one generic tool plus the helpers the packs share.
+
+#### run_rop
+
+```python
+run_rop(path: str, frame_range: list[float] | None = None, background: bool = False, output: str | None = None)
+```
+
+Runs a ROP of any type - Geometry, Dynamics, Comp, Alembic, render.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | ROP node path. Examples: /out/wall_geo_rop, /stage/usdrender_rop1 |
+| `frame_range` | `list[float] \| None` | `None` | [start, end] or [start, end, step]. If omitted, the range already set on the ROP is used. |
+| `background` | `bool` | `False` | True bakes in a separate process and does not wait for completion. |
+| `output` | `str \| None` | `None` | Overrides the output path. Set as written, so Houdini variables such as $HIP work. |
 
 ### `viewport`
 

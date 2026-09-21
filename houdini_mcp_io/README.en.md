@@ -61,7 +61,7 @@ Export tools — **always read back and verified after writing.**
 #### write_geometry
 
 ```python
-write_geometry(path: str, file_path: str, overwrite: bool = False, frame_range: Sequence[float] | None = None, verify: bool = True)
+write_geometry(path: str, file_path: str, overwrite: bool = False, frame_range: Sequence[float] | None = None, verify: bool = True, background: bool = False, comment: str | None = None)
 ```
 
 Writes SOP geometry in a native format and reads it back to confirm it matches.
@@ -73,6 +73,8 @@ Writes SOP geometry in a native format and reads it back to confirm it matches.
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. If given, each frame is cooked and written; file_path must then contain a frame token such as $F4. |
 | `verify` | `bool` | `True` | False skips reading back. Use only for very large caches. |
+| `background` | `bool` | `False` | True creates a Geometry ROP and bakes in a separate process. Use it for long sequences, which would otherwise hit the 120 s main-thread limit. The scene must be saved, and this call does not wait for completion, so it does not verify either. Check the files with probe_file afterwards. |
+| `comment` | `str \| None` | `None` | Comment for the ROP created when background=True; required then. Stored in the scene, so write it in English. Example: "Bake wall geometry, frames 1-120" |
 
 #### export_formats
 

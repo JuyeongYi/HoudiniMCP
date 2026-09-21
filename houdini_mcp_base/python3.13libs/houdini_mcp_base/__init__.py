@@ -12,6 +12,7 @@
     analyze    네트워크 전체를 훑는다 - 요약, 쿡 순서, 비싼 노드, 스냅샷 비교
     geometry   지오메트리 통계·어트리뷰트 - SOP 뿐 아니라 DOP 등에서도 필요하다
     cache      디스크 캐시 - 쓰고, 최신인지 보고, 지운다
+    rop        ROP 실행 - 타입을 가리지 않고 굽는다. 긴 작업은 백그라운드로
     viewport   뷰포트 캡처와 프레이밍 - 만든 결과를 눈으로 확인한다
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
@@ -49,6 +50,7 @@ TOOL_MODULES = (
     "analyze",
     "geometry",
     "cache",
+    "rop",
     "viewport",
     "video",
     "visualize",

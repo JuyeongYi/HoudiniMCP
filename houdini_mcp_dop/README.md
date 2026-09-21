@@ -308,7 +308,7 @@ sim_memory(dopnet: str, top: int = 15)
 #### write_sim_cache
 
 ```python
-write_sim_cache(dopnet: str, directory: str, start: int, end: int, comment: str, filename: str | None = None, compress: bool = True, deep_fields: bool = False)
+write_sim_cache(dopnet: str, directory: str, start: int, end: int, comment: str, filename: str | None = None, compress: bool = True, deep_fields: bool = False, background: bool = False)
 ```
 
 시뮬을 프레임 범위만큼 돌리면서 프레임마다 .sim 파일로 굽는다.
@@ -323,6 +323,7 @@ write_sim_cache(dopnet: str, directory: str, start: int, end: int, comment: str,
 | `filename` | `str \| None` | `None` | 파일 이름 패턴. 생략하면 "<dopnet 이름>.$SF.sim". 프레임 번호 자리에 $SF(시뮬 프레임)를 넣어야 한다. |
 | `compress` | `bool` | `True` | .sim 파일을 압축할지. 끄면 커지지만 읽기가 조금 빠르다. |
 | `deep_fields` | `bool` | `False` | 프레임 리포트에 필드 히스토그램까지 넣을지. |
+| `background` | `bool` | `False` | True 면 /out 의 Dynamics ROP 으로 넘겨 별도 프로세스에서 굽는다. 긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 완료를 기다리지 않으므로 프레임별 리포트는 없다. 진행은 job.log 로, 결과는 sim_cache_status 로 본다. |
 
 #### sim_cache_status
 

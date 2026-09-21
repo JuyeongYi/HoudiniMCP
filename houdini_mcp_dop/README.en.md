@@ -307,7 +307,7 @@ Tools that bake simulation results to .sim files and read their status.
 #### write_sim_cache
 
 ```python
-write_sim_cache(dopnet: str, directory: str, start: int, end: int, comment: str, filename: str | None = None, compress: bool = True, deep_fields: bool = False)
+write_sim_cache(dopnet: str, directory: str, start: int, end: int, comment: str, filename: str | None = None, compress: bool = True, deep_fields: bool = False, background: bool = False)
 ```
 
 Runs the simulation over a frame range and bakes each frame to a .sim file.
@@ -322,6 +322,7 @@ Runs the simulation over a frame range and bakes each frame to a .sim file.
 | `filename` | `str \| None` | `None` | File name pattern. Defaults to "<dopnet name>.$SF.sim". Must contain $SF (simulation frame) for the frame number. |
 | `compress` | `bool` | `True` | Whether to compress .sim files. Uncompressed files are larger but read slightly faster. |
 | `deep_fields` | `bool` | `False` | Whether to include field histograms in the frame report. |
+| `background` | `bool` | `False` | True hands the bake to a Dynamics ROP in /out, run in a separate process. Use it for long ranges, which would otherwise hit the 120 s main-thread limit. It does not wait, so there is no per-frame report: follow job.log and check the result with sim_cache_status. |
 
 #### sim_cache_status
 

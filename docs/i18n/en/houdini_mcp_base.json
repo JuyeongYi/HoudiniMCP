@@ -2,9 +2,9 @@
   "pack": "houdini_mcp_base",
   "overview": {
     "text": {
-      "source": "모든 작업의 토대가 되는 툴 팩.\n\n어떤 컨텍스트에서 무엇을 하든 쓰이는 것들을 담는다. 모듈로만 나눈다.\n\n    info       씬·노드·그래프 조회\n    edit       네트워크 종류를 가리지 않는 노드 생성·조작·연결\n    parms      파라미터 조회\n    parmedit   파라미터 자체를 고친다 - 스페어 추가, 링크, 잠금, 되돌리기\n    transform  노드 변환과 OBJ 계층 - world/parm/local/pre 를 갈라서 본다\n    context    노드 트리와 의존 관계 - 직접 연결뿐 아니라 간접 참조까지\n    explain    노드 하나를 종합 설명 - 다섯 번 부르던 것을 한 번으로\n    analyze    네트워크 전체를 훑는다 - 요약, 쿡 순서, 비싼 노드, 스냅샷 비교\n    geometry   지오메트리 통계·어트리뷰트 - SOP 뿐 아니라 DOP 등에서도 필요하다\n    cache      디스크 캐시 - 쓰고, 최신인지 보고, 지운다\n    viewport   뷰포트 캡처와 프레이밍 - 만든 결과를 눈으로 확인한다\n    video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg\n    visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다\n    nodetypes  노드 타입 카탈로그 - 무엇을 만들 수 있는지 먼저 본다\n    scene      씬 파일 저장·열기, 프레임 범위\n    deps       씬의 파일 참조 - 목록·수집·경로 치환. hou.fileReferences() 로 얻는다\n    portability  씬을 다른 기계로 옮길 수 있는지 판정 - 없는 파일, 박힌 경로\n    takes      테이크 - 파라미터 변형을 갈라 두고 오간다\n    diagnose   에러·경고 조회와 쿡 - 무엇이 잘못됐는지 알아낸다\n    anim       파라미터 식과 키프레임\n    execute    툴로 안 되는 일을 하는 탈출구. 마지막 수단이다\n\n툴이 없는 모듈은 TOOL_MODULES 에 넣지 않는다.\n\n    parmtemplate  hou.ParmTemplate 을 만드는 공통 헬퍼. parmedit 과\n                  houdini_mcp_hda 가 함께 쓴다\n    paths         경로 전개·원문 보존·시퀀스·$HFS. 경로를 다루는 팩은 전부\n                  이것을 쓰고 자기 헬퍼를 두지 않는다\n    ffmpeg        외부 ffmpeg 찾기·실행·인코더 선택·drawtext·ffprobe 검증\n\n특정 컨텍스트에만 의미가 있는 툴은 전용 팩(houdini_mcp_sop 등)으로 분리한다.\n\n여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩\n격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.",
-      "source_hash": "db072c0b6d27",
-      "en": "The tool pack every task builds on.\n\nHolds what is used regardless of context or task. Split into modules only.\n\n    info       scene, node and graph queries\n    edit       node creation, manipulation and wiring for any network type\n    parms      parameter queries\n    parmedit   changes parameters themselves - add spares, link, lock, revert\n    transform  node transforms and the OBJ hierarchy - world/parm/local/pre shown separately\n    context    node trees and dependencies - indirect references as well as direct connections\n    explain    a combined explanation of one node - one call instead of five\n    analyze    scans a whole network - summary, cook order, expensive nodes, snapshot comparison\n    geometry   geometry statistics and attributes - needed in DOPs and elsewhere, not just SOPs\n    cache      disk caches - write them, check they are current, delete them\n    viewport   viewport capture and framing - see the result with your own eyes\n    video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH\n    visualize  attribute visualizers - see how values are distributed as colors\n    nodetypes  node type catalogue - see what can be created first\n    scene      saving and opening scene files, frame range\n    deps       the scene's file references - listing, collecting, path remapping. Obtained from hou.fileReferences()\n    portability  decides whether a scene can move to another machine - missing files, baked-in paths\n    takes      takes - keep parameter variations apart and switch between them\n    diagnose   error/warning queries and cooking - find out what went wrong\n    anim       parameter expressions and keyframes\n    execute    escape hatch for what the tools cannot do. A last resort\n\nModules without tools are not in TOOL_MODULES.\n\n    parmtemplate  shared helper that builds hou.ParmTemplate. Used by both parmedit and\n                  houdini_mcp_hda\n    paths         path expansion, keeping raw strings, sequences, $HFS. Every pack that handles\n                  paths uses this and keeps no helper of its own\n    ffmpeg        finding and running external ffmpeg, encoder selection, drawtext, ffprobe verification\n\nTools that only make sense in a specific context are split into dedicated packs (houdini_mcp_sop and so on).\n\nModules are not imported here. register_pack reads TOOL_MODULES and loads each module in\nisolation, so one broken module does not stop the other tools from registering."
+      "source": "모든 작업의 토대가 되는 툴 팩.\n\n어떤 컨텍스트에서 무엇을 하든 쓰이는 것들을 담는다. 모듈로만 나눈다.\n\n    info       씬·노드·그래프 조회\n    edit       네트워크 종류를 가리지 않는 노드 생성·조작·연결\n    parms      파라미터 조회\n    parmedit   파라미터 자체를 고친다 - 스페어 추가, 링크, 잠금, 되돌리기\n    transform  노드 변환과 OBJ 계층 - world/parm/local/pre 를 갈라서 본다\n    context    노드 트리와 의존 관계 - 직접 연결뿐 아니라 간접 참조까지\n    explain    노드 하나를 종합 설명 - 다섯 번 부르던 것을 한 번으로\n    analyze    네트워크 전체를 훑는다 - 요약, 쿡 순서, 비싼 노드, 스냅샷 비교\n    geometry   지오메트리 통계·어트리뷰트 - SOP 뿐 아니라 DOP 등에서도 필요하다\n    cache      디스크 캐시 - 쓰고, 최신인지 보고, 지운다\n    rop        ROP 실행 - 타입을 가리지 않고 굽는다. 긴 작업은 백그라운드로\n    viewport   뷰포트 캡처와 프레이밍 - 만든 결과를 눈으로 확인한다\n    video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg\n    visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다\n    nodetypes  노드 타입 카탈로그 - 무엇을 만들 수 있는지 먼저 본다\n    scene      씬 파일 저장·열기, 프레임 범위\n    deps       씬의 파일 참조 - 목록·수집·경로 치환. hou.fileReferences() 로 얻는다\n    portability  씬을 다른 기계로 옮길 수 있는지 판정 - 없는 파일, 박힌 경로\n    takes      테이크 - 파라미터 변형을 갈라 두고 오간다\n    diagnose   에러·경고 조회와 쿡 - 무엇이 잘못됐는지 알아낸다\n    anim       파라미터 식과 키프레임\n    execute    툴로 안 되는 일을 하는 탈출구. 마지막 수단이다\n\n툴이 없는 모듈은 TOOL_MODULES 에 넣지 않는다.\n\n    parmtemplate  hou.ParmTemplate 을 만드는 공통 헬퍼. parmedit 과\n                  houdini_mcp_hda 가 함께 쓴다\n    paths         경로 전개·원문 보존·시퀀스·$HFS. 경로를 다루는 팩은 전부\n                  이것을 쓰고 자기 헬퍼를 두지 않는다\n    ffmpeg        외부 ffmpeg 찾기·실행·인코더 선택·drawtext·ffprobe 검증\n\n특정 컨텍스트에만 의미가 있는 툴은 전용 팩(houdini_mcp_sop 등)으로 분리한다.\n\n여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩\n격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.",
+      "source_hash": "d8e7f04b7915",
+      "en": "The tool pack every task builds on.\n\nHolds what is used regardless of context or task. Split into modules only.\n\n    info       scene, node and graph queries\n    edit       node creation, manipulation and wiring for any network type\n    parms      parameter queries\n    parmedit   changes parameters themselves - add spares, link, lock, revert\n    transform  node transforms and the OBJ hierarchy - world/parm/local/pre shown separately\n    context    node trees and dependencies - indirect references as well as direct connections\n    explain    a combined explanation of one node - one call instead of five\n    analyze    scans a whole network - summary, cook order, expensive nodes, snapshot comparison\n    geometry   geometry statistics and attributes - needed in DOPs and elsewhere, not just SOPs\n    cache      disk caches - write them, check they are current, delete them\n    rop        running ROPs - bake regardless of type; long jobs go to the background\n    viewport   viewport capture and framing - see the result with your own eyes\n    video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH\n    visualize  attribute visualizers - see how values are distributed as colors\n    nodetypes  node type catalogue - see what can be created first\n    scene      saving and opening scene files, frame range\n    deps       the scene's file references - listing, collecting, path remapping. Obtained from hou.fileReferences()\n    portability  decides whether a scene can move to another machine - missing files, baked-in paths\n    takes      takes - keep parameter variations apart and switch between them\n    diagnose   error/warning queries and cooking - find out what went wrong\n    anim       parameter expressions and keyframes\n    execute    escape hatch for what the tools cannot do. A last resort\n\nModules without tools are not in TOOL_MODULES.\n\n    parmtemplate  shared helper that builds hou.ParmTemplate. Used by both parmedit and\n                  houdini_mcp_hda\n    paths         path expansion, keeping raw strings, sequences, $HFS. Every pack that handles\n                  paths uses this and keeps no helper of its own\n    ffmpeg        finding and running external ffmpeg, encoder selection, drawtext, ffprobe verification\n\nTools that only make sense in a specific context are split into dedicated packs (houdini_mcp_sop and so on).\n\nModules are not imported here. register_pack reads TOOL_MODULES and loads each module in\nisolation, so one broken module does not stop the other tools from registering."
     }
   },
   "modules": {
@@ -112,6 +112,11 @@
       "source": "영상 툴 - 프레임을 영상 하나로 굽고, 두 소스를 나란히 붙여 비교한다.",
       "source_hash": "67969af97bcf",
       "en": "Video tools - bake frames into one video, and put two sources side by side to compare them."
+    },
+    "rop": {
+      "source": "ROP 으로 굽는다 - 범용 실행 툴 하나와 팩들이 함께 쓰는 헬퍼.",
+      "source_hash": "351dbc39635a",
+      "en": "Run ROPs - one generic tool plus the helpers the packs share."
     }
   },
   "tools": {
@@ -601,8 +606,8 @@
       }
     },
     "write_cache": {
-      "source": "지오메트리를 디스크에 캐시로 굽는다. 굽고 나서 파일이 생겼는지 확인해 준다.\nsource: 구울 SOP 경로, 또는 이미 있는 캐시 노드 경로.\ncomment: 이 캐시가 무엇인지. 필수. 씬에 저장되므로 영어로. 예: \"Baked wall geometry, 1.2M points\"\nfile_path: 쓸 파일 경로. 생략하면 Houdini 가 $HIP/geo 아래에 정한다.\nframe_start: 시작 프레임. 생략하면 현재 프레임 하나만.\nframe_end: 끝 프레임.\nname: 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로.",
-      "source_hash": "3eec4ae177c9",
+      "source": "지오메트리를 디스크에 캐시로 굽는다. 굽고 나서 파일이 생겼는지 확인해 준다.\nsource: 구울 SOP 경로, 또는 이미 있는 캐시 노드 경로.\ncomment: 이 캐시가 무엇인지. 필수. 씬에 저장되므로 영어로. 예: \"Baked wall geometry, 1.2M points\"\nfile_path: 쓸 파일 경로. 생략하면 Houdini 가 $HIP/geo 아래에 정한다.\nframe_start: 시작 프레임. 생략하면 현재 프레임 하나만.\nframe_end: 끝 프레임.\nname: 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로.\nbackground: True 면 File Cache SOP 의 \"Save to Disk in Background\" 로 굽는다. 긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 이 호출은 완료를 기다리지 않으므로 파일 확인은 cache_status 로 한다.",
+      "source_hash": "8e37c655b4d1",
       "summary": "Bakes geometry to a disk cache and confirms the files were created.",
       "args": {
         "source": "SOP path to bake, or the path of an existing cache node.",
@@ -610,7 +615,8 @@
         "file_path": "File path to write. If omitted, Houdini chooses one under $HIP/geo.",
         "frame_start": "Start frame. Only the current frame if omitted.",
         "frame_end": "End frame.",
-        "name": "Node name when creating a new one, showing its role, in English."
+        "name": "Node name when creating a new one, showing its role, in English.",
+        "background": "True bakes through the File Cache SOP's \"Save to Disk in Background\" button. Use it for long ranges, which would otherwise hit the 120 s main-thread limit. The call does not wait, so check the files with cache_status."
       }
     },
     "list_caches": {
@@ -1110,6 +1116,17 @@
         "exposure": "Exposure (stops) added to linear image sources such as EXR and HDR.",
         "crf": "Quality. Lower is better and makes larger files.",
         "overwrite": "True to overwrite an existing file."
+      }
+    },
+    "run_rop": {
+      "source": "ROP 을 실행한다. 타입을 가리지 않는다 - Geometry, Dynamics, Comp, Alembic, 렌더.\npath: ROP 노드 경로. 예: /out/wall_geo_rop, /stage/usdrender_rop1\nframe_range: [start, end] 또는 [start, end, step]. 생략하면 ROP 에 걸린 범위 그대로.\nbackground: True 면 별도 프로세스에서 굽고 완료를 기다리지 않는다.\noutput: 출력 경로를 덮어쓴다. 원문 그대로 걸린다($HIP 같은 변수 사용 가능).",
+      "source_hash": "7d9ea63cab1e",
+      "summary": "Runs a ROP of any type - Geometry, Dynamics, Comp, Alembic, render.",
+      "args": {
+        "path": "ROP node path. Examples: /out/wall_geo_rop, /stage/usdrender_rop1",
+        "frame_range": "[start, end] or [start, end, step]. If omitted, the range already set on the ROP is used.",
+        "background": "True bakes in a separate process and does not wait for completion.",
+        "output": "Overrides the output path. Set as written, so Houdini variables such as $HIP work."
       }
     }
   }
