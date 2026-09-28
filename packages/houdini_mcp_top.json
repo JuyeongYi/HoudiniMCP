@@ -1,0 +1,11 @@
+{
+    "requires": [
+        "houdini_mcp"
+    ],
+    "env": [
+        {
+            "HOUDINI_MCP_TOP": "$HOUDINI_PACKAGE_PATH/../houdini_mcp_top"
+        }
+    ],
+    "hpath": "$HOUDINI_MCP_TOP"
+}
