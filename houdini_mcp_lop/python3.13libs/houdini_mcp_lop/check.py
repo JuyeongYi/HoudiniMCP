@@ -51,8 +51,8 @@ def validate_stage(
         lop: LOP 노드 또는 LOP 네트워크 경로.
         check_materials: 머티리얼 바인딩이 없는 지오메트리를 찾는다.
             머티리얼 자체를 만들고 고치는 것은 houdini_mcp_mat 의 일이다.
-        check_render: 렌더 설정과 카메라가 있는지 본다. 렌더를 실제로 거는 것은
-            houdini_mcp_render 의 일이다.
+        check_render: 렌더 설정과 카메라가 있는지 본다. 렌더 설정을 쓰고 렌더를
+            실제로 거는 것은 houdini_mcp_render 의 일이다.
     """
     from pxr import Usd, UsdGeom, UsdLux, UsdRender, UsdShade
 
@@ -201,7 +201,9 @@ def validate_stage(
                 "error" if check_render else "warning",
                 "no_lights",
                 "라이트가 하나도 없습니다. 대부분의 렌더러에서 검은 화면이 나옵니다.",
-                "create_light_rig 으로 3점 조명과 환경 돔을 한 번에 만들 수 있습니다.",
+                "검증용이면 create_light_rig(target=..., camera=...) 로 대상·카메라 "
+                "기준 3점 조명과 환경 돔을 한 번에 만들고, 최종 조명은 "
+                "create_light 로 하나씩 만드세요.",
                 [],
             )
         )
@@ -213,7 +215,8 @@ def validate_stage(
                     "warning",
                     "no_camera",
                     "카메라 프림이 없습니다.",
-                    "camera LOP 으로 만들거나, 뷰포트 뷰를 카메라로 저장하세요.",
+                    "create_camera(lop, primpath, comment, frame_prims=...) 로 "
+                    "만들고 대상 프림에 맞춰 프레이밍하세요.",
                     [],
                 )
             )
@@ -223,8 +226,8 @@ def validate_stage(
                     "info",
                     "no_render_settings",
                     "UsdRender.Settings 프림이 없습니다. 렌더러 기본값으로 갑니다.",
-                    "houdini_mcp_render 의 툴이나 karmarendersettings LOP 으로 "
-                    "해상도·AOV·카메라를 정하세요.",
+                    "렌더 설정(해상도·AOV·카메라 연결)은 houdini_mcp_render 의 "
+                    "일입니다. 그 팩의 렌더 설정 툴로 만드세요.",
                     [],
                 )
             )
@@ -246,7 +249,8 @@ def validate_stage(
                 "info",
                 "inactive",
                 "비활성 프림이 있습니다. 자식까지 통째로 스테이지에서 빠집니다.",
-                "의도한 것이 아니면 prune LOP 이나 activate 설정을 확인하세요.",
+                "의도한 것이 아니면 set_prim_active(active=True) 로 다시 켜거나, "
+                "prim_origin 으로 어느 노드가 끄는지 찾으세요.",
                 inactive,
             )
         )
