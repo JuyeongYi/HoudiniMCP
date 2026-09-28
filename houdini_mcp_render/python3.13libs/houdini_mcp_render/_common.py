@@ -1,6 +1,6 @@
 """렌더 팩이 공유하는 Houdini 헬퍼. 여기에는 툴이 없다.
 
-경로 전개와 `$HFS/bin` 조회는 houdini_mcp_base.paths 를 쓴다.
+경로 전개와 `$HFS/bin` 조회는 `_paths` 에 있다(base 에서 복사 - 팩은 서로 import 하지 않는다).
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -62,7 +62,7 @@ def writable_dir(path: Path) -> tuple[bool, str]:
         if not parent.is_dir():
             return False, f"{parent} 가 디렉토리가 아닙니다."
         return True, "이미 있습니다."
-    # husk 는 --make-output-path 로 만들어 준다. 만들 수 있는 자리인지만 본다.
+    # USD Render ROP 의 mkpath(husk --make-output-path)가 만들어 준다. 만들 수 있는 자리인지만 본다.
     for ancestor in parent.parents:
         if ancestor.exists():
             return True, f"{ancestor} 아래에 새로 만들어집니다."

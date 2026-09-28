@@ -5,9 +5,8 @@ USD 렌더 델리게이트라, 실제로 렌더에 쓰이는 것은 `karmarender
 파라미터가 아니라 그것이 만들어 낸 RenderSettings 프림이다. 파라미터 이름은
 버전이 올라가면 바뀌지만 USD 스키마는 안 바뀐다.
 
-설정을 **바꾸는** 툴은 여기 없다. 노드 파라미터를 거는 일은 base 의
-`set_parms` 가 이미 한다. 무엇을 걸어야 하는지는 `render_settings` 가
-보여주는 프림 이름으로 알 수 있다.
+설정을 **바꾸는** 툴은 `configure` 모듈의 `set_render_settings` 다. 그것도 쓴 뒤
+이 모듈의 읽기 경로로 결과를 다시 확인한다.
 """
 
 from __future__ import annotations
@@ -17,8 +16,7 @@ from typing import Any
 
 from houdini_mcp import tool
 
-from houdini_mcp_base import paths
-
+from . import _paths as paths
 from ._common import clip, lop_stage, require_lop
 from ._usdrender import (
     describe_settings,
@@ -63,9 +61,9 @@ def list_renderers() -> dict[str, Any]:
     """이 설치본에서 실제로 쓸 수 있는 Hydra 렌더 델리게이트.
 
     `husk --list-renderers` 를 그대로 물어본다. 이름을 추측하지 않는다 -
-    `start_render` 의 `renderer` 인자에 넣을 수 있는 값이 여기 나온 것 전부다.
-    지원되지 않는다고 표시된 델리게이트는 husk 로 최종 렌더를 낼 수 없다
-    (뷰포트 전용이다).
+    `start_render` 의 `renderer` 인자에 넣을 수 있는 값은 여기서 supported 인 것이다
+    (예: BRAY_HdKarma). 지원되지 않는다고 표시된 델리게이트는 husk 로 최종 렌더를 낼
+    수 없다(뷰포트 전용이다). 결과는 세션 동안 캐시한다.
     """
     global _RENDERERS_CACHE
     if _RENDERERS_CACHE is not None:
@@ -77,6 +75,9 @@ def list_renderers() -> dict[str, Any]:
             [str(husk), "--list-renderers"],
             capture_output=True,
             text=True,
+            # 로케일 기본 코덱(한국어 Windows 는 cp949)으로 읽으면 디코딩에서 깨진다.
+            encoding="utf-8",
+            errors="replace",
             timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
