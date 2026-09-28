@@ -9,15 +9,18 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 import hou
 
 from houdini_mcp import tool, undoable
 
+from . import channels
 from . import snippet
 from .validate import (
     DEFAULT_CONTEXT,
+    ElementClass,
+    VexType,
     check,
     cross_check,
     format_errors,
@@ -35,7 +38,8 @@ RUN_OVER_INDEX = {"detail": 0, "prim": 1, "primitive": 1, "point": 2, "vertex": 
 
 MAX_NODES = 500
 MAX_PREVIEW = 240
-
+MAX_INPUTS = 4
+"""SOP 계열 wrangle 이 받는 입력 상한(실측: attribwrangle.maxNumInputs() == 4)."""
 
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
@@ -95,8 +99,34 @@ def _run_over_of(node: hou.Node, fallback: str = "point") -> str:
     return fallback
 
 
-def _cook_report(node: hou.Node) -> dict[str, Any]:
-    """쿡해 보고 결과를 요약한다. 만들어 놓고 되는지 모르는 일이 없게."""
+# ---- 입력 어트리뷰트 ----------------------------------------------------
+
+
+def _connected_input_attribs(node: hou.Node) -> dict[int, dict[str, dict[str, str]]]:
+    """연결된 입력마다 geometry_attribs. 비지 않은 것만 담는다.
+
+    인덱스가 그대로 `@opinput{N}_attr` 의 N 이다(0 번은 `@attr` 로 그냥 쓴다).
+    """
+    result: dict[int, dict[str, dict[str, str]]] = {}
+    for index, upstream in enumerate(node.inputs()):
+        if upstream is None:
+            continue
+        attribs = geometry_attribs(upstream)
+        if attribs:
+            result[index] = attribs
+    return result
+
+
+# ---- 쿡 ------------------------------------------------------------------
+
+
+def _cook_report(node: hou.Node, *, run_over: str = "point", write_names: tuple[str, ...] = ()) -> dict[str, Any]:
+    """쿡해 보고 결과를 요약한다. 만들어 놓고 되는지 모르는 일이 없게.
+
+    pointCount()/primCount() 를 쓴다 - len(geo.points()) 는 점 배열 전체를
+    파이썬 리스트로 끌어올린 뒤 길이를 재므로 큰 지오에서 느리다(실측 차이는
+    지오 크기에 비례한다).
+    """
     report: dict[str, Any] = {}
     try:
         node.cook(force=True)
@@ -115,14 +145,26 @@ def _cook_report(node: hou.Node) -> dict[str, Any]:
             report[kind] = [t[:600] for t in items[:5]]
 
     getter = getattr(node, "geometry", None)
-    if getter is not None:
-        try:
-            geo = getter()
-        except hou.OperationFailed:
-            geo = None
-        if geo is not None:
-            report["points"] = len(geo.points())
-            report["prims"] = len(geo.prims())
+    if getter is None:
+        return report
+    try:
+        geo = getter()
+    except hou.OperationFailed:
+        geo = None
+    if geo is None:
+        return report
+
+    report["points"] = geo.pointCount()
+    report["prims"] = geo.primCount()
+
+    if write_names:
+        summaries: dict[str, Any] = {}
+        for name in write_names:
+            summary = channels.summarize_attrib(geo, run_over, name)
+            if summary is not None:
+                summaries[name] = summary
+        if summaries:
+            report["attrib_summary"] = summaries
     return report
 
 
@@ -135,10 +177,10 @@ def _reject_on_error(result: dict[str, Any], what: str) -> None:
     )
 
 
-def _missing_channels(node: hou.Node, channels: list[dict[str, Any]]) -> list[dict]:
+def _missing_channels(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
     """ch() 가 가리키는데 노드에 없는 파라미터. 0 으로 읽히므로 조용히 틀린다."""
     missing = []
-    for channel in channels:
+    for channel in ch_calls:
         if node.parm(channel["name"]) is None and node.parmTuple(channel["name"]) is None:
             missing.append(channel)
     return missing
@@ -155,18 +197,23 @@ def create_wrangle(
     comment: str,
     node_type: str = "attribwrangle",
     name: str | None = None,
-    run_over: str = "point",
+    run_over: ElementClass = "point",
     group: str | None = None,
-    input_path: str | None = None,
-    attrib_types: dict[str, str] | None = None,
+    input_paths: list[str] | None = None,
+    attrib_types: dict[str, VexType] | None = None,
+    create_channel_parms: bool = True,
+    channel_values: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파일해 본다.
 
     컴파일이 실패하면 노드를 만들지 않고 에러를 줄·열 번호와 함께 돌려준다.
     깨진 코드가 씬에 남지 않는다.
 
-    만든 뒤에는 쿡해서 결과(점·프리미티브 수, 노드 에러)를 함께 돌려준다.
-    입력을 연결했다면 코드가 읽는 어트리뷰트가 실제로 있는지도 대조한다.
+    만든 뒤에는 쿡해서 결과(점·프리미티브 수, 노드 에러, 쓴 어트리뷰트의
+    min/max/mean)를 함께 돌려준다. 입력을 연결했다면 코드가 읽는 어트리뷰트가
+    실제로 있는지도 대조한다. SOP 카테고리면 display/render 플래그를 옮기고
+    네트워크에서 좋은 자리로 옮긴다 - 만들고 나서 바로 찍는 뷰포트 캡처가 이
+    노드를 보여주게 하기 위해서다.
 
     name 은 무엇을 하는지 드러나게 짓는다. attribwrangle1 같은 기본 이름은
     나중에 그래프를 읽을 수 없게 만든다. 좋은 예: scatter_noise,
@@ -183,9 +230,17 @@ def create_wrangle(
         run_over: 도는 요소. "point", "prim", "vertex", "detail". class
             파라미터가 있는 노드에만 적용된다.
         group: 처리할 그룹 이름. 생략하면 전부.
-        input_path: 첫 입력으로 연결할 노드 경로.
+        input_paths: 입력으로 연결할 노드 경로들. 순서대로 0, 1, 2, 3 번
+            입력에 연결한다(최대 4개, 노드 타입이 덜 받으면 연결에서 에러가
+            난다). 두 번째 이후 입력은 코드에서 `@opinput1_P` 처럼 읽는다.
         attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
             예: {"myvec": "vector"}
+        create_channel_parms: 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/
+            `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본
+            켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다.
+        channel_values: 만든(또는 이미 있는) 채널 파라미터의 초기값.
+            예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로
+            알린다.
     """
     if not comment or not comment.strip():
         raise ValueError(
@@ -195,6 +250,10 @@ def create_wrangle(
         raise ValueError(
             f"run_over 는 {', '.join(sorted(RUN_OVER_INDEX))} 중 하나여야 합니다: "
             f"{run_over!r}"
+        )
+    if input_paths and len(input_paths) > MAX_INPUTS:
+        raise ValueError(
+            f"입력은 최대 {MAX_INPUTS}개입니다: {len(input_paths)}개를 받았습니다."
         )
 
     parent_node = _require(parent)
@@ -232,13 +291,36 @@ def create_wrangle(
             )
         group_parm.set(group)
 
-    if input_path:
-        node.setFirstInput(_require(input_path))
+    if input_paths:
+        for index, ref in enumerate(input_paths):
+            try:
+                node.setInput(index, _require(ref))
+            except hou.OperationFailed as exc:
+                raise ValueError(
+                    f"{index} 번 입력으로 {ref} 를 연결하지 못했습니다. "
+                    f"{node_type!r} 가 입력을 {index + 1}개 이상 받는지 확인하세요. "
+                    f"({exc})"
+                ) from exc
 
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
-    return _report(node, parm, result, run_over=_run_over_of(node, run_over))
+    if node.type().category().name() == "Sop":
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
+    node.moveToGoodPosition()
+
+    channel_report = None
+    if create_channel_parms and result["channels"]:
+        channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
+    elif channel_values:
+        skipped = channels.apply_channel_values(node, channel_values)
+        channel_report = {"created": [], "conflicts": [], "skipped_values": skipped}
+
+    report = _report(node, parm, result, run_over=_run_over_of(node, run_over))
+    if channel_report is not None:
+        report["channel_parms"] = channel_report
+    return report
 
 
 @tool()
@@ -247,7 +329,9 @@ def update_wrangle(
     path: str,
     code: str,
     comment: str | None = None,
-    attrib_types: dict[str, str] | None = None,
+    attrib_types: dict[str, VexType] | None = None,
+    create_channel_parms: bool = True,
+    channel_values: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """wrangle 의 VEX 코드를 갈아 끼운다. 넣기 전에 먼저 컴파일해 본다.
 
@@ -260,6 +344,9 @@ def update_wrangle(
         comment: 코멘트도 함께 바꾼다. 하는 일이 달라졌으면 같이 고친다.
             씬에 저장되므로 영어로 쓴다.
         attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
+        create_channel_parms: 새 코드의 ch() 계열 호출마다 스페어 파라미터를
+            만든다. 기본 켜짐. create_wrangle 의 같은 인자와 같다.
+        channel_values: 채널 파라미터에 걸 값. 예: {"scale": 0.5}.
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
@@ -275,8 +362,17 @@ def update_wrangle(
         node.setComment(comment.strip())
         node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
+    channel_report = None
+    if create_channel_parms and result["channels"]:
+        channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
+    elif channel_values:
+        skipped = channels.apply_channel_values(node, channel_values)
+        channel_report = {"created": [], "conflicts": [], "skipped_values": skipped}
+
     report = _report(node, parm, result, run_over=_run_over_of(node))
     report["previous_line_count"] = len(previous.splitlines())
+    if channel_report is not None:
+        report["channel_parms"] = channel_report
     return report
 
 
@@ -304,28 +400,32 @@ def _report(
         if result.get(key):
             report[key] = result[key]
 
-    channels = result["channels"]
-    if channels:
-        report["channels"] = channels
-        missing = _missing_channels(node, channels)
+    ch_calls = result["channels"]
+    if ch_calls:
+        report["channels"] = ch_calls
+        missing = _missing_channels(node, ch_calls)
         if missing:
             report["missing_channel_parms"] = missing
             report["channel_hint"] = (
                 "ch() 가 가리키는 파라미터가 노드에 없습니다. 0 으로 읽히므로 "
-                "에러는 나지 않습니다. 노드 파라미터 인터페이스에서 스페어 "
-                "파라미터를 만들거나(Houdini UI 의 'Create Spare Parameters'), "
+                "에러는 나지 않습니다. create_channel_parms=True 로 다시 부르거나 "
+                "(충돌 때문에 안 만들어졌다면 channel_parms.conflicts 를 보세요), "
                 "값을 코드에 직접 쓰세요."
             )
 
-    report["cook"] = _cook_report(node)
+    code = parm.evalAsString()
+    _body, bindings, _conflicts = snippet.translate(code)
+    write_names = tuple(sorted({b.name for b in bindings if b.write}))
+    report["cook"] = _cook_report(node, run_over=run_over, write_names=write_names)
 
-    upstream = node.inputs()[0] if node.inputs() else None
-    if upstream is not None:
-        attribs = geometry_attribs(upstream)
-        if attribs:
-            _body, bindings, _conflicts = snippet.translate(parm.evalAsString())
-            report["input"] = {"path": upstream.path(), "comment": upstream.comment()}
-            report["cross_check"] = cross_check(bindings, attribs, run_over=run_over)
+    inputs = node.inputs()
+    if inputs and inputs[0] is not None:
+        report["input"] = {"path": inputs[0].path(), "comment": inputs[0].comment()}
+    input_attribs = _connected_input_attribs(node)
+    if 0 in input_attribs:
+        report["cross_check"] = cross_check(
+            bindings, input_attribs[0], run_over=run_over, input_attribs=input_attribs
+        )
     return report
 
 
@@ -389,7 +489,8 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
 
     Args:
         path: wrangle 노드 경로.
-        cook: 노드를 쿡해서 실제 에러도 볼지. 무거우면 False 로 둔다.
+        cook: 노드를 쿡해서 실제 에러와 쓴 어트리뷰트의 통계도 볼지. 무거우면
+            False 로 둔다.
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
@@ -417,25 +518,29 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
         if result.get(key):
             report[key] = result[key]
 
-    channels = result["channels"]
-    if channels:
-        report["channels"] = channels
-        missing = _missing_channels(node, channels)
+    ch_calls = result["channels"]
+    if ch_calls:
+        report["channels"] = ch_calls
+        missing = _missing_channels(node, ch_calls)
         if missing:
             report["missing_channel_parms"] = missing
 
-    upstream = node.inputs()[0] if node.inputs() else None
-    if upstream is None:
+    _body, bindings, _conflicts = snippet.translate(code)
+
+    inputs = node.inputs()
+    if not inputs or inputs[0] is None:
         report["input"] = None
     else:
-        attribs = geometry_attribs(upstream)
-        report["input"] = {"path": upstream.path(), "comment": upstream.comment()}
-        if attribs:
-            _body, bindings, _conflicts = snippet.translate(code)
-            report["cross_check"] = cross_check(bindings, attribs, run_over=run_over)
+        report["input"] = {"path": inputs[0].path(), "comment": inputs[0].comment()}
+        input_attribs = _connected_input_attribs(node)
+        if 0 in input_attribs:
+            report["cross_check"] = cross_check(
+                bindings, input_attribs[0], run_over=run_over, input_attribs=input_attribs
+            )
 
     if cook:
-        report["cook"] = _cook_report(node)
+        write_names = tuple(sorted({b.name for b in bindings if b.write}))
+        report["cook"] = _cook_report(node, run_over=run_over, write_names=write_names)
 
     report["summary"] = _diagnosis(report)
     return report
@@ -460,7 +565,8 @@ def _diagnosis(report: dict[str, Any]) -> str:
         names = ", ".join(entry["name"] for entry in report["missing_channel_parms"])
         return (
             f"ch() 가 가리키는 파라미터가 노드에 없습니다: {names}. 0 으로 "
-            f"읽힙니다."
+            f"읽힙니다. create_wrangle/update_wrangle 을 create_channel_parms=True 로 "
+            f"다시 부르세요."
         )
     mismatched = report.get("cross_check", {}).get("type_mismatch") or []
     if mismatched:
