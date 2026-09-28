@@ -21,6 +21,7 @@ tests/chop 과 같은 방식이다.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import subprocess
@@ -233,6 +234,16 @@ def main() -> int:
         "network_rows": sorted(row["path"].rsplit("/", 1)[-1] for row in rop_network["nodes"]) if rop_network else None,
     }
 
+    # --- 잠긴 TOP HDA 안의 스케줄러는 세지 않는다 ------------------------------
+    # labs::archive_project 는 안에 localscheduler1·inprocessscheduler1 을 품는다.
+    # allSubChildren 으로 펼치면 사용자가 고칠 수 없는 내부 스케줄러가 줄로 잡힌다.
+    out["hda_schedulers"] = None
+    if hou.nodeType(hou.topNodeTypeCategory(), "labs::archive_project::1.0") is not None:
+        hda_net = hou.node("/obj").createNode("topnet", "sched_regression")
+        hda_net.createNode("labs::archive_project::1.0", "archive_scene")
+        listed = run("list_schedulers", topnet=hda_net.path()) or {}
+        out["hda_schedulers"] = sorted(row["path"] for row in listed.get("schedulers", []))
+
     # --- 세션 비동기 ---------------------------------------------------------
     started = run("cook_top", path=summarize.path(), mode="cook", wait=False)
     out["async_how"] = started["how"]
@@ -261,13 +272,21 @@ def main() -> int:
         "pack": record.get("pack"),
         "prefix": job.startswith("houdini_mcp_top-"),
     }
+    # 백그라운드 상태의 툴 진입점은 base 의 job_status 다. 이 팩은 base 를 부르지 않으므로
+    # base 가 레코드로 하는 일(진행률·요약 읽기)을 팩 내부 `_jobs.job_state` 로 대신 본다.
+    from houdini_mcp_top import _jobs
+
     deadline = time.time() + 300
     state = None
     while time.time() < deadline:
         time.sleep(2.0)
-        state = call["top_status"](job=job)
+        state = _jobs.job_state(_jobs.read_job(job))
         if state["finished"]:
             break
+    out["summary_path_field"] = {
+        "present": "summary" in record,
+        "readable": bool(record.get("summary")) and Path(record["summary"]).is_file(),
+    }
     summary = (state or {}).get("summary") or {}
     out["background"] = {
         "finished": bool(state and state["finished"]),
@@ -293,11 +312,12 @@ def main() -> int:
         if trimmed and trimmed.get("groups") else None
     )
 
-    doomed = call["cook_top"](path=run_jobs.path(), mode="cook", background=True)
-    killed = run("cook_top", mode="cancel", job=doomed["job"])
-    out["background_cancel"] = {"cancelled": killed["cancelled"] if killed else None}
-    again = run("cook_top", mode="cancel", job=doomed["job"])
-    out["background_cancel_again"] = again.get("cancelled") if again else None
+    # 백그라운드 잡 취소는 base 의 cancel_job 이다. cook_top 에는 job 인자가 없다.
+    out["cook_top_has_job_arg"] = "job" in inspect.signature(call["cook_top"]).parameters
+    out["top_status_has_job_arg"] = "job" in inspect.signature(call["top_status"]).parameters
+    out["background_cancel_message"] = message(
+        "cook_top", path=run_jobs.path(), mode="cancel", background=True
+    )
 
     # --- 요약 없이 죽은 잡: 끝난 것으로 보고, 죽은 pid 를 죽이지 않는다 ------
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -316,17 +336,14 @@ def main() -> int:
     }
     ghost_file = job_file.parent / f"{ghost_id}.json"
     ghost_file.write_text(json.dumps(ghost), encoding="utf-8")
-    ghost_state = run("top_status", job=ghost_id) or {}
+    ghost_state = _jobs.job_state(_jobs.read_job(ghost_id))
     ghost_failures = run("failed_work_items", job=ghost_id) or {}
-    ghost_cancel = run("cook_top", mode="cancel", job=ghost_id) or {}
-    ghost_record = json.loads(ghost_file.read_text(encoding="utf-8"))
     out["dead_job"] = {
         "finished": ghost_state.get("finished"),
         "error": ghost_state.get("error"),
         "log_tail": ghost_state.get("log_tail"),
         "failures_error": ghost_failures.get("error"),
-        "cancelled": ghost_cancel.get("cancelled"),
-        "record_cancelled": ghost_record.get("cancelled", False),
+        "failures_finished": ghost_failures.get("finished"),
     }
     # 잡 시작 시각보다 한참 뒤에 생긴 프로세스(이 hython)가 그 pid 를 쥐고 있으면 재사용이다.
     # 생성 시각 비교는 Windows 경로에만 있다(POSIX 는 os.kill(pid, 0) 뿐).
@@ -334,7 +351,7 @@ def main() -> int:
     if sys.platform == "win32":
         reused = {**ghost, "pid": os.getpid(), "started": "2000-01-01T00:00:00+00:00"}
         ghost_file.write_text(json.dumps(reused), encoding="utf-8")
-        out["reused_pid_finished"] = (run("top_status", job=ghost_id) or {}).get("finished")
+        out["reused_pid_finished"] = (run("failed_work_items", job=ghost_id) or {}).get("finished")
     ghost_file.unlink()
 
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ------------------------
@@ -343,8 +360,8 @@ def main() -> int:
         "scheduler": message("cook_top", path=topnet.node("localscheduler").path()),
         "bad_index": message("work_item_info", path=summarize.path(), index=99),
         "both_missing": message("work_item_info", path=summarize.path()),
-        "no_target": message("top_status"),
-        "bad_job": message("top_status", job="houdini_mcp_top-nope"),
+        "no_target": message("failed_work_items"),
+        "bad_job": message("failed_work_items", job="houdini_mcp_top-nope"),
     }
 
     out["called"] = sorted(called)

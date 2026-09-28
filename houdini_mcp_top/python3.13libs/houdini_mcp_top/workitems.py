@@ -54,7 +54,7 @@ def failed_work_items(
                 "finished": False,
                 "progress": state["progress"],
                 "log_tail": state["log_tail"],
-                "note": "잡이 아직 끝나지 않았습니다. top_status(job=...) 로 진행을 보고 끝난 뒤 다시 부르세요.",
+                "note": "잡이 아직 끝나지 않았습니다. base 의 job_status(job=...) 로 진행을 보고 끝난 뒤 다시 부르세요.",
             }
         if "error" in summary:
             return {"job": job, "finished": True, "error": summary["error"], "log_tail": state["log_tail"]}

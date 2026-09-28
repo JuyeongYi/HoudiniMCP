@@ -1,15 +1,17 @@
 """백그라운드 TOP 쿡 - hython 프로세스를 띄우고 잡 파일 규약으로 상태를 남긴다. 툴이 아니다.
 
-잡 파일 규약(docs/design/handoff/_common.md): 띄운 직후
+잡 파일 규약(모든 팩 공통, base `jobs` 모듈이 읽는 형식): 띄운 직후
 `<tempdir>/houdini_mcp_jobs/<job_id>.json` 에 job/pack/kind/node/pid/log/
 expected_outputs/frame_range/started/progress_regex 를 쓴다. base 의 `job_status`
 가 이 디렉토리를 읽어 모든 팩의 잡을 한 곳에서 보여 준다. 팩끼리 import 하지 않고
 상태를 나누는 방법이다.
 
-TOP 잡은 규약에 `summary` 를 더한다. 백그라운드 프로세스가 끝날 때 `_pdg.status` /
-`_pdg.failures` 결과를 그 파일에 쓴다. 쿡은 다른 프로세스에서 일어나므로 이 세션의
-PDG 그래프에는 결과가 없다 - top_status(job=...) / failed_work_items(job=...) 가
-이 요약을 읽는다.
+TOP 잡은 규약에 `summary`(JSON 파일 경로)를 더한다. 백그라운드 프로세스가 끝날 때
+`_pdg.status` / `_pdg.failures` 결과를 그 파일에 쓴다. 쿡은 다른 프로세스에서
+일어나므로 이 세션의 PDG 그래프에는 결과가 없다. base 의 `job_status` 가 레코드의
+`summary` 경로를 읽어 그대로 실어 주고, 이 팩의 failed_work_items(job=...) 는 그 안의
+`failures` 를 limit / tail_lines 로 다듬어 준다. 취소는 base 의 `cancel_job` 이
+pid 트리를 끝내고 레코드에 `cancelled` 를 적는다 - 이 팩에는 취소 코드가 없다.
 
 실측 (Houdini 22.0.368, hython)
 - `cookWorkItems(block=True)` 는 GIL 을 놓지 않는다. 다른 파이썬 스레드에서 진행률을
@@ -28,7 +30,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -219,7 +220,7 @@ def read_job(job_id: str) -> dict[str, Any]:
         )
     record = json.loads(path.read_text(encoding="utf-8"))
     if record.get("pack") != PACK:
-        raise ValueError(f"{job_id} 는 {record.get('pack')} 의 잡입니다. job_status 로 보세요.")
+        raise ValueError(f"{job_id} 는 {record.get('pack')} 의 잡입니다. base 의 job_status 로 보세요.")
     return record
 
 
@@ -333,38 +334,3 @@ def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
     state["finished"] = summary is not None or state["cancelled"] or "error" in state
     return state
 
-
-def cancel(record: dict[str, Any]) -> dict[str, Any]:
-    """백그라운드 쿡 프로세스를 자식(워크아이템 프로세스)까지 끝낸다."""
-    pid = int(record["pid"])
-    if Path(record["summary"]).is_file():
-        return {"job": record["job"], "cancelled": False, "reason": "이미 끝난 잡입니다."}
-    if not process_alive(record):
-        # pid 가 이미 다른 프로세스에 재사용됐을 수 있다. 남의 트리를 죽이지 않는다.
-        return {
-            "job": record["job"],
-            "cancelled": False,
-            "reason": "프로세스가 이미 끝났습니다(요약 없이). top_status(job=...) 의 log_tail 로 원인을 보세요.",
-        }
-    if sys.platform == "win32":
-        # Windows 에는 프로세스 그룹 신호가 없다. taskkill /T 가 자식 트리까지 끝낸다.
-        proc = subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        ok = proc.returncode == 0
-        detail = (proc.stdout or proc.stderr).strip()
-    else:
-        try:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
-            ok, detail = True, "SIGTERM sent to process group"
-        except ProcessLookupError:
-            ok, detail = False, "process already gone"
-    if ok:
-        record["cancelled"] = True
-        (JOB_DIR / f"{record['job']}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
-    return {"job": record["job"], "cancelled": ok, "detail": detail[:400]}

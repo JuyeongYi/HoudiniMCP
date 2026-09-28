@@ -206,9 +206,20 @@ class TopToolsTest(unittest.TestCase):
         self.assertEqual(background["failed"], 2)
         self.assertEqual(background["progress"], 100.0)
         self.assertEqual(self.result["background_failures"], {"failed_count": 2, "group_count": 1})
-        self.assertTrue(self.result["background_cancel"]["cancelled"])
-        # 이미 끝낸 프로세스는 다시 죽이지 않는다(pid 가 남에게 재사용됐을 수 있다).
-        self.assertFalse(self.result["background_cancel_again"])
+        # base 의 job_status 가 요약을 실어 줄 수 있도록 레코드에 summary 경로가 있다.
+        self.assertEqual(self.result["summary_path_field"], {"present": True, "readable": True})
+
+    def test_schedulers_skip_locked_hda_internals(self) -> None:
+        listed = self.result["hda_schedulers"]
+        if listed is None:
+            self.skipTest("labs::archive_project 가 없는 설치본")
+        self.assertEqual(listed, ["/obj/sched_regression/localscheduler"])
+
+    def test_background_status_and_cancel_live_in_base(self) -> None:
+        """D5·D6: 백그라운드 상태·취소는 base 의 job_status / cancel_job 이 맡는다."""
+        self.assertFalse(self.result["cook_top_has_job_arg"])
+        self.assertFalse(self.result["top_status_has_job_arg"])
+        self.assertIn("cancel_job", self.result["background_cancel_message"])
 
     def test_background_failures_honour_limit_and_tail(self) -> None:
         self.assertEqual(self.result["background_trimmed"], {"groups": 0, "groups_omitted": 1})
@@ -220,8 +231,7 @@ class TopToolsTest(unittest.TestCase):
         self.assertIn("process exited without summary", dead["error"])
         self.assertIn("License not available", dead["log_tail"])
         self.assertIn("process exited without summary", dead["failures_error"])
-        self.assertFalse(dead["cancelled"])
-        self.assertFalse(dead["record_cancelled"])
+        self.assertTrue(dead["failures_finished"])
         if sys.platform == "win32":
             self.assertTrue(self.result["reused_pid_finished"])
 

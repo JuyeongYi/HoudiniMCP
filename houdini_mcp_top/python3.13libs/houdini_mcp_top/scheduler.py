@@ -69,6 +69,29 @@ def _resolve_scheduler(owner: hou.Node, value: str) -> hou.Node | None:
     return owner.node(value) or hou.node(value)
 
 
+def _schedulers(network: hou.TopNode) -> list[hou.TopNode]:
+    """네트워크 안의 스케줄러 노드. 네트워크(topnet, TOP subnet)로만 내려간다.
+
+    `allSubChildren()` 으로 펼치지 않는다. 잠긴 TOP HDA 가 안에 자기 스케줄러를 품고
+    있으면 사용자가 고칠 수 없는 내부 스케줄러까지 줄로 잡힌다(실측 22.0.368:
+    labs::archive_project 안의 localscheduler1·inprocessscheduler1,
+    labs::ml_cv_rop_synthetic_data 안의 스케줄러 셋). `_pdg.work_nodes` 와 같은 기준이다.
+    """
+    found: list[hou.TopNode] = []
+
+    def walk(parent: hou.TopNode) -> None:
+        for child in parent.children():
+            if not isinstance(child, hou.TopNode):
+                continue
+            if child.isScheduler():
+                found.append(child)
+            elif _pdg.is_network(child):
+                walk(child)
+
+    walk(network)
+    return found
+
+
 @tool()
 def list_schedulers(topnet: str) -> dict[str, Any]:
     """TOP 네트워크의 스케줄러마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 작업 수를 준다.
@@ -87,7 +110,7 @@ def list_schedulers(topnet: str) -> dict[str, Any]:
     default_node = _resolve_scheduler(network, default_parm.eval() if default_parm else "")
     context = _pdg.graph_context(network)
 
-    schedulers = [child for child in network.allSubChildren() if isinstance(child, hou.TopNode) and child.isScheduler()]
+    schedulers = _schedulers(network)
     rows: dict[str, dict[str, Any]] = {}
     for sched in schedulers:
         parms = _parm_values(sched)
