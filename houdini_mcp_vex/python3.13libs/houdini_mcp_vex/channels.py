@@ -206,8 +206,9 @@ def add_channel_parms(
     `external_refs` 로 따로 돌려준다 - 이 노드에 만들 수 있는 파라미터가
     아니기 때문이다.
 
-    노드 본래 파라미터나 타입이 다른 기존 스페어 파라미터는 건드리지 않고
-    conflicts 로 알린다.
+    노드 본래 파라미터나 타입이 다른 기존 스페어 파라미터, 그리고 코드 안에서
+    같은 이름을 모양이 다른 ch 함수로 읽는 것(chf("k") 와 chv("k"))은
+    건드리지 않고 conflicts 로 알린다.
     """
     if not channels:
         return {"created": [], "conflicts": [], "external_refs": [], "skipped_values": [], "invalid_values": []}
@@ -231,6 +232,20 @@ def add_channel_parms(
                     "reason": (
                         "유효한 파라미터 이름이 아닙니다(문자/숫자/밑줄만, 숫자로 "
                         "시작할 수 없습니다). 스페어 파라미터를 만들지 않았습니다."
+                    ),
+                }
+            )
+            continue
+
+        if entry.get("mismatched"):
+            conflicts.append(
+                {
+                    "name": name,
+                    "functions": entry["mismatched"],
+                    "reason": (
+                        f"같은 이름을 모양이 다른 함수({', '.join(entry['mismatched'])})로 "
+                        f"읽습니다. 파라미터 하나로 둘 다 맞출 수 없어 만들지 않았습니다. "
+                        f"코드에서 이름을 나누거나 함수를 하나로 맞추세요."
                     ),
                 }
             )

@@ -63,7 +63,7 @@ def _walk(root: hou.Node, depth: int) -> Iterator[hou.Node]:
 
 def snippet_parm(node: hou.Node) -> hou.Parm | None:
     """노드에서 VEX 스니펫 파라미터를 찾는다. wrangle 이 아니면 None."""
-    names = list(SNIPPET_PARMS)
+    names: list[str] = list(SNIPPET_PARMS)
     category = node.type().category().name()
     if category == "Vop" and node.type().name() in VOP_CODE_TYPES:
         names.append("code")
@@ -266,6 +266,8 @@ def create_wrangle(
             켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다.
             `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서
             만들지 않는다 - channel_parms.external_refs 로 따로 알린다.
+            같은 이름을 chf("k") 와 chv("k") 처럼 모양이 다른 함수로 읽으면
+            만들지 않고 channel_parms.conflicts 로 알린다.
         channel_values: 만든(또는 이미 있는) 채널 파라미터의 초기값.
             예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로,
             타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이
@@ -286,6 +288,9 @@ def create_wrangle(
         )
 
     parent_node = _require(parent)
+    # 입력 경로는 노드를 만들기 전에 모두 푼다 - 잘못된 경로 때문에 반쯤 만든
+    # 노드가 씬에 남지 않게.
+    input_nodes = [_require(ref) for ref in (input_paths or [])]
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
     _reject_on_error(result, "노드를 만들지 않았습니다")
 
@@ -306,24 +311,26 @@ def create_wrangle(
             f"타입을 고르세요: attribwrangle, pointwrangle, volumewrangle, "
             f"deformationwrangle, popwrangle, geometrywrangle, channelwrangle."
         )
-    parm.set(code)
 
-    class_parm = node.parm("class")
-    if class_parm is not None:
-        class_parm.set(RUN_OVER_INDEX[run_over])
-    if group:
-        group_parm = node.parm("group")
-        if group_parm is None:
-            raise ValueError(
-                f"{node_type!r} 에는 group 파라미터가 없습니다. group 을 빼고 다시 "
-                f"부르세요."
-            )
-        group_parm.set(group)
+    # 여기서부터 실패하면 노드를 지운다. @undoable 은 Undo 그룹을 닫을 뿐
+    # 되돌리지 않으므로, 코멘트 없는 반쪽 노드가 씬에 남는다.
+    try:
+        parm.set(code)
+        class_parm = node.parm("class")
+        if class_parm is not None:
+            class_parm.set(RUN_OVER_INDEX[run_over])
+        if group:
+            group_parm = node.parm("group")
+            if group_parm is None:
+                raise ValueError(
+                    f"{node_type!r} 에는 group 파라미터가 없습니다. group 을 빼고 다시 "
+                    f"부르세요."
+                )
+            group_parm.set(group)
 
-    if input_paths:
-        for index, ref in enumerate(input_paths):
+        for index, (ref, upstream) in enumerate(zip(input_paths or [], input_nodes)):
             try:
-                node.setInput(index, _require(ref))
+                node.setInput(index, upstream)
             except hou.OperationFailed as exc:
                 raise ValueError(
                     f"{index} 번 입력으로 {ref} 를 연결하지 못했습니다. "
@@ -331,8 +338,11 @@ def create_wrangle(
                     f"({exc})"
                 ) from exc
 
-    node.setComment(comment.strip())
-    node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
+        node.setComment(comment.strip())
+        node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
+    except Exception:
+        node.destroy()
+        raise
 
     if node.type().category().name() == "Sop":
         node.setDisplayFlag(True)
@@ -386,6 +396,12 @@ def update_wrangle(
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
+    # 코드를 바꾸기 전에 검사한다 - 바꾼 뒤 실패하면 씬만 바뀐 채 에러가 난다.
+    if comment is not None and not comment.strip():
+        raise ValueError(
+            "comment 가 비어 있습니다. 바꾸지 않으려면 comment 를 빼고, 바꾸려면 "
+            "이 wrangle 이 하는 일을 영어로 적어 주세요."
+        )
 
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
     _reject_on_error(result, "코드를 바꾸지 않았습니다")
@@ -393,8 +409,6 @@ def update_wrangle(
     previous = parm.evalAsString()
     parm.set(code)
     if comment is not None:
-        if not comment.strip():
-            raise ValueError("comment 가 비어 있습니다.")
         node.setComment(comment.strip())
         node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 

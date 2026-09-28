@@ -226,6 +226,49 @@ def main() -> int:
     except Exception as exc:
         out["comment_required_message"] = str(exc)
 
+    # 잘못된 입력 경로 / 없는 group 파라미터: 노드를 만든 뒤 실패해도 반쪽
+    # 노드가 씬에 남지 않는다(2026-09 재리뷰 major).
+    try:
+        call["create_wrangle"](
+            parent=parent, code="@P.y += 1;", comment="bad input path must not leave a node",
+            name="bad_input", input_paths=["/obj/nope_not_here"],
+        )
+        out["bad_input_message"] = ""
+    except Exception as exc:
+        out["bad_input_message"] = str(exc)
+    out["bad_input_absent"] = hou.node(parent + "/bad_input") is None
+    try:
+        call["create_wrangle"](
+            parent=parent, code="@P.y += 1;", comment="setInput failure must not leave a node",
+            name="bad_input_index", input_paths=[box.path()] * 4, node_type="attribwrangle",
+        )
+        out["bad_input_index_raised"] = False
+    except Exception:
+        out["bad_input_index_raised"] = True
+    out["bad_input_index_absent_or_ok"] = (
+        not out["bad_input_index_raised"] or hou.node(parent + "/bad_input_index") is None
+    )
+
+    # update_wrangle 의 빈 comment 는 코드를 바꾸기 전에 거부한다(재리뷰 minor).
+    target = run(
+        "create_wrangle", parent=parent, code="@P.y += 1;",
+        comment="target for empty comment update", name="empty_comment_target",
+    )
+    try:
+        call["update_wrangle"](path=target["path"], code="@P.y += 2;", comment="  ")
+        out["update_empty_comment_message"] = ""
+    except Exception as exc:
+        out["update_empty_comment_message"] = str(exc)
+    out["update_empty_comment_code"] = hou.node(target["path"]).parm("snippet").eval()
+
+    # 같은 이름을 다른 모양의 ch 함수로 읽으면 만들지 않고 conflicts 로 알린다.
+    mixed = run(
+        "create_wrangle", parent=parent,
+        code='@P.y += chf("k"); @Cd = chv("k");',
+        comment="mixed ch functions on the same name", name="mixed_ch",
+    )
+    out["mixed_ch_parms"] = mixed["channel_parms"]
+
     # --- diagnose_opencl --------------------------------------------------
     ocl_empty_bindings = hou.node(parent).createNode("opencl", node_name="ocl_empty_bindings")
     ocl_empty_bindings.setInput(0, box)

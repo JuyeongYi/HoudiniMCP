@@ -29,7 +29,7 @@ MAX_SEARCH = 20
 
 
 def _vcc_name(context: hou.VexContext) -> str:
-    name = context.name().lower()
+    name = (context.name() or "").lower()
     return CONTEXT_ALIASES.get(name, name)
 
 

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from collections.abc import Mapping
 from typing import Any
 
 PREFIX_TYPES: dict[str, str] = {
@@ -285,7 +286,7 @@ def _line_of(code: str, offset: int) -> int:
     return code.count("\n", 0, offset) + 1
 
 
-def _resolve_type(name: str, prefix: str, overrides: dict[str, str] | None) -> str:
+def _resolve_type(name: str, prefix: str, overrides: Mapping[str, str] | None) -> str:
     if prefix:
         return PREFIX_TYPES[prefix]
     if overrides and name in overrides:
@@ -296,7 +297,7 @@ def _resolve_type(name: str, prefix: str, overrides: dict[str, str] | None) -> s
 
 
 def translate(
-    code: str, *, attrib_types: dict[str, str] | None = None
+    code: str, *, attrib_types: Mapping[str, str] | None = None
 ) -> tuple[str, list[Binding], list[dict[str, Any]]]:
     """스니펫을 순수 VEX 본문으로 바꾼다. (본문, 바인딩, 충돌).
 
@@ -405,13 +406,26 @@ def channels(code: str) -> list[dict[str, Any]]:
         )
         if line not in entry["lines"]:
             entry["lines"].append(line)
+        # 같은 이름을 다른 모양의 ch 함수로 읽으면(chf("k") 와 chv("k")) 파라미터
+        # 하나로는 둘 다 맞출 수 없다. 첫 함수로 조용히 만들지 않고 알린다.
+        if _channel_shape(function) != _channel_shape(entry["function"]):
+            mismatched = entry.setdefault("mismatched", [entry["function"]])
+            if function not in mismatched:
+                mismatched.append(function)
     return list(found.values())
+
+
+def _channel_shape(function: str) -> str:
+    """스페어 파라미터 모양. ch 와 chf 는 같은 float 파라미터를 만든다."""
+    if function in ("ch", "chf"):
+        return "chf"
+    return function
 
 
 def wrap(
     code: str,
     *,
-    attrib_types: dict[str, str] | None = None,
+    attrib_types: Mapping[str, str] | None = None,
 ) -> tuple[str, list[Binding], list[dict[str, Any]]]:
     """스니펫을 vcc 에 넣을 수 있는 완전한 CVEX 소스로 감싼다.
 

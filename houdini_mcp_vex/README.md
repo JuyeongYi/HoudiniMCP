@@ -109,7 +109,7 @@ wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파
 | `group` | `str \| None` | `None` | 처리할 그룹 이름. 생략하면 전부. |
 | `input_paths` | `list[str] \| None` | `None` | 입력으로 연결할 노드 경로들. 순서대로 0, 1, 2, 3 번 입력에 연결한다(최대 4개, 노드 타입이 덜 받으면 연결에서 에러가 난다). 두 번째 이후 입력은 코드에서 `@opinput1_P` 처럼 읽는다. |
 | `attrib_types` | `dict[str, VexType] \| None` | `None` | 접두사를 쓰지 않은 어트리뷰트의 타입 지정. 예: {"myvec": "vector"} |
-| `create_channel_parms` | `bool` | `True` | 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본 켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다. `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서 만들지 않는다 - channel_parms.external_refs 로 따로 알린다. |
+| `create_channel_parms` | `bool` | `True` | 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본 켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다. `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서 만들지 않는다 - channel_parms.external_refs 로 따로 알린다. 같은 이름을 chf("k") 와 chv("k") 처럼 모양이 다른 함수로 읽으면 만들지 않고 channel_parms.conflicts 로 알린다. |
 | `channel_values` | `dict[str, Any] \| None` | `None` | 만든(또는 이미 있는) 채널 파라미터의 초기값. 예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로, 타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이 invalid_values 로 알린다. |
 
 #### update_wrangle

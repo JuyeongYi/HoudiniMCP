@@ -174,6 +174,24 @@ class VexToolsTest(unittest.TestCase):
     def test_create_wrangle_requires_comment(self) -> None:
         self.assertIn("comment", self.result["comment_required_message"])
 
+    def test_create_wrangle_bad_input_path_leaves_no_node(self) -> None:
+        """재리뷰 major: 노드를 만든 뒤 실패하면 반쪽 노드가 씬에 남지 않는다."""
+        self.assertIn("nope_not_here", self.result["bad_input_message"])
+        self.assertTrue(self.result["bad_input_absent"])
+        self.assertTrue(self.result["bad_input_index_absent_or_ok"])
+
+    def test_update_wrangle_empty_comment_keeps_code(self) -> None:
+        """재리뷰 minor: 빈 comment 는 코드를 바꾸기 전에 거부한다."""
+        self.assertIn("comment", self.result["update_empty_comment_message"])
+        self.assertEqual(self.result["update_empty_comment_code"], "@P.y += 1;")
+
+    def test_mixed_ch_functions_on_same_name_are_conflicts(self) -> None:
+        """재리뷰 minor: chf("k") 와 chv("k") 를 함께 쓰면 만들지 않고 알린다."""
+        parms = self.result["mixed_ch_parms"]
+        self.assertEqual(parms["created"], [])
+        conflict = {c["name"]: c for c in parms["conflicts"]}
+        self.assertEqual(set(conflict["k"]["functions"]), {"chf", "chv"})
+
     def test_update_wrangle_does_not_recreate_existing_channel_parm(self) -> None:
         """같은 타입의 채널 파라미터가 이미 있으면 다시 만들지 않는다."""
         self.assertEqual(self.result["wrangle_updated"]["channel_parms"]["created"], [])

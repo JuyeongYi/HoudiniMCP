@@ -10,6 +10,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any, Literal
 
 import hou
@@ -217,7 +218,7 @@ def check(
     *,
     mode: Literal["snippet", "source"] = MODE_SNIPPET,
     context: str = DEFAULT_CONTEXT,
-    attrib_types: dict[str, str] | None = None,
+    attrib_types: Mapping[str, str] | None = None,
     include_dirs: list[str] | None = None,
 ) -> dict[str, Any]:
     """코드를 컴파일해 본다. 툴이 아니라 다른 모듈도 쓰는 공용 진입점."""
@@ -389,11 +390,11 @@ def validate_vex(
     if not input_path:
         return result
 
-    run_over = RUN_OVER_ALIASES.get(run_over, run_over)
-    if run_over not in ELEMENT_CLASSES:
+    element_class: str = RUN_OVER_ALIASES.get(run_over, run_over)
+    if element_class not in ELEMENT_CLASSES:
         raise ValueError(
             f"run_over 는 {', '.join(ELEMENT_CLASSES)} 중 하나여야 합니다: "
-            f"{run_over!r}"
+            f"{element_class!r}"
         )
 
     node = _require(input_path)
@@ -419,5 +420,5 @@ def validate_vex(
         "comment": node.comment(),
         "attribs": {k: sorted(v) for k, v in attribs.items()},
     }
-    result["cross_check"] = cross_check(bindings, attribs, run_over=run_over)
+    result["cross_check"] = cross_check(bindings, attribs, run_over=element_class)
     return result
