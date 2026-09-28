@@ -81,13 +81,16 @@ houdini_mcp                  서버 + 레지스트리 (툴 없음)
 `houdini_mcp_base` 는 예외다. **어떤 컨텍스트에서 무엇을 하든 쓰이는 것**을 모두
 담고, 팩이 아니라 모듈로만 나눈다.
 
+대표 모듈은 아래와 같다. 전체 모듈과 툴은 `houdini_mcp_base/README.md`(생성물)를 본다.
+
 | 모듈 | 담는 것 |
 |---|---|
 | `info` | 씬·노드·그래프 조회 |
 | `edit` | 네트워크 종류를 가리지 않는 노드 생성·조작·연결 |
-| `parms` | 파라미터 조회 |
+| `parms` / `nodetypes` | 파라미터·노드 타입 조회와 도움말 — 모델이 무엇이 있는지 툴로 찾는 창구 |
 | `geometry` | 지오메트리 통계·어트리뷰트 — SOP 뿐 아니라 DOP 등에서도 필요하다 |
 | `viewport` | 뷰포트 캡처와 프레이밍 — 만든 결과를 눈으로 확인한다 |
+| `rop` | ROP 실행과 백그라운드 잡 상태 |
 
 컨텍스트를 가리지 않는지가 기준이다. 어느 하나에서만 의미가 있으면 전용 팩으로
 분리한다.
@@ -98,11 +101,21 @@ houdini_mcp                  서버 + 레지스트리 (툴 없음)
   (`houdini_mcp_dop_pyro`). Houdini 패키지 JSON 파일명, 디렉토리명, Python
   패키지명이 **모두 같아야** 한다. `requires` 와 로그 `category` 가 이 이름을
   그대로 쓴다.
-- 모든 툴 팩은 `"requires": ["houdini_mcp"]` 를 넣는다. 하위 전문 팩은 상위 팩도
-  함께 넣는다: `"requires": ["houdini_mcp", "houdini_mcp_base"]`,
-  `"requires": ["houdini_mcp", "houdini_mcp_dop"]`.
-  순서 보장이 아니라 **존재 보장**이 목적이다.
+- 모든 툴 팩은 `"requires": ["houdini_mcp"]` 를 넣는다. 계층상 하위 전문 팩은
+  상위 팩도 함께 넣는다: `"requires": ["houdini_mcp", "houdini_mcp_dop"]`.
+  순서 보장이 아니라 **존재 보장**이 목적이다. `houdini_mcp_base` 는 다른 팩의
+  상위 팩이 아니다.
 - 툴 팩은 서버를 import 하지 않는다. `houdini_mcp` 의 레지스트리만 안다.
+- **팩은 서로 완전히 독립이다.** 다른 툴 팩(`houdini_mcp_base` 포함)을 import
+  하지 않는다. 팩 하나만 설치해도 동작해야 하고, 한 팩을 고칠 때 다른 팩이 깨지면 안
+  된다. 필요한 헬퍼는 팩 안(`_common.py` 등)에 둔다. **코드 중복은 허용한다.**
+- **MCP 툴은 중복을 허용하지 않는다.** 한 개념에 진입점은 하나다. 같은 일을 하는
+  툴이 두 팩에 있으면 컨텍스트에 맞는 쪽 하나만 남긴다.
+- **툴을 추가하기 전에 루트 `TOOLS.md`(전체 툴 카탈로그)에서 같은 개념이 이미 있는지
+  찾는다.** 팩끼리 코드를 모르므로, 카탈로그가 중복을 막는 유일한 창구다. `TOOLS.md` 는
+  `scripts/gen_pack_readmes.py` 가 팩 README 와 함께 생성한다 — 손으로 고치지 않는다.
+  툴을 추가·삭제·개명하면 생성기를 다시 돌려 함께 커밋한다. 커밋본이 생성 결과와
+  다르거나 툴 이름이 팩 사이에서 겹치면 테스트가 실패한다.
 - 팩이 커지면 도메인을 더 쪼갠다. 다만 크기 경계는 파일 단위로 본다(전역 규칙).
   `houdini_mcp_base` 처럼 모듈이 여럿인 팩은 합계가 아니라 모듈 하나의 크기를 본다.
 
@@ -182,6 +195,29 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 ```
 't' 은 벡터 파라미터입니다. 성분 이름으로 거세요: tx, ty, tz
 ```
+
+### 디스크로 나가는 결과물은 ROP 으로 만든다
+
+캐시·렌더·익스포트처럼 파일을 남기는 툴은 씬에 ROP 을 만들거나 기존 것을 재사용해서
+쿡한다. 파이썬으로 직접 쓰지 않는다. ROP 은 씬에 남으므로 사람이 나중에 같은 출력을
+그대로 다시 돌릴 수 있고, 파이썬 직접 쓰기는 흔적이 남지 않는다.
+
+- 쓸 것: filecache SOP, ROP Geometry / Alembic / FBX, USD ROP, USD Render ROP(Karma),
+  OpenGL ROP, COP `rop_image`, Channel ROP, Dynamics ROP. 만들기·재사용은
+  `base/rop.py` 의 `ensure_rop`, 실행은 `press` / `launch` 를 거친다.
+- 쓰지 말 것: `geo.saveToFile`, `hou.setFrame` + 저장 루프, pxr `Export` / `Save`,
+  PIL·numpy 이미지 쓰기, ROP 없이 `subprocess` 로 husk 를 띄우기, 결과물용
+  `SceneViewer.flipbook`.
+- 포그라운드와 백그라운드는 같은 ROP 으로 가고 실행 방식만 다르게 한다. 한쪽만 ROP 을
+  쓰고 다른 쪽은 파이썬 루프로 두지 않는다.
+- ROP 은 이름과 코멘트를 달아 남긴다. 임시로 만들고 `destroy()` 하지 않는다.
+- 프레임 범위는 `set_range` 로 건다. `f1`/`f2` 에 남은 `$FSTART`/`$FEND` 식을 먼저
+  지우지 않으면 넣은 범위가 무시된다. 범위를 받지 않았는데 식이 걸려 있으면
+  전체 범위를 포그라운드로 돌리지 말고 범위를 달라고 되묻는다.
+
+예외는 셋이다: 모델이 보려고 임시 폴더(`tempfile`)에 찍는 캡처, 검증용으로 다시
+읽기, ROP 이 이미 쓴 프레임을 ffmpeg 로 인코딩하기. 이 셋 말고 ROP 이 없는 형식이라
+어쩔 수 없이 직접 쓸 때는 그 이유를 `docs/design/decisions.md` 에 적는다.
 
 ### 팩은 서버가 없어도 Houdini 를 막지 않는다
 
