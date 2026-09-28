@@ -10,8 +10,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_jev_judge.json` |
 | requires | `houdini_mcp`, `houdini_mcp_base` |
-| Tools | 3 |
-| Modules (`TOOL_MODULES`) | `review`, `lookup` |
+| Tools | 4 |
+| Modules (`TOOL_MODULES`) | `query`, `lookup` |
 
 ## Overview
 
@@ -24,11 +24,19 @@ shot is meant to be dark; an explosion frame is meant to spike. Until now that r
 done by fixed thresholds (false alarms) or by the model in prose (not recorded).
 
 This pack does only that reading. It sends numbers we already measured, plus the intent the
-user stated, and gets back a typed answer (Choice/Score/Noul) with probabilities and confidence.
+user stated, and gets back a typed answer (Noul/Choice/Score) with probabilities and confidence.
 
     ask        TypeSafe gate and shared helpers (no tools)
-    review     judge_render, judge_flicker - reading results
+    query      ask_noul, ask_choice, ask_score - one tool per answer type
     lookup     suggest_node_type - picking from candidates
+
+There is no tool per use. What a per-use tool did was word the question, and the caller, who
+knows the context, does that better. Since there are only three answer types, there is one
+tool per type, and what the measurements taught us about wording lives in the `query` module
+and in each tool's docstring.
+
+`suggest_node_type` stays separate. It reads the node types this installation actually has
+from `hou` and offers them as candidates - something the general tools cannot do.
 
 Two settings are required: `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY`, both declared in a
 Houdini package JSON (`packages/houdini_mcp_jev_judge.json`). Without them the tools send nothing and
@@ -38,8 +46,8 @@ everything offline.
 Facts used for judgement must be **values we measured**. The model is never asked to invent
 them. Questions and state are written in English (Jev's primary training language).
 
-Modules are not imported here. register_pack reads TOOL_MODULES and loads each module in
-isolation, so one broken module does not stop the other tools from registering.
+Modules are not imported here. register_pack reads TOOL_MODULES and imports them one by one
+in isolation, so one broken module does not stop the other tools from registering.
 ```
 
 ## Tools
@@ -48,43 +56,59 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`judge_render`](#judge_render) | `review` | Judges whether a rendered frame's statistics match the intended picture, using the shot intent instead of fixed thresholds. |  |
-| [`judge_flicker`](#judge_flicker) | `review` | Decides frame by frame whether a brightness jump is unintended flicker or a change the shot calls for. |  |
+| [`ask_noul`](#ask_noul) | `query` | Asks yes/no questions about facts you already measured and returns the probability of yes for each. Several at once. |  |
+| [`ask_choice`](#ask_choice) | `query` | Picks one of the options you define, over facts you already measured, and returns the distribution. |  |
+| [`ask_score`](#ask_score) | `query` | Measures degree along levels you describe and returns a position on them with the distribution. |  |
 | [`suggest_node_type`](#suggest_node_type) | `lookup` | Describe the job and it picks the node type that does it, out of candidates that exist in this installation. |  |
 
 ## Details by module
 
-### `review`
+### `query`
 
-Tools that read results - we measure the numbers, the model says whether they are the intent or a problem.
+Opens the three answer types of TypeSafe (System One) as a tool each.
 
-#### judge_render
+#### ask_noul
 
 ```python
-judge_render(stats: dict[str, Any], intent: str, model: str | None = None)
+ask_noul(state: dict[str, Any] | str, questions: list[str], model: str | None = None)
 ```
 
-Judges whether a rendered frame's statistics match the intended picture, using the shot intent instead of fixed thresholds.
+Asks yes/no questions about facts you already measured and returns the probability of yes for each. Several at once.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `stats` | `dict[str, Any]` | required | The response from image_info (or a dict of the same shape): per-channel min/max/mean, NaN and Inf counts, resolution. |
-| `intent` | `str` | required | What this shot should look like, in English. Example: "Night shot of a castle lit only by moonlight; the silhouette should read." |
+| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. Example: {"frame_brightness": [...], "shot_intent": "..."} |
+| `questions` | `list[str]` | required | Questions answerable with a single yes or no, in English, up to 16. They cannot see one another, so each has to read on its own. Example: ["Compare frame 12 in `frame_brightness` with the frames around it. Is it an unintended flicker: a jump `shot_intent` does not call for?"] |
 | `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
 
-#### judge_flicker
+#### ask_choice
 
 ```python
-judge_flicker(frames: list[dict[str, Any]], suspects: list[float], intent: str, model: str | None = None)
+ask_choice(state: dict[str, Any] | str, questions: list[str], options: dict[str, str], model: str | None = None)
 ```
 
-Decides frame by frame whether a brightness jump is unintended flicker or a change the shot calls for.
+Picks one of the options you define, over facts you already measured, and returns the distribution.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `frames` | `list[dict[str, Any]]` | required | Per-frame brightness, for example [{"frame": 12, "mean": 0.31}, ...]. The frames list from image_sequence_report works as is. |
-| `suspects` | `list[float]` | required | Frame numbers to judge. Up to 16. |
-| `intent` | `str` | required | What should happen over this range, in English. Example: "The castle explodes at frame 24; dust rises afterwards." |
+| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. |
+| `questions` | `list[str]` | required | What to pick, in English, up to 16. Each question points at what in `state` the pick is based on. |
+| `options` | `dict[str, str]` | required | {"option name": "what that option means"}, two or more, written in English and shared by every question in the call. Example: {"looks_intended": "The statistics match the described shot.", "too_dark": "Darker than the shot intends.", "blown_out": "Brighter than the shot intends, up to clipped highlights."} |
+| `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
+
+#### ask_score
+
+```python
+ask_score(state: dict[str, Any] | str, questions: list[str], levels: list[str], model: str | None = None)
+```
+
+Measures degree along levels you describe and returns a position on them with the distribution.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. |
+| `questions` | `list[str]` | required | The degrees to measure, in English, up to 16. Example: ["How much rework does this render need before a shot review?"] |
+| `levels` | `list[str]` | required | Descriptions from the lowest level to the highest, two or more, in English and shared by every question in the call. Example: ["Nothing to fix: the frames can be used as they are.", "Cosmetic: one or two frames need a re-render.", "The exposure of the whole sequence has to be redone.", "Unusable: the pixels are broken or nothing was rendered."] |
 | `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
 
 ### `lookup`
@@ -104,6 +128,6 @@ Describe the job and it picks the node type that does it, out of candidates that
 | `description` | `str` | required | The job to do, in English. Example: "scatter points on a surface" |
 | `category` | `str` | `'Sop'` | Node category: Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top. |
 | `pattern` | `str \| None` | `None` | String that narrows the candidates; kept when it appears in the name or the label. Example: "fracture" |
-| `candidates` | `list[str] \| None` | `None` | Candidate type names given directly. Overrides pattern. Example: ["scatter", "scatterandalign", "copytopoints"] |
+| `candidates` | `list[str] \| None` | `None` | Candidate type names given directly. Overrides pattern. Example: ["scatter", "scatterandalign", "copytopoints"] A versioned type can be given by its base name (`boolean` -> `boolean::2.0`). Names this installation does not have are dropped and reported in `unknown_candidates`. |
 | `limit` | `int` | `MAX_CANDIDATES` | Maximum number of candidates. Up to 60. |
 | `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |

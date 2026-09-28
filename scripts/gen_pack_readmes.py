@@ -181,7 +181,8 @@ def load_pack(pack_json: Path) -> PackInfo:
 
 
 def load_packs() -> list[PackInfo]:
-    # `houdini_mcp_x.example.json` 같은 예시 파일은 팩이 아니다. 점이 든 stem 을 뺀다.
+    # 예시 파일은 `.json.example` 로 끝난다 - Houdini 가 읽지 않도록 확장자를 비켜 둔 것이다.
+    # glob 이 이미 걸러 내지만, 점이 든 stem 도 팩이 아니므로 함께 뺀다.
     found = [p for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json")) if "." not in p.stem]
     return [load_pack(p) for p in found]
 

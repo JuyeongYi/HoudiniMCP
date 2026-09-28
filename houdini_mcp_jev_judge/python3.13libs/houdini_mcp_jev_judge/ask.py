@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -29,12 +30,43 @@ TRUE_VALUES = {"1", "true", "yes", "on"}
 DEFAULT_TIMEOUT = 30.0
 """한 번 호출의 한도(초). 판정은 150ms 대라 넉넉하다."""
 
+NOISY_LOGGERS = ("typesafe_sdk",)
+"""호출마다 요청 한 줄씩을 INFO 로 찍는 로거. Houdini 콘솔이 이것으로 덮인다."""
+
+NOISY_PREFIXES = ("httpx", "httpcore")
+"""HTTP 계층 로거. 이름을 고정하지 않고 접두사로 잡는다.
+
+SDK 가 httpx 를 벤더링해 넣어 실제 로거 이름이 `httpx2` 였다(실측). 이름을
+박아 두면 SDK 가 판을 바꿀 때 조용히 다시 콘솔이 덮인다."""
+
+ENV_VERBOSE = "HOUDINI_MCP_TYPESAFE_VERBOSE"
+"""1 이면 그 로그를 그대로 둔다. 통신을 들여다봐야 할 때만 쓴다."""
+
 SETUP = (
     f"{ENV_ENABLE}=1 과 {ENV_KEY} 를 Houdini 환경에 넣고 다시 띄우세요. "
-    f"packages/houdini_mcp_jev_judge.example.json 를 packages/houdini_mcp_jev_judge.json 으로 복사해 키를 "
+    f"packages/houdini_mcp_jev_judge.json.example 를 packages/houdini_mcp_jev_judge.json 으로 복사해 키를 "
     f"적으면 됩니다(그 파일은 git 에 올라가지 않습니다). 키는 console.typesafe.ai "
     f"에서 만듭니다."
 )
+
+
+def quiet_http_logs() -> None:
+    """SDK 와 HTTP 계층의 요청 로그를 WARNING 으로 올린다.
+
+    판정 한 번에 두 줄씩 Houdini 콘솔에 쌓인다. 실패는 예외로 이미 모델에게
+    가므로 INFO 줄은 잃을 것이 없다. 들여다봐야 하면 HOUDINI_MCP_TYPESAFE_VERBOSE=1.
+
+    typesafe_sdk 를 읽은 **뒤에** 부른다. 벤더링된 httpx 로거는 그때 생긴다.
+    """
+    if os.environ.get(ENV_VERBOSE, "").strip().lower() in TRUE_VALUES:
+        return
+    names: set[str] = set(NOISY_LOGGERS) | set(NOISY_PREFIXES)
+    for existing in list(logging.root.manager.loggerDict):
+        head = existing.split(".")[0]
+        if head.startswith(NOISY_PREFIXES):
+            names.add(head)
+    for name in names:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def enabled() -> bool:
@@ -54,6 +86,7 @@ def require_client() -> Any:
             f"typesafe-sdk 가 Houdini 의 파이썬에 없습니다 ({exc}). "
             f'"$HFS/bin/hython" -m pip install typesafe-sdk 로 설치하세요.'
         ) from exc
+    quiet_http_logs()
     return typesafe_sdk
 
 

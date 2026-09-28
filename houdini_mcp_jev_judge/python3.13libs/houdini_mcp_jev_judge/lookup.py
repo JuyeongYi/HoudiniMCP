@@ -37,6 +37,29 @@ CATEGORIES = {
 }
 
 
+def _version_key(name: str) -> tuple[Any, ...]:
+    """`boolean::2.0` 의 버전 부분을 비교할 수 있는 값으로. 문자열 정렬은 10 을 2 앞에 둔다."""
+    version = name.split("::")[-1] if "::" in name else ""
+    parts = []
+    for chunk in version.split("."):
+        parts.append((0, int(chunk)) if chunk.isdigit() else (1, chunk))
+    return tuple(parts)
+
+
+def _resolve(name: str, types: dict[str, Any]) -> str | None:
+    """이름을 이 설치본에 있는 타입 이름으로 푼다. 없으면 None.
+
+    모델은 `boolean` 이라고 쓰지만 실제 타입은 `boolean::2.0` 이다. hou.nodeType
+    도 이것을 풀어 주지 않는다(실측). 같은 밑이름 중 가장 높은 버전을 고른다.
+    """
+    if name in types:
+        return name
+    versioned = [n for n in types if n.split("::")[0] == name]
+    if not versioned:
+        return None
+    return max(versioned, key=_version_key)
+
+
 def _lookup(category: str, pattern: str | None, names: list[str] | None, limit: int) -> dict[str, Any]:
     """후보를 모은다. 숨김·폐기는 빼고, 잘렸는지도 함께 돌려준다."""
     categories = hou.nodeTypeCategories()
@@ -46,14 +69,16 @@ def _lookup(category: str, pattern: str | None, names: list[str] | None, limit: 
             f"쓸 수 있는 것: {', '.join(sorted(CATEGORIES))}"
         )
     types = categories[category].nodeTypes()
+    unknown: list[str] = []
     if names:
-        missing = [name for name in names if name not in types]
-        if missing:
-            raise ValueError(
-                f"{category} 에 없는 타입입니다: {', '.join(missing[:8])}. "
-                f"list_node_types 로 실제 이름을 확인하세요."
-            )
-        chosen = [(name, types[name]) for name in names]
+        # 이름 하나가 틀렸다고 호출 전체를 죽이지 않는다. 버리고 무엇을 버렸는지 알려 준다.
+        chosen = []
+        for name in names:
+            resolved = _resolve(name, types)
+            if resolved is None:
+                unknown.append(name)
+            else:
+                chosen.append((resolved, types[resolved]))
     else:
         chosen = [
             (name, node_type)
@@ -64,7 +89,12 @@ def _lookup(category: str, pattern: str | None, names: list[str] | None, limit: 
     found = [
         {"name": name, "label": node_type.description() or name} for name, node_type in chosen[:limit]
     ]
-    return {"candidates": found, "matched": len(chosen), "truncated": max(0, len(chosen) - len(found))}
+    return {
+        "candidates": found,
+        "matched": len(chosen),
+        "truncated": max(0, len(chosen) - len(found)),
+        "unknown": unknown,
+    }
 
 
 @tool(affinity=AFFINITY_ANY)
@@ -94,6 +124,8 @@ def suggest_node_type(
         pattern: 후보를 좁히는 문자열. 이름이나 라벨에 들어 있으면 남는다. 예: "fracture"
         candidates: 후보 타입 이름들을 직접 준다. 주면 pattern 은 무시한다.
             예: ["scatter", "scatterandalign", "copytopoints"]
+            버전이 붙은 타입은 밑이름만 줘도 된다(`boolean` -> `boolean::2.0`).
+            이 설치본에 없는 이름은 버리고 `unknown_candidates` 로 알려 준다.
         limit: 후보 수 상한. 최대 60.
         model: 쓸 모델 이름. 생략하면 SDK 기본값.
     """
@@ -115,10 +147,13 @@ def suggest_node_type(
     sdk = ask.require_client()
     lookup_result = run_in_main_thread(_lookup, category, pattern, candidates, limit)
     found = lookup_result["candidates"]
+    unknown = lookup_result["unknown"]
     if len(found) < 2:
+        gone = f" 이 이름들은 {category} 에 없습니다: {', '.join(unknown[:8])}." if unknown else ""
         raise ValueError(
-            f"후보가 {len(found)}개뿐입니다(category={category}, pattern={pattern!r}). "
-            f"pattern 을 넓히거나 candidates 로 직접 주세요."
+            f"후보가 {len(found)}개뿐입니다(category={category}, pattern={pattern!r}).{gone} "
+            f"pattern 을 넓히거나 candidates 로 직접 주세요. "
+            f"list_node_types 로 실제 이름을 확인할 수 있습니다."
         )
     if lookup_result["truncated"]:
         raise ValueError(
@@ -163,6 +198,8 @@ def suggest_node_type(
         "covered_probability": result["answers"].get("covered", {}).get("noul"),
         "candidates_considered": len(found),
         "candidates": [entry["name"] for entry in found],
+        # 이 설치본에 없어 후보에서 빠진 이름들. 모델이 지어낸 이름이 여기 모인다.
+        "unknown_candidates": unknown,
         "category": category,
         "model": result["model"],
         "usage": result["usage"],

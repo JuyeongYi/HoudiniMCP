@@ -6,11 +6,19 @@
 고정 문턱값이 하거나(오탐) 모델이 문장으로 했다(기록에 안 남는다).
 
 이 팩은 그 해석만 맡는다. 이미 뽑아 둔 수치와 사용자가 말한 의도를 state 로
-보내고, 타입이 정해진 답(Choice/Score/Noul)과 확률·신뢰도를 받는다.
+보내고, 타입이 정해진 답(Noul/Choice/Score)과 확률·신뢰도를 받는다.
 
     ask        TypeSafe 호출 게이트와 공통 헬퍼 (툴 없음)
-    review     judge_render, judge_flicker - 결과물 해석
+    query      ask_noul, ask_choice, ask_score - 답 타입 하나에 툴 하나
     lookup     suggest_node_type - 후보 중에서 고르기
+
+쓰임마다 툴을 두지 않는다. 쓰임별 툴이 하던 일은 질문 문구를 짜는 것뿐이었고,
+그것은 맥락을 아는 부르는 쪽이 더 잘한다. 대신 답의 타입이 세 가지뿐이므로
+타입마다 툴을 하나씩 두고, 실측에서 배운 질문 작성 규칙을 `query` 모듈과 각
+툴의 docstring 에 적어 둔다.
+
+`suggest_node_type` 만 따로 남긴다. 그것은 `hou` 에서 이 설치본의 실제 노드 타입
+목록을 읽어 후보로 주는, 범용 툴이 못 하는 일을 한다.
 
 쓰려면 둘이 필요하다. `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY`. 없으면
 툴은 아무것도 보내지 않고 설정 방법을 알려 준다. 외부 API 를 쓰는 팩은 이것
@@ -24,6 +32,6 @@
 """
 
 TOOL_MODULES = (
-    "review",
+    "query",
     "lookup",
 )

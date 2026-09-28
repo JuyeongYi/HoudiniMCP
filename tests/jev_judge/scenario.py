@@ -35,9 +35,12 @@ def main() -> int:
 
     register_pack("houdini_mcp_jev_judge")
     names = get_registry().names()
-    out["registered"] = sorted(n for n in names if n in ("judge_render", "judge_flicker", "suggest_node_type"))
+    out["registered"] = sorted(
+        n for n in names
+        if n in ("ask_noul", "ask_choice", "ask_score", "suggest_node_type")
+    )
 
-    from houdini_mcp_jev_judge import ask, lookup, review
+    from houdini_mcp_jev_judge import ask, lookup, query
 
     check("enabled_without_env", lambda: ask.enabled())
 
@@ -48,10 +51,16 @@ def main() -> int:
             return f"{type(exc).__name__}: {exc}"
         return "no error"
 
-    check("judge_render_blocked", lambda: blocked(
-        lambda: review.judge_render(stats={"stats": []}, intent="Night shot")))
-    check("judge_flicker_blocked", lambda: blocked(
-        lambda: review.judge_flicker(frames=[{"frame": 1, "mean": 0.2}], suspects=[1], intent="An explosion")))
+    state = {"mean": 0.02}
+    questions = ["Is the frame dark?"]
+    options = {"dark": "The frame is dark.", "bright": "The frame is bright."}
+    levels = ["The frame is dark.", "The frame is bright."]
+    check("ask_noul_blocked", lambda: blocked(
+        lambda: query.ask_noul(state=state, questions=questions)))
+    check("ask_choice_blocked", lambda: blocked(
+        lambda: query.ask_choice(state=state, questions=questions, options=options)))
+    check("ask_score_blocked", lambda: blocked(
+        lambda: query.ask_score(state=state, questions=questions, levels=levels)))
     check("suggest_blocked", lambda: blocked(
         lambda: lookup.suggest_node_type(description="scatter points", pattern="scatter")))
 
@@ -59,12 +68,23 @@ def main() -> int:
     os.environ["ENABLE_TYPESAFE_API"] = "1"
     check("enabled_with_flag", lambda: ask.enabled())
     check("blocked_without_key", lambda: blocked(
-        lambda: review.judge_render(stats={"stats": []}, intent="Night shot")))
+        lambda: query.ask_noul(state=state, questions=questions)))
 
     # 인자 검증은 게이트보다 먼저 걸리지 않아야 한다(설정 안내가 먼저 보여야 한다).
     os.environ["TYPESAFE_API_KEY"] = "not-a-real-key"
-    check("empty_intent_rejected", lambda: blocked(
-        lambda: review.judge_render(stats={"stats": []}, intent="  ")))
+    check("empty_state_rejected", lambda: blocked(
+        lambda: query.ask_noul(state={}, questions=questions)))
+    check("empty_question_rejected", lambda: blocked(
+        lambda: query.ask_noul(state=state, questions=["  "])))
+    check("too_many_questions_rejected", lambda: blocked(
+        lambda: query.ask_noul(state=state, questions=[f"Is frame {i} dark?" for i in range(20)])))
+    check("single_option_rejected", lambda: blocked(
+        lambda: query.ask_choice(state=state, questions=questions, options={"dark": "It is dark."})))
+    check("unexplained_option_rejected", lambda: blocked(
+        lambda: query.ask_choice(state=state, questions=questions,
+                                 options={"dark": "It is dark.", "bright": ""})))
+    check("single_level_rejected", lambda: blocked(
+        lambda: query.ask_score(state=state, questions=questions, levels=["dark"])))
     check("unnarrowed_candidates_rejected", lambda: blocked(
         lambda: lookup.suggest_node_type(description="scatter points")))
 

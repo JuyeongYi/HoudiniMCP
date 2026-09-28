@@ -10,8 +10,8 @@ English: [README.en.md](README.en.md)
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_jev_judge.json` |
 | requires | `houdini_mcp`, `houdini_mcp_base` |
-| 툴 | 3개 |
-| 모듈 (`TOOL_MODULES`) | `review`, `lookup` |
+| 툴 | 4개 |
+| 모듈 (`TOOL_MODULES`) | `query`, `lookup` |
 
 ## 개요
 
@@ -24,11 +24,19 @@ English: [README.en.md](README.en.md)
 고정 문턱값이 하거나(오탐) 모델이 문장으로 했다(기록에 안 남는다).
 
 이 팩은 그 해석만 맡는다. 이미 뽑아 둔 수치와 사용자가 말한 의도를 state 로
-보내고, 타입이 정해진 답(Choice/Score/Noul)과 확률·신뢰도를 받는다.
+보내고, 타입이 정해진 답(Noul/Choice/Score)과 확률·신뢰도를 받는다.
 
     ask        TypeSafe 호출 게이트와 공통 헬퍼 (툴 없음)
-    review     judge_render, judge_flicker - 결과물 해석
+    query      ask_noul, ask_choice, ask_score - 답 타입 하나에 툴 하나
     lookup     suggest_node_type - 후보 중에서 고르기
+
+쓰임마다 툴을 두지 않는다. 쓰임별 툴이 하던 일은 질문 문구를 짜는 것뿐이었고,
+그것은 맥락을 아는 부르는 쪽이 더 잘한다. 대신 답의 타입이 세 가지뿐이므로
+타입마다 툴을 하나씩 두고, 실측에서 배운 질문 작성 규칙을 `query` 모듈과 각
+툴의 docstring 에 적어 둔다.
+
+`suggest_node_type` 만 따로 남긴다. 그것은 `hou` 에서 이 설치본의 실제 노드 타입
+목록을 읽어 후보로 주는, 범용 툴이 못 하는 일을 한다.
 
 쓰려면 둘이 필요하다. `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY`. 없으면
 툴은 아무것도 보내지 않고 설정 방법을 알려 준다. 외부 API 를 쓰는 팩은 이것
@@ -47,43 +55,59 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 
 | 툴 | 모듈 | 설명 | Undo |
 |---|---|---|---|
-| [`judge_render`](#judge_render) | `review` | 렌더 결과 통계가 의도한 그림인지 판정한다. 고정 문턱값 대신 샷 의도로 가른다. |  |
-| [`judge_flicker`](#judge_flicker) | `review` | 밝기가 튄 프레임이 깜빡임인지, 샷에서 의도한 변화인지 프레임마다 판정한다. |  |
+| [`ask_noul`](#ask_noul) | `query` | 재 놓은 사실을 근거로 예/아니오를 묻고 "예"의 확률을 받는다. 한 번에 여러 개. |  |
+| [`ask_choice`](#ask_choice) | `query` | 재 놓은 사실을 근거로 정해진 선택지 중 하나를 고르게 하고 확률 분포를 받는다. |  |
+| [`ask_score`](#ask_score) | `query` | 재 놓은 사실을 근거로 정도를 재고, 단계 위의 위치와 확률 분포를 받는다. |  |
 | [`suggest_node_type`](#suggest_node_type) | `lookup` | 하려는 일을 적으면 그 일을 하는 노드 타입을 후보 중에서 골라 준다. |  |
 
 ## 모듈별 상세
 
-### `review`
+### `query`
 
-결과물을 해석하는 툴 - 수치는 우리가 재고, 의도인지 문제인지는 물어본다.
+TypeSafe(System One) 의 세 가지 답을 그대로 툴 셋으로 연다.
 
-#### judge_render
+#### ask_noul
 
 ```python
-judge_render(stats: dict[str, Any], intent: str, model: str | None = None)
+ask_noul(state: dict[str, Any] | str, questions: list[str], model: str | None = None)
 ```
 
-렌더 결과 통계가 의도한 그림인지 판정한다. 고정 문턱값 대신 샷 의도로 가른다.
+재 놓은 사실을 근거로 예/아니오를 묻고 "예"의 확률을 받는다. 한 번에 여러 개.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `stats` | `dict[str, Any]` | 필수 | `image_info` 의 응답(또는 같은 모양의 dict). 채널별 min/max/평균, NaN·Inf 개수, 해상도가 들어 있으면 된다. |
-| `intent` | `str` | 필수 | 이 샷이 어떤 그림이어야 하는지. 영어로 쓴다. 예: "Night shot of a castle lit only by moonlight; the silhouette should read." |
+| `state` | `dict[str, Any] \| str` | 필수 | 판단의 근거. 우리가 이미 잰 값만 담는다. 부분이 여럿이면 이름 붙인 객체로 주고, 키 이름이 무엇인지 말하게 한다. 예: {"frame_brightness": [...], "shot_intent": "..."} |
+| `questions` | `list[str]` | 필수 | 예/아니오로 답할 질문들. 영어로. 최대 16개. 서로를 보지 못하므로 각각이 혼자 읽혀야 한다. 예: ["Compare frame 12 in `frame_brightness` with the frames around it. Is it an unintended flicker: a jump `shot_intent` does not call for?"] |
 | `model` | `str \| None` | `None` | 쓸 모델 이름. 생략하면 SDK 기본값. |
 
-#### judge_flicker
+#### ask_choice
 
 ```python
-judge_flicker(frames: list[dict[str, Any]], suspects: list[float], intent: str, model: str | None = None)
+ask_choice(state: dict[str, Any] | str, questions: list[str], options: dict[str, str], model: str | None = None)
 ```
 
-밝기가 튄 프레임이 깜빡임인지, 샷에서 의도한 변화인지 프레임마다 판정한다.
+재 놓은 사실을 근거로 정해진 선택지 중 하나를 고르게 하고 확률 분포를 받는다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `frames` | `list[dict[str, Any]]` | 필수 | 프레임별 밝기. [{"frame": 12, "mean": 0.31}, ...] 모양이면 된다. `image_sequence_report` 의 frames 를 그대로 넣어도 된다. |
-| `suspects` | `list[float]` | 필수 | 판정할 프레임 번호들. 최대 16개. |
-| `intent` | `str` | 필수 | 이 구간에서 무엇이 일어나야 하는지. 영어로. 예: "The castle explodes at frame 24; dust rises afterwards." |
+| `state` | `dict[str, Any] \| str` | 필수 | 판단의 근거. 우리가 이미 잰 값만 담는다. |
+| `questions` | `list[str]` | 필수 | 무엇을 고를지. 영어로. 최대 16개. state 의 무엇을 보고 고를지 질문마다 가리킨다. |
+| `options` | `dict[str, str]` | 필수 | {"선택지 이름": "그 선택지가 뜻하는 것"} 둘 이상. 영어로 쓰고 질문 전부에 같이 쓰인다. 예: {"looks_intended": "The statistics match the described shot.", "too_dark": "Darker than the shot intends.", "blown_out": "Brighter than the shot intends, up to clipped highlights."} |
+| `model` | `str \| None` | `None` | 쓸 모델 이름. 생략하면 SDK 기본값. |
+
+#### ask_score
+
+```python
+ask_score(state: dict[str, Any] | str, questions: list[str], levels: list[str], model: str | None = None)
+```
+
+재 놓은 사실을 근거로 정도를 재고, 단계 위의 위치와 확률 분포를 받는다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `state` | `dict[str, Any] \| str` | 필수 | 판단의 근거. 우리가 이미 잰 값만 담는다. |
+| `questions` | `list[str]` | 필수 | 무엇의 정도를 잴지. 영어로. 최대 16개. 예: ["How much rework does this render need before a shot review?"] |
+| `levels` | `list[str]` | 필수 | 낮은 단계부터 높은 단계 순의 설명. 둘 이상. 영어로 쓰고 질문 전부에 같이 쓰인다. 예: ["Nothing to fix: the frames can be used as they are.", "Cosmetic: one or two frames need a re-render.", "The exposure of the whole sequence has to be redone.", "Unusable: the pixels are broken or nothing was rendered."] |
 | `model` | `str \| None` | `None` | 쓸 모델 이름. 생략하면 SDK 기본값. |
 
 ### `lookup`
@@ -103,6 +127,6 @@ suggest_node_type(description: str, category: str = 'Sop', pattern: str | None =
 | `description` | `str` | 필수 | 하려는 일. 영어로 쓴다. 예: "break a mesh into pieces for a rigid body destruction" |
 | `category` | `str` | `'Sop'` | 노드 카테고리. Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top. |
 | `pattern` | `str \| None` | `None` | 후보를 좁히는 문자열. 이름이나 라벨에 들어 있으면 남는다. 예: "fracture" |
-| `candidates` | `list[str] \| None` | `None` | 후보 타입 이름들을 직접 준다. 주면 pattern 은 무시한다. 예: ["scatter", "scatterandalign", "copytopoints"] |
+| `candidates` | `list[str] \| None` | `None` | 후보 타입 이름들을 직접 준다. 주면 pattern 은 무시한다. 예: ["scatter", "scatterandalign", "copytopoints"] 버전이 붙은 타입은 밑이름만 줘도 된다(`boolean` -> `boolean::2.0`). 이 설치본에 없는 이름은 버리고 `unknown_candidates` 로 알려 준다. |
 | `limit` | `int` | `MAX_CANDIDATES` | 후보 수 상한. 최대 60. |
 | `model` | `str \| None` | `None` | 쓸 모델 이름. 생략하면 SDK 기본값. |

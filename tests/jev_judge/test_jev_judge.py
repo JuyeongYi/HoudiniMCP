@@ -91,7 +91,8 @@ class JudgeGateTest(unittest.TestCase):
     def test_tools_register_without_settings(self) -> None:
         """설정이 없어도 툴은 등록된다. 부를 때 막고, 없는 툴로 보이지 않는다."""
         self.assertEqual(
-            self.result["registered"], ["judge_flicker", "judge_render", "suggest_node_type"]
+            self.result["registered"],
+            ["ask_choice", "ask_noul", "ask_score", "suggest_node_type"],
         )
 
     def test_disabled_by_default(self) -> None:
@@ -99,7 +100,8 @@ class JudgeGateTest(unittest.TestCase):
         self.assertTrue(self.result["enabled_with_flag"])
 
     def test_every_tool_blocked_without_flag(self) -> None:
-        for key in ("judge_render_blocked", "judge_flicker_blocked", "suggest_blocked"):
+        for key in ("ask_noul_blocked", "ask_choice_blocked", "ask_score_blocked",
+                    "suggest_blocked"):
             with self.subTest(tool=key):
                 self.assertIn("ENABLE_TYPESAFE_API", self.result[key])
 
@@ -107,8 +109,16 @@ class JudgeGateTest(unittest.TestCase):
         self.assertIn("TYPESAFE_API_KEY", self.result["blocked_without_key"])
 
     def test_arguments_validated(self) -> None:
-        self.assertIn("intent", self.result["empty_intent_rejected"])
+        self.assertIn("state", self.result["empty_state_rejected"])
         self.assertIn("pattern", self.result["unnarrowed_candidates_rejected"])
+
+    def test_question_shape_validated(self) -> None:
+        """틀린 질문 모양은 네트워크로 나가기 전에 걸리고, 어느 툴을 쓸지 알려 준다."""
+        self.assertIn("질문", self.result["empty_question_rejected"])
+        self.assertIn("16", self.result["too_many_questions_rejected"])
+        self.assertIn("ask_noul", self.result["single_option_rejected"])
+        self.assertIn("ask_choice", self.result["single_level_rejected"])
+        self.assertIn("설명", self.result["unexplained_option_rejected"])
 
 
 if __name__ == "__main__":
