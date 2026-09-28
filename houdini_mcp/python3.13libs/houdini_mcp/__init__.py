@@ -24,7 +24,9 @@ from .registry import (
     ToolRegistry,
     ToolSpec,
     get_registry,
+    pack_status,
     tool,
+    tool_schema,
 )
 from .undo import undoable
 
@@ -36,8 +38,10 @@ __all__ = [
     "ToolSpec",
     "get_registry",
     "image_result",
+    "pack_status",
     "run_in_main_thread",
     "tool",
+    "tool_schema",
     "undoable",
 ]
 

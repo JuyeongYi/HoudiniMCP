@@ -7,35 +7,65 @@
     houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/__init__.py
     houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/<모듈>.py   <- 이 파일
 
-툴을 만드는 규칙은 셋뿐이다.
+툴을 만드는 규칙:
 
-1. `@tool()` 을 붙인다. 이름은 함수 이름, 설명은 docstring 첫 문단이 된다.
-2. 타입 힌트를 단다. MCP 입력 스키마가 시그니처에서 자동으로 만들어진다.
-3. `hou` 를 건드리는 툴은 affinity 를 건드리지 않는다. 기본값 "main" 이면
+1. `@tool()` 을 붙인다. 이름은 함수 이름이다. docstring 은 모델에게 그대로 간다.
+   첫 문단은 한 줄 요약(README 표에 쓰인다), 그 뒤 본문은 언제 쓰고 무엇을 주의할지,
+   `Args:` 절은 인자마다 설명 - 이것이 MCP 입력 스키마의 인자 description 이 된다.
+   Args 절은 툴 description 에서는 빠진다(같은 글이 두 번 가지 않게).
+2. 타입 힌트를 단다. MCP 입력 스키마가 시그니처에서 만들어진다. 값이 정해진 집합이면
+   `typing.Literal[...]` 로 적는다 - 스키마에 enum 으로 나가 모델이 고를 수 있다.
+3. 씬을 바꾸는 툴은 `@undoable("English label")` 을 `@tool()` 아래에 붙인다.
+   노드를 만드는 툴은 `comment` 를 기본값 없는 인자로 받는다.
+4. `hou` 를 건드리는 툴은 affinity 를 건드리지 않는다. 기본값 "main" 이면
    서버가 알아서 Houdini 메인 스레드로 넘겨 준다.
+5. 다른 툴 팩을 import 하지 않는다. 필요한 헬퍼는 팩 안에 복사해 둔다.
 
-실패는 그냥 예외를 던지면 된다. 어느 팩에서 났는지와 함께 자동으로 로그에
-남는다.
+실패는 예외를 던지면 된다. 메시지는 모델에게 그대로 가므로 무엇을 고치면 되는지까지
+적는다. 어느 팩에서 났는지와 함께 자동으로 로그에 남는다.
+
+팩과 툴 목록을 돌려주는 툴은 여기 두지 않는다 - base 의 list_packs / describe_tool 이
+코어 레지스트리(`houdini_mcp.registry.pack_status`, `tool_schema`)를 읽어 준다.
 """
 
 from __future__ import annotations
 
-from houdini_mcp import get_registry, tool
+from typing import Any, Literal
+
+from houdini_mcp import tool, undoable
+
+NoteColor = Literal["yellow", "blue", "green", "red"]
+
+_COLORS: dict[str, tuple[float, float, float]] = {
+    "yellow": (1.0, 0.969, 0.522),
+    "blue": (0.6, 0.8, 1.0),
+    "green": (0.6, 0.9, 0.6),
+    "red": (1.0, 0.6, 0.6),
+}
 
 
-@tool(affinity="any")
-def tool_catalog() -> list[dict[str, str]]:
-    """등록된 모든 툴의 이름, 설명, 소속 팩.
+@tool()
+@undoable("Add sticky note")
+def add_sticky_note(parent: str, text: str, color: NoteColor = "yellow") -> dict[str, Any]:
+    """네트워크에 스티키 노트를 붙인다(예시 팩의 예시 툴).
 
-    레지스트리만 읽고 `hou` 를 건드리지 않으므로 affinity="any" 다. 메인 스레드로
-    넘기지 않아도 되는 툴이 어떻게 생겼는지 보여주는 예시이기도 하다.
+    씬을 바꾸는 툴의 모양을 보여 준다. `@undoable` 로 호출 하나가 Undo 하나가 되고,
+    고정된 선택지는 Literal 로 스키마에 enum 으로 나간다. 노트 글은 씬에 저장되므로
+    영어로 쓴다.
+
+    Args:
+        parent: 노트를 붙일 네트워크 경로. 예: /obj/geo1
+        text: 노트에 적을 글(영어).
+        color: 노트 색. yellow, blue, green, red 중 하나.
     """
-    return [
-        {
-            "name": spec.name,
-            "description": spec.description,
-            "affinity": spec.affinity,
-            "package": spec.package,
-        }
-        for spec in get_registry().all()
-    ]
+    import hou
+
+    network = hou.node(parent)
+    if network is None:
+        raise ValueError(f"노드가 없습니다: {parent}. 네트워크 경로를 확인하세요(예: /obj).")
+    if color not in _COLORS:
+        raise ValueError(f"color 는 {', '.join(_COLORS)} 중 하나입니다: {color!r}")
+    note = network.createStickyNote()
+    note.setText(text)
+    note.setColor(hou.Color(_COLORS[color]))
+    return {"parent": network.path(), "note": note.name(), "text": text, "color": color}

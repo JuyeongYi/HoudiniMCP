@@ -13,16 +13,27 @@
         register_pack(PACKAGE)
 
 등록은 모듈 단위로 격리한다. 팩의 모듈 하나가 깨져도 나머지 툴은 등록된다.
-어느 모듈이 왜 실패했는지는 그 팩의 로거에 남는다.
+어느 모듈이 왜 실패했는지는 그 팩의 로거에 남고, `registry.pack_status()` 로도
+조회된다(base 의 list_packs 툴이 그것을 보여 준다).
+
+`HOUDINI_MCP_PACKS` 환경변수로 등록할 팩을 고를 수 있다. 쉼표로 가른 팩 이름
+(`houdini_mcp_` 접두사는 생략 가능)이다. 비어 있으면 전부 등록한다.
+
+    HOUDINI_MCP_PACKS=base,sop,vex
 """
 
 from __future__ import annotations
 
 import importlib
+import os
 from typing import Sequence
 
+from . import docstrings
 from .logs import get_tool_logger
-from .registry import get_registry
+from .registry import PackRecord, get_registry, record_pack
+
+PACKS_ENV = "HOUDINI_MCP_PACKS"
+PACK_PREFIX = "houdini_mcp_"
 
 MODULES_ATTR = "TOOL_MODULES"
 """팩의 __init__.py 가 선언하는 툴 모듈 이름들.
@@ -50,19 +61,30 @@ def register_pack(
             없으면 패키지를 통째로 import 한다.
     """
     log = get_tool_logger(package)
+    record = PackRecord(package)
+    record_pack(record)
 
-    targets = _resolve_modules(package, modules, log)
+    if not pack_enabled(package):
+        record.enabled = False
+        log.info("%s 에 없어 등록하지 않습니다: %s", PACKS_ENV, package)
+        return []
+
+    targets = _resolve_modules(package, modules, log, record)
     if targets is None:
         return []
+    record.modules = [target.rsplit(".", 1)[-1] for target in targets]
 
     failed: list[str] = []
     for target in targets:
         try:
             importlib.import_module(target)
-        except Exception:
+        except Exception as exc:
             # 모듈 하나가 깨져도 나머지는 등록한다.
             log.exception("모듈을 읽지 못했습니다: %s", target)
             failed.append(target)
+            record.failed.append(
+                {"module": target.rsplit(".", 1)[-1], "error": f"{type(exc).__name__}: {exc}"}
+            )
 
     names = [spec.name for spec in get_registry().all() if spec.package == package]
     if names:
@@ -74,18 +96,30 @@ def register_pack(
     return names
 
 
+def pack_enabled(package: str) -> bool:
+    """HOUDINI_MCP_PACKS 가 이 팩을 허용하는지. 변수가 비어 있으면 전부 허용."""
+    raw = os.environ.get(PACKS_ENV, "").strip()
+    if not raw:
+        return True
+    wanted = {item.strip() for item in raw.split(",") if item.strip()}
+    short = package[len(PACK_PREFIX):] if package.startswith(PACK_PREFIX) else package
+    return package in wanted or short in wanted
+
+
 def _resolve_modules(
-    package: str, modules: Sequence[str] | None, log
+    package: str, modules: Sequence[str] | None, log, record: PackRecord
 ) -> list[str] | None:
     """실제로 import 할 모듈 경로들을 정한다. 팩을 못 읽으면 None."""
-    if modules is not None:
-        return [f"{package}.{name}" for name in modules]
-
     try:
         pkg = importlib.import_module(package)
-    except Exception:
+    except Exception as exc:
         log.exception("팩을 읽지 못했습니다: %s", package)
+        record.failed.append({"module": "__init__", "error": f"{type(exc).__name__}: {exc}"})
         return None
+    record.doc = docstrings.summary(pkg.__doc__ or "")
+
+    if modules is not None:
+        return [f"{package}.{name}" for name in modules]
 
     declared = getattr(pkg, MODULES_ATTR, None)
     if not declared:

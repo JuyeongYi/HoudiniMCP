@@ -36,6 +36,15 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "houdini_mcp" / "python3.13libs"))
 
 from houdini_mcp import adapter, logs  # noqa: E402
+
+if not logs.ENABLED:
+    # 같은 pytest 프로세스에서 다른 테스트(tests/core 등)가 로깅이 꺼진 채로 먼저 import
+    # 했다. ENABLED 는 import 시점 상수이므로 logs 와 그것을 읽는 adapter 를 다시 읽는다.
+    import importlib
+
+    logs = importlib.reload(logs)
+    adapter = importlib.reload(adapter)
+
 from houdini_mcp.adapter import bind  # noqa: E402
 from houdini_mcp.observe import REASON_SCHEMA, REASON_UNKNOWN, ToolCallObserver, classify  # noqa: E402
 from houdini_mcp.registry import AFFINITY_ANY, ToolRegistry, ToolSpec  # noqa: E402

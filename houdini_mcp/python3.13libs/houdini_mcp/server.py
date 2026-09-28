@@ -34,6 +34,40 @@ DEFAULT_PATH = "/mcp"
 SERVER_NAME = "houdini-mcp"
 SERVER_VERSION = "0.1.0"
 
+INSTRUCTIONS = """SideFX Houdini 세션 안에서 도는 툴 모음이다. 툴은 사용자가 보고 있는 그 씬을 직접 바꾼다.
+
+발견 — 이름을 추측하지 말고 조회한다.
+- 노드 타입: list_node_types(category, pattern) -> node_type_info(type) 로 파라미터 이름·메뉴 토큰을 먼저 본다.
+  만든 뒤에는 parm_info / list_parms 로 확인한다. 어트리뷰트는 list_attributes, VEX 함수는 vex_function_info.
+- 어떤 팩과 툴이 로드됐는지, 로드에 실패한 모듈이 있는지는 list_packs, 툴 하나의 전체 설명과 인자는
+  describe_tool. 기대한 툴이 없으면 그 팩이 설치되지 않았거나 로드에 실패한 것이다.
+
+씬 변경 규칙.
+- 씬을 바꾸는 툴은 호출 하나가 Undo 하나다(Undo 히스토리에 "MCP: " 로 보인다). 사용자는 Ctrl+Z 한 번으로 되돌릴 수 있다.
+  단, 디스크에 쓴 파일과 씬 저장은 Undo 로 되돌아가지 않는다.
+- 노드를 만들 때는 comment 로 왜 있는지 적고, 이름은 역할이 드러나게 짓는다(box1, geo2 금지).
+- Houdini 로 들어가는 문자열(노드 이름, comment, 파라미터 문자열 값)은 영어로 쓴다.
+
+실행 시간.
+- 툴은 Houdini 메인 스레드에서 돌고, 응답을 120초까지 기다린다. 그보다 오래 걸릴 쿡·렌더·시뮬레이션은
+  씬을 저장한 뒤 백그라운드로 돌리고(run_rop(background=True)), job_status 로 진행을 본다.
+- ROP 은 frame_range 를 주고 1~2 프레임으로 먼저 시험한다. 긴 범위를 포그라운드로 돌리지 않는다.
+
+출력.
+- 캐시·렌더·익스포트처럼 파일을 남기는 일은 ROP 을 쓰는 전용 툴(run_rop 과 각 팩의 export/cache 툴)로 한다.
+- run_python 같은 스크립트 실행 툴은 전용 툴로 안 되는 일에만 쓰는 최후 수단이다. 캐시·렌더·익스포트에 쓰지 않는다.
+"""
+"""서버 instructions. 플러그인(스킬)이 없는 클라이언트도 받는 유일한 공통 안내다."""
+
+INSTRUCTION_TOOLS = (
+    "list_node_types", "node_type_info", "parm_info", "list_parms", "list_attributes",
+    "vex_function_info", "list_packs", "describe_tool", "run_rop", "job_status",
+    "run_python",
+)
+"""INSTRUCTIONS 가 이름으로 부르는 툴. 다른 팩(base 등)의 것이라 이름이 바뀌면 여기도 고친다.
+tests/core/test_tool_docs.py 가 이 이름들이 실제로 등록되는지 본다.
+"""
+
 
 def _new_standard_loop() -> asyncio.AbstractEventLoop:
     """표준 asyncio 이벤트 루프를 만든다.
@@ -148,10 +182,7 @@ class HoudiniMCPServer:
         self._server = MCPServer(
             name=SERVER_NAME,
             version=SERVER_VERSION,
-            instructions=(
-                "SideFX Houdini 를 조작하는 툴 모음이다. 툴은 Houdini 세션 안에서 "
-                "실행되며, 씬을 바꾸는 툴은 되돌리기 어려우니 신중히 쓴다."
-            ),
+            instructions=INSTRUCTIONS,
         )
 
         # 로깅이 켜져 있으면 스키마 검증에서 거부된 호출도 통계에 잡히게 한다(observe.py).
