@@ -178,6 +178,7 @@ hython -c "from houdini_mcp import get_registry; print(len(get_registry()))"
 | 12 | `houdini_mcp_cop` | [cop.md](cop.md) | `hou.ImageLayer`, `numpy`, `OpenImageIO` |
 | 13 | `houdini_mcp_dop_rbd` | [dop.md](dop.md) 하위 팩 절 | `numpy`, `geometryAtFrame` |
 | 14 | `houdini_mcp_jev_judge` | 팩 docstring | `typesafe-sdk` (외부 API) |
+| 15 | `houdini_mcp_hair` | [hair.md](hair.md) | OpenCL SOP, VEX, Karma (헤어 카드 추출, arXiv:2505.18805) |
 
 `houdini_mcp_cop` 은 설계 문서보다 필요가 먼저 드러나 미리보기부터 만들었다(2026-09-13).
 성 씬의 텍스처를 COP 으로 만들고도 결과를 볼 수 없어 품질 문제를 렌더에서야 알았다.
