@@ -158,23 +158,48 @@ def _matches(name: str, patterns: Sequence[str]) -> bool:
 # 제약 지오메트리 공통 — rbd_piece_stats 와 rbd_constraint_stats 가 함께 쓴다.
 # --------------------------------------------------------------------------
 
-# 제약의 종류(glue/hard/soft/커스텀)를 나타내는 문자열 어트리뷰트 이름 후보.
-# 실측(Houdini 22.0.368): "constraint_name" 은 Bullet RBD Solver 가 직접 요구하는
-# 정식 계약이다 - 이게 없으면 솔버가 쿡 에러로 "Missing constraint_name primitive
-# attribute on constraints" 를 낸다. RBD Constraint Properties 노드는 UI 에서 직접
-# 페인트한 edit 이 있어야 이 어트리뷰트를 실제로 채운다 - 파라미터만 걸어서는(action=Set,
-# usegroups+group1="*" 까지 시도) 프림이 하나도 안 채워졌다(실측). 그래서 코드로
-# 만드는 셋업은 흔히 wrangle 로 s@constraint_name 을 직접 걸거나,
-# rbdconstraintsfromlines/rbdconstraintsfromrules 를 쓴다 - 이 둘은 같은 역할을
-# 프림 어트리뷰트 "name" 으로 담는다(실측). 우선순위는 constraint_name 이 먼저다 -
-# 둘 다 있으면 Bullet 이 실제로 보는 쪽이 constraint_name 이기 때문이다.
-CONSTRAINT_TYPE_ATTRIBS = ("constraint_name", "name")
+# 실측(Houdini 22.0.368, rbdconstraintproperties): 조각(assemble 출력)을 입력 0
+# 에, connectadjacentpieces 출력을 입력 1("Constraint Geometry")에 물리고
+# 기본 파라미터로 두면 - UI 페인트 없이도 - 출력 1("Constraint Geometry")에
+# 제약 프림이 그대로 나온다. constrainttype=glue(기본) 면 constraint_name="Glue"
+# 와 프림 어트리뷰트 strength/propagate_rate/propagationiterations/
+# impulse_halflife 가 함께 실린다. hard 면 constraint_name="Hard" 와
+# cfm/erp/constraint_type/numiterations/disablecollisions, soft 면
+# constraint_name="Soft" 와 stiffness/dampingratio/numiterations/
+# enableplasticity/enableangular... 가 실린다. 점 name(조각 연결)도 출력 1에
+# 그대로 남아 있다 - 지워지지 않는다. (이전 버전의 "파라미터만으로는 안 채워진다"·
+# "Constraint Geometry 출력이 점 name 을 지운다" 는 주장은 잘못 측정한 것이었다 -
+# 입력을 0 하나에만 물리고 입력 1(Constraint Geometry)을 비워 둔 채 테스트해서
+# 프림이 하나도 안 나온 것뿐이었다.)
+CONSTRAINT_NAME_ATTRIB = "constraint_name"
 
-# 제약 하나의 강도(strength). SOP 단계에서는 보통 어트리뷰트로 안 남고 RBD Constraint
-# Properties 노드의 파라미터(glue_strength 등)로만 존재하지만, glue_strengthattribute
-# 로 어트리뷰트를 지정했거나 rbdconstraintsfromrules 로 직접 만든 셋업은 프림/점에
-# 아래 이름으로 강도를 싣는 경우가 있다(실측 확인은 못 했다 - SideFX 문서 관례).
-CONSTRAINT_STRENGTH_ATTRIBS = ("strength", "glue_strength")
+# 제약의 종류(glue/hard/soft/커스텀)를 나타내는 문자열 어트리뷰트 이름 후보.
+# constraint_name 이 정식 계약이다 - 이게 없으면 Bullet RBD Solver 가 쿡 에러로
+# "Missing constraint_name primitive attribute on constraints" 를 낸다. 프림
+# "name" 으로의 폴백은 코드로 직접 제약을 짓는 셋업(wrangle 로 s@constraint_name
+# 대신 s@name 을 거는 경우 등)을 겨냥한 것이지만, rbdconstraintsfromlines/
+# rbdconstraintsfromrules 가 실제로 이 폴백에 해당하는 값을 채우는지는 확인하지
+# 못했다 - 기본 파라미터로 두 노드를 실측해 보니 출력 1(Constraint Geometry)에
+# name 도 constraint_name 도 없었다(rbdconstraintsfromlines 는 어트리뷰트가
+# 아예 없었고, rbdconstraintsfromrules 는 restlength 뿐이었다). 그래서
+# constraint_type_values 는 이 폴백을 쓸 때 "조각 이름을 제약 종류로 오인할 수
+# 있다"는 힌트를 함께 낸다 - 확정 검증 전까지는 결과를 그대로 믿지 않는다.
+CONSTRAINT_TYPE_ATTRIBS = (CONSTRAINT_NAME_ATTRIB, "name")
+
+# 제약 하나의 강도(strength). 실측: glue 제약(rbdconstraintproperties 기본값)은
+# 프림 어트리뷰트 "strength" 를 직접 싣는다 - 파라미터로만 존재하는 게 아니다.
+# hard/soft 제약은 이름이 다른 파라미터(cfm/erp, stiffness/dampingratio)를 쓴다 -
+# TYPE_PARAM_ATTRIBS 참고.
+CONSTRAINT_STRENGTH_ATTRIBS = ("strength",)
+
+# constraint_name 값(소문자)별로 강도를 나타내는 프림 어트리뷰트 이름들. 전부
+# rbdconstraintproperties 의 constrainttype=glue/hard/soft 출력(1번, Constraint
+# Geometry)에서 실측(Houdini 22.0.368).
+TYPE_PARAM_ATTRIBS: dict[str, tuple[str, ...]] = {
+    "glue": ("strength", "propagate_rate"),
+    "hard": ("cfm", "erp"),
+    "soft": ("stiffness", "dampingratio"),
+}
 
 
 def _string_attrib_values(geo: hou.Geometry, owner: str, name: str) -> list[str] | None:
@@ -187,19 +212,55 @@ def _string_attrib_values(geo: hou.Geometry, owner: str, name: str) -> list[str]
     return list(geo.pointStringAttribValues(name))
 
 
-def constraint_type_values(geo: hou.Geometry) -> tuple[str, list[str]] | None:
+def constraint_type_values(geo: hou.Geometry) -> tuple[str, list[str], bool] | None:
     """제약마다 종류 문자열을 담은 프림 어트리뷰트를 찾는다. 못 찾으면 None.
 
     프림에서만 찾는다 - 점에서는 안 본다. 제약 지오메트리의 점 "name" 은 거의
     항상 조각 연결(어느 조각과 어느 조각을 잇는지)이지 제약 종류가 아니다.
     여기서 점까지 뒤지면 조각 이름을 제약 종류로 오인하게 된다(실측 - 이 버그를
     실제로 밟았다).
+
+    세 번째 값은 폴백(프림 "name") 을 썼는지다 - True 면 constraint_name 이
+    없어 "name" 으로 대신했다는 뜻이고, 이 폴백은 rbdconstraintsfromlines/
+    rbdconstraintsfromrules 에서 검증되지 않았다(CONSTRAINT_TYPE_ATTRIBS 주석
+    참고) - 호출부가 힌트를 달아야 한다.
     """
     for name in CONSTRAINT_TYPE_ATTRIBS:
         values = _string_attrib_values(geo, "prim", name)
         if values is not None:
-            return name, values
+            return name, values, name != CONSTRAINT_NAME_ATTRIB
     return None
+
+
+def constraint_param_distributions(
+    geo: hou.Geometry, type_attrib: str, type_values: list[str]
+) -> dict[str, dict[str, dict[str, float] | None]]:
+    """constraint_name 값별로 그 종류에 맞는 파라미터 어트리뷰트 분포를 낸다.
+
+    TYPE_PARAM_ATTRIBS 에 없는 종류(커스텀 이름)는 건너뛴다 - 어떤 어트리뷰트를
+    봐야 할지 모르기 때문이다. type_attrib 이 constraint_name 이 아니면(name
+    폴백) 값이 실제 종류 이름과 안 맞을 수 있어 그대로 비운다.
+    """
+    if type_attrib != CONSTRAINT_NAME_ATTRIB:
+        return {}
+    by_type: dict[str, list[int]] = {}
+    for i, value in enumerate(type_values):
+        by_type.setdefault(value, []).append(i)
+    out: dict[str, dict[str, dict[str, float] | None]] = {}
+    for type_name, indices in by_type.items():
+        attribs = TYPE_PARAM_ATTRIBS.get(type_name.lower())
+        if attribs is None:
+            continue
+        idx = numpy.asarray(indices)
+        params: dict[str, dict[str, float] | None] = {}
+        for attrib in attribs:
+            if geo.findPrimAttrib(attrib) is None:
+                params[attrib] = None
+                continue
+            values = numpy.asarray(geo.primFloatAttribValues(attrib), dtype=numpy.float64)
+            params[attrib] = _percentiles(values[idx])
+        out[type_name] = params
+    return out
 
 
 def constraint_strength_values(geo: hou.Geometry) -> tuple[str, numpy.ndarray] | None:

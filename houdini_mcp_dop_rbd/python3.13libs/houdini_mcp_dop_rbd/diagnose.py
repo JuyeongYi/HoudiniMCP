@@ -9,13 +9,15 @@ dopnet 을 직접 못 보고 houdini_mcp_dop 의 test_simulation 으로도 못 �
 name 으로 묶인 폴리곤, name 붙은 점(_common._pieces 참고).
 
     rbd_piece_stats      시뮬 전에 조각을 본다 - 실제 부피와 질량, 얇은 파편,
-                         glue 가 안 걸린 조각, 이웃 조각 사이 거리
+                         제약이 안 걸린 조각, 이웃 조각 사이 거리
     rbd_sim_report       시뮬을 프레임별로 읽는다 - 움직인 조각, 끊긴 제약,
-                         부딪히기 전에 움직인 것. base 의 geometry_over_time 이
-                         컨텍스트를 가리지 않는 범용 프레임별 리더라면, 이쪽은
-                         RBD 특화판이다 - quiet_until 로 충돌 전 조기 붕괴를
-                         잡고, 첫 스텝 glue 붕괴를 따로 경고하고, 조각 표현
-                         셋(packed/polygons/points)을 직접 안다.
+                         부딪히기 전에 움직인 것. base 에 아직 geometry_over_time
+                         같은 컨텍스트 무관 범용 프레임별 리더는 없다(이 팩
+                         작성 시점 기준) - 이쪽은 RBD 특화 리더다. quiet_until
+                         로 충돌 전 조기 붕괴를 잡고, 첫 스텝 제약 붕괴를 따로
+                         경고하고, 조각 표현 셋(packed/polygons/points)을 직접
+                         안다. base 가 나중에 범용 리더를 추가하면 이 툴과의
+                         관계를 다시 적는다.
     (제약 종류·강도는 constraints.rbd_constraint_stats 참고)
 
 만든 계기(2026-09-13, 성 파괴 씬): 성이 투사체에 맞기 전부터 무너졌다. 원인을
@@ -234,7 +236,7 @@ def rbd_piece_stats(
         type_label = "제약"
         types: list[str] | None = None
         if type_found is not None:
-            _, type_values = type_found
+            _, type_values, _ = type_found
             types = sorted(set(type_values))
             if len(types) == 1:
                 type_label = repr(types[0])
@@ -497,7 +499,7 @@ def rbd_sim_report(
             if rows[1]["moved"]:
                 warnings.append(
                     span + f"조각 {rows[1]['moved']}개도 움직였습니다. 아무것도 부딪히기 전이라면 "
-                    f"시작 충격입니다 - rbd_piece_stats 로 얇은 파편과 glue 없는 조각을 보세요."
+                    f"시작 충격입니다 - rbd_piece_stats 로 얇은 파편과 제약 없는 조각을 보세요."
                 )
             else:
                 # 성 씬 실측: 강도 3e6 에서 32% 가 끊겼지만 이동은 0.036m 였다. 조각을

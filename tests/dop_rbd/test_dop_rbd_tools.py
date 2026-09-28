@@ -125,22 +125,30 @@ class DopRbdToolsTest(unittest.TestCase):
         self.assertGreaterEqual(piece_stats["unconstrained_count"], 0)
 
     def test_constraint_stats_breaks_down_by_type(self) -> None:
-        """RBD-01: constraint_name 을 실제로 읽어야 한다 - 'glue' 로 뭉개면 안 된다."""
+        """RBD-01: constraint_name 을 실제로 읽어야 한다 - 'glue' 로 뭉개면 안 된다.
+
+        실제 RBD Constraint Properties 출력 1(Constraint Geometry)을 읽는다 -
+        조각은 입력 0, connectadjacentpieces 출력은 입력 1. 기본 파라미터만으로
+        constraint_name='Glue' 와 strength 프림 어트리뷰트가 실제로 실린다
+        (리뷰로 정정된 실측, 2026-09-29 - 이전 버전은 이 노드를 입력 1 없이
+        테스트해서 "파라미터만으로는 안 채워진다"고 잘못 결론지었다).
+        """
         constraint_stats = self.result["constraint_stats"]
         self.assertGreater(constraint_stats["constraints"], 0)
         self.assertEqual(constraint_stats["type_attribute"], "constraint_name")
-        self.assertEqual(constraint_stats["by_type"], {"glue": constraint_stats["constraints"]})
-        # 강도는 이 셋업(파라미터 기반 glue_strength)엔 지오메트리 어트리뷰트로
-        # 없는 게 정상이다.
-        self.assertIsNone(constraint_stats["strength_attribute"])
-        # point name 이 살아 있으므로 조각별 연결 수도 나와야 한다.
+        self.assertEqual(constraint_stats["by_type"], {"Glue": constraint_stats["constraints"]})
+        self.assertEqual(constraint_stats["strength_attribute"], "strength")
+        self.assertIn("strength", constraint_stats["params_by_type"]["Glue"])
+        # point name 이 살아 있으므로(출력 1 은 지우지 않는다) 조각별 연결 수도
+        # 나와야 한다.
         self.assertIsNotNone(constraint_stats["per_piece_distribution"])
+        self.assertFalse(constraint_stats["per_piece_is_none"])
 
     def test_constraint_stats_degrades_gracefully_without_piece_names(self) -> None:
         """point name 이 없는 제약 지오메트리에서도 죽지 않고 종류는 돌려줘야 한다."""
         no_names = self.result["constraint_stats_no_names"]
         self.assertIsNone(no_names["per_piece"])
-        self.assertIn("glue", no_names["by_type"])
+        self.assertIn("Glue", no_names["by_type"])
         self.assertTrue(any("조각별 연결 수" in hint for hint in no_names["hints"]))
 
     def test_sim_report_detects_falling_pieces(self) -> None:

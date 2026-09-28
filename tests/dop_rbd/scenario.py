@@ -79,26 +79,28 @@ def main() -> int:
     connect = geo.createNode("connectadjacentpieces", node_name="piece_constraints")
     connect.setInput(0, assemble)
 
-    # RBD Constraint Properties 는 UI 페인트 edit 이 있어야 constraint_name 을
-    # 채운다(실측 - 파라미터만 걸면 프림이 하나도 안 채워졌다). 코드로 만드는
-    # 셋업이 흔히 하듯 wrangle 로 직접 건다 - point name(조각 연결)은 그대로 둔다.
-    props = geo.createNode("attribwrangle", node_name="tag_glue_constraints")
-    props.setInput(0, connect)
-    props.parm("class").set(1)  # Run Over: Primitives
-    props.parm("snippet").set('s@constraint_name = "glue";')
+    # RBD Constraint Properties 를 실제로 쓴다 - 조각을 입력 0, 제약 지오메트리
+    # (connectadjacentpieces 출력)를 입력 1 에 물리고 **출력 1**("Constraint
+    # Geometry")을 읽는다. 기본 파라미터만으로도(UI 페인트 없이) constraint_name
+    # ="Glue" 와 strength 가 그 출력에 실제로 실린다(실측, Houdini 22.0.368) -
+    # 이전 버전의 "파라미터만으로는 안 채워진다"·"point name 이 지워진다" 주장은
+    # 입력 1 을 비워 둔 채 측정한 오류였다(리뷰로 정정, 2026-09-29).
+    props = geo.createNode("rbdconstraintproperties", node_name="glue_constraint_properties")
+    props.setInput(0, assemble)
+    props.setInput(1, connect)
     props.cook(force=True)
+    CONSTRAINT_OUTPUT = 1  # Constraint Geometry
 
-    # 조각 연결(point name)이 없는 단계 — RBD Constraint Properties 의 Constraint
-    # Geometry 출력처럼, constraint_name 은 있어도 point name 이 없는 경우를
-    # rbd_constraint_stats 가 죽지 않고 넘기는지 검증한다.
+    # 조각 연결(point name)이 없는 단계 — constraint_name 은 있어도 point name 이
+    # 없는 경우를 rbd_constraint_stats 가 죽지 않고 넘기는지 검증한다.
     props_no_names = geo.createNode("attribdelete", node_name="strip_piece_names")
-    props_no_names.setInput(0, props)
+    props_no_names.setInput(0, props, CONSTRAINT_OUTPUT)
     props_no_names.parm("ptdel").set("name")
     props_no_names.cook(force=True)
 
     # 프레임이 지날수록 제약이 끊기는 '가짜 시뮬' — broken 카운트 경로를 검증한다.
     breaking = geo.createNode("attribwrangle", node_name="fake_breaking_constraints")
-    breaking.setInput(0, props)
+    breaking.setInput(0, props, CONSTRAINT_OUTPUT)
     breaking.parm("class").set(1)  # Run Over: Primitives
     breaking.parm("snippet").set(
         'int drop = min(@numprim - 1, int(@Frame - 1));\n'
@@ -145,16 +147,20 @@ def main() -> int:
     }
 
     # --- rbd_constraint_stats ------------------------------------------------
-    constraint_stats = run("rbd_constraint_stats", path=props.path(), output=0, limit=5)
+    constraint_stats = run(
+        "rbd_constraint_stats", path=props.path(), output=CONSTRAINT_OUTPUT, limit=5,
+    )
     out["constraint_stats"] = {
         "constraints": constraint_stats["constraints"],
         "type_attribute": constraint_stats["type_attribute"],
         "by_type": constraint_stats["by_type"],
         "strength_attribute": constraint_stats["strength_attribute"],
+        "params_by_type": constraint_stats["params_by_type"],
         "per_piece_distribution": (
             constraint_stats["per_piece"]["distribution"]
             if constraint_stats["per_piece"] is not None else None
         ),
+        "per_piece_is_none": constraint_stats["per_piece"] is None,
     }
 
     # point name 이 없는 제약 지오메트리에서도 죽지 않고 나머지(종류)는 돌려줘야
