@@ -24,24 +24,26 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 from __future__ import annotations
 
 import re
-from typing import Any, Iterator
+from typing import Any, Iterator, Literal
 
 import hou
 
 from houdini_mcp import tool
 
+from ._common import require as _require_node
+from ._common import walk as _common_walk
+
 MAX_NODES = 400
 """한 번에 훑을 노드 수 상한. 큰 씬을 통째로 뱉으면 읽히지 않는다."""
+
+MAX_SCAN = 3000
+"""역방향 참조를 찾으려고 씬을 훑을 때의 상한. 목록으로 내지 않으므로 더 크다."""
 
 _PATH_IN_EXPRESSION = re.compile(r"""["']([^"']*/[^"']*)["']""")
 """식 문자열 안에서 경로처럼 생긴 따옴표 구간."""
 
 
-def _require(path: str) -> hou.Node:
-    node = hou.node(path)
-    if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    return node
+_require = _require_node
 
 
 def _is_node_reference(parm: hou.Parm) -> bool:
@@ -68,9 +70,13 @@ def _resolve(candidate: str) -> str | None:
 def _references(node: hou.Node) -> Iterator[dict[str, Any]]:
     """이 노드가 참조하는 것들을 종류별로 낸다."""
     for connection in node.inputConnections():
+        source = connection.inputNode()
+        if source is None:
+            # 서브넷의 간접 입력(부모의 입력 포트)에 이어진 연결이다. 노드가 아니다.
+            continue
         yield {
             "kind": "input",
-            "target": connection.inputNode().path(),
+            "target": source.path(),
             "input_index": connection.inputIndex(),
             "output_index": connection.outputIndex(),
         }
@@ -114,50 +120,109 @@ def _references(node: hou.Node) -> Iterator[dict[str, Any]]:
             }
 
 
-def _walk(root: hou.Node, depth: int) -> Iterator[tuple[hou.Node, int]]:
+def _walk(root: hou.Node, depth: int, limit: int = MAX_NODES) -> Iterator[tuple[hou.Node, int]]:
     """root 아래 노드를 깊이 제한을 두고 훑는다."""
-    stack: list[tuple[hou.Node, int]] = [(child, 1) for child in root.children()]
-    count = 0
-    while stack:
-        node, level = stack.pop(0)
-        yield node, level
-        count += 1
-        if count >= MAX_NODES:
-            return
-        if level < depth:
-            stack.extend((child, level + 1) for child in node.children())
+    yield from _common_walk(root, depth, limit)
+
+
+REFERENCE_SCAN_LIMIT = 10000
+"""collect_referenced 가 훑는 노드 수 상한. 결과를 목록으로 내지 않으므로 MAX_SCAN 보다 크다."""
+
+
+def collect_referenced(network: hou.Node) -> tuple[set[str], bool]:
+    """씬 어디선가 입력 연결이 아닌 방식(노드 경로 파라미터, 식)으로 가리키는
+    network 의 직속 자식 경로들과, 상한에 걸려 씬을 다 못 훑었는지 여부.
+    delete_unused 가 참조되는 노드를 지키는 데 쓴다.
+
+    역방향 API 가 없어 씬을 훑는다(REFERENCE_SCAN_LIMIT 까지). 잠긴 HDA 의 내부로는
+    내려가지 않는다 - 바깥을 가리키는 값은 HDA 노드 자신의 (승격된) 파라미터에 있고,
+    내부까지 훑으면 File Cache 같은 HDA 하나하나가 상한을 태운다.
+    """
+    prefix = network.path().rstrip("/") + "/"
+    hits: set[str] = set()
+    queue: list[tuple[hou.Node, int]] = [(child, 1) for child in hou.node("/").children()]
+    scanned = 0
+    while queue:
+        if scanned >= REFERENCE_SCAN_LIMIT:
+            return hits, True
+        node, level = queue.pop(0)
+        scanned += 1
+        for ref in _references(node):
+            if ref["kind"] == "input":
+                continue
+            target = ref.get("target")
+            if not target or not target.startswith(prefix):
+                continue
+            child = target[len(prefix):].split("/", 1)[0]
+            hits.add(prefix + child)
+        if level >= 12 or node.isLockedHDA() or node.isInsideLockedHDA():
+            continue
+        queue.extend((child, level + 1) for child in node.children())
+    return hits, False
+
+
+Direction = Literal["uses", "used_by", "both"]
 
 
 @tool()
-def node_references(path: str) -> dict[str, Any]:
-    """이 노드가 무엇에 의존하는지 한 번에 본다.
+def node_references(
+    path: str, direction: Direction = "uses", root: str = "/", depth: int = 6
+) -> dict[str, Any]:
+    """노드의 의존 관계를 본다 - 무엇을 쓰는지(uses), 누가 이것을 쓰는지(used_by).
 
     직접 연결뿐 아니라 Object Merge 같은 노드 참조 파라미터와 파라미터 식까지
-    포함한다. 노드가 왜 그 결과를 내는지 추적할 때 쓴다.
+    포함한다. 노드가 왜 그 결과를 내는지, 지우면 무엇이 깨지는지 추적할 때 쓴다.
+
+    used_by 는 Houdini 에 역방향 API 가 없어 root 아래를 훑는다. 넓게 잡으면 느리므로
+    필요하면 root 를 좁힌다.
 
     Args:
         path: 노드 경로.
+        direction: uses(이 노드가 참조하는 것) / used_by(이 노드를 참조하는 것) / both.
+        root: used_by 를 찾을 때 훑을 범위. 기본은 씬 전체.
+        depth: used_by 를 찾을 때 몇 단계까지 들어갈지.
     """
     node = _require(path)
-    refs = list(_references(node))
-    return {
+    result: dict[str, Any] = {
         "path": node.path(),
         "type": node.type().name(),
         "comment": node.comment(),
-        "references": refs,
-        "counts": {
+        "direction": direction,
+    }
+    if direction in ("uses", "both"):
+        refs = list(_references(node))
+        result["references"] = refs
+        result["counts"] = {
             kind: sum(1 for r in refs if r["kind"] == kind)
             for kind in ("input", "parm", "expression")
-        },
-    }
+        }
+    if direction in ("used_by", "both"):
+        target_path = node.path()
+        scope = _require(root)
+        found: list[dict[str, Any]] = []
+        scanned = 0
+        for other, _level in _walk(scope, depth, MAX_SCAN):
+            scanned += 1
+            if other.path() == target_path:
+                continue
+            for ref in _references(other):
+                if ref.get("target") == target_path:
+                    found.append({"path": other.path(), "comment": other.comment(), **ref})
+        result["referenced_by"] = found
+        result["referenced_by_count"] = len(found)
+        result["scanned"] = scanned
+        if scanned >= MAX_SCAN:
+            result["truncated"] = f"{MAX_SCAN}개 노드까지만 훑었습니다. root 를 좁혀 다시 부르세요."
+    return result
 
 
 @tool()
 def scene_context(path: str = "/obj", depth: int = 2) -> dict[str, Any]:
     """네트워크를 노드와 의존 관계까지 한 번에 훑어 컨텍스트로 만든다.
 
-    씬이 어떻게 짜여 있는지 파악할 때 쓴다. list_children 을 여러 번 부르는 것보다
-    낫고, network_graph 와 달리 간접 참조(Object Merge, 파라미터 식)도 포함한다.
+    씬이 어떻게 짜여 있는지 파악할 때 쓴다. network_graph 와 달리 간접 참조(Object
+    Merge, 파라미터 식)도 포함한다. 요약(타입 분포, 고아, 문제 노드)만 필요하면
+    network_overview 가 가볍다.
 
     Args:
         path: 시작 네트워크 경로.
@@ -208,30 +273,3 @@ def scene_context(path: str = "/obj", depth: int = 2) -> dict[str, Any]:
             f"지정해서 다시 부르세요."
         )
     return result
-
-
-@tool()
-def find_referencing_nodes(path: str, root: str = "/obj", depth: int = 3) -> dict[str, Any]:
-    """누가 이 노드를 참조하는지 찾는다.
-
-    Houdini 에는 역방향을 알려 주는 API 가 없어서 범위를 훑는다. 넓게 잡으면
-    느리므로 root 로 좁히는 것이 좋다.
-
-    Args:
-        path: 참조당하는 노드 경로.
-        root: 훑을 범위.
-        depth: 몇 단계까지 들어갈지.
-    """
-    target = _require(path)
-    target_path = target.path()
-    scope = _require(root)
-
-    found: list[dict[str, Any]] = []
-    for node, _level in _walk(scope, depth):
-        if node.path() == target_path:
-            continue
-        for ref in _references(node):
-            if ref.get("target") == target_path:
-                found.append({"path": node.path(), "comment": node.comment(), **ref})
-
-    return {"target": target_path, "referenced_by": found, "count": len(found)}

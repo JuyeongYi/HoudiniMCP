@@ -19,7 +19,7 @@ import hou
 
 from houdini_mcp import tool
 
-from .diagnose import _messages
+from ._common import messages as _messages
 
 MAX_NODES = 500
 """한 번에 훑을 노드 수 상한. 큰 씬을 통째로 뱉으면 읽히지 않는다."""
@@ -73,8 +73,10 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
       - 고아 노드 - 아무 데도 이어지지 않아 결과에 기여하지 않는 것들
       - 문제 노드 - 에러나 경고가 붙은 것들
 
-    고아 노드가 많으면 시행착오의 잔해가 쌓인 것이다. `delete_unused` 로
-    치울 수 있다.
+    고아 노드가 많으면 시행착오의 잔해가 쌓인 것이다. `delete_unused` 로 지울
+    목록을 먼저 보고(dry_run) 치운다. 고아 판정은 입력 연결만 본다 - Object Merge
+    나 식으로 참조되는 노드도 고아로 나올 수 있으니 node_references(direction='used_by')
+    로 확인한다.
 
     Args:
         path: 네트워크 경로. 예: /obj, /obj/castle
@@ -198,7 +200,7 @@ def cook_chain(path: str) -> dict[str, Any]:
 
 @tool()
 def find_expensive_nodes(
-    root: str = "/obj", depth: int = 3, top: int = 15
+    root: str = "/", depth: int = 4, top: int = 15
 ) -> dict[str, Any]:
     """어느 노드가 시간을 잡아먹는지 **실측값으로** 찾는다.
 
@@ -210,7 +212,7 @@ def find_expensive_nodes(
     `cook_node` 로 한 번 돌린 뒤 다시 부른다.
 
     Args:
-        root: 훑기 시작할 경로.
+        root: 훑기 시작할 경로. 기본은 씬 전체(/obj, /out, /stage ...).
         depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
         top: 느린 순으로 몇 개까지 보여줄지.
     """

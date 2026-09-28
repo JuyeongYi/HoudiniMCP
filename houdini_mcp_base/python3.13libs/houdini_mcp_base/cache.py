@@ -21,10 +21,36 @@ import hou
 
 from houdini_mcp import tool, undoable
 
-from . import paths
+from . import paths, rop
 
-CACHE_TYPE = "filecache::2.0"
-"""새로 만들 때 쓸 타입. 실측으로 확인한 이 Houdini 에 있는 것 중 최신이다."""
+CACHE_BASE = "filecache"
+"""새로 만들 캐시 노드의 밑이름. 버전은 설치본에서 고른다(_cache_type)."""
+
+
+def _cache_type() -> str:
+    """이 Houdini 에 있는 File Cache SOP 중 최신 버전 이름.
+
+    이름을 박아 두면 SideFX 가 filecache::3.0 을 내도 옛 버전을 만든다. 설치본의
+    노드 타입에서 고른다(22.0.368 실측: filecache, filecache::2.0).
+    """
+    types = hou.sopNodeTypeCategory().nodeTypes()
+    found = [name for name in types if name.split("::")[0] == CACHE_BASE and not types[name].hidden()]
+    if not found:
+        found = [name for name in types if name.split("::")[0] == CACHE_BASE]
+    if not found:
+        raise ValueError(
+            "이 Houdini 에 File Cache SOP(filecache)이 없습니다. list_node_types(query='cache') 로 "
+            "쓸 수 있는 캐시 노드를 찾고, create_node 로 만든 뒤 source 로 주세요."
+        )
+
+    def version(name: str) -> tuple[float, ...]:
+        parts = name.split("::")
+        try:
+            return tuple(float(x) for x in parts[-1].split(".")) if len(parts) > 1 else (0.0,)
+        except ValueError:
+            return (0.0,)
+
+    return max(found, key=version)
 
 # 캐시로 볼 노드 타입들. 이름에 버전이 붙으므로 앞부분으로 본다.
 CACHE_PREFIXES = ("filecache", "rop_geometry", "rop_alembic", "labs::filecache")
@@ -135,7 +161,11 @@ def write_cache(
     name: str | None = None,
     background: bool = False,
 ) -> dict[str, Any]:
-    """지오메트리를 디스크에 캐시로 굽는다. 굽고 나서 파일이 생겼는지 확인해 준다.
+    """지오메트리를 디스크에 캐시로 굽는다(File Cache SOP). 굽고 나서 파일이 생겼는지 확인해 준다.
+
+    쓰기 경로 고르기: 씬에 캐시 노드를 남기고 다시 읽을 것 = 이 툴, ROP 노드가 이미
+    있거나 렌더·Alembic·USD 처럼 다른 출력 = `run_rop`, 교환용 파일 한 번 내보내기 =
+    houdini_mcp_io 의 익스포트 툴, DOP 시뮬 = houdini_mcp_dop 의 캐시 툴.
 
     source 가 이미 캐시 노드면 그것을 다시 굽는다. 아니면 그 아래에 File Cache
     SOP 을 새로 만들어 잇는다. 노드 이름은 무엇을 굽는지 드러나게 짓는다
@@ -155,9 +185,10 @@ def write_cache(
         frame_start: 시작 프레임. 생략하면 현재 프레임 하나만.
         frame_end: 끝 프레임.
         name: 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로.
-        background: True 면 File Cache SOP 의 "Save to Disk in Background" 로 굽는다.
-            긴 범위를 앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다.
-            이 호출은 완료를 기다리지 않으므로 파일 확인은 cache_status 로 한다.
+        background: True 면 씬 스냅샷을 별도 hython 프로세스로 넘겨 굽는다. 긴 범위를
+            앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 한 번은 저장한
+            씬이어야 하고, 사용자의 씬 파일은 덮어쓰지 않는다. 이 호출은 완료를 기다리지
+            않으므로 job_status(job) 나 cache_status 로 확인한다.
     """
     if not comment or not comment.strip():
         raise ValueError(
@@ -174,11 +205,12 @@ def write_cache(
         parent = node.parent()
         if parent is None:
             raise ValueError(f"{source} 의 부모를 찾지 못해 캐시를 만들 수 없습니다.")
+        cache_type = _cache_type()
         try:
-            cache = parent.createNode(CACHE_TYPE, node_name=name)
+            cache = parent.createNode(cache_type, node_name=name)
         except hou.OperationFailed as exc:
             raise ValueError(
-                f"{parent.path()} 안에 {CACHE_TYPE} 을 만들지 못했습니다 ({exc}). "
+                f"{parent.path()} 안에 {cache_type} 을 만들지 못했습니다 ({exc}). "
                 f"SOP 네트워크 안의 노드를 source 로 주세요."
             ) from exc
         cache.setFirstInput(node)
@@ -217,15 +249,31 @@ def write_cache(
         if trange is not None:
             trange.set("off")
 
-    # 백그라운드는 File Cache SOP 의 전용 버튼을 쓴다(실측으로 동작 확인). ROP 의
-    # executebackground 와 달리 이 버튼은 실제로 굽는다.
-    button_name = "cookoutputnode" if background else "execute"
-    execute = cache.parm(button_name)
+    execute = cache.parm("execute")
     if execute is None:
         raise ValueError(
-            f"{cache.path()} 에 {button_name} 버튼이 없습니다. 이 타입은 write_cache 로 "
-            f"구울 수 없습니다."
+            f"{cache.path()} 에 execute 버튼이 없습니다. 이 타입은 write_cache 로 "
+            f"구울 수 없습니다. ROP 이면 run_rop 을 쓰세요."
         )
+    if background:
+        # 우리 hython 프로세스에서 같은 execute 버튼을 누른다. 잡 파일이 남아
+        # job_status 로 진행과 결과를 볼 수 있다(File Cache 의 자체 백그라운드
+        # 버튼은 pid 도 로그도 남기지 않는다).
+        expected = [f["path"] for f in _written_files(cache, start, end)]
+        job = rop.launch(
+            cache, f"{cache.path()} 캐시", button="execute", kind="cache", expected=expected
+        )
+        return {
+            "path": cache.path(),
+            "created": created,
+            "comment": cache.comment(),
+            "frame_start": start,
+            "frame_end": end,
+            "file": _output_file(cache),
+            "expected_files": expected[:MAX_LIST],
+            "background": True,
+            "job": job,
+        }
     try:
         execute.pressButton()
     except hou.OperationFailed as exc:
@@ -246,17 +294,12 @@ def write_cache(
         "files": files,
         "written_count": len(written),
         "total_bytes": sum(f.get("bytes", 0) for f in written),
-        "background": background,
+        "background": False,
     }
-    if background:
-        result["note"] = (
-            "백그라운드로 굽습니다. 이 호출은 완료를 기다리지 않으므로 위의 파일 "
-            "목록은 아직 비어 있을 수 있습니다. cache_status 로 확인하세요."
-        )
     errors = [e for e in cache.errors() if e.strip()]
     if errors:
         result["errors"] = [e[:1200] for e in errors[:5]]
-    if not written and not background:
+    if not written:
         result["warning"] = (
             "파일이 하나도 생기지 않았습니다. 경로에 쓸 권한이 있는지, 입력 "
             "지오메트리가 비어 있지 않은지 확인하세요."
@@ -265,7 +308,7 @@ def write_cache(
 
 
 @tool()
-def list_caches(root: str = "/obj", depth: int = 4) -> dict[str, Any]:
+def list_caches(root: str = "/", depth: int = 5) -> dict[str, Any]:
     """씬에 있는 캐시 노드를 전부 찾는다.
 
     무엇이 구워져 있는지, 어디에 쓰였는지 훑을 때 쓴다. 개별 상태는

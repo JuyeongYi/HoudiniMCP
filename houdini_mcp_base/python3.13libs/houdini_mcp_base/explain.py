@@ -1,7 +1,7 @@
 """노드 하나를 한 번에 설명하는 툴.
 
 노드 하나를 이해하려면 지금까지 다섯 번을 물어야 했다 - `node_info` 로 타입과
-연결을, `get_parms` 로 바뀐 값을, `node_type_help` 로 이게 무슨 노드인지,
+연결을, `list_parms` 로 바뀐 값을, `node_type_info` 로 이게 무슨 노드인지,
 `node_errors` 로 왜 안 나오는지, `geometry_stats` 로 결과가 얼마나 나왔는지.
 왕복이 늘수록 모델이 다른 것을 놓친다.
 
@@ -20,8 +20,9 @@ import hou
 
 from houdini_mcp import tool
 
+from . import helpdocs
+from ._common import messages as _messages
 from .context import _references
-from .diagnose import _messages
 
 MAX_PARMS = 60
 """보여줄 비기본값 파라미터 수 상한. 이보다 많으면 list_parms 로 넘긴다."""
@@ -41,23 +42,30 @@ def _require(path: str) -> hou.Node:
 
 
 def _purpose(node: hou.Node, max_help: int) -> dict[str, Any]:
-    """이게 무슨 노드인지. 타입 라벨과 내장 도움말 앞부분."""
+    """이게 무슨 노드인지. 타입 라벨과 도움말 요약·태그·입력 설명.
+
+    컴파일된 빌트인은 내장 도움말이 비어 있다(실측). 설치본의 nodes.zip 에서 읽는다
+    (helpdocs). 그것도 없으면 문서 URL 이라도 준다 - 없다고만 하면 다음에 할 일이 없다.
+    """
     node_type = node.type()
     out: dict[str, Any] = {"label": node_type.description()}
     if node_type.deprecated():
         out["deprecated"] = True
-    try:
-        text = (node_type.embeddedHelp() or "").strip()
-    except hou.OperationFailed:
-        text = ""
-    if text:
-        out["help"] = text[:max_help]
-        if len(text) > max_help:
-            out["help_truncated"] = True
-            out["help_more"] = "node_type_help 로 전체를 볼 수 있습니다."
+    doc = helpdocs.node_help(node_type)
+    if doc is not None:
+        summary = doc["summary"][:max_help]
+        if summary:
+            out["summary"] = summary
+        if doc["tags"]:
+            out["tags"] = doc["tags"]
+        if doc["inputs"]:
+            out["inputs"] = [{"label": i["label"], "help": i["help"][:200]} for i in doc["inputs"]][:8]
+        out["help_source"] = doc["source"]
+        out["help_more"] = (
+            f"파라미터 설명은 node_type_info(category={node_type.category().name()!r}, "
+            f"type_name={node_type.name()!r}, include_help='parms') 로 봅니다."
+        )
     else:
-        # 컴파일된 빌트인은 내장 도움말이 비어 있는 경우가 많다(실측). 그럴 때는
-        # 문서 URL 이라도 준다 - 없다고만 하면 다음에 할 일이 없다.
         try:
             url = node_type.defaultHelpUrl() or ""
         except hou.OperationFailed:
@@ -200,8 +208,8 @@ def _geometry(node: hou.Node) -> dict[str, Any] | None:
     size = geo.boundingBox().sizevec()
     groups = [g.name() for g in geo.primGroups()] + [g.name() for g in geo.pointGroups()]
     return {
-        "points": len(geo.points()),
-        "prims": len(geo.prims()),
+        "points": geo.pointCount(),
+        "prims": geo.primCount(),
         "point_attribs": [a.name() for a in geo.pointAttribs()],
         "prim_attribs": [a.name() for a in geo.primAttribs()],
         "detail_attribs": [a.name() for a in geo.globalAttribs()],
@@ -224,14 +232,14 @@ def explain_node(path: str, max_help_chars: int = MAX_HELP) -> dict[str, Any]:
       - 결과가 얼마나 나오는가: 포인트·프리미티브 수, 어트리뷰트, 바운딩 박스
 
     더 자세히 봐야 하면 그때 전용 툴을 부른다 - 파라미터 전체는 `list_parms`,
-    도움말 전체는 `node_type_help`, 어트리뷰트 값은 `attribute_values`.
+    파라미터 설명은 `node_type_info(include_help="parms")`, 어트리뷰트 값은 `attribute_values`.
 
     씬을 바꾸지 않는다. 다만 지오메트리를 읽으면서 아직 쿡되지 않은 노드가 쿡될
     수 있다.
 
     Args:
         path: 노드 경로. 예: /obj/castle/wall_body
-        max_help_chars: 타입 도움말을 몇 자까지 실을지.
+        max_help_chars: 타입 도움말 요약을 몇 자까지 실을지.
     """
     node = _require(path)
     parent = node.parent()

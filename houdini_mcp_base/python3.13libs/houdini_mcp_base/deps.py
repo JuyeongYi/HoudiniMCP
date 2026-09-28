@@ -19,20 +19,24 @@ Houdini 의 의도된 동작이고(어차피 설치본과 함께 온다), 대신
 컨텍스트를 가리지 않으므로 base 에 있다. 처음에는 houdini_mcp_io 에 있었고,
 mat 의 list_textures 가 같은 순회를 이미지만 따로 하고 있었다. 합쳤다 - 텍스처
 목록은 `list_dependencies(kinds=["Image"])` 다. 이미지 **내용**(해상도·채널·
-컬러스페이스)은 houdini_mcp_mat 의 `texture_info` 가 읽는다.
+컬러스페이스)은 houdini_mcp_render 의 `image_info` 가 읽는다.
+
+씬을 다른 기계로 옮길 수 있는지의 **판정**(없는 파일, 박힌 절대 경로, $HIP 밖
+참조, 빈 시퀀스)은 `list_dependencies(check="portability")` 다. 예전 validate_scene
+툴을 흡수했다 - 같은 순회를 두 툴이 따로 하고 있었다.
 """
 
 from __future__ import annotations
 
 import shutil
 from pathlib import Path, PurePosixPath
-from typing import Any, Iterable, Iterator, Sequence
+from typing import Any, Iterable, Iterator, Literal, Sequence
 
 import hou
 
 from houdini_mcp import tool, undoable
 
-from . import paths
+from . import paths, rop
 
 def truncate(items: Iterable[Any], limit: int) -> tuple[list[Any], int]:
     """목록을 잘라 (보여줄 것, 전체 수) 로. 모델 컨텍스트를 태우지 않기 위해서."""
@@ -40,24 +44,39 @@ def truncate(items: Iterable[Any], limit: int) -> tuple[list[Any], int]:
     return collected[:limit], len(collected)
 
 
-OUTPUT_PARMS = frozenset(
-    {
-        "sopoutput",
-        "lopoutput",
-        "copoutput",
-        "dopoutput",
-        "chopoutput",
-        "picture",
-        "vm_picture",
-        "outputimage",
-        "rendergallerysource",
-    }
-)
-"""씬이 **쓰는** 곳이지 **읽는** 곳이 아닌 파라미터.
+OUTPUT_PARMS = frozenset(rop.OUTPUT_PARMS) | {"rendergallerysource"}
+"""씬이 **쓰는** 곳이지 **읽는** 곳이 아닌 파라미터. 목록은 rop 모듈 하나에 둔다.
 
 `hou.fileReferences()` 는 이것도 함께 준다. 아직 렌더하지 않은 출력 경로를
 "없는 파일"이라고 보고하면 거짓 경보가 되므로 role 로 갈라 둔다.
 """
+
+ROP_ONLY_OUTPUT_PARMS = frozenset({"filename"})
+"""이름만으로는 출력이라고 못 하는 파라미터. ROP 노드에 달렸을 때만 출력이다.
+
+22.0.368 실측: `filename` 은 Driver/alembic, Sop/rop_alembic, Top/ropalembic 에서는
+출력이지만 Cop/file, Cop2/file, Sop/heightfield_file, Sop/gltf, Sop/lidarimport,
+Sop/attribfrommap, Vop/agent* 등 60여 타입에서는 **읽는** 파일이다. 이름만 보고
+출력으로 치면 이 노드들의 없는 입력 파일이 감사에서 조용히 빠진다.
+"""
+
+
+def is_output_parm(parm: hou.Parm | None) -> bool:
+    """씬이 쓰는 경로 파라미터인가. 애매한 이름은 노드가 ROP 일 때만 출력으로 본다."""
+    if parm is None or parm.name() not in OUTPUT_PARMS:
+        return False
+    if parm.name() not in ROP_ONLY_OUTPUT_PARMS:
+        return True
+    return is_rop_node(parm.node())
+
+
+def is_rop_node(node: hou.Node) -> bool:
+    """Driver 네트워크의 ROP, 또는 다른 컨텍스트에 놓인 ROP 노드(rop_alembic, ropalembic)."""
+    if isinstance(node, hou.RopNode) or node.type().category().name() == "Driver":
+        return True
+    # 네임스페이스와 버전을 떼고 본다: labs::rop_zibravdb_compress::1.0 -> rop_zibravdb_compress
+    base = node.type().nameComponents()[2]
+    return base.startswith("rop")
 
 MAX_LISTED = 200
 """응답에 담을 참조 수 상한. 씬이 크면 목록만으로 컨텍스트가 탄다."""
@@ -102,7 +121,7 @@ def reference_entry(parm: hou.Parm | None, raw: str) -> dict[str, Any]:
         "raw": raw,
         "resolved": resolved,
         "kind": parm_file_kind(parm),
-        "role": "output" if (parm is not None and parm.name() in OUTPUT_PARMS) else "input",
+        "role": "output" if is_output_parm(parm) else "input",
         "sequence": is_sequence,
     }
     if is_sequence:
@@ -144,14 +163,83 @@ def resolved_files(entry: dict[str, Any]) -> list[Path]:
 # --------------------------------------------------------------------------
 
 
+FIX_HINTS = {
+    "missing": (
+        "파일이 없습니다. probe_file 로 경로가 제대로 풀리는지 보고, 옮겨진 것이면 "
+        "remap_paths 로 한 번에 고치세요."
+    ),
+    "absolute_path": (
+        "절대 경로가 박혀 있습니다. remap_paths(find='<프로젝트 디렉토리>', "
+        "replace='$HIP') 로 바꾸면 다른 기계에서도 풀립니다."
+    ),
+    "outside_hip": (
+        "$HIP 밖을 참조합니다. 씬 파일만 옮기면 깨집니다. collect_dependencies 로 "
+        "프로젝트 안으로 모으고 relink=True 를 주세요."
+    ),
+    "inside_houdini_install": (
+        "Houdini 설치($HFS) 안의 파일입니다. 같은 버전이 깔린 곳에서는 풀리지만, "
+        "납품물에 포함되지는 않습니다."
+    ),
+    "empty_sequence": (
+        "시퀀스 참조인데 실제 파일이 한 장도 없습니다. 캐시를 아직 굽지 않았거나 "
+        "프레임 패딩($F4 vs $F)이 실제 파일과 다를 수 있습니다."
+    ),
+}
+
+SEVERITY = {
+    "missing": 0,
+    "empty_sequence": 1,
+    "absolute_path": 2,
+    "outside_hip": 3,
+    "inside_houdini_install": 4,
+}
+"""가장 아픈 것이 위로 오게. 없는 파일 > 빈 시퀀스 > 절대 경로 > 밖 참조."""
+
+
+def _portability(entries: list[dict[str, Any]], limit: int) -> dict[str, Any]:
+    """이식성 판정. 문제마다 무엇을 하면 되는지(fixes)를 함께 준다."""
+    hip_path = Path(hou.hipFile.path())
+    saved = hip_path.exists()
+    issues: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    for entry in entries:
+        flags = portability_flags(entry)
+        if not flags:
+            continue
+        for flag in flags:
+            counts[flag] = counts.get(flag, 0) + 1
+        issues.append({key: entry.get(key) for key in (
+            "node", "node_type", "comment", "parm", "raw", "resolved", "kind")} | {"flags": flags})
+    issues.sort(key=lambda i: min(SEVERITY.get(f, 9) for f in i["flags"]))
+    shown, total = truncate(issues, max(1, limit))
+    result: dict[str, Any] = {
+        "saved": saved,
+        "hip_dir": paths.expand("$HIP"),
+        "issue_count": total,
+        "blocking_count": counts.get("missing", 0) + counts.get("empty_sequence", 0),
+        "portable": total == 0,
+        "by_flag": dict(sorted(counts.items())),
+        "fixes": {flag: FIX_HINTS[flag] for flag in sorted(counts) if flag in FIX_HINTS},
+        "issues": shown,
+        "issues_truncated": max(0, total - len(shown)),
+    }
+    if not saved:
+        result["saved_note"] = (
+            "씬을 아직 저장하지 않아 $HIP 이 임시 위치입니다. outside_hip 판정은 "
+            "저장한 뒤에 다시 보세요(save_scene)."
+        )
+    return result
+
+
 @tool()
 def list_dependencies(
     kinds: Sequence[str] | None = None,
     missing_only: bool = False,
     include_outputs: bool = False,
     limit: int = MAX_LISTED,
+    check: Literal["none", "portability"] = "none",
 ) -> dict[str, Any]:
-    """씬이 참조하는 외부 파일을 전부 나열하고, 실제로 있는지 확인한다.
+    """씬이 참조하는 외부 파일을 전부 나열하고, 실제로 있는지 확인한다. 이식성 판정도 한다.
 
     `hou.fileReferences()` 로 얻는다. 파라미터를 문자열로 훑지 않으므로 식이
     걸린 참조도 빠지지 않는다.
@@ -162,8 +250,9 @@ def list_dependencies(
     출력 경로(ROP 의 sopoutput, picture 등)는 기본적으로 빼 둔다. 아직 렌더하지
     않은 경로를 "없는 파일"로 보고하면 거짓 경보이기 때문이다.
 
-    이미지 파일의 해상도·채널·컬러스페이스가 필요하면 `texture_info`
-    (houdini_mcp_mat)를 쓴다. 여기서는 파일이 있는지, 몇 바이트인지까지다.
+    `check="portability"` 면 씬을 다른 기계로 옮길 수 있는지 판정한다 - 없는 파일,
+    `$HIP` 없이 박힌 절대 경로, $HIP 밖 참조, 빈 시퀀스. 문제마다 무엇을 하면 되는지
+    (fixes)를 함께 준다. 씬을 저장하기 전이면 $HIP 이 임시 위치라 그 사실을 먼저 알린다.
 
     Args:
         kinds: hou.fileType 이름으로 거른다. Geometry / Image / Otl / Usd /
@@ -172,6 +261,7 @@ def list_dependencies(
         missing_only: True 면 없는 파일만.
         include_outputs: True 면 출력 경로 파라미터도 함께 낸다.
         limit: 목록에 담을 최대 개수. 집계는 전체를 대상으로 한다.
+        check: none(목록만) / portability(이식성 판정과 고칠 방법까지).
     """
     entries = [
         e
@@ -179,17 +269,16 @@ def list_dependencies(
         if include_outputs or e["role"] == "input"
     ]
     missing = [e for e in entries if not e.get("exists")]
-    if missing_only:
-        entries = missing
+    listed = missing if missing_only else entries
 
     by_kind: dict[str, int] = {}
     total_bytes = 0
-    for entry in entries:
+    for entry in listed:
         by_kind[entry["kind"]] = by_kind.get(entry["kind"], 0) + 1
         total_bytes += entry.get("total_bytes", entry.get("bytes", 0) or 0)
 
-    shown, total = truncate(entries, max(1, limit))
-    return {
+    shown, total = truncate(listed, max(1, limit))
+    result: dict[str, Any] = {
         "hip": hou.hipFile.path(),
         "count": total,
         "missing_count": len(missing),
@@ -197,11 +286,12 @@ def list_dependencies(
         "total_bytes": total_bytes,
         "references": shown,
         "truncated": max(0, total - len(shown)),
-        "note": (
-            "이미지 내용(해상도·채널·컬러스페이스)은 texture_info 를, "
-            "씬 이식성 판정은 validate_scene 을 쓰세요."
-        ),
     }
+    if check == "portability":
+        result["portability"] = _portability(entries, limit)
+    else:
+        result["note"] = "씬 이식성 판정은 check='portability' 로, 이미지 내용은 image_info 로 보세요."
+    return result
 
 
 # --------------------------------------------------------------------------
@@ -461,7 +551,7 @@ def remap_paths(
 
 
 # --------------------------------------------------------------------------
-# 이식성 판정에 쓰는 공통 판단 (check 모듈이 쓴다)
+# 이식성 판정에 쓰는 공통 판단 (list_dependencies(check="portability") 가 쓴다)
 # --------------------------------------------------------------------------
 
 

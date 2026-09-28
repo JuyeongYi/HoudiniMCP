@@ -7,24 +7,34 @@ Houdini 문서에는 `rad1`/`rad2` 가 아예 없다 - 라벨 "Radius" 하나뿐
 여기 있는 툴은 노드를 만들지 않고 타입 정의에서 직접 읽는다. 씬을 건드리지
 않으므로 마음껏 조회해도 된다.
 
+노드가 무엇을 하는지는 설치본의 도움말(`$HFS/houdini/help/nodes.zip`)에서 읽는다
+(helpdocs 모듈). 컴파일된 빌트인은 embeddedHelp() 가 비어 있기 때문이다.
+"하려는 일 -> 노드 타입" 은 `list_node_types(query=...)` 가 도움말 요약·태그·Tab
+메뉴 위치까지 뒤져 찾는다 - 외부 서비스 없이 설치본 안에서 끝난다.
+
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
 
+import fnmatch
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
 from houdini_mcp import tool
 
-from . import paths
+from . import helpdocs, paths
+from ._common import require, suggest
 
 MAX_TYPES = 200
 """한 번에 돌려줄 노드 타입 수 상한. Sop 만 1,690개라 전부 주면 읽히지 않는다."""
 
 MAX_MENU = 40
+
+MAX_PARMS = 250
+"""node_type_info 가 한 번에 줄 파라미터 수. pyrosolver 처럼 수백 개인 타입이 있다."""
 
 # 벡터 파라미터의 성분 접미사. 템플릿은 튜플 이름(`rad`)만 주므로 실제 이름
 # (`rad1`, `rad2`)을 이 규칙으로 편다. Sop 1,690개 전수로 검증했다.
@@ -47,23 +57,38 @@ MULTIPARM_FOLDERS = ("MultiparmBlock", "ScrollingMultiparmBlock", "TabbedMultipa
 def _category(name: str) -> Any:
     cats = hou.nodeTypeCategories()
     if name not in cats:
+        close = suggest(name, cats)
         raise ValueError(
-            f"그런 카테고리가 없습니다: {name}. 쓸 수 있는 것: {', '.join(sorted(cats))}"
+            f"그런 카테고리가 없습니다: {name}."
+            + (f" 혹시: {', '.join(close)}." if close else "")
+            + f" 쓸 수 있는 것: {', '.join(sorted(cats))}"
         )
     return cats[name]
 
 
 def _find_type(category: str, type_name: str) -> Any:
-    types = _category(category).nodeTypes()
+    """타입을 찾는다. 버전 없이 준 이름은 Houdini 가 고르는 기본 버전으로 푼다."""
+    cat = _category(category)
+    types = cat.nodeTypes()
     if type_name in types:
         return types[type_name]
-    # 버전 접미사를 붙인 이름(box::2.0)만 있는 경우를 짚어 준다.
-    close = sorted(n for n in types if n.split("::")[0] == type_name)
-    if close:
-        raise ValueError(
-            f"{category}/{type_name} 은 없고 버전이 붙은 것만 있습니다: {', '.join(close[:5])}"
-        )
-    raise ValueError(f"{category}/{type_name} 노드 타입이 없습니다.")
+    # 버전이 붙은 것만 있으면(voronoifracture::3.0) Houdini 의 선호 순서로 고른다.
+    versioned = [t for n, t in types.items() if n.split("::")[0] == type_name]
+    if versioned:
+        order = versioned[0].namespaceOrder()
+        for name in order:
+            if name in types:
+                return types[name]
+        return sorted(versioned, key=lambda t: t.name())[-1]
+    close = suggest(type_name, types)
+    by_label = {t.description().lower(): n for n, t in types.items()}
+    close += [by_label[label] for label in suggest(type_name.lower(), by_label)]
+    close = list(dict.fromkeys(close))[:5]
+    raise ValueError(
+        f"{category}/{type_name} 노드 타입이 없습니다."
+        + (f" 비슷한 것: {', '.join(close)}." if close else "")
+        + f" list_node_types(category={category!r}, query='<하려는 일>') 로 찾아보세요."
+    )
 
 
 def _expand(template: Any) -> tuple[list[str], str | None]:
@@ -106,6 +131,7 @@ def _describe(template: Any, folder: str, multi: bool, detailed: bool) -> list[d
     default = default_getter() if default_getter else None
 
     menu = None
+    menu_extra: dict[str, Any] = {}
     if detailed and hasattr(template, "menuItems"):
         try:
             items = list(template.menuItems() or [])
@@ -115,6 +141,17 @@ def _describe(template: Any, folder: str, multi: bool, detailed: bool) -> list[d
             labels = list(template.menuLabels() or [])
             menu = [{"value": v, "label": labels[i] if i < len(labels) else v}
                     for i, v in enumerate(items[:MAX_MENU])]
+            if len(items) > MAX_MENU:
+                menu_extra["menu_truncated"] = len(items)
+        elif getattr(template, "itemGeneratorScript", lambda: "")():
+            # 스크립트로 채우는 메뉴는 인스턴스가 있어야 채워진다.
+            menu_extra["dynamic_menu"] = "노드를 만든 뒤 parm_info 로 보세요."
+    help_text = ""
+    if detailed:
+        try:
+            help_text = template.help() or ""
+        except (hou.OperationFailed, AttributeError):
+            help_text = ""
 
     conditionals = None
     if detailed:
@@ -149,6 +186,17 @@ def _describe(template: Any, folder: str, multi: bool, detailed: bool) -> list[d
             record["multiparm"] = True
         if menu:
             record["menu"] = menu
+        record.update(menu_extra)
+        if help_text:
+            record["tooltip"] = help_text
+        if detailed:
+            for key, getter in (("min", "minValue"), ("max", "maxValue")):
+                method = getattr(template, getter, None)
+                if method is not None:
+                    try:
+                        record[key] = method()
+                    except hou.OperationFailed:
+                        pass
         if conditionals:
             record["conditionals"] = conditionals
         out.append(record)
@@ -163,6 +211,8 @@ _LABEL_HOSTS = {
     "Top": ("/obj", "topnet"),
     "Lop": ("/stage", None),
     "Driver": ("/out", None),
+    "Cop": ("/obj", "copnet"),
+    "Vop": ("/mat", None),
 }
 """컴파일 노드의 라벨을 읽으려고 임시 인스턴스를 놓을 자리. 카테고리 -> (부모, 감쌀 네트워크)."""
 
@@ -263,79 +313,194 @@ def _origin(node_type: Any) -> dict[str, Any]:
     return {"source": source, "library": library.name}
 
 
+def _search_text(category: str, name: str, node_type: Any) -> tuple[str, dict[str, Any]]:
+    """의도 검색에 쓸 글과, 결과에 붙일 설명(도움말 첫 줄·태그·Tab 메뉴)."""
+    summary, tags = helpdocs.summary_line(node_type)
+    menu = helpdocs.tab_menu(category, name)
+    extra: dict[str, Any] = {}
+    if summary:
+        extra["summary"] = summary
+    if tags:
+        extra["tags"] = tags
+    if menu:
+        extra["tab_menu"] = list(menu)
+    text = " ".join([summary, " ".join(tags), " ".join(menu)])
+    return text.lower(), extra
+
+
+QueryMode = Literal["any", "all"]
+
+
 @tool()
 def list_node_types(
-    category: str = "Sop", pattern: str = "*", include_hidden: bool = False
+    category: str = "Sop",
+    pattern: str = "*",
+    query: str | None = None,
+    offset: int = 0,
+    limit: int = MAX_TYPES,
+    parent: str | None = None,
+    include_hidden: bool = False,
+    match: QueryMode = "any",
 ) -> dict[str, Any]:
-    """카테고리에서 쓸 수 있는 노드 타입을 찾는다.
+    """카테고리에서 쓸 수 있는 노드 타입을 찾는다. 무슨 노드를 써야 할지 모를 때 먼저 부른다.
 
-    무슨 노드를 써야 할지 모를 때 먼저 부른다. 이름만으로 찾지 못하면 라벨로도
-    걸린다.
+    두 가지로 찾는다.
+
+    - `pattern`: 이름이나 라벨에 대한 와일드카드. 예: "copy*", "*scatter*"
+    - `query`: 하려는 일을 키워드로. 설치본 도움말의 요약·태그와 Tab 메뉴 위치
+      (예: "Geometry/Copying")까지 뒤진다. 예: "fracture", "hair guide", "loop retime"
+
+    결과마다 도움말 첫 줄(summary)과 Tab 메뉴 위치를 붙이므로 이름을 몰라도 고를 수
+    있다. 고른 뒤에는 `node_type_info` 로 파라미터와 입출력을 본다.
+
+    `parent` 에 네트워크 경로를 주면 그 안에 만들 수 있는 카테고리를 알아서 고른다.
 
     Args:
         category: Sop / Object / Dop / Cop / Top / Chop / Driver / Lop / Vop 등.
-        pattern: 이름이나 라벨에 대한 와일드카드. 예: "copy*", "*scatter*"
+            틀리면 쓸 수 있는 목록을 알려 준다. parent 를 주면 무시한다.
+        pattern: 이름이나 라벨에 대한 와일드카드. 대소문자를 가리지 않는다.
+        query: 하려는 일의 키워드. 공백으로 여러 개를 준다.
+        offset: 몇 번째 결과부터 줄지. truncated 이면 offset 을 늘려 다음을 본다.
+        limit: 한 번에 줄 개수. 최대 200.
+        parent: 노드를 만들 네트워크 경로. 예: /obj/geo1 -> Sop
         include_hidden: 숨김·폐기 노드까지 포함한다.
+        match: query 의 키워드를 하나라도(any) 또는 전부(all) 포함해야 하는지.
     """
-    import fnmatch
+    if parent:
+        network = require(parent)
+        child_category = network.childTypeCategory()
+        if child_category is None:
+            raise ValueError(f"{parent} 는 안에 노드를 둘 수 있는 네트워크가 아닙니다.")
+        category = child_category.name()
+    if not 1 <= limit <= MAX_TYPES:
+        raise ValueError(f"limit 은 1 이상 {MAX_TYPES} 이하여야 합니다: {limit}")
+    if offset < 0:
+        raise ValueError(f"offset 은 0 이상이어야 합니다: {offset}")
 
+    words = [w.lower() for w in (query or "").split() if w]
+    lowered = pattern.lower()
     types = _category(category).nodeTypes()
     matched = []
     for name, node_type in sorted(types.items()):
         if not include_hidden and (node_type.hidden() or node_type.deprecated()):
             continue
         label = node_type.description()
-        if not (fnmatch.fnmatch(name, pattern) or fnmatch.fnmatchcase(label.lower(), pattern.lower())):
+        if not (fnmatch.fnmatchcase(name.lower(), lowered) or fnmatch.fnmatchcase(label.lower(), lowered)):
             continue
-        entry = {"name": name, "label": label}
+        if "/" in name:
+            # 다른 HDA 안에서만 쓰는 내부 타입(Sop/rbdmaterialfracture::2.0::...)은 만들 수 없다.
+            continue
+        entry: dict[str, Any] = {"name": name, "label": label}
+        if words:
+            text, extra = _search_text(category, name, node_type)
+            title = f"{name} {label}".lower()
+            hits = [w for w in words if w in title or w in text]
+            if not hits or (match == "all" and len(hits) < len(words)):
+                continue
+            # 이름·라벨에 걸린 말은 도움말에만 걸린 말보다 무겁게 친다.
+            entry["score"] = sum(2 if w in title else 1 for w in hits)
+            entry.update(extra)
         if node_type.deprecated():
             entry["deprecated"] = True
         if node_type.hidden():
             entry["hidden"] = True
         matched.append(entry)
 
+    if words:
+        matched.sort(key=lambda e: (-e["score"], e["name"]))
+    page = matched[offset: offset + limit]
+    if not words:
+        # 검색 없이 훑을 때도 무엇을 하는 노드인지 알 수 있게 한 줄씩 붙인다.
+        for entry in page:
+            summary, _tags = helpdocs.summary_line(types[entry["name"]])
+            if summary:
+                entry["summary"] = summary
+    for entry in page:
+        entry["origin"] = _origin(types[entry["name"]])["source"]
+
     total = len(matched)
-    return {
+    result: dict[str, Any] = {
         "category": category,
         "pattern": pattern,
+        "query": query,
         "total": total,
-        "types": matched[:MAX_TYPES],
-        "truncated": total > MAX_TYPES,
+        "offset": offset,
+        "types": page,
+        "truncated": offset + len(page) < total,
     }
+    if result["truncated"]:
+        result["next_offset"] = offset + len(page)
+    if not total:
+        result["hint"] = (
+            "맞는 타입이 없습니다. query 를 더 일반적인 말로 바꾸거나(예: 'break', 'copy'), "
+            "pattern 을 '*' 로 두거나, 다른 category 를 보세요."
+        )
+        result["categories"] = sorted(hou.nodeTypeCategories())
+    return result
+
+
+HelpPart = Literal["none", "summary", "parms", "inputs", "all"]
 
 
 @tool()
 def node_type_info(
-    category: str, type_name: str, parm_pattern: str = "*", detailed: bool = False
+    category: str,
+    type_name: str,
+    parm_pattern: str = "*",
+    detailed: bool = False,
+    include_help: HelpPart = "summary",
+    search: str | None = None,
 ) -> dict[str, Any]:
-    """노드를 만들기 전에 그 타입의 파라미터와 입출력을 본다.
+    """노드를 만들기 전에 그 타입의 파라미터·입출력·도움말을 본다.
 
     노드를 만들지 않으므로 씬을 건드리지 않는다. 벡터 파라미터는 성분 이름으로
     펼쳐서 준다 - `rad` 가 아니라 `rad1`/`rad2` 로 나오므로 set_parms 에 그대로
-    쓸 수 있다.
+    쓸 수 있다. 버전 없이 준 이름(`copytopoints`)은 Houdini 가 고르는 기본 버전으로 푼다.
+
+    입출력 포트 라벨도 준다. RBD Bullet Solver 처럼 입력이 여럿인 노드는 몇 번이
+    제약이고 몇 번이 충돌체인지 모르고 이으면 조용히 틀린다.
+
+    도움말은 설치본의 nodes.zip 에서 읽는다(빌트인은 내장 도움말이 비어 있다).
+    `include_help="parms"` 면 파라미터마다 설명(`help`)을 붙인다.
 
     Args:
         category: Sop / Object / Dop 등.
         type_name: 노드 타입 이름. 예: tube, copytopoints::2.0
         parm_pattern: 파라미터 이름 와일드카드. 공백으로 여러 개를 줄 수 있다.
             예: "rad* height cols". 기본은 전부.
-        detailed: True 면 메뉴 항목과 조건부 활성식(DisableWhen)까지 준다.
-
-    입출력 포트 라벨도 준다. RBD Bullet Solver 처럼 입력이 여럿인 노드는 몇 번이
-    제약이고 몇 번이 충돌체인지 모르고 이으면 조용히 틀린다.
+        detailed: True 면 메뉴 항목·범위·툴팁·조건부 활성식(DisableWhen)까지 준다.
+        include_help: none / summary(요약·태그) / parms(파라미터 설명) /
+            inputs(입출력 설명) / all.
+        search: 파라미터 이름·라벨·폴더·도움말에서 찾을 말. 공백으로 여러 개(OR).
+            예: "velocity", "substep"
     """
-    import fnmatch
-
-    patterns = parm_pattern.split() or ["*"]
+    patterns = [p.lower() for p in parm_pattern.split()] or ["*"]
+    words = [w.lower() for w in (search or "").split() if w]
     node_type = _find_type(category, type_name)
+
+    doc = helpdocs.node_help(node_type) if include_help != "none" or words else None
+    parm_help = helpdocs.parm_help_map(node_type, doc) if doc else {}
+
     parms: list[dict[str, Any]] = []
     for folder, template, multi in _walk(node_type.parmTemplateGroup().entries()):
         if type(template).__name__.replace("ParmTemplate", "") in UI_ONLY:
             continue
         for record in _describe(template, folder, multi, detailed):
-            if any(fnmatch.fnmatch(record["name"], p) for p in patterns):
-                parms.append(record)
+            if not any(fnmatch.fnmatchcase(record["name"].lower(), p) for p in patterns):
+                continue
+            text = parm_help.get(record.get("tuple") or record["name"]) or parm_help.get(record["name"], "")
+            if words:
+                haystack = " ".join([
+                    record["name"], record["label"], record.get("folder", ""),
+                    record.get("tooltip", ""), text,
+                ]).lower()
+                if not any(w in haystack for w in words):
+                    continue
+            if text and include_help in ("parms", "all"):
+                record["help"] = text
+            parms.append(record)
 
+    shown = parms[:MAX_PARMS]
     info: dict[str, Any] = {
         "node_type": f"{category}/{node_type.name()}",
         "label": node_type.description(),
@@ -345,9 +510,20 @@ def node_type_info(
         "deprecated": bool(node_type.deprecated()),
         "hidden": bool(node_type.hidden()),
         "parm_count": len(parms),
-        "parms": parms,
+        "parms": shown,
     }
+    if node_type.name() != type_name:
+        info["resolved_from"] = type_name
+    if len(parms) > MAX_PARMS:
+        info["truncated"] = (
+            f"파라미터 {len(parms)}개 중 {MAX_PARMS}개만 보입니다. parm_pattern 이나 search 로 좁히세요."
+        )
     info.update(_origin(node_type))
+    menu = helpdocs.tab_menu(node_type.category().name(), node_type.name())
+    if menu:
+        info["tab_menu"] = list(menu)
+    if include_help != "none":
+        info["help"] = _help_block(node_type, doc, include_help)
     if node_type.deprecated():
         try:
             info["deprecation"] = node_type.deprecationInfo()
@@ -356,30 +532,24 @@ def node_type_info(
     return info
 
 
-@tool()
-def node_type_help(category: str, type_name: str, max_chars: int = 4000) -> dict[str, Any]:
-    """노드 타입에 딸린 내장 도움말 텍스트.
-
-    Args:
-        category: Sop / Object / Dop 등.
-        type_name: 노드 타입 이름.
-        max_chars: 잘라낼 길이.
-    """
-    node_type = _find_type(category, type_name)
-    text = ""
-    try:
-        text = node_type.embeddedHelp() or ""
-    except hou.OperationFailed:
-        text = ""
-    url = ""
-    try:
-        url = node_type.defaultHelpUrl() or ""
-    except hou.OperationFailed:
-        pass
-    return {
-        "node_type": f"{category}/{node_type.name()}",
-        "label": node_type.description(),
-        "help_url": url,
-        "help": text[:max_chars],
-        "truncated": len(text) > max_chars,
+def _help_block(node_type: Any, doc: dict[str, Any] | None, part: str) -> dict[str, Any]:
+    if doc is None:
+        out: dict[str, Any] = {"available": False}
+        try:
+            url = node_type.defaultHelpUrl() or ""
+        except hou.OperationFailed:
+            url = ""
+        if url:
+            out["help_url"] = url
+        return out
+    block: dict[str, Any] = {
+        "source": doc["source"],
+        "summary": doc["summary"],
+        "tags": doc["tags"],
     }
+    if part in ("inputs", "all"):
+        block["inputs"] = [{"label": i["label"], "help": i["help"]} for i in doc["inputs"]]
+        block["outputs"] = [{"label": i["label"], "help": i["help"]} for i in doc["outputs"]]
+    if part == "all":
+        block["parameters"] = doc["parameters"][:MAX_PARMS]
+    return block
