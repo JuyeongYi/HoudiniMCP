@@ -11,6 +11,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/hda.html
 from __future__ import annotations
 
 import fnmatch
+import re
 from pathlib import Path
 from typing import Any
 
@@ -22,10 +23,41 @@ from ._common import (
     definition_summary,
     instance_paths,
     interface_parm_count,
+    persist,
     require_definition,
     require_hda_file,
     type_components,
 )
+
+# category -> Tab 메뉴 <contextNetType> 토큰. 실측(설치된 HDA 라이브러리의 실제
+# Tools.shelf 내용, Houdini 22.0.368) 으로 확인한 값이다.
+TAB_MENU_CONTEXT: dict[str, str] = {
+    "Sop": "SOP",
+    "Object": "OBJ",
+    "Dop": "DOP",
+    "Cop": "COP",
+    "Cop2": "COP2",
+    "Lop": "LOP",
+    "Vop": "VOP",
+    "Chop": "CHOP",
+    "Driver": "ROP",
+    "Shop": "SHOP",
+    "Top": "TOP",
+}
+
+# category -> Tab 메뉴 클릭 시 노드를 만드는 표준 툴 모듈. 없는 카테고리는
+# hou.pwd().createNode 로 대신한다(실측: Houdini 22 에 dop 전용 toolutils 가 없다).
+TAB_MENU_TOOLUTILS: dict[str, str] = {
+    "Sop": "soptoolutils",
+    "Object": "objecttoolutils",
+    "Cop2": "cop2toolutils",
+    "Lop": "loptoolutils",
+    "Vop": "voptoolutils",
+    "Chop": "choptoolutils",
+    "Driver": "drivertoolutils",
+    "Shop": "shoptoolutils",
+    "Top": "toptoolutils",
+}
 
 
 def _file_definitions(path: Path) -> list[hou.HDADefinition]:
@@ -275,4 +307,142 @@ def hda_info(target: str) -> dict[str, Any]:
             "check_for_external_links": options.checkForExternalLinks(),
         },
         "instances": instance_paths(definition),
+    }
+
+
+def _xml_escape(text: str) -> str:
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _current_tab_menu(definition: hou.HDADefinition) -> tuple[bool, list[str]]:
+    """지금 Tools.shelf 에서 (숨김 여부, 하위 메뉴 경로) 를 읽는다.
+
+    Tools.shelf 가 없으면 보임/최상위로 본다 - `create_hda` 가 처음 구울 때
+    아직 만들지 않는 상태다. `<contextNetType>` 이 하나도 없으면 어느
+    패인/네트워크에도 나타나지 않는다(실측) - 이걸로 hidden 을 판단한다.
+    """
+    sections = definition.sections()
+    if "Tools.shelf" not in sections:
+        return False, []
+    try:
+        text = sections["Tools.shelf"].contents()
+    except (UnicodeDecodeError, hou.OperationFailed):
+        return False, []
+    contexts = re.findall(r"<contextNetType>(.*?)</contextNetType>", text)
+    submenu_match = re.search(r"<toolSubmenu>(.*?)</toolSubmenu>", text, re.S)
+    submenu = submenu_match.group(1).split("/") if submenu_match else []
+    return not contexts, submenu
+
+
+def _build_tools_shelf(category: str, submenu: list[str], hidden: bool) -> str:
+    """정의의 기본 Tab 메뉴 항목을 표준 Tools.shelf XML 로 다시 짠다.
+
+    이 스키마는 손으로 지어낸 것이 아니다 - 이 기계에 설치된 Houdini 22.0.368
+    번들 HDA(`OPlibPlaceholder.hda` 등)의 실제 Tools.shelf 내용을 hython 으로
+    읽어 확인했다. `hou.shelves.newTool(hda_definition=...)` 는 겉보기와 달리
+    정의 파일에 실제로 저장되지 않아(실측) 쓰지 않는다 - 섹션 텍스트를 직접
+    쓴다.
+
+    한 번 부르면 Tools.shelf 전체를 이 템플릿으로 **덮어쓴다**. 손으로 더
+    복잡한 툴을 넣어 뒀다면 `set_hda_section` 으로 직접 관리하세요.
+    """
+    net_type = TAB_MENU_CONTEXT.get(category)
+    if net_type is None:
+        raise ValueError(
+            f"{category} 카테고리는 Tab 메뉴 위치를 알 수 없습니다. "
+            f"쓸 수 있는 것: {', '.join(sorted(TAB_MENU_CONTEXT))}"
+        )
+    context_tag = "" if hidden else f"<contextNetType>{net_type}</contextNetType>"
+    submenu_tag = (
+        f"<toolSubmenu>{_xml_escape('/'.join(submenu))}</toolSubmenu>" if submenu else ""
+    )
+    module = TAB_MENU_TOOLUTILS.get(category)
+    script = (
+        f"import {module}\n{module}.genericTool(kwargs, '$HDA_NAME')"
+        if module
+        else 'hou.pwd().createNode("$HDA_NAME")'
+    )
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <tool name="$HDA_DEFAULT_TOOL" label="$HDA_LABEL" icon="$HDA_ICON">
+    <toolMenuContext name="viewer">
+      {context_tag}
+    </toolMenuContext>
+    <toolMenuContext name="network">
+      <contextOpType>$HDA_TABLE_AND_NAME</contextOpType>
+      {context_tag}
+    </toolMenuContext>
+    {submenu_tag}
+    <script scriptType="python"><![CDATA[{script}]]></script>
+  </tool>
+</shelfDocument>
+"""
+
+
+@tool()
+@undoable("Set HDA options")
+def set_hda_options(
+    target: str,
+    preferred: bool | None = None,
+    hidden: bool | None = None,
+    tab_submenu: list[str] | None = None,
+    min_inputs: int | None = None,
+    max_inputs: int | None = None,
+) -> dict[str, Any]:
+    """이미 있는 HDA 정의의 메타데이터를 고친다. `create_hda` 는 구울 때만 이걸 정했다.
+
+    `min_inputs`/`max_inputs` 를 잘못 잡아도 지금까지는 다시 굽는 것 말고
+    길이 없었다(`setMinNumInputs`/`setMaxNumInputs` 가 있는데도).
+
+    `hidden`/`tab_submenu` 는 정의 안의 `Tools.shelf` 섹션을 표준 템플릿으로
+    다시 써서 반영한다 - 손으로 커스터마이즈한 Tools.shelf 가 있으면 그 내용은
+    사라진다. 그럴 때는 `hda_sections`/`get_hda_section` 으로 먼저 백업하고
+    `set_hda_section` 으로 직접 관리하세요. 실제 Tab 메뉴 표시는 GUI 에서
+    확인하세요 - HOM 에는 지금 상태를 물어볼 API 가 없다.
+
+    Args:
+        target: HDA 인스턴스의 노드 경로거나 노드 타입 이름.
+        preferred: True 면 같은 이름의 여러 버전 중 이 정의를 기본으로 쓴다.
+        hidden: True 면 Tab 메뉴에서 숨긴다. False 면 보이게 한다.
+        tab_submenu: Tab 메뉴 하위 경로. 예: ["Krafton", "Walls"]. 빈 목록을
+            주면 최상위에 둔다.
+        min_inputs: 최소 입력 개수.
+        max_inputs: 최대 입력 개수.
+    """
+    definition = require_definition(target)
+    changed: dict[str, Any] = {}
+
+    if preferred is not None:
+        definition.setIsPreferred(preferred)
+        changed["preferred"] = preferred
+    if min_inputs is not None:
+        definition.setMinNumInputs(min_inputs)
+        changed["min_inputs"] = min_inputs
+    if max_inputs is not None:
+        definition.setMaxNumInputs(max_inputs)
+        changed["max_inputs"] = max_inputs
+    if hidden is not None or tab_submenu is not None:
+        was_hidden, was_submenu = _current_tab_menu(definition)
+        new_hidden = was_hidden if hidden is None else hidden
+        new_submenu = was_submenu if tab_submenu is None else list(tab_submenu)
+        definition.addSection(
+            "Tools.shelf",
+            _build_tools_shelf(
+                definition.nodeTypeCategory().name(), new_submenu, new_hidden
+            ),
+        )
+        changed["hidden"] = new_hidden
+        changed["tab_submenu"] = new_submenu
+
+    if not changed:
+        raise ValueError(
+            "바꿀 값을 하나도 주지 않았습니다. preferred/hidden/tab_submenu/"
+            "min_inputs/max_inputs 중 하나 이상을 주세요."
+        )
+
+    saved = persist(definition)
+    return {
+        "definition": definition_summary(definition),
+        "changed": changed,
+        "saved_to": saved,
     }

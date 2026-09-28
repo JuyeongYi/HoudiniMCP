@@ -33,8 +33,8 @@ from typing import Any
 import hou
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base import paths
 
+from . import paths
 from ._common import require_directory, require_hda_file
 
 BINARY_SUFFIXES = (".gz", ".bgeo", ".pic", ".bhclassic")

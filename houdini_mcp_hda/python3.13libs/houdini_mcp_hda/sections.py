@@ -23,7 +23,8 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/HDASection.htm
 
 from __future__ import annotations
 
-from typing import Any
+import difflib
+from typing import Any, Literal
 
 import hou
 
@@ -106,6 +107,7 @@ def hda_sections(target: str) -> dict[str, Any]:
         "definition": definition_summary(definition),
         "count": len(entries),
         "sections": entries,
+        "known_event_sections": EVENT_SECTIONS,
         "extra_file_options": dict(definition.extraFileOptions()),
     }
 
@@ -148,26 +150,55 @@ def get_hda_section(target: str, name: str) -> dict[str, Any]:
     }
 
 
+EVENT_SECTIONS: dict[str, str] = {
+    "PythonModule": "hou.phm() 으로 부르는 에셋 전용 함수들",
+    "OnCreated": "인스턴스를 만들 때",
+    "OnLoaded": "hip 파일에서 읽힐 때",
+    "OnDeleted": "지울 때",
+    "OnInputChanged": "입력 연결이 바뀔 때",
+    "OnUpdated": "정의가 갱신될 때",
+    "PreFirstCreate": "그 타입의 첫 인스턴스를 만들기 직전",
+    "Help": "노드 도움말 (wiki 문법, 스크립트 아님)",
+}
+"""알려진 이벤트 섹션 이름 -> 언제 도는가. 사용자 정의 섹션도 만들 수 있으므로
+이름을 강제하지는 않는다 - 오타를 알아채라고 경고만 한다."""
+
+
+def _name_hint(name: str) -> str:
+    close = difflib.get_close_matches(name, EVENT_SECTIONS, n=3, cutoff=0.6)
+    if not close:
+        return ""
+    return f" 비슷한 이름: {', '.join(close)}. 오타라면 그쪽을 쓰세요."
+
+
 @tool()
 @undoable("Set HDA section")
 def set_hda_section(
-    target: str, name: str, contents: str, language: str = "python"
+    target: str,
+    name: str,
+    contents: str,
+    language: Literal["python", "hscript", "text"] = "python",
 ) -> dict[str, Any]:
     """섹션 내용을 쓰고 .hda 파일에 저장한다. 없으면 만든다.
 
     `PythonModule` 에 함수를 넣어 두면 인스턴스에서 `hou.phm().함수()` 로 부를
     수 있고, 파라미터 콜백과 다른 섹션도 그걸 쓴다. `OnCreated` 는 인스턴스를
-    만들 때 한 번 돈다.
+    만들 때 한 번 돈다. 알려진 이벤트 섹션 이름은 EVENT_SECTIONS 표를 보세요.
+    이름을 강제하지는 않는다(사용자 정의 섹션도 있다) - 알려진 이름과 비슷하면
+    오타일 수 있다고 경고만 결과에 담는다.
 
     language 를 주면 `extraFileOptions` 의 IsPython 플래그를 함께 맞춘다.
     이걸 빠뜨려서 파이썬이 HScript 로 실행되는 것이 흔한 사고다.
 
     Contents/DialogScript 같은 뼈대 섹션은 쓰지 못한다. 파라미터는
-    `add_hda_parm`, 내용물은 `promote_parm` 이나 정의 재저장으로 바꾼다.
+    `add_hda_parm`/`edit_hda_parm`, 내용물(내부 노드 그래프)은
+    `set_hda_editable(editable=True)` 로 풀고 고친 뒤 `save_hda_contents` 로
+    정의에 굽는다.
 
     Args:
         target: HDA 인스턴스의 노드 경로거나 노드 타입 이름.
-        name: 섹션 이름. 예: PythonModule, OnCreated, Help
+        name: 섹션 이름. 예: PythonModule, OnCreated, Help. 알려진 이름은
+            EVENT_SECTIONS 를 보세요.
         contents: 넣을 내용. 스크립트라면 영어 주석으로 쓴다.
         language: python / hscript / text. text 는 스크립트가 아닌 섹션.
     """
@@ -186,6 +217,11 @@ def set_hda_section(
 
     definition = require_definition(target)
     existed = name in definition.sections()
+    unknown_warning = None
+    if not existed and name not in EVENT_SECTIONS:
+        hint = _name_hint(name)
+        if hint:
+            unknown_warning = f"{name!r} 은 알려진 이벤트 섹션 이름이 아닙니다.{hint}"
     definition.addSection(name, contents)
 
     flag = LANGUAGES[language]
@@ -193,7 +229,7 @@ def set_hda_section(
         definition.setExtraFileOption(f"{name}/{PYTHON_OPTION}", flag)
     saved = persist(definition)
 
-    return {
+    result: dict[str, Any] = {
         "definition": definition_summary(definition),
         "name": name,
         "created": not existed,
@@ -202,6 +238,9 @@ def set_hda_section(
         "sections": sorted(definition.sections()),
         "saved_to": saved,
     }
+    if unknown_warning:
+        result["warning"] = unknown_warning
+    return result
 
 
 @tool()

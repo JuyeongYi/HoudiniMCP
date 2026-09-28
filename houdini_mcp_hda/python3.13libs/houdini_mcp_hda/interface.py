@@ -20,12 +20,11 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplateGr
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base.parmtemplate import KINDS, build_parm_template, component_names
 
 from ._common import (
     definition_summary,
@@ -36,6 +35,7 @@ from ._common import (
     require_definition,
     top_level_names,
 )
+from .parmtemplate import KINDS, build_parm_template, component_names
 
 
 def _reject_conflict(group: hou.ParmTemplateGroup, name: str) -> None:
@@ -128,7 +128,10 @@ def hda_interface(target: str) -> dict[str, Any]:
 @undoable("Add HDA parameter")
 def add_hda_parm(
     target: str,
-    kind: str,
+    kind: Literal[
+        "float", "int", "string", "toggle", "menu", "button",
+        "ramp_float", "ramp_color", "separator",
+    ],
     name: str,
     label: str,
     size: int = 1,
@@ -137,9 +140,13 @@ def add_hda_parm(
     max_value: float | None = None,
     menu_items: list[str] | None = None,
     menu_labels: list[str] | None = None,
-    string_type: str = "regular",
+    string_type: Literal["regular", "file", "node", "node_list"] = "regular",
     help_text: str | None = None,
     folder: list[str] | None = None,
+    disable_when: str | None = None,
+    hide_when: str | None = None,
+    script_callback: str | None = None,
+    script_callback_language: Literal["python", "hscript"] = "python",
 ) -> dict[str, Any]:
     """HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에 저장한다.
 
@@ -149,6 +156,10 @@ def add_hda_parm(
     내부 노드에 이미 있는 값을 바깥으로 내보내려면 이것 말고 `promote_parm` 을
     쓴다 — 타입·범위·메뉴가 자동으로 따라오고 식까지 걸린다. 여기는 내부에
     대응이 없는 새 손잡이를 만들 때다.
+
+    button 종류는 script_callback 을 주지 않으면 눌러도 아무 일도 하지
+    않는다 — PythonModule 에 함수를 먼저 만들고(`set_hda_section`)
+    `script_callback="hou.phm().on_bake()"` 처럼 거세요.
 
     label 은 Houdini UI 에 그대로 뜨므로 영어로 쓴다.
 
@@ -167,6 +178,11 @@ def add_hda_parm(
         string_type: string 종류일 때 regular / file / node / node_list.
         help_text: 파라미터 툴팁. 영어로.
         folder: 넣을 폴더 경로. 예: ["Controls"]. 없으면 만든다.
+        disable_when: 비활성 조건식. 예: `{ usefile == 0 }`
+        hide_when: 숨김 조건식. 예: `{ mode != 1 }`
+        script_callback: 값이 바뀌거나(대부분 종류) 눌렸을 때(button) 돌릴
+            스크립트.
+        script_callback_language: script_callback 의 언어. python / hscript.
     """
     definition = require_definition(target)
     group = definition.parmTemplateGroup()
@@ -184,6 +200,10 @@ def add_hda_parm(
         menu_labels=menu_labels,
         string_type=string_type,
         help_text=help_text,
+        disable_when=disable_when,
+        hide_when=hide_when,
+        script_callback=script_callback,
+        script_callback_language=script_callback_language,
     )
     _place(group, template, folder)
     _apply_group(definition, group)
@@ -370,4 +390,129 @@ def reorder_hda_parms(target: str, order: list[str]) -> dict[str, Any]:
 
     return _interface_result(
         definition, {"was": current, "now": order, "saved_to": saved}
+    )
+
+
+def _set_default(template: hou.ParmTemplate, default: Any) -> None:
+    """템플릿 종류에 맞춰 기본값을 편다. 종류마다 받는 파이썬 타입이 다르다."""
+    size = template.numComponents() if hasattr(template, "numComponents") else 1
+    values = list(default) if isinstance(default, (list, tuple)) else [default] * size
+
+    if isinstance(template, hou.ToggleParmTemplate):
+        template.setDefaultValue((bool(values[0]),))
+    elif isinstance(template, hou.MenuParmTemplate):
+        template.setDefaultValue((int(values[0]),))
+    elif isinstance(template, hou.StringParmTemplate):
+        template.setDefaultValue(tuple(str(v) for v in values))
+    elif isinstance(template, hou.IntParmTemplate):
+        template.setDefaultValue(tuple(int(v) for v in values))
+    elif isinstance(template, hou.FloatParmTemplate):
+        template.setDefaultValue(tuple(float(v) for v in values))
+    else:
+        raise ValueError(
+            f"{type(template).__name__.replace('ParmTemplate', '').lower()} 종류는 "
+            f"default 를 바꿀 수 없습니다."
+        )
+
+
+@tool()
+@undoable("Edit HDA parameter")
+def edit_hda_parm(
+    target: str,
+    name: str,
+    label: str | None = None,
+    default: Any = None,
+    min_value: float | None = None,
+    max_value: float | None = None,
+    disable_when: str | None = None,
+    hide_when: str | None = None,
+    help_text: str | None = None,
+    script_callback: str | None = None,
+    script_callback_language: Literal["python", "hscript"] = "python",
+) -> dict[str, Any]:
+    """이미 있는 HDA 인터페이스 파라미터를 제자리에서 고친다.
+
+    `remove_hda_parm` 뒤 `add_hda_parm` 으로 다시 붙이면 이름이 같아도 내부
+    `ch()`/`chs()` 식이 깨진다(실측). 여기는 같은 자리의 템플릿을 고쳐 인스턴스의
+    식과 값을 그대로 둔다.
+
+    종류(kind)·성분 수(size)·메뉴 항목은 바꿀 수 없다. 바꾸려면
+    `remove_hda_parm` 뒤 `add_hda_parm` 으로 다시 만들고 `promote_parm` 으로
+    식을 다시 거세요.
+
+    폴더는 이 툴로 고칠 수 없다 — 폴더 이름 자체를 바꾸려면 `remove_hda_parm` /
+    `add_hda_parm` 으로 다시 짜야 한다.
+
+    Args:
+        target: HDA 인스턴스의 노드 경로거나 노드 타입 이름.
+        name: 고칠 파라미터의 내부 이름. 벡터는 튜플 이름으로(예: size, t 는 안 됨).
+        label: 새 라벨. 영어로. 생략하면 그대로 둔다.
+        default: 새 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다.
+            생략하면 그대로 둔다.
+        min_value: 새 슬라이더 최솟값. float/int 만 받는다.
+        max_value: 새 슬라이더 최댓값. float/int 만 받는다.
+        disable_when: 비활성 조건식. 예: `{ usefile == 0 }`
+        hide_when: 숨김 조건식. 예: `{ mode != 1 }`
+        help_text: 새 툴팁. 영어로.
+        script_callback: 새 콜백 스크립트.
+        script_callback_language: script_callback 의 언어. python / hscript.
+    """
+    definition = require_definition(target)
+    group = definition.parmTemplateGroup()
+    template = group.find(name)
+    if template is None:
+        raise ValueError(
+            f"{definition.nodeTypeName()} 인터페이스에 {name!r} 가 없습니다. "
+            f"지금 있는 최상위 항목: {', '.join(top_level_names(group)) or '(없음)'}. "
+            f"폴더 안에 있으면 그 폴더 이름이 아니라 파라미터 자체의 내부 이름을 주세요."
+        )
+    if getattr(template, "parmTemplates", None) is not None:
+        raise ValueError(
+            f"{name!r} 는 폴더입니다. edit_hda_parm 은 파라미터 하나만 고칩니다. "
+            f"폴더 구조를 바꾸려면 remove_hda_parm / add_hda_parm 을 쓰세요."
+        )
+
+    if label is not None:
+        template.setLabel(label)
+    if default is not None:
+        _set_default(template, default)
+    if min_value is not None:
+        if not hasattr(template, "setMinValue"):
+            raise ValueError(
+                f"{type(template).__name__.replace('ParmTemplate', '').lower()} 종류는 "
+                f"min_value 가 없습니다(float/int 만 받습니다)."
+            )
+        template.setMinValue(min_value)
+    if max_value is not None:
+        if not hasattr(template, "setMaxValue"):
+            raise ValueError(
+                f"{type(template).__name__.replace('ParmTemplate', '').lower()} 종류는 "
+                f"max_value 가 없습니다(float/int 만 받습니다)."
+            )
+        template.setMaxValue(max_value)
+    if disable_when is not None:
+        template.setDisableWhen(disable_when)
+    if hide_when is not None:
+        template.setConditional(hou.parmCondType.HideWhen, hide_when)
+    if help_text is not None:
+        template.setHelp(help_text)
+    if script_callback is not None:
+        if script_callback_language not in ("python", "hscript"):
+            raise ValueError(
+                f"script_callback_language 는 python/hscript 중 하나여야 합니다: "
+                f"{script_callback_language!r}"
+            )
+        template.setScriptCallback(script_callback)
+        template.setScriptCallbackLanguage(
+            hou.scriptLanguage.Python
+            if script_callback_language == "python"
+            else hou.scriptLanguage.Hscript
+        )
+
+    group.replace(name, template)
+    _apply_group(definition, group)
+    saved = persist(definition)
+
+    return _interface_result(
+        definition, {"edited": describe_entry(template), "saved_to": saved}
     )
