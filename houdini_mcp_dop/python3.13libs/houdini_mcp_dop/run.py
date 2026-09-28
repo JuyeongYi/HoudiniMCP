@@ -31,31 +31,40 @@ from ._state import (
 _RESOLUTION_PARMS = ("divsize", "particlesep", "voxelsize")
 
 
-def _lower_resolution(dopnet: hou.Node, factor: float) -> list[dict[str, Any]]:
+def _scale_parm(parm: hou.Parm, factor: float, changed: list[dict[str, Any]]) -> None:
+    """파라미터 하나를 factor 배로. 잠겼거나(잠긴 HDA 안) 0 이면 건너뛴다."""
+    if parm.isLocked():
+        return
+    original = parm.eval()
+    if not isinstance(original, (int, float)) or not original:
+        return
+    try:
+        parm.set(original * factor)
+    except (hou.PermissionError, hou.OperationFailed):
+        return
+    changed.append({"parm": parm.path(), "original": original, "test_value": original * factor})
+
+
+def _lower_resolution(
+    dopnet: hou.Node, factor: float, extra_parms: list[str] | None
+) -> list[dict[str, Any]]:
     """볼륨·파티클 해상도를 낮춘다. 되돌릴 수 있게 원래 값을 함께 돌려준다.
 
     divsize 는 복셀 한 변의 길이라 **키우면** 해상도가 낮아진다. 복셀 수는
-    세제곱으로 줄어드니 factor 2 면 대략 8분의 1이다.
+    세제곱으로 줄어드니 factor 2 면 대략 8분의 1이다. dopnet 안 서브넷까지 본다.
+    SOP 쪽 소스(flipsource 의 particlesep 등)는 extra_parms 로 받는다 - FLIP 은
+    오브젝트와 소스의 particlesep 이 맞아야 한다.
     """
     changed: list[dict[str, Any]] = []
-    for node in dopnet.children():
+    for node in dopnet.allSubChildren():
         if not isinstance(node, hou.DopNode):
             continue
         for parm_name in _RESOLUTION_PARMS:
             parm = node.parm(parm_name)
-            if parm is None or parm.isLocked():
-                continue
-            original = parm.eval()
-            if not original:
-                continue
-            parm.set(original * factor)
-            changed.append(
-                {
-                    "parm": parm.path(),
-                    "original": original,
-                    "test_value": original * factor,
-                }
-            )
+            if parm is not None:
+                _scale_parm(parm, factor, changed)
+    for path in extra_parms or ():
+        _scale_parm(hou.parm(path), factor, changed)
     return changed
 
 
@@ -121,6 +130,7 @@ def test_simulation(
     substeps: int | None = None,
     deep_fields: bool = False,
     speed_limit: float = 1.0e5,
+    extra_parms: list[str] | None = None,
 ) -> dict[str, Any]:
     """저해상도로 N 프레임 돌려 보고 프레임별 리포트를 돌려준다.
 
@@ -130,8 +140,9 @@ def test_simulation(
 
     하는 일은 넷이다.
 
-    1. 볼륨·파티클 해상도 파라미터(divsize 등)를 `resolution_factor` 배로
-       키운다. 복셀 수는 대략 세제곱으로 준다 — factor 2 면 8분의 1이다.
+    1. dopnet 안(서브넷 포함)의 해상도 파라미터(divsize, particlesep, voxelsize)와
+       extra_parms 를 `resolution_factor` 배로 키운다. 복셀 수는 대략 세제곱으로
+       준다 — factor 2 면 8분의 1이다. 이 변경과 복원은 Undo 에 남기지 않는다.
     2. 시뮬 캐시를 버리고 `start` 프레임부터 `end` 까지 순차로 돌린다.
     3. 프레임마다 쿡 시간, 메모리, 요소 수, 필드 통계, 발산 징후를 기록한다.
     4. 끝나면 **파라미터를 되돌리고 시뮬을 다시 리셋한다.** 저해상도 결과가
@@ -150,6 +161,8 @@ def test_simulation(
         substeps: 시험 주행 동안 쓸 서브스텝. 생략하면 그대로.
         deep_fields: 필드를 복셀까지 읽을지. 저해상도라 대개 감당된다.
         speed_limit: 점 속도가 이 값을 넘으면 발산으로 표시한다.
+        extra_parms: 함께 키울 파라미터 경로들. SOP 소스의 해상도처럼 dopnet 밖에
+            있는 것. 예: ["/obj/flip_src/flipsource1/particlesep"].
     """
     net = require_dopnet(dopnet)
     if end < start:
@@ -162,29 +175,40 @@ def test_simulation(
             "해상도를 반으로 낮추려면 2.0 을 주세요."
         )
 
+    missing = [path for path in extra_parms or () if hou.parm(path) is None]
+    if missing:
+        raise ValueError(
+            f"extra_parms 에 없는 파라미터가 있습니다: {', '.join(missing)}. "
+            "'/obj/flip_src/flipsource1/particlesep' 처럼 노드 경로/파라미터 이름으로 주세요."
+        )
     changed: list[dict[str, Any]] = []
     substep_parm = net.parm("substep")
     original_substeps = substep_parm.eval()
 
-    try:
-        if resolution_factor != 1.0:
-            changed = _lower_resolution(net, resolution_factor)
-        if substeps is not None:
-            substep_parm.set(substeps)
-        _reset(net)
-        report = run_frames(
-            net, start, end, deep=deep_fields, speed_limit=speed_limit
-        )
-    finally:
-        _restore(changed)
-        if substeps is not None:
-            substep_parm.set(original_substeps)
-        # 저해상도 결과를 캐시에 남기지 않는다. 사용자가 다음에 쿡하면
-        # 원래 해상도로 다시 푼다.
-        freed = _reset(net)
+    # 시험 주행의 파라미터 변경과 복원은 사용자가 한 일이 아니다. Undo 에 쌓지 않는다.
+    with hou.undos.disabler():
+        try:
+            if resolution_factor != 1.0:
+                changed = _lower_resolution(net, resolution_factor, extra_parms)
+            if substeps is not None:
+                substep_parm.set(substeps)
+            _reset(net)
+            report = run_frames(net, start, end, deep=deep_fields, speed_limit=speed_limit)
+        finally:
+            _restore(changed)
+            if substeps is not None:
+                substep_parm.set(original_substeps)
+            # 저해상도 결과를 캐시에 남기지 않는다. 사용자가 다음에 쿡하면
+            # 원래 해상도로 다시 푼다.
+            freed = _reset(net)
 
     summary = report["summary"]
     verdict = _verdict(report)
+    if resolution_factor != 1.0 and not changed:
+        verdict += (
+            " 해상도를 낮출 파라미터를 찾지 못해 전체 해상도로 돌았습니다"
+            " (강체·Vellum 은 해상도가 지오메트리 쪽에 있다 — extra_parms 로 주세요)."
+        )
 
     return {
         "dopnet": net.path(),

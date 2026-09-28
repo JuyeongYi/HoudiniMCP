@@ -31,7 +31,6 @@ from ._state import (
     deep_stats,
     field_names,
     field_volumes,
-    is_field,
     memory_of,
     record_dict,
 )
@@ -171,46 +170,3 @@ def field_stats(
             f"CFL 조건을 만족하도록 타임스텝을 줄이세요."
         )
     return result
-
-
-@tool()
-def field_data_types(dopnet: str, name: str) -> dict[str, Any]:
-    """오브젝트의 서브데이터를 종류별로 갈라 준다 — 필드, 솔버, 힘, 그 밖.
-
-    `dop_object_info` 가 서브데이터를 평평하게 내놓는 데 비해, 여기서는
-    "무엇이 필드이고 무엇이 솔버 설정인지"를 갈라 준다. 파이로 오브젝트는
-    서브데이터가 30개 가까이 되므로 평평한 목록으로는 읽기 어렵다.
-
-    Args:
-        dopnet: DOP 네트워크 경로.
-        name: 오브젝트 이름.
-    """
-    net = require_dopnet(dopnet)
-    obj = require_sim_object(net, name)
-
-    buckets: dict[str, list[dict[str, Any]]] = {
-        "fields": [],
-        "temp_fields": [],
-        "containers": [],
-        "other": [],
-    }
-    for key, data in sorted(obj.subData().items()):
-        entry = {"name": key, "data_type": data.dataType(), "memory_bytes": memory_of(data)}
-        if is_field(data):
-            bucket = "temp_fields" if key.startswith("__tempfield") else "fields"
-        elif "Container" in data.dataType() or "Solver" in data.dataType():
-            bucket = "containers"
-        else:
-            bucket = "other"
-        buckets[bucket].append(entry)
-
-    return {
-        "dopnet": net.path(),
-        "object": name,
-        "frame": hou.frame(),
-        "counts": {key: len(value) for key, value in buckets.items()},
-        "memory_bytes": {
-            key: sum(e["memory_bytes"] for e in value) for key, value in buckets.items()
-        },
-        **buckets,
-    }

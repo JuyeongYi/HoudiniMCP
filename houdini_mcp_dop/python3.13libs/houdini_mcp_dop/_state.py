@@ -330,6 +330,10 @@ def frame_state(dopnet: hou.Node, deep: bool = False) -> dict[str, Any]:
         if geo is not None:
             entry["points"] = geo.pointCount()
             entry["prims"] = geo.primCount()
+            bbox = geo.boundingBox()
+            if bbox.isValid():
+                # 천·파티클은 변환이 아니라 점이 움직인다. 중심으로 움직임을 본다.
+                entry["geometry_center"] = [round(float(v), 6) for v in bbox.center()]
             health.update(point_health(geo) or {})
         health.update(body_health(obj) or {})
         if health:
@@ -412,8 +416,6 @@ def run_frames(
     """
     original_frame = hou.frame()
     frames: list[dict[str, Any]] = []
-    first_error_frame: int | None = None
-    errors: list[str] = []
 
     try:
         for frame in range(start, end + 1):
@@ -426,33 +428,48 @@ def run_frames(
                 cook_errors.append(str(exc))
             elapsed = time.perf_counter() - began
             cook_errors.extend(dopnet.errors())
-
-            state = frame_state(dopnet, deep=deep)
-            record: dict[str, Any] = {
-                "frame": frame,
-                "cook_seconds": round(elapsed, 4),
-                "sim_time": state["sim_time"],
-                "memory_bytes": state["memory_bytes"],
-                "objects": state["objects"],
-            }
-            warnings = divergence_warnings(state, speed_limit)
-            if warnings:
-                record["divergence"] = warnings
-            if cook_errors:
-                record["errors"] = cook_errors
-                if first_error_frame is None:
-                    first_error_frame = frame
-                    errors = cook_errors
+            record = frame_record(dopnet, frame, elapsed, cook_errors, deep, speed_limit)
             frames.append(record)
             if on_frame is not None:
                 on_frame(frame, record)
     finally:
         hou.setFrame(original_frame)
 
+    return summarize(frames)
+
+
+def frame_record(
+    dopnet: hou.Node,
+    frame: int,
+    elapsed: float,
+    cook_errors: list[str],
+    deep: bool = False,
+    speed_limit: float = 1.0e5,
+) -> dict[str, Any]:
+    """이미 쿡된 프레임 하나의 기록. run_frames 와 Dynamics ROP 굽기가 같이 쓴다."""
+    state = frame_state(dopnet, deep=deep)
+    record: dict[str, Any] = {
+        "frame": frame,
+        "cook_seconds": round(elapsed, 4),
+        "sim_time": state["sim_time"],
+        "memory_bytes": state["memory_bytes"],
+        "objects": state["objects"],
+    }
+    warnings = divergence_warnings(state, speed_limit)
+    if warnings:
+        record["divergence"] = warnings
+    if cook_errors:
+        record["errors"] = list(cook_errors)
+    return record
+
+
+def summarize(frames: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """프레임 기록 목록을 리포트로. 첫 에러 프레임과 요약을 붙인다."""
+    first = next((f for f in frames if f.get("errors")), None)
     return {
-        "frames": frames,
-        "first_error_frame": first_error_frame,
-        "first_errors": errors,
+        "frames": list(frames),
+        "first_error_frame": first["frame"] if first else None,
+        "first_errors": first["errors"] if first else [],
         "summary": _run_summary(frames),
     }
 
@@ -485,28 +502,37 @@ def _element_trend(frames: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]
     """오브젝트별 점 수와 월드 위치가 어떻게 변했는지.
 
     점 수만 보면 안 된다. 강체는 점 수가 변하지 않는 것이 정상이고, 움직였는지는
-    위치로만 알 수 있다. 파티클·FLIP 은 반대로 점 수가 늘어야 소스가 먹은 것이다.
+    변환(월드 위치)으로만 알 수 있다. 천(Vellum)은 반대로 변환은 그대로이고 점이
+    움직이므로 지오메트리 중심도 본다. 파티클·FLIP 은 점 수가 늘어야 소스가 먹은 것이다.
     """
     trend: dict[str, dict[str, Any]] = {}
     for record in frames:
         for entry in record["objects"]:
             slot = trend.setdefault(
                 entry["name"],
-                {"points": [], "positions": [], "passive": entry.get("passive", False)},
+                {"points": [], "positions": [], "centers": [], "passive": entry.get("passive", False)},
             )
             if entry.get("points") is not None:
                 slot["points"].append(entry["points"])
             slot["positions"].append(entry.get("world_position", [0.0, 0.0, 0.0]))
+            if entry.get("geometry_center") is not None:
+                slot["centers"].append(entry["geometry_center"])
 
     for slot in trend.values():
         series = slot.pop("points")
         positions = slot.pop("positions")
+        centers = slot.pop("centers")
         if series:
             slot["points"] = {"start": series[0], "end": series[-1], "max": max(series)}
         first, last = positions[0], positions[-1]
         travel = [round(b - a, 6) for a, b in zip(first, last)]
         slot["travel"] = travel
-        slot["moved"] = any(abs(v) > 1e-6 for v in travel)
+        moved = any(abs(v) > 1e-6 for v in travel)
+        if len(centers) > 1:
+            shift = [round(b - a, 6) for a, b in zip(centers[0], centers[-1])]
+            slot["geometry_shift"] = shift
+            moved = moved or any(abs(v) > 1e-6 for v in shift)
+        slot["moved"] = moved
     return trend
 
 
