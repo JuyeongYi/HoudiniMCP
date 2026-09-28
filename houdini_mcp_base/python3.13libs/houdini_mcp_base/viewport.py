@@ -11,6 +11,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
+import math
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
@@ -271,11 +272,18 @@ def _world_bbox(node: hou.Node) -> hou.BoundingBox:
 def _transformed(bbox: hou.BoundingBox, matrix: hou.Matrix4) -> hou.BoundingBox:
     """여덟 모서리를 옮겨 다시 감싼 박스."""
     lo, hi = bbox.minvec(), bbox.maxvec()
-    out = hou.BoundingBox()
-    for x in (lo[0], hi[0]):
-        for y in (lo[1], hi[1]):
-            for z in (lo[2], hi[2]):
-                out.enlargeToContain(hou.Vector3(x, y, z) * matrix)
+    corners = [
+        hou.Vector3(x, y, z) * matrix
+        for x in (lo[0], hi[0])
+        for y in (lo[1], hi[1])
+        for z in (lo[2], hi[2])
+    ]
+    # hou.BoundingBox() 기본값은 원점에 붙은 "유효한" 0 크기 박스다(22.0.368 실측) -
+    # 거기서 enlargeToContain 하면 원점까지 늘어난다. 첫 모서리로 시작한다.
+    first = corners[0]
+    out = hou.BoundingBox(first[0], first[1], first[2], first[0], first[1], first[2])
+    for corner in corners[1:]:
+        out.enlargeToContain(corner)
     return out
 
 
@@ -295,7 +303,7 @@ def viewport_info() -> dict[str, Any]:
         "name": viewport.name(),
         "size": [size[2], size[3]],
         "type": str(viewport.type()),
-        "camera": camera.path() if camera is not None else None,
+        "camera": _viewport_camera_path(viewport, camera),
         "camera_locked": viewport.isCameraLockedToView(),
         "frame": hou.frame(),
         "viewing_scene_graph": viewer.isViewingSceneGraph(),
@@ -304,6 +312,20 @@ def viewport_info() -> dict[str, Any]:
         # 난다(GUI 실측 - hython 에는 hou.ui 가 없어 테스트로 잡지 못했다).
         "renderer": viewer.currentHydraRenderer() if viewer.isViewingSceneGraph() else None,
     }
+
+
+def _viewport_camera_path(viewport: Any, camera: Any) -> str | None:
+    """보고 있는 카메라. OBJ 카메라 노드면 노드 경로, USD 카메라 프림이면 프림 경로.
+
+    USD 프림을 볼 때 viewport.camera() 는 None 이다(GUI 실측) - cameraPath() 로 읽는다.
+    """
+    if camera is not None:
+        return camera.path()
+    try:
+        path = viewport.cameraPath()
+    except (hou.Error, AttributeError):
+        return None
+    return path or None
 
 
 # ---- 뷰 방향·표시 방식 ------------------------------------------------
@@ -356,7 +378,14 @@ def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str
 
     camera = hou.node(path)
     if camera is None and viewer.isViewingSceneGraph():
-        # LOP 스테이지를 볼 때는 USD 카메라 프림 경로를 받는다.
+        # LOP 스테이지를 볼 때는 USD 카메라 프림 경로를 받는다. setCamera 는 없는
+        # 프림 경로도 말없이 받고 빈 화면을 보여 주므로(22.0.368 GUI 실측) 먼저 확인한다.
+        usd_cams = _stage_cameras(viewer)
+        if usd_cams is not None and path not in usd_cams:
+            raise ValueError(
+                f"{path}: 스테이지에 그런 USD 카메라 프림이 없습니다. 스테이지의 카메라: "
+                f"{', '.join(usd_cams) or '(없음 - houdini_mcp_lop 의 create_camera 로 만드세요)'}."
+            )
         try:
             viewport.setCamera(path)
         except (hou.Error, TypeError) as exc:
@@ -371,12 +400,30 @@ def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str
         what = "그런 노드가 없습니다" if camera is None else f"카메라가 아닙니다({camera.type().name()})"
         raise ValueError(
             f"{path}: {what}. 씬의 카메라: {', '.join(cams) or '(없음 - create_node 로 cam 을 만드세요)'}. "
-            f"USD 카메라 프림은 LOP 스테이지를 띄운 뷰어에서만 받습니다."
+            f"USD 카메라 프림은 LOP 스테이지를 띄운 뷰어에서만 받습니다 - set_current_network(\"/stage\") 로 먼저 스테이지를 띄우세요."
         )
 
     viewport.setCamera(camera)
     viewport.lockCameraToView(lock)
     return {"camera": camera.path(), "comment": camera.comment(), "locked": lock}
+
+
+def _stage_cameras(viewer: hou.SceneViewer) -> list[str] | None:
+    """뷰어가 띄운 USD 스테이지의 카메라 프림 경로들. 스테이지를 못 읽으면 None."""
+    try:
+        from pxr import UsdGeom
+
+        stage = viewer.stage()
+    except Exception:  # noqa: BLE001 - 확인을 못 하면 setCamera 에 맡긴다
+        return None
+    if stage is None:
+        return None
+    return [
+        str(prim.GetPath())
+        for prim in stage.Traverse()
+        # 뷰어가 자유 시점용으로 끼워 넣는 내부 카메라는 뺀다.
+        if prim.IsA(UsdGeom.Camera) and not prim.GetName().startswith("__")
+    ][:50]
 
 
 def _scene_cameras() -> list[str]:
@@ -500,24 +547,44 @@ def set_viewport_display(
 
 
 def _current_view(viewport: Any) -> dict[str, Any]:
-    """기본 카메라의 피벗·거리·방위각·고도. set_view 와 같은 좌표계."""
+    """기본 카메라가 바라보는 점·거리·방위각·고도. set_view 와 같은 좌표계.
+
+    뷰포트 기본 카메라(GeometryViewportCamera)의 모델은 22.0.368 GUI 실측으로 정했다:
+
+    - rotation() 은 카메라 방향 행렬의 **전치**(월드->카메라)다. OBJ 카메라처럼
+      buildRotate((-elevation, azimuth, 0)) 를 그대로 넣으면 아래에서 올려다본다.
+    - translation() 은 피벗 기준이 아니라 피벗을 포함한 값이다. 눈 위치는
+      pivot + (translation - pivot) * C (C = 카메라 방향 행렬).
+
+    피벗은 회전 중심일 뿐 바라보는 점이 아닐 수 있다(사용자가 팬 했을 때). 그래서
+    target 은 눈에서 시선 방향으로 distance 만큼 간 점으로 계산한다 - 이 값을 set_view 에
+    그대로 주면 같은 눈 위치·시선이 된다.
+    """
     try:
         camera = viewport.defaultCamera()
-        pivot = list(camera.pivot())
-        translation = list(camera.translation())
-        rotation = camera.rotation()
+        pivot = hou.Vector3(camera.pivot())
+        offset = hou.Vector3(camera.translation()) - pivot
+        rotation = camera.rotation().transposed()
     except (hou.Error, AttributeError):
         return {}
     matrix = hou.Matrix4(1.0)
     for row in range(3):
         for column in range(3):
             matrix.setAt(row, column, rotation.at(row, column))
-    euler = matrix.extractRotates()
+    distance = abs(offset[2])
+    eye = pivot + offset * matrix
+    forward = (hou.Vector3(0.0, 0.0, -1.0) * matrix).normalized()
+    target = eye + forward * distance
+    # 각도는 시선 벡터에서 바로 구한다. 오일러(extractRotates)는 azimuth 90 에서
+    # 짐벌락으로 elevation 을 0 으로 돌려준다(실측).
+    back = -forward
+    elevation = math.degrees(math.asin(max(-1.0, min(1.0, back[1]))))
+    azimuth = math.degrees(math.atan2(back[0], back[2]))
     return {
-        "target": pivot,
-        "distance": round(abs(translation[2]), 4),
-        "elevation": round(-euler[0], 3),
-        "azimuth": round(euler[1], 3),
+        "target": [round(value, 6) for value in target],
+        "distance": round(distance, 4),
+        "elevation": round(elevation, 3),
+        "azimuth": round(azimuth, 3),
         "orthographic": bool(camera.isOrthographic()),
     }
 
@@ -562,16 +629,19 @@ def set_view(
             raise ValueError(f"target 은 노드 경로나 [x, y, z] 여야 합니다: {target}")
         pivot = hou.Vector3(target)
     else:
-        pivot = hou.Vector3(camera.pivot())
+        current = _current_view(viewport)
+        pivot = hou.Vector3(current.get("target") or camera.pivot())
     if distance is None:
-        distance = max(size * 2.0, 0.1) if size else max(abs(camera.translation()[2]), 1.0)
+        distance = max(size * 2.0, 0.1) if size else max(_current_view(viewport).get("distance") or 0.0, 1.0)
     if distance <= 0:
         raise ValueError(f"distance 는 0보다 커야 합니다: {distance}")
 
-    rotation = hou.hmath.buildRotate((-elevation, azimuth, 0.0)).extractRotationMatrix3()
+    # 뷰포트 카메라의 rotation 은 방향 행렬의 전치, translation 은 피벗을 포함한다
+    # (_current_view 의 설명과 같은 실측).
+    direction = hou.hmath.buildRotate((-elevation, azimuth, 0.0)).extractRotationMatrix3()
     camera.setPivot(pivot)
-    camera.setRotation(rotation)
-    camera.setTranslation(hou.Vector3(0.0, 0.0, float(distance)))
+    camera.setRotation(direction.transposed())
+    camera.setTranslation(pivot + hou.Vector3(0.0, 0.0, float(distance)))
     viewport.setDefaultCamera(camera)
     return {"view": _current_view(viewport), "requested": {
         "azimuth": azimuth, "elevation": elevation, "distance": distance,

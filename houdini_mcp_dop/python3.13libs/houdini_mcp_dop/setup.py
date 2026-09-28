@@ -34,6 +34,7 @@ from ._common import (
     require_source_object,
     set_comment,
     set_parms,
+    set_parms_or_discard,
     solver_merge,
     solver_nodes,
     wire_into_input,
@@ -360,6 +361,7 @@ def add_dop_object(
 
     wanted: dict[str, Any] = {"active": 0 if is_passive else None}
     live_source_parms = [p for p in source_parms if dop_object.parm(p) is not None]
+    null, made_null = None, False
     if live_source_parms:
         if source is None:
             dop_object.destroy()
@@ -383,7 +385,7 @@ def add_dop_object(
         {k: v for k, v in wanted.items() if v is not None and dop_object.parm(k) is not None},
     )
     if parms:
-        applied.update(set_parms(dop_object, parms))
+        applied.update(set_parms_or_discard(dop_object, parms, null if made_null else None))
     created.append(described(dop_object, role, applied))
 
     solver = find_solver(net, chosen_solver)
@@ -523,7 +525,7 @@ def add_dop_force(
                 f"DOP 힘은 target_solver 없이 출력 체인에 넣으세요."
             )
         force = create_in(net, force_type, name, comment)
-        applied = set_parms(force, parms) if parms else {}
+        applied = set_parms_or_discard(force, parms) if parms else {}
         wiring = wire_into_input(net, solver, index, force, f"{solver.name()}_forces")
         net.layoutChildren()
         return {
@@ -551,7 +553,7 @@ def add_dop_force(
         )
 
     force = create_in(net, force_type, name, comment)
-    applied = set_parms(force, parms) if parms else {}
+    applied = set_parms_or_discard(force, parms) if parms else {}
     if affect_objects is not None and force.parm("group") is not None:
         force.parm("group").set(affect_objects)
         applied["group"] = affect_objects

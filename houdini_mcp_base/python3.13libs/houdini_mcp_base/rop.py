@@ -196,11 +196,23 @@ def write_job(record: dict[str, Any]) -> Path:
 
 
 def snapshot_scene(work: Path) -> tuple[str, Path]:
-    """현재 씬을 사용자의 파일을 건드리지 않고 스냅샷으로 뜬다. (원래 경로, 스냅샷)."""
+    """현재 씬을 사용자의 파일을 건드리지 않고 스냅샷으로 뜬다. (원래 경로, 스냅샷).
+
+    saveAsBackup 은 `$HIP/backup/<이름>_bakN.hip` 에 쓴다. 잡 디렉토리로 옮기고,
+    이 호출이 backup 디렉토리를 새로 만들었으면 빈 디렉토리도 지운다(GUI 실측:
+    지우지 않으면 빈 `$HIP/backup` 이 남는다).
+    """
     scene = hou.hipFile.path()
+    backup_dir = Path(hou.text.expandString("$HIP")) / "backup"
+    existed = backup_dir.exists()
     backup = Path(hou.hipFile.saveAsBackup())
     snapshot = work / f"snapshot{backup.suffix or '.hip'}"
     shutil.move(str(backup), str(snapshot))
+    if not existed and backup.parent == backup_dir:
+        try:
+            backup.parent.rmdir()
+        except OSError:
+            pass  # 비어 있지 않으면 남긴다.
     return scene, snapshot
 
 

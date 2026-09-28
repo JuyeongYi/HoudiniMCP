@@ -255,6 +255,16 @@ class VexToolsTest(unittest.TestCase):
         self.assertEqual(first.get("line"), 7)
         self.assertEqual(first.get("source"), "}")
 
+    def test_diagnose_opencl_maps_at_binding_and_duplicate_lines(self) -> None:
+        """GUI 확인(C.3): @-바인딩 줄(`AT_P_set` 로 에코)과 같은 텍스트가 두 번
+        나오는 줄도 kernelcode 줄 번호로 되짚히고, summary 가 진단 수를 센다."""
+        report = self.result["opencl_at_error"]
+        lines = [d.get("line") for d in report["kernel_diagnostics"]]
+        self.assertEqual(lines, [5, 6, 7, 8])
+        self.assertEqual(report["kernel_diagnostics"][3]["source"].strip(), "@P.set(qq);")
+        self.assertIn("컴파일 에러 4개", report["summary"])
+        self.assertIn("5번째 줄", report["summary"])
+
     def test_diagnose_opencl_prioritizes_unresolved_bind_hint(self) -> None:
         """minor #4: 'Invalid attribute' 에러가 나면 summary 가 unresolved_binds
         설명을 일반 에러 폴백보다 먼저 준다."""

@@ -114,23 +114,53 @@ def _parse_kernel_diagnostics(text: str) -> list[dict[str, Any]]:
 def _attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
     """`_echoed_source` 를 사용자 kernelcode 에서 찾아 진짜 줄 번호를 붙인다.
 
-    한 줄이 코드 안에서 유일하게 걸릴 때만 `line` 을 확정한다 - 같은 줄이
-    여러 번 나오면 어느 쪽인지 알 수 없으므로 에코된 텍스트만 `source` 로
-    남기고 `line` 은 비워 둔다(생성된 프로그램의 `generated_line` 은 항상
+    한 줄이 코드 안에서 유일하게 걸릴 때 `line` 을 확정한다. 같은 줄이 여러
+    번 나와 어느 쪽인지 모르는 진단은, 확정한 진단들이 가리키는 생성 줄
+    차이(헤더 길이)가 하나로 모이면 그 차이로 되짚는다. 그것도 안 되면 에코된
+    텍스트만 `source` 로 남기고 `line` 은 비워 둔다(`generated_line` 은 항상
     남아 있다).
     """
     lines = code.splitlines()
+    # @-바인딩 모드에서 clang 은 매크로로 바뀐 줄을 에코한다(`@P.set(q)` ->
+    # `AT_P_set(q)`, GUI 실측). 사용자 줄도 같은 모양으로 바꿔 대조한다.
+    expanded = [_expand_at_syntax(line).strip() for line in lines]
+    offsets: set[int] = set()
+    unresolved: list[dict[str, Any]] = []
     for diagnostic in diagnostics:
         echoed = diagnostic.pop("_echoed_source", "")
         stripped = echoed.strip()
         if not stripped:
+            unresolved.append(diagnostic)
             continue
-        matches = [i for i, line in enumerate(lines) if line.strip() == stripped]
+        matches = [
+            i for i, line in enumerate(lines)
+            if line.strip() == stripped or expanded[i] == stripped
+        ]
         if len(matches) == 1:
             diagnostic["line"] = matches[0] + 1
             diagnostic["source"] = lines[matches[0]]
+            offsets.add(diagnostic["generated_line"] - diagnostic["line"])
         else:
             diagnostic["source"] = stripped
+            unresolved.append(diagnostic)
+    # 헤더는 사용자 코드 앞에 통째로 붙으므로 한 번의 쿡 안에서 줄 차이가
+    # 일정하다. 확정한 진단들이 같은 차이를 가리키면 나머지에도 적용한다.
+    if len(offsets) == 1:
+        offset = offsets.pop()
+        for diagnostic in unresolved:
+            line = diagnostic["generated_line"] - offset
+            if 1 <= line <= len(lines):
+                diagnostic["line"] = line
+                diagnostic["source"] = lines[line - 1]
+
+
+_AT_METHOD = re.compile(r"@(\w+)\.(\w+)")
+_AT_NAME = re.compile(r"@(\w+)")
+
+
+def _expand_at_syntax(line: str) -> str:
+    """OpenCL SOP 의 @-바인딩 문법을 컴파일러가 보는 매크로 이름으로 바꾼다."""
+    return _AT_NAME.sub(r"AT_\1", _AT_METHOD.sub(r"AT_\1_\2", line))
 
 
 def _parse_binds(code: str) -> list[dict[str, Any]]:
@@ -323,6 +353,18 @@ def _diagnosis(
         return (
             f"바인딩한 어트리뷰트가 입력에 없습니다: {names}. OpenCL 은 없는 "
             f"어트리뷰트를 바인딩하지 못합니다 - 앞 wrangle 로 만들어 두세요."
+        )
+    # 컴파일 에러는 node.errors() 한 항목에 여러 개가 뭉쳐 온다 - 개수는
+    # 파싱한 진단으로 세고, 첫 에러는 kernelcode 줄 번호로 짚는다.
+    compile_errors = [
+        d for d in report.get("kernel_diagnostics") or [] if d["severity"] == "error"
+    ]
+    if compile_errors:
+        first = compile_errors[0]
+        where = f"{first['line']}번째 줄" if "line" in first else f"생성 코드 {first['generated_line']}번째 줄"
+        return (
+            f"컴파일 에러 {len(compile_errors)}개. 첫 에러: {report.get('source', 'kernelcode')} {where}"
+            f"({first['column']}열): {first['message']}"
         )
     if errors:
         return f"에러 {len(errors)}개. 첫 에러: {errors[0]}"

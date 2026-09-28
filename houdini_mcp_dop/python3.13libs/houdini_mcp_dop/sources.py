@@ -41,7 +41,7 @@ from ._common import (
     require_dopnet,
     require_object_node,
     require_sop,
-    set_parms,
+    set_parms_or_discard,
     solver_of,
     wire_into_input,
 )
@@ -222,7 +222,7 @@ def add_sim_source(
         node.parm("constraintpath").set(constraint_node.path())
         applied["constraintpath"] = constraint_node.path()
     if parms:
-        applied.update(set_parms(node, parms))
+        applied.update(set_parms_or_discard(node, parms))
 
     wiring = wire_into_input(net, solver, index, node, f"{solver.name()}_sources")
     net.layoutChildren()

@@ -168,19 +168,40 @@ def _viewport_camera() -> str | None:
     return camera.path() if camera is not None else None
 
 
+def _viewport_usd_camera() -> str | None:
+    """GUI 뷰포트가 USD 카메라 프림으로 보고 있으면 그 프림 경로(OBJ 카메라 노드면 None)."""
+    if not hou.isUIAvailable():
+        return None
+    try:
+        port = viewport._scene_viewer().curViewport()
+        if port.camera() is not None:
+            return None
+        return port.cameraPath() or None
+    except (RuntimeError, AttributeError, hou.Error):
+        return None
+
+
 def _prepare_opengl_rop(
     name: str, camera: str | None, width: int, height: int, start: float | None, end: float | None
 ) -> dict[str, Any]:
     """OpenGL ROP 을 만들거나 다시 쓰고 카메라·해상도·출력·범위를 건다."""
+    usd_view = None if camera else _viewport_usd_camera()
     camera = camera or _viewport_camera()
     cam = hou.node(camera) if camera else None
     # set_viewport_camera 와 같은 판정: 타입 이름이 cam 으로 시작해야 카메라다.
     if cam is None or not cam.type().name().startswith("cam"):
         cams = ", ".join(viewport._scene_cameras()) or "(없음 - create_node 로 cam 을 만드세요)"
-        if not camera:
+        usd_hint = (
+            "make_video 의 OpenGL 렌더는 OBJ 카메라 노드만 받습니다(USD 카메라 프림 미지원). "
+            "/obj 에 cam 을 만들어 camera 로 주거나, /out 의 opengl ROP 에 loppath·cameraprim 을 "
+            "걸어 run_rop 으로 구운 시퀀스를 source 로 주세요."
+        )
+        if usd_view:
+            what = f"뷰포트가 USD 카메라 프림 {usd_view} 로 보고 있습니다. {usd_hint}"
+        elif not camera:
             what = "결과물 영상은 카메라로 렌더합니다. camera 에 카메라 경로를 주거나 set_viewport_camera 로 뷰포트를 카메라에 맞춘 뒤 부르세요."
         elif cam is None:
-            what = f"{camera}: 그런 노드가 없습니다."
+            what = f"{camera}: 그런 노드가 없습니다. USD 카메라 프림 경로를 준 것이라면: {usd_hint}"
         else:
             what = f"{camera}: 카메라가 아닙니다({cam.type().name()}). camera 에 카메라 노드 경로를 주세요."
         raise ValueError(f"{what} 씬의 카메라: {cams}")

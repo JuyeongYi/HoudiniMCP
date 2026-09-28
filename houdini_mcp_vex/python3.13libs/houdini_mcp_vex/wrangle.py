@@ -44,7 +44,10 @@ MAX_INPUTS = 4
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(
+            f"그런 노드가 없습니다: {path}. list_children 이나 find_nodes 로 "
+            f"경로를 확인하세요."
+        )
     return node
 
 

@@ -202,6 +202,21 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
     return applied
 
 
+def set_parms_or_discard(node: hou.Node, parms: dict[str, Any], *also: hou.Node | None) -> dict[str, Any]:
+    """방금 만든 노드에 parms 를 건다. 실패하면 그 노드(와 also)를 지우고 다시 던진다.
+
+    `@undoable` 은 예외가 나도 되돌리지 않으므로, 이름이 틀린 파라미터 하나 때문에
+    반쯤 만든 노드가 남아 고쳐 부를 때 side_wind1 같은 중복이 쌓인다(GUI 실측).
+    """
+    try:
+        return set_parms(node, parms)
+    except Exception:
+        for leftover in (node, *also):
+            if leftover is not None:
+                leftover.destroy()
+        raise
+
+
 def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
     """메뉴 파라미터를 토큰으로 건다. 토큰을 못 받는 정수 메뉴는 인덱스로 다시 건다."""
     parm = node.parm(parm_name)

@@ -58,6 +58,20 @@ kernel void k(int nelem, __global float3* P)
 """6번째 줄이 연산자만 있고 피연산자가 없다(실측: clang 이 다음 줄의 `}` 에서
 'expected expression' 을 낸다 - 그래서 못 박는 줄 번호는 7이다)."""
 
+AT_SYNTAX_ERROR_KERNEL = """#bind point &P float3
+
+@KERNEL
+{
+    float3 p = zz;
+    p.x += ww;
+    p.x += ww;
+    @P.set(qq);
+}
+"""
+"""@-바인딩 모드 커널. 5번째 줄은 유일, 6·7번째 줄은 같은 텍스트, 8번째 줄은
+clang 이 `AT_P_set(qq);` 로 에코한다(GUI 실측) - 셋 다 kernelcode 줄로 되짚혀야
+한다."""
+
 WRITE_MISSING_ATTRIB_KERNEL = """#bind point &missing float3
 kernel void k(int nelem, __global float3* missing)
 {
@@ -300,6 +314,14 @@ def main() -> int:
     ocl_syntax_error.parm("kernelname").set("k")
     ocl_syntax_error.parm("kernelcode").set(SYNTAX_ERROR_KERNEL)
     out["opencl_syntax_error"] = call["diagnose_opencl"](path=ocl_syntax_error.path())
+
+    ocl_at_error = hou.node(parent).createNode("opencl", node_name="ocl_at_error")
+    ocl_at_error.setInput(0, box)
+    ocl_at_error.parm("usecode").set(1)
+    ocl_at_error.parm("atbinding").set(1)
+    ocl_at_error.parm("bindings").set(0)
+    ocl_at_error.parm("kernelcode").set(AT_SYNTAX_ERROR_KERNEL)
+    out["opencl_at_error"] = call["diagnose_opencl"](path=ocl_at_error.path())
 
     # unresolved_binds 가 'Invalid attribute' 쿡 에러보다 먼저 요약에 뜬다는 것
     # (2026-09 리뷰 minor #4).
