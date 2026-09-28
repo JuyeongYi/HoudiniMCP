@@ -3,14 +3,14 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_mat.json` |
 | requires | `houdini_mcp` |
-| 툴 | 17개 |
+| 툴 | 13개 |
 | 모듈 (`TOOL_MODULES`) | `build`, `query`, `assign`, `texture`, `color`, `preset` |
 
 ## 개요
@@ -26,8 +26,8 @@ English: [README.en.md](README.en.md)
     pxr (OpenUSD)      UsdShade 로 실제 바인딩 질의
     PyOpenColorIO 2.5  컬러스페이스 목록을 OCIO 설정에서
 
-    build      머티리얼·셰이더 노드 저작과 연결
-    query      머티리얼 조회·그래프 구조·MaterialX 검증
+    build      머티리얼 저작 (셰이더 잇기·포트 조회·그래프 구조는 base 툴)
+    query      머티리얼 조회·MaterialX 검증
     assign     머티리얼 할당과 실제 바인딩 확인 (SOP 어트리뷰트 / LOP UsdShade)
     texture    텍스처 부착(노멀맵·디스플레이스먼트 배선 포함)과 OIIO 검사
     color      OCIO 컬러스페이스 조회와 지정
@@ -48,12 +48,8 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | 툴 | 모듈 | 설명 | Undo |
 |---|---|---|---|
 | [`create_material`](#create_material) | `build` | 머티리얼을 만든다. 셰이더 노드와 출력 배선까지 갖춘 채로 나온다. | ✓ |
-| [`connect_shader`](#connect_shader) | `build` | 셰이더 노드의 출력을 다른 셰이더의 입력에 **이름으로** 잇는다. | ✓ |
-| [`disconnect_shader`](#disconnect_shader) | `build` | 셰이더 입력 하나를 이름으로 끊는다. | ✓ |
-| [`shader_inputs`](#shader_inputs) | `build` | 셰이더 노드가 받을 수 있는 입력과 낼 수 있는 출력을 타입과 함께 준다. |  |
 | [`list_materials`](#list_materials) | `query` | 씬의 머티리얼을 나열한다. 코멘트와 계열을 함께 준다. |  |
 | [`material_info`](#material_info) | `query` | 머티리얼 하나를 전부 본다 — 셰이더, 연결, 텍스처, 이 머티리얼을 거는 노드. |  |
-| [`shader_graph`](#shader_graph) | `query` | 머티리얼 안의 셰이더 그래프 구조 — 노드와 연결. |  |
 | [`validate_material`](#validate_material) | `query` | 머티리얼이 실제로 유효한지 검증한다. MaterialX 라이브러리가 판정한다. |  |
 | [`assign_material`](#assign_material) | `assign` | 머티리얼을 지오메트리에 걸고, **실제로 걸렸는지 확인해서** 돌려준다. | ✓ |
 | [`list_assignments`](#list_assignments) | `assign` | 무엇에 어떤 머티리얼이 걸려 있는지 본다. 파라미터가 아니라 결과를 읽는다. |  |
@@ -62,14 +58,14 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`list_color_spaces`](#list_color_spaces) | `color` | 쓸 수 있는 컬러스페이스 - OCIO 설정과, 텍스처 파라미터 메뉴가 받는 값. |  |
 | [`set_color_space`](#set_color_space) | `color` | 텍스처 노드의 컬러스페이스를 건다. 메뉴에 없는 값이면 거절한다. | ✓ |
 | [`save_material`](#save_material) | `preset` | 머티리얼을 MaterialX 문서(.mtlx)로 저장하고, 저장한 것을 다시 읽어 검증한다. |  |
-| [`list_presets`](#list_presets) | `preset` | 디렉토리의 MaterialX 문서를 나열한다. 안에 무엇이 들었는지까지. |  |
+| [`list_material_presets`](#list_material_presets) | `preset` | 디렉토리의 MaterialX(.mtlx) 문서를 나열한다. 안에 무엇이 들었는지까지. |  |
 | [`load_material`](#load_material) | `preset` | MaterialX 문서를 읽어 머티리얼로 세운다. save_material 의 반대다. | ✓ |
 
 ## 모듈별 상세
 
 ### `build`
 
-머티리얼과 셰이더 그래프를 만드는 툴.
+머티리얼을 만드는 툴.
 
 #### create_material
 
@@ -85,46 +81,6 @@ create_material(parent: str, name: str, comment: str, kind: Literal['materialx',
 | `name` | `str` | 필수 | 머티리얼 이름. 역할이 드러나게. 예: wall_stone |
 | `comment` | `str` | 필수 | 이 머티리얼이 무엇을 위한 것인지. 필수. 영어로. 예: "Weathered sandstone for the castle wall" |
 | `kind` | `Literal['materialx', 'karma', 'usdpreview', 'principled']` | `'materialx'` | 머티리얼 계열. materialx(기본, Karma 표준·.mtlx 저장 가능) / karma(Karma 전용 속성 포함, .mtlx 로 저장 불가) / usdpreview(상호운용· Storm 프리뷰) / principled(Mantra 레거시). |
-
-#### connect_shader
-
-```python
-connect_shader(source: str, target: str, to_input: str, from_output: str = 'out')
-```
-
-셰이더 노드의 출력을 다른 셰이더의 입력에 **이름으로** 잇는다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `source` | `str` | 필수 | 값을 내보내는 노드. 예: /mat/wall_stone/base_color_tex |
-| `target` | `str` | 필수 | 값을 받는 노드. 예: /mat/wall_stone/mtlxstandard_surface |
-| `to_input` | `str` | 필수 | target 의 입력 이름. 예: base_color, specular_roughness |
-| `from_output` | `str` | `'out'` | source 의 출력 이름. MaterialX 노드는 대개 "out" 이다. |
-
-#### disconnect_shader
-
-```python
-disconnect_shader(target: str, to_input: str)
-```
-
-셰이더 입력 하나를 이름으로 끊는다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `target` | `str` | 필수 | 입력을 끊을 노드 경로. |
-| `to_input` | `str` | 필수 | 끊을 입력 이름. 예: base_color |
-
-#### shader_inputs
-
-```python
-shader_inputs(path: str)
-```
-
-셰이더 노드가 받을 수 있는 입력과 낼 수 있는 출력을 타입과 함께 준다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `path` | `str` | 필수 | 셰이더 노드 경로. |
 
 ### `query`
 
@@ -155,19 +111,6 @@ material_info(path: str)
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `path` | `str` | 필수 | 머티리얼 노드 경로. 예: /mat/wall_stone |
-
-#### shader_graph
-
-```python
-shader_graph(path: str, max_nodes: int = 100)
-```
-
-머티리얼 안의 셰이더 그래프 구조 — 노드와 연결.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `path` | `str` | 필수 | 머티리얼 노드 경로. |
-| `max_nodes` | `int` | `100` | 돌려줄 노드 수 상한. |
 
 #### validate_material
 
@@ -294,13 +237,13 @@ save_material(material: str, file: str)
 | `material` | `str` | 필수 | 머티리얼 노드 경로. 예: /mat/wall_stone |
 | `file` | `str` | 필수 | 저장할 경로. 확장자가 없으면 .mtlx 를 붙인다. 예: $HIP/materials/wall_stone.mtlx |
 
-#### list_presets
+#### list_material_presets
 
 ```python
-list_presets(directory: str = '$HIP/materials')
+list_material_presets(directory: str = '$HIP/materials')
 ```
 
-디렉토리의 MaterialX 문서를 나열한다. 안에 무엇이 들었는지까지.
+디렉토리의 MaterialX(.mtlx) 문서를 나열한다. 안에 무엇이 들었는지까지.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|

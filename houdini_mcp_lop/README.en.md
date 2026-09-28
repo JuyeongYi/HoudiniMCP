@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -66,7 +66,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`add_sublayer`](#add_sublayer) | `composition` | Lays a USD file as a sublayer by inserting a `sublayer` LOP. | ✓ |
 | [`set_prim_transform`](#set_prim_transform) | `layout` | Places a prim at this position, rotation and scale (absolute values) by inserting a `pythonscript` LOP. | ✓ |
 | [`set_prim_active`](#set_prim_active) | `layout` | Deactivates or reactivates prims by inserting a `configureprimitive` LOP. | ✓ |
-| [`import_sop`](#import_sop) | `layout` | Brings SOP geometry into the stage by inserting a `sopimport` LOP. | ✓ |
+| [`import_sop`](#import_sop) | `layout` | Brings a live **SOP node**'s geometry into the stage by inserting a `sopimport` LOP. | ✓ |
 | [`create_camera`](#create_camera) | `camera` | Creates a USD camera (camera LOP). Given frame_prims, places it so those prims fill the frame. | ✓ |
 | [`list_lights`](#list_lights) | `lights` | Every light in the stage - type, intensity, color, position. |  |
 | [`light_info`](#light_info) | `lights` | Everything about one light - intensity, color, shape, shaping, shadows, linking, transform. |  |
@@ -394,7 +394,7 @@ Deactivates or reactivates prims by inserting a `configureprimitive` LOP.
 import_sop(lop: str, sop_path: str, primpath: str, comment: str, node_name: str | None = None)
 ```
 
-Brings SOP geometry into the stage by inserting a `sopimport` LOP.
+Brings a live **SOP node**'s geometry into the stage by inserting a `sopimport` LOP.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -549,7 +549,7 @@ Stage validation - finds what is missing before a render.
 #### validate_stage
 
 ```python
-validate_stage(lop: str = DEFAULT_LOP, check_materials: bool = True, check_render: bool = True)
+validate_stage(lop: str = DEFAULT_LOP, check_materials: bool = True)
 ```
 
 Scans the stage for common problems - broken asset paths, empty prims, missing bindings.
@@ -558,4 +558,3 @@ Scans the stage for common problems - broken asset paths, empty prims, missing b
 |---|---|---|---|
 | `lop` | `str` | `DEFAULT_LOP` | LOP node or LOP network path. |
 | `check_materials` | `bool` | `True` | Finds geometry without a material binding. Creating and fixing materials themselves is houdini_mcp_mat's job. |
-| `check_render` | `bool` | `True` | Checks that render settings and a camera exist. Writing render settings and actually starting renders is houdini_mcp_render's job. |

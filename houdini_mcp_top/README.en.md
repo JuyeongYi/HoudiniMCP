@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -41,7 +41,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
 | [`cook_top`](#cook_top) | `cook` | Cooks a TOP node or TOP network - generate / cook / dirty / cancel. |  |
-| [`top_status`](#top_status) | `cook` | Returns work item counts by state, progress, schedulers and node errors for a TOP node or network. |  |
+| [`top_status`](#top_status) | `cook` | Returns work item counts by state, progress, schedulers and node errors for a TOP node or network in this session. |  |
 | [`failed_work_items`](#failed_work_items) | `workitems` | Groups failed work items by cause and returns them with command, exit code and log tail. |  |
 | [`work_item_info`](#work_item_info) | `workitems` | Returns one work item's attributes, output files, command, dependencies and log. |  |
 | [`list_schedulers`](#list_schedulers) | `scheduler` | For each scheduler in a TOP network, returns type, whether it is the default, slot settings, and running/queued job counts. |  |
@@ -55,32 +55,30 @@ Cooks TOP networks and counts states.
 #### cook_top
 
 ```python
-cook_top(path: str | None = None, mode: CookMode = 'cook', background: bool = False, wait: bool = True, remove_outputs: bool = False, job: str | None = None)
+cook_top(path: str, mode: CookMode = 'cook', background: bool = False, wait: bool = True, remove_outputs: bool = False)
 ```
 
 Cooks a TOP node or TOP network - generate / cook / dirty / cancel.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | TOP node or TOP network path. Examples: /obj/topnet1, /tasks/topnet1/render_frames. Omitted only for mode=cancel with a job. |
-| `mode` | `CookMode` | `'cook'` | generate=only creates work items without cooking (to check counts and attributes), cook=generates and cooks, dirty=removes work items (the whole network for a network, that node for a node), cancel=stops a running cook (with job, ends that background process). |
-| `background` | `bool` | `False` | If True, saves the scene and cooks in a separate hython process. Returns a job without waiting for completion. Only for mode generate / cook. Refuses scenes that were never saved (save_scene first). |
+| `path` | `str` | required | TOP node or TOP network path. Examples: /obj/topnet1, /tasks/topnet1/render_frames. |
+| `mode` | `CookMode` | `'cook'` | generate=only creates work items without cooking (to check counts and attributes), cook=generates and cooks, dirty=removes work items (the whole network for a network, that node for a node), cancel=stops a cook running in this session (cancelCook). A job launched with background=True is not stopped here - use base's cancel_job(job=...). |
+| `background` | `bool` | `False` | If True, snapshots the current session (saveAsBackup) into the job directory and cooks it in a separate hython process. The user's .hip is neither saved nor overwritten, and $HIP points at the original scene directory. Unsaved changes are included in the snapshot. Returns a job without waiting for completion. Only for mode generate / cook. Refuses a scene that was never saved (no $HIP) - save_scene first. |
 | `wait` | `bool` | `True` | If False, starts an asynchronous cook in this session and returns immediately. Poll with top_status. Only for cook / generate with background=False. |
 | `remove_outputs` | `bool` | `False` | For mode=dirty, also deletes the output files the work items wrote to disk. |
-| `job` | `str \| None` | `None` | For mode=cancel, the background job id to end (the one cook_top(background=True) returned). |
 
 #### top_status
 
 ```python
-top_status(path: str | None = None, job: str | None = None)
+top_status(path: str)
 ```
 
-Returns work item counts by state, progress, schedulers and node errors for a TOP node or network.
+Returns work item counts by state, progress, schedulers and node errors for a TOP node or network in this session.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | TOP node or TOP network path. Omitted when job is given. |
-| `job` | `str \| None` | `None` | Job id returned by cook_top(background=True). |
+| `path` | `str` | required | TOP node or TOP network path. Example: /obj/topnet1. |
 
 ### `workitems`
 

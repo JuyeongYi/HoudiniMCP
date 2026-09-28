@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -72,22 +72,23 @@ Checks RBD pieces before simulating. Finds pieces that will fall as soon as it s
 #### rbd_sim_report
 
 ```python
-rbd_sim_report(path: str, frames: list[float] | None = None, start: float = 1, end: float = 24, exclude: str = '', quiet_until: float | None = None, constraints_output: int | None = None, moved_threshold: float = 0.1, output: int = 0, group_by: str = '', limit: int = 10)
+rbd_sim_report(path: str, frames: list[float] | None = None, start: float = 1, end: float = 24, exclude: str = '', quiet_until: float | None = None, constraints: str | None = None, constraints_output: int | None = None, moved_threshold: float = 0.1, output: int = 0, group_by: str = '', limit: int = 10)
 ```
 
 Reads an RBD simulation frame by frame and returns what moved and broke when.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP that outputs the simulated pieces. Examples: dopimport, the output SOP inside a dopnet |
+| `path` | `str` | required | SOP that outputs the simulated pieces. Examples: dopimport, a SOP-level dopnet node |
 | `frames` | `list[float] \| None` | `None` | Frames to look at. If omitted, start-end is split into about 12. |
 | `start` | `float` | `1` | Start frame when frames is omitted. |
 | `end` | `float` | `24` | End frame when frames is omitted. |
 | `exclude` | `str` | `''` | Piece name patterns to leave out of the statistics, several separated by spaces. Example: "projectile". Excluded pieces are shown separately with their positions only. |
 | `quiet_until` | `float \| None` | `None` | Pieces must stay still until this frame (usually just before impact). |
-| `constraints_output` | `int \| None` | `None` | Constraint output number. If omitted, finds the output whose label contains Constraint (1 for the RBD Bullet Solver). |
+| `constraints` | `str \| None` | `None` | SOP that outputs the constraint geometry per frame. Example: a dopimport with Geometry Data Path=ConstraintGeometry. If omitted, looks for another output of the path node whose label contains Constraint; if there is none, constraints are not counted. |
+| `constraints_output` | `int \| None` | `None` | Output number to read constraints from: a port of the constraints node when it is given (0 if omitted), otherwise a port of the path node. |
 | `moved_threshold` | `float` | `0.1` | Moving more than this counts as "moved" (m). |
-| `output` | `int` | `0` | Output number to read pieces from. On the RBD Bullet Solver, 3 (Simulation Points) has one point per piece and is fastest. |
+| `output` | `int` | `0` | Output number to read pieces from. dopimport and dopnet only have 0. One point per piece is fastest - set a DOP Import to Import Style=Create Points to Represent Objects and pass its path as path. |
 | `group_by` | `str` | `''` | Name of a per-piece string attribute. When given, splits the moved count by its value for each frame (read from output 0). Example: "part" - tells whether only the roof falls or the walls are pushed too. |
 | `limit` | `int` | `10` | Number of pieces to include in the list. At most 50. |
 

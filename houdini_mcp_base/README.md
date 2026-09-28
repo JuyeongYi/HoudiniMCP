@@ -3,14 +3,14 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| 툴 | 105개 |
+| 툴 | 103개 |
 | 모듈 (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `catalog`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## 개요
@@ -20,20 +20,20 @@ English: [README.en.md](README.en.md)
 
 어떤 컨텍스트에서 무엇을 하든 쓰이는 것들을 담는다. 모듈로만 나눈다.
 
-    info       씬·노드·그래프 조회
+    info       씬·노드·그래프 조회 - 포트, 직접 연결과 간접 참조까지 한 그래프로
     edit       네트워크 종류를 가리지 않는 노드 생성·조작·연결·플래그·락
     parms      파라미터 조회 - 이름·라벨 검색, 인스턴스 메뉴, 램프 값
     parmedit   파라미터 자체를 고친다 - 스페어, 링크, 잠금, 되돌리기, 버튼, 램프
     presets    노드 파라미터 프리셋 찾기·적용
     transform  노드 변환과 OBJ 계층 - world/parm/local/pre 를 갈라서 본다
-    context    노드 트리와 의존 관계 - 직접 연결뿐 아니라 간접 참조까지, 양방향
+    context    노드 하나의 의존 관계 - 직접 연결뿐 아니라 간접 참조까지, 양방향
     explain    노드 하나를 종합 설명 - 다섯 번 부르던 것을 한 번으로
     analyze    네트워크 전체를 훑는다 - 요약, 쿡 순서, 비싼 노드, 스냅샷 비교
     geometry   지오메트리 개수·어트리뷰트·그룹 - 프레임 지정 가능
     geostats   분포 통계, 그룹 멤버, 프림 인트린식, 시간에 따른 추이
     cache      디스크 캐시 - 쓰고, 최신인지 보고, 지운다
     rop        ROP 실행 - 타입을 가리지 않고 굽고 결과 파일을 확인한다. 긴 작업은 백그라운드로
-    jobs       백그라운드 작업 상태 - 어느 팩이 띄웠든 잡 파일로 본다
+    jobs       백그라운드 작업 상태·취소 - 어느 팩이 띄웠든 잡 파일로 본다
     viewport   뷰포트 캡처·시점·표시 옵션 - 만든 결과를 눈으로 확인한다
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
@@ -49,6 +49,7 @@ English: [README.en.md](README.en.md)
 툴이 없는 모듈은 TOOL_MODULES 에 넣지 않는다.
 
     _common       base 모듈이 함께 쓰는 헬퍼(노드 찾기, 순회, 후보 제시, 지오메트리)
+    _ports        노드 입출력 포트(이름·라벨·데이터 타입·연결), 이름->번호, VOP/COP 타입 검사
     parmset       파라미터에 값을 거는 엔진(메뉴 검증, 벡터, 후보, 경고)
     helpdocs      $HFS/houdini/help/nodes.zip 의 노드 도움말과 Tab 메뉴 색인
     parmtemplate  hou.ParmTemplate 을 만드는 공통 헬퍼
@@ -70,25 +71,24 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 |---|---|---|---|
 | [`scene_info`](#scene_info) | `info` | 현재 씬 파일·저장 상태·FPS·프레임 범위와 Houdini 버전·라이선스. 작업을 시작할 때 부른다. |  |
 | [`list_children`](#list_children) | `info` | 주어진 네트워크 아래 자식 노드들을 코멘트와 함께 나열한다. |  |
-| [`node_info`](#node_info) | `info` | 노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 라벨. |  |
+| [`node_info`](#node_info) | `info` | 노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 포트. |  |
 | [`find_nodes`](#find_nodes) | `info` | 패턴으로 노드를 찾는다. 코멘트도 함께 준다. |  |
-| [`network_graph`](#network_graph) | `info` | 네트워크의 노드와 직접 연결(wire)을 한 번에 훑는다. |  |
+| [`network_graph`](#network_graph) | `info` | 네트워크의 노드와 연결을 한 번에 훑는다. 원하면 간접 참조까지. |  |
 | [`create_node`](#create_node) | `edit` | 네트워크 안에 노드를 만든다. 파라미터·입력 연결·결과 확인까지 한 번에 한다. | ✓ |
 | [`set_comment`](#set_comment) | `edit` | 노드 코멘트를 바꾼다. | ✓ |
 | [`delete_node`](#delete_node) | `edit` | 노드를 지운다. | ✓ |
 | [`rename_node`](#rename_node) | `edit` | 노드 이름을 바꾼다. | ✓ |
 | [`set_parms`](#set_parms) | `edit` | 노드 파라미터를 건다. 건 뒤 실제로 들어간 값을 돌려준다. | ✓ |
-| [`connect_nodes`](#connect_nodes) | `edit` | source 의 출력을 target 의 입력에 잇는다. | ✓ |
-| [`disconnect_input`](#disconnect_input) | `edit` | 노드의 입력 하나를 끊는다. | ✓ |
+| [`connect_nodes`](#connect_nodes) | `edit` | source 의 출력을 target 의 입력에 잇는다. 포트는 번호나 **이름**으로 준다. | ✓ |
+| [`disconnect_input`](#disconnect_input) | `edit` | 노드의 입력 하나를 끊는다. 번호나 이름으로 준다. | ✓ |
 | [`set_flags`](#set_flags) | `edit` | 노드 플래그를 건다. 준 것만 바뀐다. | ✓ |
-| [`set_node_lock`](#set_node_lock) | `edit` | 노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다. | ✓ |
+| [`set_node_lock`](#set_node_lock) | `edit` | 노드의 쿡 결과를 굳힌다(하드/소프트 락). 파라미터 잠금은 lock_parm, HDA 잠금은 set_hda_editable. | ✓ |
 | [`layout_children`](#layout_children) | `edit` | 네트워크 안 노드들을 보기 좋게 정렬한다. | ✓ |
 | [`copy_node`](#copy_node) | `edit` | 노드를 복제한다. 파라미터와 내부 네트워크까지 함께 복사된다. | ✓ |
 | [`reorder_inputs`](#reorder_inputs) | `edit` | 노드의 입력 순서를 바꾼다. | ✓ |
 | [`set_node_appearance`](#set_node_appearance) | `edit` | 네트워크 뷰에서의 노드 색·위치·모양을 정한다. | ✓ |
 | [`get_selection`](#get_selection) | `edit` | 지금 사용자가 네트워크 뷰에서 고른 노드들. |  |
-| [`select_by_pattern`](#select_by_pattern) | `edit` | 패턴이나 타입으로 골라서 한꺼번에 선택한다. | ✓ |
-| [`set_selection`](#set_selection) | `edit` | 네트워크 뷰의 선택을 바꾼다. | ✓ |
+| [`set_selection`](#set_selection) | `edit` | 네트워크 뷰의 선택을 바꾼다 - 경로 목록으로, 또는 패턴·타입으로 골라서. | ✓ |
 | [`list_parms`](#list_parms) | `parms` | 노드의 파라미터를 이름·라벨·타입·현재 값과 함께 나열한다. 노드 코멘트도 준다. |  |
 | [`parm_info`](#parm_info) | `parms` | 파라미터 하나를 자세히 본다. 기본값, 범위, 메뉴 항목과 종류, 도움말, 램프 키. |  |
 | [`add_spare_parm`](#add_spare_parm) | `parmedit` | 노드에 스페어 파라미터를 붙인다. | ✓ |
@@ -101,12 +101,11 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`list_node_presets`](#list_node_presets) | `presets` | 노드 타입에 딸린 파라미터 프리셋 이름들. 설치본 것과 사용자가 저장한 것 모두. |  |
 | [`apply_node_preset`](#apply_node_preset) | `presets` | 노드에 파라미터 프리셋을 건다. 걸기 전후로 바뀐 파라미터를 돌려준다. | ✓ |
 | [`get_transform`](#get_transform) | `transform` | 노드의 변환을 네 가지 공간으로 모두 본다. |  |
-| [`set_transform`](#set_transform) | `transform` | 노드의 변환을 정한다. 준 것만 바뀐다. | ✓ |
+| [`set_transform`](#set_transform) | `transform` | OBJ 노드의 변환(t/r/s 파라미터)을 정한다. 준 것만 바뀐다. | ✓ |
 | [`set_pivot`](#set_pivot) | `transform` | 회전·스케일의 중심점을 정한다. | ✓ |
 | [`parent_node`](#parent_node) | `transform` | OBJ 노드를 다른 OBJ 노드에 붙인다. 부모가 움직이면 자식이 따라간다. | ✓ |
 | [`unparent_node`](#unparent_node) | `transform` | OBJ 계층에서 부모를 뗀다. | ✓ |
 | [`node_references`](#node_references) | `context` | 노드의 의존 관계를 본다 - 무엇을 쓰는지(uses), 누가 이것을 쓰는지(used_by). |  |
-| [`scene_context`](#scene_context) | `context` | 네트워크를 노드와 의존 관계까지 한 번에 훑어 컨텍스트로 만든다. |  |
 | [`explain_node`](#explain_node) | `explain` | 노드 하나를 종합해서 설명한다. 노드를 이해할 때 이걸 먼저 부른다. |  |
 | [`network_overview`](#network_overview) | `analyze` | 네트워크가 어떻게 생겼는지 한눈에 본다. 씬을 처음 볼 때 부른다. |  |
 | [`cook_chain`](#cook_chain) | `analyze` | 이 노드가 나오기까지 무엇이 어떤 순서로 쿡되는지 보여 준다. |  |
@@ -126,17 +125,17 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`cache_status`](#cache_status) | `cache` | 캐시가 있는지, 낡았는지 본다. |  |
 | [`clear_cache`](#clear_cache) | `cache` | 캐시를 비운다. 메모리와 디스크는 따로 다룬다. |  |
 | [`run_rop`](#run_rop) | `rop` | ROP 을 실행하고, 나온 파일을 열어 확인한다. 타입을 가리지 않는다 - 캐시·렌더·익스포트. | ✓ |
-| [`job_status`](#job_status) | `jobs` | 백그라운드 작업(ROP·캐시·렌더·시뮬)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지. |  |
+| [`job_status`](#job_status) | `jobs` | 백그라운드 작업(ROP·캐시·렌더·시뮬·TOP 쿡)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지. |  |
+| [`cancel_job`](#cancel_job) | `jobs` | 백그라운드 작업을 끊는다. 어느 팩이 띄웠든 - ROP·캐시·렌더(start_render)·TOP 쿡. |  |
 | [`viewport_snapshot`](#viewport_snapshot) | `viewport` | 현재 뷰포트를 캡처해서 그림으로 돌려준다. |  |
 | [`viewport_sequence`](#viewport_sequence) | `viewport` | 여러 프레임을 한 장에 모아 캡처한다. 시간에 따라 무엇이 일어나는지 볼 때. |  |
-| [`frame_all`](#frame_all) | `viewport` | 뷰포트를 씬 전체가 보이도록 맞춘다. |  |
-| [`frame_node`](#frame_node) | `viewport` | 뷰포트를 특정 노드의 지오메트리에 맞춘다. |  |
+| [`frame_node`](#frame_node) | `viewport` | 뷰포트를 특정 노드의 지오메트리에, 또는 path 를 비우면 씬 전체에 맞춘다. |  |
 | [`viewport_info`](#viewport_info) | `viewport` | 현재 뷰포트의 이름, 크기, 카메라 상태, 지금 시점(피벗·거리·방위각·고도). |  |
 | [`set_viewport_camera`](#set_viewport_camera) | `viewport` | 뷰포트를 카메라로 본다. 렌더가 실제로 무엇을 담는지 확인할 때 쓴다. |  |
-| [`set_viewport_direction`](#set_viewport_direction) | `viewport` | 뷰포트를 정해진 방향에서 보게 한다. |  |
+| [`set_viewport_direction`](#set_viewport_direction) | `viewport` | 뷰포트를 정해진 직교 방향(top/front/...)이나 persp·uv 뷰로 바꾼다. 자유 각도는 set_view. |  |
 | [`set_viewport_display`](#set_viewport_display) | `viewport` | 뷰포트가 지오메트리를 어떻게 그릴지 정한다. 셰이딩과 번호·노멀·백페이스 표시. |  |
 | [`set_view`](#set_view) | `viewport` | 자유 시점을 각도·거리·바라볼 대상으로 정한다. 카메라 노드를 만들지 않는다. |  |
-| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | 뷰포트 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다. |  |
+| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | 뷰포트용 Hydra 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다. |  |
 | [`list_panes`](#list_panes) | `viewport` | 지금 열려 있는 패널 탭들. 사용자가 무엇을 보고 있는지 알 수 있다. |  |
 | [`set_current_network`](#set_current_network) | `viewport` | 네트워크 에디터가 보는 네트워크를 바꾼다. |  |
 | [`make_video`](#make_video) | `video` | 카메라 OpenGL 렌더나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다. |  |
@@ -161,7 +160,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`set_current_take`](#set_current_take) | `takes` | 켜져 있는 테이크를 바꾼다. | ✓ |
 | [`delete_take`](#delete_take) | `takes` | 테이크를 지운다. 그 테이크에만 있던 파라미터 값은 사라진다. | ✓ |
 | [`take_include`](#take_include) | `takes` | 어떤 파라미터를 이 테이크에서 따로 움직이게 할지 정한다. | ✓ |
-| [`node_errors`](#node_errors) | `diagnose` | 노드 하나의 에러와 경고를 읽는다. |  |
+| [`node_errors`](#node_errors) | `diagnose` | 노드 하나의 에러와 경고를 읽기만 한다. 쿡하지 않는다 - 가장 가벼운 확인. |  |
 | [`find_error_nodes`](#find_error_nodes) | `diagnose` | 범위 안에서 에러나 경고가 붙은 노드를 찾는다. 씬이 이상한데 어디가 문제인지 모를 때 먼저 부른다. |  |
 | [`cook_node`](#cook_node) | `diagnose` | 노드를 쿡해서 실제로 계산되는지 확인한다. cook=False 면 쿡하지 않고 쿡 상태만 본다. |  |
 | [`delete_unused`](#delete_unused) | `diagnose` | 결과에 기여하지 않는 노드를 찾고, dry_run=False 면 지운다. 기본은 목록만 준다. | ✓ |
@@ -206,11 +205,11 @@ list_children(path: str = '/obj')
 node_info(path: str, include_parameters: bool = False)
 ```
 
-노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 라벨.
+노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 포트.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str` | 필수 | 노드 경로. 예: /obj/geo1 |
+| `path` | `str` | 필수 | 노드 경로. 예: /obj/geo1, /mat/wall_stone/mtlxstandard_surface |
 | `include_parameters` | `bool` | `False` | True 면 파라미터 이름 목록도 함께 준다. 노드에 따라 수백 개가 되므로 기본값은 False 다. |
 
 #### find_nodes
@@ -229,15 +228,16 @@ find_nodes(pattern: str, root: str = '/obj')
 #### network_graph
 
 ```python
-network_graph(path: str = '/obj', depth: int = 1)
+network_graph(path: str = '/obj', depth: int = 1, include_references: bool = False)
 ```
 
-네트워크의 노드와 직접 연결(wire)을 한 번에 훑는다.
+네트워크의 노드와 연결을 한 번에 훑는다. 원하면 간접 참조까지.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str` | `'/obj'` | 네트워크 경로. |
+| `path` | `str` | `'/obj'` | 네트워크 경로. 예: /obj/geo1, /mat/wall_stone |
 | `depth` | `int` | `1` | 하위 네트워크를 몇 단계까지 따라 들어갈지. 1 이면 바로 아래만. |
+| `include_references` | `bool` | `False` | True 면 Object Merge·파라미터 식 같은 간접 참조도 edges 에 싣는다. 파라미터를 전부 훑으므로 큰 네트워크에서는 느려진다. |
 
 ### `edit`
 
@@ -259,7 +259,7 @@ create_node(parent: str, node_type: str, comment: str, name: str | None = None, 
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게, 영어로. 생략하면 Houdini 가 정한다. |
 | `parms` | `dict[str, ParmValue] \| None` | `None` | 만들자마자 걸 파라미터. 벡터는 리스트로 통째로 줄 수 있고, 메뉴는 토큰·라벨·인덱스를 받는다. 예: {"size": [2, 1, 2], "ty": 1.5, "type": "poly"} |
 | `inputs` | `list[str \| None] \| None` | `None` | 입력에 꽂을 노드 경로들. 번호 순서대로, 비울 자리는 null. 예: ["/obj/geo1/wall_body", null, "/obj/geo1/points"] |
-| `report` | `bool` | `False` | True 면 쿡해서 입력(전)과 결과(후)의 점·프림 수, 바운딩 박스, 에러를 준다. |
+| `report` | `bool` | `False` | True 면 쿡해서 입력(전)과 결과(후)의 점·프림 수, 바운딩 박스, 에러를 준다. CHOP 노드면 대신 채널 요약(이름·샘플 수·처음/끝·최소/최대·std)을 준다. |
 | `display` | `bool` | `False` | True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 등 플래그가 있는 노드). |
 
 #### set_comment
@@ -316,30 +316,30 @@ set_parms(path: str, parms: dict[str, ParmValue])
 #### connect_nodes
 
 ```python
-connect_nodes(source: str, target: str, input_index: int = 0, output_index: int = 0)
+connect_nodes(source: str, target: str, input_index: Port = 0, output_index: Port = 0)
 ```
 
-source 의 출력을 target 의 입력에 잇는다.
+source 의 출력을 target 의 입력에 잇는다. 포트는 번호나 **이름**으로 준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `source` | `str` | 필수 | 출력 쪽 노드 경로. |
 | `target` | `str` | 필수 | 입력 쪽 노드 경로. |
-| `input_index` | `int` | `0` | target 의 몇 번째 입력에 꽂을지. 라벨은 node_info 의 input_labels. |
-| `output_index` | `int` | `0` | source 의 몇 번째 출력에서 뽑을지. |
+| `input_index` | `Port` | `0` | target 의 입력. 0부터 센 번호 또는 입력 이름(라벨도 받는다). 예: 1, "base_color", "input2" |
+| `output_index` | `Port` | `0` | source 의 출력. 번호 또는 이름. MaterialX 노드는 대개 "out". |
 
 #### disconnect_input
 
 ```python
-disconnect_input(path: str, input_index: int = 0)
+disconnect_input(path: str, input_index: Port = 0)
 ```
 
-노드의 입력 하나를 끊는다.
+노드의 입력 하나를 끊는다. 번호나 이름으로 준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `path` | `str` | 필수 | 노드 경로. |
-| `input_index` | `int` | `0` | 끊을 입력 번호. |
+| `input_index` | `Port` | `0` | 끊을 입력. 0부터 센 번호 또는 입력 이름. 예: 1, "base_color" |
 
 #### set_flags
 
@@ -363,7 +363,7 @@ set_flags(path: str, display: bool | None = None, render: bool | None = None, by
 set_node_lock(path: str, hard: bool | None = None, soft: bool | None = None)
 ```
 
-노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다.
+노드의 쿡 결과를 굳힌다(하드/소프트 락). 파라미터 잠금은 lock_parm, HDA 잠금은 set_hda_editable.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -433,32 +433,20 @@ get_selection()
 
 지금 사용자가 네트워크 뷰에서 고른 노드들.
 
-#### select_by_pattern
-
-```python
-select_by_pattern(pattern: str = '*', root: str = '/obj', node_type: str | None = None, clear_existing: bool = True)
-```
-
-패턴이나 타입으로 골라서 한꺼번에 선택한다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `pattern` | `str` | `'*'` | 노드 이름 패턴. `*` 는 한 단계, `**` 는 재귀. 예: "*wall*", "**/*merlon*" |
-| `root` | `str` | `'/obj'` | 검색을 시작할 네트워크 경로. |
-| `node_type` | `str \| None` | `None` | 타입으로 한 번 더 거른다. 버전 접미사는 무시한다. 예: box, copytopoints |
-| `clear_existing` | `bool` | `True` | 기존 선택을 지우고 새로 고른다. |
-
 #### set_selection
 
 ```python
-set_selection(paths: list[str], clear_existing: bool = True)
+set_selection(paths: list[str] | None = None, pattern: str | None = None, root: str = '/obj', node_type: str | None = None, clear_existing: bool = True)
 ```
 
-네트워크 뷰의 선택을 바꾼다.
+네트워크 뷰의 선택을 바꾼다 - 경로 목록으로, 또는 패턴·타입으로 골라서.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `paths` | `list[str]` | 필수 | 고를 노드 경로들. |
+| `paths` | `list[str] \| None` | `None` | 고를 노드 경로들. 빈 목록이면 아무것도 새로 고르지 않는다(선택 지우기). |
+| `pattern` | `str \| None` | `None` | 노드 이름 패턴. `*` 는 한 단계, `**` 는 재귀. 예: "*wall*", "**/*merlon*" |
+| `root` | `str` | `'/obj'` | pattern 검색을 시작할 네트워크 경로. |
+| `node_type` | `str \| None` | `None` | pattern 결과를 타입으로 한 번 더 거른다. 버전 접미사는 무시한다. 예: box, copytopoints |
 | `clear_existing` | `bool` | `True` | 기존 선택을 지우고 새로 고른다. |
 
 ### `parms`
@@ -659,7 +647,7 @@ get_transform(path: str)
 set_transform(path: str, translate: list[float] | None = None, rotate: list[float] | None = None, scale: list[float] | None = None, space: Literal['parm', 'world'] = 'parm')
 ```
 
-노드의 변환을 정한다. 준 것만 바뀐다.
+OBJ 노드의 변환(t/r/s 파라미터)을 정한다. 준 것만 바뀐다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -728,19 +716,6 @@ node_references(path: str, direction: Direction = 'uses', root: str = '/', depth
 | `direction` | `Direction` | `'uses'` | uses(이 노드가 참조하는 것) / used_by(이 노드를 참조하는 것) / both. |
 | `root` | `str` | `'/'` | used_by 를 찾을 때 훑을 범위. 기본은 씬 전체. |
 | `depth` | `int` | `6` | used_by 를 찾을 때 몇 단계까지 들어갈지. |
-
-#### scene_context
-
-```python
-scene_context(path: str = '/obj', depth: int = 2)
-```
-
-네트워크를 노드와 의존 관계까지 한 번에 훑어 컨텍스트로 만든다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `path` | `str` | `'/obj'` | 시작 네트워크 경로. |
-| `depth` | `int` | `2` | 하위 네트워크를 몇 단계까지 따라 들어갈지. |
 
 ### `explain`
 
@@ -1046,7 +1021,7 @@ ROP 을 실행하고, 나온 파일을 열어 확인한다. 타입을 가리지 
 
 ### `jobs`
 
-백그라운드 작업 상태 - 어느 팩이 띄웠든 한 곳에서 본다.
+백그라운드 작업 상태와 취소 - 어느 팩이 띄웠든 한 곳에서 본다.
 
 #### job_status
 
@@ -1054,12 +1029,24 @@ ROP 을 실행하고, 나온 파일을 열어 확인한다. 타입을 가리지 
 job_status(job: str | None = None, pack: str | None = None)
 ```
 
-백그라운드 작업(ROP·캐시·렌더·시뮬)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지.
+백그라운드 작업(ROP·캐시·렌더·시뮬·TOP 쿡)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `job` | `str \| None` | `None` | 작업 id. 예: houdini_mcp_base-1a2b3c4d. 생략하면 목록. |
 | `pack` | `str \| None` | `None` | 목록을 이 팩의 작업으로 거른다. 예: houdini_mcp_render |
+
+#### cancel_job
+
+```python
+cancel_job(job: str)
+```
+
+백그라운드 작업을 끊는다. 어느 팩이 띄웠든 - ROP·캐시·렌더(start_render)·TOP 쿡.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `job` | `str` | 필수 | 백그라운드 툴이 돌려준 잡 id. 예: houdini_mcp_render-1a2b3c4d. 모르면 job_status() 로 목록을 본다. |
 
 ### `viewport`
 
@@ -1095,25 +1082,17 @@ viewport_sequence(frames: list[float], columns: int = 4, tile_width: int = 480, 
 | `tile_width` | `int` | `480` | 칸 하나의 가로 픽셀. |
 | `tile_height` | `int` | `270` | 칸 하나의 세로 픽셀. |
 
-#### frame_all
-
-```python
-frame_all()
-```
-
-뷰포트를 씬 전체가 보이도록 맞춘다.
-
 #### frame_node
 
 ```python
-frame_node(path: str)
+frame_node(path: str | None = None)
 ```
 
-뷰포트를 특정 노드의 지오메트리에 맞춘다.
+뷰포트를 특정 노드의 지오메트리에, 또는 path 를 비우면 씬 전체에 맞춘다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str` | 필수 | SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle |
+| `path` | `str \| None` | `None` | SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle. 생략하면 씬 전체(Frame All)에 맞춘다. |
 
 #### viewport_info
 
@@ -1142,7 +1121,7 @@ set_viewport_camera(path: str | None = None, lock: bool = False)
 set_viewport_direction(direction: Direction = 'persp')
 ```
 
-뷰포트를 정해진 방향에서 보게 한다.
+뷰포트를 정해진 직교 방향(top/front/...)이나 persp·uv 뷰로 바꾼다. 자유 각도는 set_view.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -1190,7 +1169,7 @@ set_view(azimuth: float = 45.0, elevation: float = 30.0, distance: float | None 
 set_viewport_renderer(name: str | None = None)
 ```
 
-뷰포트 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다.
+뷰포트용 Hydra 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -1358,8 +1337,8 @@ node_type_info(category: str, type_name: str, parm_pattern: str = '*', detailed:
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `category` | `str` | 필수 | Sop / Object / Dop 등. |
-| `type_name` | `str` | 필수 | 노드 타입 이름. 예: tube, copytopoints::2.0 |
+| `category` | `str` | 필수 | Sop / Object / Dop / Vop / Cop 등. |
+| `type_name` | `str` | 필수 | 노드 타입 이름. 예: tube, copytopoints::2.0, mtlxstandard_surface, worleynoise |
 | `parm_pattern` | `str` | `'*'` | 파라미터 이름 와일드카드. 공백으로 여러 개를 줄 수 있다. 예: "rad* height cols". 기본은 전부. |
 | `detailed` | `bool` | `False` | True 면 메뉴 항목·범위·툴팁·조건부 활성식(DisableWhen)까지 준다. |
 | `include_help` | `HelpPart` | `'summary'` | none / summary(요약·태그) / parms(파라미터 설명) / inputs(입출력 설명) / all. |
@@ -1580,7 +1559,7 @@ take_include(name: str, path: str, parms: list[str] | None = None, include: bool
 node_errors(path: str)
 ```
 
-노드 하나의 에러와 경고를 읽는다.
+노드 하나의 에러와 경고를 읽기만 한다. 쿡하지 않는다 - 가장 가벼운 확인.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|

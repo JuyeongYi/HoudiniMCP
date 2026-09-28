@@ -3,14 +3,14 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_cop.json` |
 | requires | `houdini_mcp` |
-| 툴 | 5개 |
+| 툴 | 4개 |
 | 모듈 (`TOOL_MODULES`) | `preview`, `network`, `export` |
 
 ## 개요
@@ -19,8 +19,12 @@ English: [README.en.md](README.en.md)
 COP(Copernicus) 전문 팩 - 이미지 네트워크를 짓고, 결과를 보고, 파일로 내보낸다.
 
     preview  cop_preview(노드 출력을 그림으로), cop_layer_info(레이어 수치)
-    network  cop_node_ports(만들기 전 커넥터 타입), validate_cop_network(연결 검증)
+    network  validate_cop_network(연결 검증)
     export   export_cop_layers(`image` ROP 으로 내보내고 다시 읽어 검증)
+
+만들기 전 커넥터 이름·데이터 타입은 base `node_type_info(category="Cop",
+type_name=...)` 의 `ports` 로 본다(감사 D3, 2026-09-29) - 이 팩 전용
+`cop_node_ports` 는 지웠다.
 
 만든 계기(2026-09-13, 성 파괴 씬): COP 으로 석재·지면 텍스처를 만들었는데 결과를
 볼 방법이 없어 파일로 내보낸 뒤 외부 도구로 PNG 를 만들어 봤다. 단일 채널 맵은
@@ -41,7 +45,6 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 |---|---|---|---|
 | [`cop_preview`](#cop_preview) | `preview` | COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신한다. |  |
 | [`cop_layer_info`](#cop_layer_info) | `preview` | COP 노드의 출력마다 레이어 정보를 수치로 돌려준다. |  |
-| [`cop_node_ports`](#cop_node_ports) | `network` | COP 노드 타입을 만들기 전에 입출력 커넥터 이름과 데이터 타입을 본다. |  |
 | [`validate_cop_network`](#validate_cop_network) | `network` | copnet 하나를 훑어 연결 실수를 모아 알린다. subnet/block 안에 중첩된 COP 노드도 재귀적으로 본다(직속 자식만 보면 한 단계 아래가 깨져 있어도 ok=True 가 나올 수 있다). |  |
 | [`export_cop_layers`](#export_cop_layers) | `export` | COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검증한다. | ✓ |
 
@@ -84,18 +87,6 @@ COP 노드의 출력마다 레이어 정보를 수치로 돌려준다.
 
 COP 네트워크의 구조를 짓기 전/후에 확인한다.
 
-#### cop_node_ports
-
-```python
-cop_node_ports(node_type: str)
-```
-
-COP 노드 타입을 만들기 전에 입출력 커넥터 이름과 데이터 타입을 본다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `node_type` | `str` | 필수 | COP 노드 타입 이름. 예: "worleynoise", "blur", "heighttonormal". 버전이 붙은 이름(예: "foo::2.0")도 된다. |
-
 #### validate_cop_network
 
 ```python
@@ -124,7 +115,7 @@ COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검�
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `cop_path` | `str` | 필수 | 내보낼 COP 노드 경로. 예: "/img/tex/worley1" |
-| `outputs` | `list[str]` | 필수 | 내보낼 출력들. 이름(`cop_layer_info` 나 `cop_node_ports` 로 확인) 이나 숫자 인덱스 문자열. 예: ["dist1", "2"] |
+| `outputs` | `list[str]` | 필수 | 내보낼 출력들. 이름(`cop_layer_info` 나 base `node_type_info(category="Cop", type_name=...)` 의 `ports` 로 확인) 이나 숫자 인덱스 문자열. 예: ["dist1", "2"] |
 | `file_pattern` | `str` | 필수 | 출력 파일 경로 원문($HIP 등 변수 가능). 출력이 둘 이상이면 "{output}" 자리표시자가 있어야 한다(출력 이름으로 채운다). 여러 프레임을 구우면 "$F4" 같은 프레임 토큰도 있어야 한다. 예: "$HIP/tex/{output}.$F4.exr" |
 | `comment` | `str` | 필수 | 만들거나 재사용하는 각 ROP 에 달 코멘트. 왜 이 내보내기가 있는지 나중에 씬을 여는 사람이 알 수 있어야 한다. |
 | `frame_range` | `list[float] \| None` | `None` | [start] / [start, end] / [start, end, step]. 생략하면 현재 프레임 한 장만 굽는다. |

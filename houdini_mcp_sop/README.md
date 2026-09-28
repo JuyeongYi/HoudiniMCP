@@ -3,8 +3,8 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
@@ -61,7 +61,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`reduce_polygons`](#reduce_polygons) | `topology` | 폴리곤 수를 줄인다(PolyReduce SOP). | ✓ |
 | [`transform_geometry`](#transform_geometry) | `topology` | 지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP). | ✓ |
 | [`delete_geometry`](#delete_geometry) | `topology` | 그룹이나 패턴에 걸린 것을 지운다(Blast SOP). | ✓ |
-| [`export_attribute`](#export_attribute) | `attribs` | 어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프). |  |
+| [`export_attribute`](#export_attribute) | `attribs` | 어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프, 원본 배열). |  |
 | [`add_normals`](#add_normals) | `attribs` | 노멀을 만든다(Normal SOP). 이미 있으면 덮어쓰기 전에 알려 준다. | ✓ |
 | [`create_attribute`](#create_attribute) | `attribs` | 어트리뷰트를 만들어 상수 값을 채운다(AttribCreate SOP). | ✓ |
 | [`create_group`](#create_group) | `groups` | 그룹을 만들고 **실제로 몇 개가 걸렸는지** 돌려준다(GroupCreate SOP). | ✓ |
@@ -362,7 +362,7 @@ delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'g
 export_attribute(path: str, name: str, file_path: str, owner: Literal['point', 'prim', 'vertex'] = 'point')
 ```
 
-어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프).
+어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프, 원본 배열).
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|

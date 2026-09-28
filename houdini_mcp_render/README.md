@@ -3,14 +3,14 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_render.json` |
 | requires | `houdini_mcp` |
-| 툴 | 11개 |
+| 툴 | 10개 |
 | 모듈 (`TOOL_MODULES`) | `settings`, `configure`, `check`, `run`, `result` |
 
 ## 개요
@@ -28,7 +28,7 @@ OpenImageIO 로 픽셀을 읽어 채널별 통계를 내고, 검거나 NaN 이 �
     settings   UsdRender 스키마로 렌더 설정을 읽는다, 쓸 수 있는 델리게이트
     configure  Karma Render Settings 를 쓰고 다시 읽어 검증한다, AOV 소스 목록
     check      렌더를 걸기 전에 무엇이 빠졌는지 점검한다
-    run        USD Render ROP 을 백그라운드 hython 으로 렌더한다, 중단
+    run        USD Render ROP 을 백그라운드 hython 으로 렌더한다(중단은 base 의 cancel_job)
     result     이미지를 읽어 통계·AOV·텍스처 용도·썸네일·비교를 낸다
 
 진행 상황은 이 팩에 없다. 백그라운드 잡 파일 규약에 따라 잡 파일을 쓰고, base 의
@@ -46,12 +46,11 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | 툴 | 모듈 | 설명 | Undo |
 |---|---|---|---|
 | [`render_settings`](#render_settings) | `settings` | LOP 노드가 만든 스테이지의 렌더 설정을 UsdRender 스키마로 읽는다. |  |
-| [`list_renderers`](#list_renderers) | `settings` | 이 설치본에서 실제로 쓸 수 있는 Hydra 렌더 델리게이트. |  |
+| [`list_renderers`](#list_renderers) | `settings` | 이 설치본에서 husk 로 최종 렌더에 쓸 수 있는 Hydra 렌더 델리게이트. |  |
 | [`list_aov_sources`](#list_aov_sources) | `configure` | 이 설치본의 Karma 가 내보낼 수 있는 AOV(RenderVar) 이름과 소스를 나열한다. |  |
 | [`set_render_settings`](#set_render_settings) | `configure` | Karma Render Settings LOP 을 만들거나 고치고, 스테이지에서 다시 읽어 검증한다. | ✓ |
 | [`validate_render`](#validate_render) | `check` | 렌더를 걸어도 되는 상태인지 스테이지를 훑어 점검한다. |  |
 | [`start_render`](#start_render) | `run` | USD Render ROP(Karma)을 씬에 두고 별도 hython 에서 렌더한다. Houdini 는 멈추지 않는다. | ✓ |
-| [`cancel_render`](#cancel_render) | `run` | start_render 로 띄운 백그라운드 렌더를 끊는다. hython 과 그 아래 husk 까지. |  |
 | [`image_info`](#image_info) | `result` | 이미지·텍스처를 열어 해상도·채널·AOV·비트뎁스와 채널별 픽셀 통계를 낸다. |  |
 | [`image_preview`](#image_preview) | `result` | 렌더된 이미지를 썸네일로 줄여 그림으로 돌려준다. 눈으로 확인할 때. |  |
 | [`compare_images`](#compare_images) | `result` | 두 렌더를 픽셀 단위로 비교한다. 고친 것이 정말 달라졌는지 확인할 때. |  |
@@ -82,7 +81,7 @@ LOP 노드가 만든 스테이지의 렌더 설정을 UsdRender 스키마로 읽
 list_renderers()
 ```
 
-이 설치본에서 실제로 쓸 수 있는 Hydra 렌더 델리게이트.
+이 설치본에서 husk 로 최종 렌더에 쓸 수 있는 Hydra 렌더 델리게이트.
 
 ### `configure`
 
@@ -139,7 +138,7 @@ validate_render(path: str, settings_prim: str | None = None)
 
 ### `run`
 
-렌더를 백그라운드로 거는 툴과 끊는 툴.
+렌더를 백그라운드로 거는 툴.
 
 #### start_render
 
@@ -161,18 +160,6 @@ USD Render ROP(Karma)을 씬에 두고 별도 hython 에서 렌더한다. Houdin
 | `samples_percent` | `float \| None` | `None` | Karma 샘플 수를 이 퍼센트로 줄인다(0~100]. 확인 렌더용. |
 | `rop_name` | `str \| None` | `None` | 새로 만들 ROP 이름. 역할이 드러나게 짓는다(render_castle_beauty). 생략하면 render_<LOP 이름> 또는 render_usd_<파일 이름>. |
 | `skip_validation` | `bool` | `False` | 렌더 전 점검을 건너뛴다. |
-
-#### cancel_render
-
-```python
-cancel_render(job: str)
-```
-
-start_render 로 띄운 백그라운드 렌더를 끊는다. hython 과 그 아래 husk 까지.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `job` | `str` | 필수 | start_render 가 돌려준 잡 id. 예: houdini_mcp_render-1a2b3c4d |
 
 ### `result`
 

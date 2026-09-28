@@ -13,51 +13,50 @@ in each pack README.
 
 | Pack | Tools | Load |
 |---|---|---|
-| [houdini_mcp_base](#houdini_mcp_base) | 105 | default |
-| [houdini_mcp_chop](#houdini_mcp_chop) | 15 | default |
-| [houdini_mcp_cop](#houdini_mcp_cop) | 5 | default |
+| [houdini_mcp_base](#houdini_mcp_base) | 103 | default |
+| [houdini_mcp_chop](#houdini_mcp_chop) | 12 | default |
+| [houdini_mcp_cop](#houdini_mcp_cop) | 4 | default |
 | [houdini_mcp_dop](#houdini_mcp_dop) | 19 | default |
 | [houdini_mcp_dop_rbd](#houdini_mcp_dop_rbd) | 3 | default |
-| [houdini_mcp_hair](#houdini_mcp_hair) | 3 | default |
+| [houdini_mcp_groom](#houdini_mcp_groom) | 3 | default |
 | [houdini_mcp_hda](#houdini_mcp_hda) | 24 | default |
 | [houdini_mcp_io](#houdini_mcp_io) | 10 | default |
 | [houdini_mcp_lop](#houdini_mcp_lop) | 27 | default |
-| [houdini_mcp_mat](#houdini_mcp_mat) | 17 | default |
-| [houdini_mcp_render](#houdini_mcp_render) | 11 | default |
+| [houdini_mcp_mat](#houdini_mcp_mat) | 13 | default |
+| [houdini_mcp_render](#houdini_mcp_render) | 10 | default |
 | [houdini_mcp_rig](#houdini_mcp_rig) | 25 | default |
 | [houdini_mcp_sop](#houdini_mcp_sop) | 28 | default |
 | [houdini_mcp_top](#houdini_mcp_top) | 5 | default |
-| [houdini_mcp_vex](#houdini_mcp_vex) | 10 | default |
+| [houdini_mcp_vex](#houdini_mcp_vex) | 9 | default |
 | [houdini_mcp_example](#houdini_mcp_example) | 1 | optional (`.json.example`) |
 | [houdini_mcp_jev_judge](#houdini_mcp_jev_judge) | 4 | optional (`.json.example`) |
 
 ## houdini_mcp_base
 
-[README](houdini_mcp_base/README.md) · 105 tools
+[README](houdini_mcp_base/README.md) · 103 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `scene_info` | `info` | 현재 씬 파일·저장 상태·FPS·프레임 범위와 Houdini 버전·라이선스. 작업을 시작할 때 부른다. |  |  |
 | `list_children` | `info` | 주어진 네트워크 아래 자식 노드들을 코멘트와 함께 나열한다. | `path: str` |  |
-| `node_info` | `info` | 노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 라벨. | `path: str`<br>`include_parameters: bool` |  |
+| `node_info` | `info` | 노드 하나의 타입, 부모, 자식 수, 플래그, 연결 상태, 입출력 포트. | `path: str`<br>`include_parameters: bool` |  |
 | `find_nodes` | `info` | 패턴으로 노드를 찾는다. 코멘트도 함께 준다. | `pattern: str`<br>`root: str` |  |
-| `network_graph` | `info` | 네트워크의 노드와 직접 연결(wire)을 한 번에 훑는다. | `path: str`<br>`depth: int` |  |
+| `network_graph` | `info` | 네트워크의 노드와 연결을 한 번에 훑는다. 원하면 간접 참조까지. | `path: str`<br>`depth: int`<br>`include_references: bool` |  |
 | `create_node` | `edit` | 네트워크 안에 노드를 만든다. 파라미터·입력 연결·결과 확인까지 한 번에 한다. | `parent: str`<br>`node_type: str`<br>`comment: str`<br>`name: str \| None`<br>`parms: dict[str, ParmValue] \| None`<br>`inputs: list[str \| None] \| None`<br>`report: bool`<br>`display: bool` |  |
 | `set_comment` | `edit` | 노드 코멘트를 바꾼다. | `path: str`<br>`comment: str` |  |
 | `delete_node` | `edit` | 노드를 지운다. | `path: str` |  |
 | `rename_node` | `edit` | 노드 이름을 바꾼다. | `path: str`<br>`name: str` |  |
 | `set_parms` | `edit` | 노드 파라미터를 건다. 건 뒤 실제로 들어간 값을 돌려준다. | `path: str`<br>`parms: dict[str, ParmValue]` |  |
-| `connect_nodes` | `edit` | source 의 출력을 target 의 입력에 잇는다. | `source: str`<br>`target: str`<br>`input_index: int`<br>`output_index: int` |  |
-| `disconnect_input` | `edit` | 노드의 입력 하나를 끊는다. | `path: str`<br>`input_index: int` |  |
+| `connect_nodes` | `edit` | source 의 출력을 target 의 입력에 잇는다. 포트는 번호나 **이름**으로 준다. | `source: str`<br>`target: str`<br>`input_index: Port`<br>`output_index: Port` |  |
+| `disconnect_input` | `edit` | 노드의 입력 하나를 끊는다. 번호나 이름으로 준다. | `path: str`<br>`input_index: Port` |  |
 | `set_flags` | `edit` | 노드 플래그를 건다. 준 것만 바뀐다. | `path: str`<br>`display: bool \| None`<br>`render: bool \| None`<br>`bypass: bool \| None`<br>`template: bool \| None` |  |
-| `set_node_lock` | `edit` | 노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다. | `path: str`<br>`hard: bool \| None`<br>`soft: bool \| None` |  |
+| `set_node_lock` | `edit` | 노드의 쿡 결과를 굳힌다(하드/소프트 락). 파라미터 잠금은 lock_parm, HDA 잠금은 set_hda_editable. | `path: str`<br>`hard: bool \| None`<br>`soft: bool \| None` |  |
 | `layout_children` | `edit` | 네트워크 안 노드들을 보기 좋게 정렬한다. | `path: str` |  |
 | `copy_node` | `edit` | 노드를 복제한다. 파라미터와 내부 네트워크까지 함께 복사된다. | `path: str`<br>`parent: str \| None`<br>`name: str \| None` |  |
 | `reorder_inputs` | `edit` | 노드의 입력 순서를 바꾼다. | `path: str`<br>`order: list[int]` |  |
 | `set_node_appearance` | `edit` | 네트워크 뷰에서의 노드 색·위치·모양을 정한다. | `path: str`<br>`color: list[float] \| None`<br>`position: list[float] \| None`<br>`shape: str \| None` |  |
 | `get_selection` | `edit` | 지금 사용자가 네트워크 뷰에서 고른 노드들. |  |  |
-| `select_by_pattern` | `edit` | 패턴이나 타입으로 골라서 한꺼번에 선택한다. | `pattern: str`<br>`root: str`<br>`node_type: str \| None`<br>`clear_existing: bool` |  |
-| `set_selection` | `edit` | 네트워크 뷰의 선택을 바꾼다. | `paths: list[str]`<br>`clear_existing: bool` |  |
+| `set_selection` | `edit` | 네트워크 뷰의 선택을 바꾼다 - 경로 목록으로, 또는 패턴·타입으로 골라서. | `paths: list[str] \| None`<br>`pattern: str \| None`<br>`root: str`<br>`node_type: str \| None`<br>`clear_existing: bool` |  |
 | `list_parms` | `parms` | 노드의 파라미터를 이름·라벨·타입·현재 값과 함께 나열한다. 노드 코멘트도 준다. | `path: str`<br>`pattern: str`<br>`changed_only: bool`<br>`names: list[str] \| None`<br>`spare_only: bool`<br>`search: str \| None`<br>`detailed: bool` |  |
 | `parm_info` | `parms` | 파라미터 하나를 자세히 본다. 기본값, 범위, 메뉴 항목과 종류, 도움말, 램프 키. | `path: str`<br>`name: str` |  |
 | `add_spare_parm` | `parmedit` | 노드에 스페어 파라미터를 붙인다. | `path: str`<br>`kind: Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator']`<br>`name: str`<br>`label: str`<br>`size: int`<br>`default: Any`<br>`min_value: float \| None`<br>`max_value: float \| None`<br>`menu_items: list[str] \| None`<br>`menu_labels: list[str] \| None`<br>`string_type: Literal['regular', 'file', 'node', 'node_list']`<br>`help_text: str \| None`<br>`folder: list[str] \| None` |  |
@@ -70,12 +69,11 @@ in each pack README.
 | `list_node_presets` | `presets` | 노드 타입에 딸린 파라미터 프리셋 이름들. 설치본 것과 사용자가 저장한 것 모두. | `path: str` |  |
 | `apply_node_preset` | `presets` | 노드에 파라미터 프리셋을 건다. 걸기 전후로 바뀐 파라미터를 돌려준다. | `path: str`<br>`preset: str` |  |
 | `get_transform` | `transform` | 노드의 변환을 네 가지 공간으로 모두 본다. | `path: str` |  |
-| `set_transform` | `transform` | 노드의 변환을 정한다. 준 것만 바뀐다. | `path: str`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`scale: list[float] \| None`<br>`space: Literal['parm', 'world']` |  |
+| `set_transform` | `transform` | OBJ 노드의 변환(t/r/s 파라미터)을 정한다. 준 것만 바뀐다. | `path: str`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`scale: list[float] \| None`<br>`space: Literal['parm', 'world']` |  |
 | `set_pivot` | `transform` | 회전·스케일의 중심점을 정한다. | `path: str`<br>`pivot: list[float] \| None`<br>`pivot_rotate: list[float] \| None` |  |
 | `parent_node` | `transform` | OBJ 노드를 다른 OBJ 노드에 붙인다. 부모가 움직이면 자식이 따라간다. | `path: str`<br>`parent: str`<br>`keep_position: bool` |  |
 | `unparent_node` | `transform` | OBJ 계층에서 부모를 뗀다. | `path: str`<br>`keep_position: bool` |  |
 | `node_references` | `context` | 노드의 의존 관계를 본다 - 무엇을 쓰는지(uses), 누가 이것을 쓰는지(used_by). | `path: str`<br>`direction: Literal['uses', 'used_by', 'both']`<br>`root: str`<br>`depth: int` |  |
-| `scene_context` | `context` | 네트워크를 노드와 의존 관계까지 한 번에 훑어 컨텍스트로 만든다. | `path: str`<br>`depth: int` |  |
 | `explain_node` | `explain` | 노드 하나를 종합해서 설명한다. 노드를 이해할 때 이걸 먼저 부른다. | `path: str`<br>`max_help_chars: int` |  |
 | `network_overview` | `analyze` | 네트워크가 어떻게 생겼는지 한눈에 본다. 씬을 처음 볼 때 부른다. | `path: str`<br>`depth: int` |  |
 | `cook_chain` | `analyze` | 이 노드가 나오기까지 무엇이 어떤 순서로 쿡되는지 보여 준다. | `path: str` |  |
@@ -95,17 +93,17 @@ in each pack README.
 | `cache_status` | `cache` | 캐시가 있는지, 낡았는지 본다. | `path: str` |  |
 | `clear_cache` | `cache` | 캐시를 비운다. 메모리와 디스크는 따로 다룬다. | `path: str \| None`<br>`memory: bool`<br>`delete_files: bool` |  |
 | `run_rop` | `rop` | ROP 을 실행하고, 나온 파일을 열어 확인한다. 타입을 가리지 않는다 - 캐시·렌더·익스포트. | `path: str`<br>`frame_range: list[float] \| None`<br>`background: bool`<br>`output: str \| None`<br>`inspect_outputs: bool`<br>`ignore_inputs: bool` |  |
-| `job_status` | `jobs` | 백그라운드 작업(ROP·캐시·렌더·시뮬)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지. | `job: str \| None`<br>`pack: str \| None` |  |
+| `job_status` | `jobs` | 백그라운드 작업(ROP·캐시·렌더·시뮬·TOP 쿡)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지. | `job: str \| None`<br>`pack: str \| None` |  |
+| `cancel_job` | `jobs` | 백그라운드 작업을 끊는다. 어느 팩이 띄웠든 - ROP·캐시·렌더(start_render)·TOP 쿡. | `job: str` |  |
 | `viewport_snapshot` | `viewport` | 현재 뷰포트를 캡처해서 그림으로 돌려준다. | `width: int`<br>`height: int`<br>`frame: float \| None`<br>`crop_to_camera: bool` |  |
 | `viewport_sequence` | `viewport` | 여러 프레임을 한 장에 모아 캡처한다. 시간에 따라 무엇이 일어나는지 볼 때. | `frames: list[float]`<br>`columns: int`<br>`tile_width: int`<br>`tile_height: int` |  |
-| `frame_all` | `viewport` | 뷰포트를 씬 전체가 보이도록 맞춘다. |  |  |
-| `frame_node` | `viewport` | 뷰포트를 특정 노드의 지오메트리에 맞춘다. | `path: str` |  |
+| `frame_node` | `viewport` | 뷰포트를 특정 노드의 지오메트리에, 또는 path 를 비우면 씬 전체에 맞춘다. | `path: str \| None` |  |
 | `viewport_info` | `viewport` | 현재 뷰포트의 이름, 크기, 카메라 상태, 지금 시점(피벗·거리·방위각·고도). |  |  |
 | `set_viewport_camera` | `viewport` | 뷰포트를 카메라로 본다. 렌더가 실제로 무엇을 담는지 확인할 때 쓴다. | `path: str \| None`<br>`lock: bool` |  |
-| `set_viewport_direction` | `viewport` | 뷰포트를 정해진 방향에서 보게 한다. | `direction: Literal['top', 'bottom', 'front', 'back', 'left', 'right', 'persp', 'uv']` |  |
+| `set_viewport_direction` | `viewport` | 뷰포트를 정해진 직교 방향(top/front/...)이나 persp·uv 뷰로 바꾼다. 자유 각도는 set_view. | `direction: Literal['top', 'bottom', 'front', 'back', 'left', 'right', 'persp', 'uv']` |  |
 | `set_viewport_display` | `viewport` | 뷰포트가 지오메트리를 어떻게 그릴지 정한다. 셰이딩과 번호·노멀·백페이스 표시. | `shading: Literal['wire', 'wire_ghost', 'hidden_line', 'hidden_line_ghost', 'flat', 'flat_wire', 'smooth', 'smooth_wire', 'bbox'] \| None`<br>`ghost_others: bool`<br>`point_numbers: bool \| None`<br>`prim_numbers: bool \| None`<br>`vertex_numbers: bool \| None`<br>`point_markers: bool \| None`<br>`point_normals: bool \| None`<br>`prim_normals: bool \| None`<br>`vertex_normals: bool \| None`<br>`backfaces: bool \| None` |  |
 | `set_view` | `viewport` | 자유 시점을 각도·거리·바라볼 대상으로 정한다. 카메라 노드를 만들지 않는다. | `azimuth: float`<br>`elevation: float`<br>`distance: float \| None`<br>`target: str \| list[float] \| None` |  |
-| `set_viewport_renderer` | `viewport` | 뷰포트 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다. | `name: str \| None` |  |
+| `set_viewport_renderer` | `viewport` | 뷰포트용 Hydra 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다. | `name: str \| None` |  |
 | `list_panes` | `viewport` | 지금 열려 있는 패널 탭들. 사용자가 무엇을 보고 있는지 알 수 있다. |  |  |
 | `set_current_network` | `viewport` | 네트워크 에디터가 보는 네트워크를 바꾼다. | `path: str` |  |
 | `make_video` | `video` | 카메라 OpenGL 렌더나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다. | `output: str`<br>`source: str \| None`<br>`start: float \| None`<br>`end: float \| None`<br>`fps: float`<br>`width: int`<br>`height: int`<br>`camera: str \| None`<br>`label: str \| None`<br>`font_file: str \| None`<br>`exposure: float`<br>`crf: int`<br>`overwrite: bool` |  |
@@ -130,7 +128,7 @@ in each pack README.
 | `set_current_take` | `takes` | 켜져 있는 테이크를 바꾼다. | `name: str` |  |
 | `delete_take` | `takes` | 테이크를 지운다. 그 테이크에만 있던 파라미터 값은 사라진다. | `name: str`<br>`recurse: bool` |  |
 | `take_include` | `takes` | 어떤 파라미터를 이 테이크에서 따로 움직이게 할지 정한다. | `name: str`<br>`path: str`<br>`parms: list[str] \| None`<br>`include: bool` |  |
-| `node_errors` | `diagnose` | 노드 하나의 에러와 경고를 읽는다. | `path: str` |  |
+| `node_errors` | `diagnose` | 노드 하나의 에러와 경고를 읽기만 한다. 쿡하지 않는다 - 가장 가벼운 확인. | `path: str` |  |
 | `find_error_nodes` | `diagnose` | 범위 안에서 에러나 경고가 붙은 노드를 찾는다. 씬이 이상한데 어디가 문제인지 모를 때 먼저 부른다. | `root: str`<br>`depth: int` |  |
 | `cook_node` | `diagnose` | 노드를 쿡해서 실제로 계산되는지 확인한다. cook=False 면 쿡하지 않고 쿡 상태만 본다. | `path: str`<br>`force: bool`<br>`cook: bool` |  |
 | `delete_unused` | `diagnose` | 결과에 기여하지 않는 노드를 찾고, dry_run=False 면 지운다. 기본은 목록만 준다. | `parent: str`<br>`keep: list[str] \| None`<br>`dry_run: bool` |  |
@@ -145,12 +143,10 @@ in each pack README.
 
 ## houdini_mcp_chop
 
-[README](houdini_mcp_chop/README.md) · 15 tools
+[README](houdini_mcp_chop/README.md) · 12 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
-| `create_chop_network` | `build` | CHOP 네트워크(chopnet)를 만든다. | `parent: str`<br>`comment: str`<br>`name: str \| None` |  |
-| `create_chop_node` | `build` | CHOP 네트워크 안에 CHOP 을 만들고 쿡해서 채널을 돌려준다. | `parent: str`<br>`node_type: str`<br>`comment: str`<br>`name: str \| None`<br>`parms: dict[str, Any] \| None`<br>`inputs: Sequence[str] \| None` |  |
 | `apply_chop_filter` | `build` | CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다. | `path: str`<br>`filter: str`<br>`comment: str`<br>`name: str \| None`<br>`strength: float \| None`<br>`parms: dict[str, Any] \| None` |  |
 | `list_channels` | `data` | CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩. | `path: str`<br>`output_index: int` |  |
 | `channel_stats` | `data` | 채널의 전체 분석. 이 팩의 핵심 툴이다. | `path: str`<br>`channels: Sequence[str] \| None`<br>`output_index: int`<br>`sections: Sequence[Literal['stats', 'spikes', 'still', 'loop', 'sparkline']] \| None`<br>`spike_threshold: float`<br>`still_tolerance: float \| None`<br>`loop_tolerance: float`<br>`sparkline_points: int` |  |
@@ -158,22 +154,20 @@ in each pack README.
 | `export_to_keyframes` | `transfer` | CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검증해서** 돌려준다. | `path: str`<br>`targets: dict[str, str] \| None`<br>`channels: Sequence[str] \| None`<br>`interpolation: str`<br>`output_index: int` |  |
 | `import_from_parms` | `transfer` | 애니메이션된 파라미터를 Channel CHOP 으로 가져온다. | `parent: str`<br>`parms: Sequence[str]`<br>`comment: str`<br>`name: str \| None` |  |
 | `set_chop_export` | `transfer` | CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있는 채로** 몬다. | `path: str`<br>`enable: bool` |  |
-| `export_channels` | `files` | CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다. | `path: str`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None`<br>`step: float` |  |
-| `import_channels` | `files` | 채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다. | `parent: str`<br>`file_path: str`<br>`comment: str`<br>`name: str \| None` |  |
-| `export_parm_channels` | `files` | 파라미터 애니메이션을 `.chan` / `.bchan` 으로 쓴다. 다른 DCC 가 읽는다. | `parms: Sequence[str]`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None` |  |
-| `import_parm_channels` | `files` | `.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다. | `parms: Sequence[str]`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None` |  |
-| `bake_channels` | `bake` | 파라미터에 걸린 식을 키프레임으로 굽는다. 값이 보존됐는지 확인해서 준다. | `parms: Sequence[str]`<br>`start_frame: float \| None`<br>`end_frame: float \| None`<br>`step: float`<br>`interpolation: str`<br>`keep_expression: bool` |  |
-| `load_audio` | `audio` | 오디오 파일을 File CHOP 으로 읽고 파형을 분석해서 돌려준다. | `parent: str`<br>`file_path: str`<br>`comment: str`<br>`name: str \| None`<br>`envelope_points: int`<br>`set_audio_flag: bool` |  |
+| `export_channels` | `files` | CHOP 노드 출력(채널)을 클립 파일로 쓴다 — 파라미터 키프레임이 아니다. 채널 이름이 보존된다. | `path: str`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None`<br>`step: float` |  |
+| `import_channels` | `files` | 채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다. | `parent: str`<br>`file_path: str`<br>`comment: str`<br>`name: str \| None`<br>`envelope_points: int`<br>`set_audio_flag: bool` |  |
+| `export_parm_channels` | `files` | 파라미터 키프레임(애니메이션)을 `.chan` / `.bchan` 으로 쓴다 — CHOP 노드 출력이 아니다. 다른 DCC 가 읽는다. | `parms: Sequence[str]`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None` |  |
+| `import_parm_channels` | `files` | `.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다 — CHOP 노드를 만들지 않는다. | `parms: Sequence[str]`<br>`file_path: str`<br>`start_frame: float \| None`<br>`end_frame: float \| None` |  |
+| `bake_channels` | `bake` | 파라미터에 걸린 식을 키프레임으로 굽는다 — CHOP 노드를 만들지 않는다. 값이 보존됐는지 확인해서 준다. | `parms: Sequence[str]`<br>`start_frame: float \| None`<br>`end_frame: float \| None`<br>`step: float`<br>`interpolation: str`<br>`keep_expression: bool` |  |
 
 ## houdini_mcp_cop
 
-[README](houdini_mcp_cop/README.md) · 5 tools
+[README](houdini_mcp_cop/README.md) · 4 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `cop_preview` | `preview` | COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신한다. | `nodes: list[str]`<br>`frame: float \| None`<br>`tile_size: int`<br>`columns: int`<br>`normalize: Literal['auto', 'on', 'off']` |  |
 | `cop_layer_info` | `preview` | COP 노드의 출력마다 레이어 정보를 수치로 돌려준다. | `path: str`<br>`frame: float \| None` |  |
-| `cop_node_ports` | `network` | COP 노드 타입을 만들기 전에 입출력 커넥터 이름과 데이터 타입을 본다. | `node_type: str` |  |
 | `validate_cop_network` | `network` | copnet 하나를 훑어 연결 실수를 모아 알린다. subnet/block 안에 중첩된 COP 노드도 재귀적으로 본다(직속 자식만 보면 한 단계 아래가 깨져 있어도 ok=True 가 나올 수 있다). | `path: str`<br>`cook: bool` |  |
 | `export_cop_layers` | `export` | COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검증한다. | `cop_path: str`<br>`outputs: list[str]`<br>`file_pattern: str`<br>`comment: str`<br>`frame_range: list[float] \| None`<br>`color: Literal['auto', 'raw', 'converted']`<br>`resolution: list[int] \| None` |  |
 
@@ -213,9 +207,9 @@ in each pack README.
 | `rbd_sim_report` | `diagnose` | RBD 시뮬을 프레임별로 읽어 무엇이 언제 움직이고 끊겼는지 돌려준다. | `path: str`<br>`frames: list[float] \| None`<br>`start: float`<br>`end: float`<br>`exclude: str`<br>`quiet_until: float \| None`<br>`constraints: str \| None`<br>`constraints_output: int \| None`<br>`moved_threshold: float`<br>`output: int`<br>`group_by: str`<br>`limit: int` |  |
 | `rbd_constraint_stats` | `constraints` | RBD 제약 지오메트리를 종류·강도·조각별 연결 수로 요약한다. | `path: str`<br>`output: int`<br>`limit: int` |  |
 
-## houdini_mcp_hair
+## houdini_mcp_groom
 
-[README](houdini_mcp_hair/README.md) · 3 tools
+[README](houdini_mcp_groom/README.md) · 3 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
@@ -267,7 +261,7 @@ in each pack README.
 | `export_fbx` | `interchange` | OBJ 서브트리나 SOP 하나를 FBX ROP 으로 내보내고, 헤더를 확인한다. | `path: str`<br>`file_path: str`<br>`comment: str`<br>`overwrite: bool`<br>`frame_range: Sequence[float] \| None`<br>`ascii_format: bool`<br>`convert_units: bool`<br>`axis: Literal['yupright', 'yupleft', 'zupright', 'currentup'] \| None`<br>`deforms_as_vertex_cache: bool`<br>`background: bool` |  |
 | `export_gltf` | `interchange` | SOP 이나 OBJ 를 glTF ROP 으로 .gltf/.glb 로 내보내고, 파일을 읽어 확인한다. | `path: str`<br>`file_path: str`<br>`comment: str`<br>`overwrite: bool`<br>`frame_range: Sequence[float] \| None`<br>`export_materials: bool`<br>`draco_compression: bool`<br>`background: bool` |  |
 | `probe_file` | `load` | 파일을 **실제로 열어** 안에 무엇이 들었는지 돌려준다. | `file_path: str`<br>`detail: bool` |  |
-| `import_geometry` | `load` | 지오메트리 파일을 읽는 SOP 을 만들고, 쿡해서 무엇이 들어왔는지 돌려준다. | `parent: str`<br>`file_path: str`<br>`comment: str`<br>`name: str \| None` |  |
+| `import_geometry` | `load` | 디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다. | `parent: str`<br>`file_path: str`<br>`comment: str`<br>`name: str \| None` |  |
 | `import_fbx` | `load` | 씬 FBX(카메라·라이트·오브젝트 계층·애니메이션)를 /obj 로 들이고, 무엇이 들어왔는지 센다. | `file_path: str`<br>`comment: str`<br>`as_subnet: bool`<br>`name: str \| None`<br>`import_animation: bool`<br>`import_materials: bool`<br>`convert_units: bool` |  |
 | `import_scene` | `load` | 다른 .hip 의 노드를 현재 씬에 합친다. 무엇이 들어왔는지 세어 준다. | `file_path: str`<br>`node_pattern: str`<br>`overwrite_on_conflict: bool` |  |
 
@@ -295,7 +289,7 @@ in each pack README.
 | `add_sublayer` | `composition` | USD 파일을 서브레이어로 깐다. `sublayer` LOP 을 끼워 넣는다. | `lop: str`<br>`file_path: str`<br>`comment: str`<br>`node_name: str \| None` |  |
 | `set_prim_transform` | `layout` | 프림을 이 위치·회전·크기로 놓는다(절대값). `pythonscript` LOP 을 끼워 넣는다. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`scale: list[float] \| None`<br>`space: Literal['local', 'world']`<br>`frame: float \| None`<br>`node_name: str \| None` |  |
 | `set_prim_active` | `layout` | 프림을 비활성화하거나 다시 활성화한다. `configureprimitive` LOP 을 끼워 넣는다. | `lop: str`<br>`primpath: str`<br>`active: bool`<br>`comment: str`<br>`node_name: str \| None` |  |
-| `import_sop` | `layout` | SOP 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다. | `lop: str`<br>`sop_path: str`<br>`primpath: str`<br>`comment: str`<br>`node_name: str \| None` |  |
+| `import_sop` | `layout` | 살아있는 **SOP 노드**의 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다. 인자로 받는 것은 디스크의 파일이 아니라 SOP 노드 경로다 - 디스크의 지오메트리 파일(.abc/.usd/.gltf/...)을 먼저 SOP 으로 읽으려면 houdini_mcp_io 의 `import_geometry` 를 쓰고, 그 결과 SOP 경로를 여기 `sop_path` 로 넘기세요. | `lop: str`<br>`sop_path: str`<br>`primpath: str`<br>`comment: str`<br>`node_name: str \| None` |  |
 | `create_camera` | `camera` | USD 카메라를 만든다(camera LOP). frame_prims 를 주면 그 프림들이 화면에 차게 놓는다. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`frame_prims: str \| None`<br>`focal: float \| None`<br>`resolution: list[int] \| None`<br>`direction: list[float] \| None`<br>`padding: float`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`node_name: str \| None` |  |
 | `list_lights` | `lights` | 스테이지의 라이트 전부 - 타입, 세기, 색, 위치. | `lop: str`<br>`limit: int` |  |
 | `light_info` | `lights` | 라이트 하나의 전부 - 세기, 색, 모양, 셰이핑, 그림자, 링킹, 변환. | `lop: str`<br>`primpath: str` |  |
@@ -303,21 +297,17 @@ in each pack README.
 | `set_light` | `lights` | 이미 있는 라이트 프림의 속성을 바꾼다. `pythonscript` LOP 을 끼워 넣는다. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`properties: dict[str, Any] \| None`<br>`node_name: str \| None` |  |
 | `set_light_link` | `lights` | 라이트가 비출(또는 그림자를 드리울) 지오메트리를 정한다 - 라이트 링킹. | `lop: str`<br>`light: str`<br>`comment: str`<br>`include: list[str] \| None`<br>`exclude: list[str] \| None`<br>`link: Literal['light', 'shadow']`<br>`node_name: str \| None` |  |
 | `create_light_rig` | `lightrig` | 검증용 기본 조명 - 대상과 카메라 기준 3점 조명(key/fill/rim)과 환경 돔. | `lop: str`<br>`comment: str`<br>`target: str \| None`<br>`camera: str \| None`<br>`root: str`<br>`key_intensity: float`<br>`fill_intensity: float`<br>`rim_intensity: float`<br>`dome_texture: str \| None`<br>`dome_intensity: float` |  |
-| `validate_stage` | `check` | 스테이지를 훑어 흔한 문제를 찾는다 - 깨진 에셋 경로, 빈 프림, 바인딩 누락. | `lop: str`<br>`check_materials: bool`<br>`check_render: bool` |  |
+| `validate_stage` | `check` | 스테이지를 훑어 흔한 문제를 찾는다 - 깨진 에셋 경로, 빈 프림, 바인딩 누락. | `lop: str`<br>`check_materials: bool` |  |
 
 ## houdini_mcp_mat
 
-[README](houdini_mcp_mat/README.md) · 17 tools
+[README](houdini_mcp_mat/README.md) · 13 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `create_material` | `build` | 머티리얼을 만든다. 셰이더 노드와 출력 배선까지 갖춘 채로 나온다. | `parent: str`<br>`name: str`<br>`comment: str`<br>`kind: Literal['materialx', 'karma', 'usdpreview', 'principled']` |  |
-| `connect_shader` | `build` | 셰이더 노드의 출력을 다른 셰이더의 입력에 **이름으로** 잇는다. | `source: str`<br>`target: str`<br>`to_input: str`<br>`from_output: str` |  |
-| `disconnect_shader` | `build` | 셰이더 입력 하나를 이름으로 끊는다. | `target: str`<br>`to_input: str` |  |
-| `shader_inputs` | `build` | 셰이더 노드가 받을 수 있는 입력과 낼 수 있는 출력을 타입과 함께 준다. | `path: str` |  |
 | `list_materials` | `query` | 씬의 머티리얼을 나열한다. 코멘트와 계열을 함께 준다. | `root: str`<br>`lop: str`<br>`max_results: int` |  |
 | `material_info` | `query` | 머티리얼 하나를 전부 본다 — 셰이더, 연결, 텍스처, 이 머티리얼을 거는 노드. | `path: str` |  |
-| `shader_graph` | `query` | 머티리얼 안의 셰이더 그래프 구조 — 노드와 연결. | `path: str`<br>`max_nodes: int` |  |
 | `validate_material` | `query` | 머티리얼이 실제로 유효한지 검증한다. MaterialX 라이브러리가 판정한다. | `path: str` |  |
 | `assign_material` | `assign` | 머티리얼을 지오메트리에 걸고, **실제로 걸렸는지 확인해서** 돌려준다. | `target: str`<br>`material: str`<br>`comment: str`<br>`group: str`<br>`prim_pattern: str` |  |
 | `list_assignments` | `assign` | 무엇에 어떤 머티리얼이 걸려 있는지 본다. 파라미터가 아니라 결과를 읽는다. | `path: str`<br>`max_prims: int` |  |
@@ -326,22 +316,21 @@ in each pack README.
 | `list_color_spaces` | `color` | 쓸 수 있는 컬러스페이스 - OCIO 설정과, 텍스처 파라미터 메뉴가 받는 값. | `pattern: str`<br>`path: str`<br>`parm: str` |  |
 | `set_color_space` | `color` | 텍스처 노드의 컬러스페이스를 건다. 메뉴에 없는 값이면 거절한다. | `path: str`<br>`colorspace: str`<br>`parm: str` |  |
 | `save_material` | `preset` | 머티리얼을 MaterialX 문서(.mtlx)로 저장하고, 저장한 것을 다시 읽어 검증한다. | `material: str`<br>`file: str` |  |
-| `list_presets` | `preset` | 디렉토리의 MaterialX 문서를 나열한다. 안에 무엇이 들었는지까지. | `directory: str` |  |
+| `list_material_presets` | `preset` | 디렉토리의 MaterialX(.mtlx) 문서를 나열한다. 안에 무엇이 들었는지까지. | `directory: str` |  |
 | `load_material` | `preset` | MaterialX 문서를 읽어 머티리얼로 세운다. save_material 의 반대다. | `file: str`<br>`parent: str`<br>`name: str`<br>`comment: str`<br>`nodegraph: str` |  |
 
 ## houdini_mcp_render
 
-[README](houdini_mcp_render/README.md) · 11 tools
+[README](houdini_mcp_render/README.md) · 10 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `render_settings` | `settings` | LOP 노드가 만든 스테이지의 렌더 설정을 UsdRender 스키마로 읽는다. | `path: str`<br>`settings_prim: str \| None` |  |
-| `list_renderers` | `settings` | 이 설치본에서 실제로 쓸 수 있는 Hydra 렌더 델리게이트. |  |  |
+| `list_renderers` | `settings` | 이 설치본에서 husk 로 최종 렌더에 쓸 수 있는 Hydra 렌더 델리게이트. |  |  |
 | `list_aov_sources` | `configure` | 이 설치본의 Karma 가 내보낼 수 있는 AOV(RenderVar) 이름과 소스를 나열한다. | `renderer: Literal['karma']`<br>`pattern: str \| None` |  |
 | `set_render_settings` | `configure` | Karma Render Settings LOP 을 만들거나 고치고, 스테이지에서 다시 읽어 검증한다. | `lop: str`<br>`comment: str`<br>`camera: str \| None`<br>`resolution: list[int] \| None`<br>`samples: int \| None`<br>`output: str \| None`<br>`aovs: list[str] \| None`<br>`name: str \| None` |  |
 | `validate_render` | `check` | 렌더를 걸어도 되는 상태인지 스테이지를 훑어 점검한다. | `path: str`<br>`settings_prim: str \| None` |  |
 | `start_render` | `run` | USD Render ROP(Karma)을 씬에 두고 별도 hython 에서 렌더한다. Houdini 는 멈추지 않는다. | `target: str`<br>`comment: str`<br>`frame_range: list[float] \| None`<br>`output: str \| None`<br>`resolution: list[int] \| None`<br>`renderer: str \| None`<br>`settings_prim: str \| None`<br>`samples_percent: float \| None`<br>`rop_name: str \| None`<br>`skip_validation: bool` |  |
-| `cancel_render` | `run` | start_render 로 띄운 백그라운드 렌더를 끊는다. hython 과 그 아래 husk 까지. | `job: str` |  |
 | `image_info` | `result` | 이미지·텍스처를 열어 해상도·채널·AOV·비트뎁스와 채널별 픽셀 통계를 낸다. | `path: str`<br>`frame: float \| None`<br>`subimage: int`<br>`stats: bool`<br>`usage: Literal['color', 'scalar', 'normal'] \| None` |  |
 | `image_preview` | `result` | 렌더된 이미지를 썸네일로 줄여 그림으로 돌려준다. 눈으로 확인할 때. | `path: str`<br>`width: int`<br>`frame: float \| None`<br>`subimage: int`<br>`exposure: float` |  |
 | `compare_images` | `result` | 두 렌더를 픽셀 단위로 비교한다. 고친 것이 정말 달라졌는지 확인할 때. | `a: str`<br>`b: str`<br>`frame: float \| None`<br>`fail_threshold: float`<br>`warn_threshold: float` |  |
@@ -399,7 +388,7 @@ in each pack README.
 | `reduce_polygons` | `topology` | 폴리곤 수를 줄인다(PolyReduce SOP). | `path: str`<br>`comment: str`<br>`target: float`<br>`mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count']`<br>`group: str`<br>`name: str \| None` |  |
 | `transform_geometry` | `topology` | 지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP). | `path: str`<br>`comment: str`<br>`translate: Sequence[float] \| None`<br>`rotate: Sequence[float] \| None`<br>`scale: Sequence[float] \| None`<br>`pivot: Sequence[float] \| None`<br>`group: str`<br>`group_type: Literal['guess', 'point', 'prim', 'edge', 'breakpoint']`<br>`name: str \| None` |  |
 | `delete_geometry` | `topology` | 그룹이나 패턴에 걸린 것을 지운다(Blast SOP). | `path: str`<br>`comment: str`<br>`group: str`<br>`group_type: Literal['guess', 'point', 'prim', 'edge', 'breakpoint']`<br>`keep_selected: bool`<br>`delete_unused_points: bool`<br>`name: str \| None` |  |
-| `export_attribute` | `attribs` | 어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프). | `path: str`<br>`name: str`<br>`file_path: str`<br>`owner: Literal['point', 'prim', 'vertex']` |  |
+| `export_attribute` | `attribs` | 어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프, 원본 배열). | `path: str`<br>`name: str`<br>`file_path: str`<br>`owner: Literal['point', 'prim', 'vertex']` |  |
 | `add_normals` | `attribs` | 노멀을 만든다(Normal SOP). 이미 있으면 덮어쓰기 전에 알려 준다. | `path: str`<br>`comment: str`<br>`owner: Literal['point', 'vertex', 'prim', 'detail']`<br>`cusp_angle: float`<br>`weighting: Literal['angle', 'area', 'uniform']`<br>`group: str`<br>`name: str \| None` |  |
 | `create_attribute` | `attribs` | 어트리뷰트를 만들어 상수 값을 채운다(AttribCreate SOP). | `path: str`<br>`comment: str`<br>`attrib_name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string']`<br>`value: Sequence[float] \| float \| str \| None`<br>`group: str`<br>`name: str \| None` |  |
 | `create_group` | `groups` | 그룹을 만들고 **실제로 몇 개가 걸렸는지** 돌려준다(GroupCreate SOP). | `path: str`<br>`comment: str`<br>`group_name: str`<br>`group_type: Literal['point', 'prim', 'edge', 'vertex']`<br>`pattern: str`<br>`bounding_box: Sequence[float] \| None`<br>`normal_direction: Sequence[float] \| None`<br>`normal_angle: float`<br>`keep_by_normals: bool`<br>`name: str \| None` |  |
@@ -420,15 +409,15 @@ in each pack README.
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
-| `cook_top` | `cook` | TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel. | `path: str \| None`<br>`mode: Literal['generate', 'cook', 'dirty', 'cancel']`<br>`background: bool`<br>`wait: bool`<br>`remove_outputs: bool`<br>`job: str \| None` |  |
-| `top_status` | `cook` | TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다. | `path: str \| None`<br>`job: str \| None` |  |
+| `cook_top` | `cook` | TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel. | `path: str`<br>`mode: Literal['generate', 'cook', 'dirty', 'cancel']`<br>`background: bool`<br>`wait: bool`<br>`remove_outputs: bool` |  |
+| `top_status` | `cook` | 이 세션 TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다. | `path: str` |  |
 | `failed_work_items` | `workitems` | 실패한 워크아이템을 원인별로 묶어 커맨드·종료 코드·로그 꼬리와 함께 준다. | `path: str \| None`<br>`limit: int`<br>`tail_lines: int`<br>`job: str \| None` |  |
 | `work_item_info` | `workitems` | 워크아이템 하나의 어트리뷰트, 출력 파일, 커맨드, 의존, 로그를 준다. | `path: str`<br>`index: int \| None`<br>`id: int \| None`<br>`tail_lines: int` |  |
 | `list_schedulers` | `scheduler` | TOP 네트워크의 스케줄러마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 작업 수를 준다. | `topnet: str` |  |
 
 ## houdini_mcp_vex
 
-[README](houdini_mcp_vex/README.md) · 10 tools
+[README](houdini_mcp_vex/README.md) · 9 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
@@ -438,8 +427,7 @@ in each pack README.
 | `list_wrangles` | `wrangle` | 범위 안의 wrangle 과 그 코드를 훑는다. | `root: str`<br>`depth: int`<br>`contains: str \| None` |  |
 | `diagnose_wrangle` | `wrangle` | wrangle 하나를 컴파일 에러·쿡 에러·어트리뷰트 세 방향에서 본다. | `path: str`<br>`cook: bool` |  |
 | `list_vex_contexts` | `reference` | VEX 컨텍스트 목록. 하나를 지정하면 그 컨텍스트의 전역 변수까지 준다. | `context: str \| None` |  |
-| `vex_function_info` | `reference` | VEX 함수의 시그니처를 찾는다. 이름이 정확하지 않으면 비슷한 것을 준다. | `name: str`<br>`context: str` |  |
-| `search_vex_functions` | `reference` | 무엇을 하고 싶은지로 VEX 함수를 찾는다. 이름을 몰라도 된다. | `query: str`<br>`context: str \| None`<br>`offset: int` |  |
+| `vex_function_info` | `reference` | VEX 함수를 찾는다. 이름을 알면 name, 목적만 알면 query 로 찾는다. | `name: str \| None`<br>`query: str \| None`<br>`context: str \| None`<br>`offset: int` |  |
 | `expression_function_info` | `reference` | HScript 식 함수를 찾는다. set_expression 등 파라미터 식에서 쓰는 함수다. | `name: str \| None`<br>`query: str \| None`<br>`offset: int` |  |
 | `diagnose_opencl` | `opencl` | OpenCL SOP 커널을 쿡해서 컴파일 에러·바인딩 문제를 읽는다. | `path: str`<br>`input_path: str \| None` |  |
 

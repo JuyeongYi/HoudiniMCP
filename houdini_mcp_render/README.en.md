@@ -3,14 +3,14 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_render.json` |
 | requires | `houdini_mcp` |
-| Tools | 11 |
+| Tools | 10 |
 | Modules (`TOOL_MODULES`) | `settings`, `configure`, `check`, `run`, `result` |
 
 ## Overview
@@ -27,7 +27,7 @@ Modules:
     settings   reads render settings through the UsdRender schema, available delegates
     configure  writes Karma Render Settings and reads them back to verify, AOV source list
     check      checks what is missing before a render starts
-    run        renders a USD Render ROP in a background hython, cancelling
+    run        renders a USD Render ROP in a background hython (cancel through base's cancel_job)
     result     reads images for statistics, AOVs, texture usage, thumbnails and comparisons
 
 Progress tracking is not in this pack. It writes job files following the background job file
@@ -45,12 +45,11 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
 | [`render_settings`](#render_settings) | `settings` | Reads the render settings of the stage a LOP node produces, through the UsdRender schema. |  |
-| [`list_renderers`](#list_renderers) | `settings` | The Hydra render delegates actually available in this installation. |  |
+| [`list_renderers`](#list_renderers) | `settings` | The Hydra render delegates this installation can use with husk for final renders. |  |
 | [`list_aov_sources`](#list_aov_sources) | `configure` | Lists the AOV (RenderVar) names and sources that Karma in this installation can output. |  |
 | [`set_render_settings`](#set_render_settings) | `configure` | Creates or edits a Karma Render Settings LOP and reads it back from the stage to verify. | ✓ |
 | [`validate_render`](#validate_render) | `check` | Scans the stage to check whether it is ready to render. |  |
 | [`start_render`](#start_render) | `run` | Puts a USD Render ROP (Karma) in the scene and renders it in a separate hython. Houdini does not block. | ✓ |
-| [`cancel_render`](#cancel_render) | `run` | Cancels a background render launched by start_render, including hython and the husk under it. |  |
 | [`image_info`](#image_info) | `result` | Opens an image or texture and reports resolution, channels, AOVs, bit depth and per-channel pixel statistics. |  |
 | [`image_preview`](#image_preview) | `result` | Shrinks a rendered image to a thumbnail and returns it as a picture, for checking by eye. |  |
 | [`compare_images`](#compare_images) | `result` | Compares two renders pixel by pixel, to check a fix really changed something. |  |
@@ -81,7 +80,7 @@ Reads the render settings of the stage a LOP node produces, through the UsdRende
 list_renderers()
 ```
 
-The Hydra render delegates actually available in this installation.
+The Hydra render delegates this installation can use with husk for final renders.
 
 ### `configure`
 
@@ -138,7 +137,7 @@ Scans the stage to check whether it is ready to render.
 
 ### `run`
 
-Tools that start renders in the background and cancel them.
+Tool that starts renders in the background.
 
 #### start_render
 
@@ -160,18 +159,6 @@ Puts a USD Render ROP (Karma) in the scene and renders it in a separate hython. 
 | `samples_percent` | `float \| None` | `None` | Reduces Karma sample counts to this percentage (0-100]. For check renders. |
 | `rop_name` | `str \| None` | `None` | Name of the ROP to create, showing its role (render_castle_beauty). If omitted, render_<LOP name> or render_usd_<file name>. |
 | `skip_validation` | `bool` | `False` | Skips the pre-render check. |
-
-#### cancel_render
-
-```python
-cancel_render(job: str)
-```
-
-Cancels a background render launched by start_render, including hython and the husk under it.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `job` | `str` | required | Job id returned by start_render. Example: houdini_mcp_render-1a2b3c4d |
 
 ### `result`
 

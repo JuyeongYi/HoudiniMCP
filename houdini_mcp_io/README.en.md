@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -57,7 +57,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`export_fbx`](#export_fbx) | `interchange` | Exports an OBJ subtree or a single SOP through an FBX ROP and checks the header. | ✓ |
 | [`export_gltf`](#export_gltf) | `interchange` | Exports a SOP or OBJ to .gltf/.glb through a glTF ROP and reads the file to confirm. | ✓ |
 | [`probe_file`](#probe_file) | `load` | **Actually opens** a file and returns what is inside. |  |
-| [`import_geometry`](#import_geometry) | `load` | Creates a SOP that reads a geometry file, cooks it and returns what came in. | ✓ |
+| [`import_geometry`](#import_geometry) | `load` | Brings a geometry file on disk into a SOP (file -> SOP). Cooks it and returns what came in. | ✓ |
 | [`import_fbx`](#import_fbx) | `load` | Brings a scene FBX (cameras, lights, object hierarchy, animation) into /obj and counts what came in. | ✓ |
 | [`import_scene`](#import_scene) | `load` | Merges nodes from another .hip into the current scene. Counts what came in. | ✓ |
 
@@ -83,7 +83,7 @@ Writes SOP geometry to a native format through a Geometry ROP and reads it back 
 | `overwrite` | `bool` | `False` | True to overwrite existing files. Otherwise refuses if even one exists. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. If omitted, the current frame only. The ROP's f1/f2 expressions ($FSTART/$FEND) are cleared and this value is set. |
 | `verify` | `bool` | `True` | If False, does not read back. Only for very large caches. |
-| `background` | `bool` | `False` | If True, bakes the same ROP in a separate hython process and returns immediately. Use it for long sequences (hundreds of frames), which hit the 120-second main-thread limit. The scene must be saved (it is saved again to its current path); since it does not wait, nothing is verified. Check with job_status and probe_file. |
+| `background` | `bool` | `False` | If True, bakes the same ROP in a separate hython process and returns immediately. Use it for long sequences (hundreds of frames), which hit the 120-second main-thread limit. The scene must have been saved once (to fix $HIP). It bakes a copy of the current session, including unsaved changes, written to the job directory — the user's .hip is neither saved nor overwritten. Since it does not wait, nothing is verified. Check with job_status and probe_file. |
 
 #### export_formats
 
@@ -116,7 +116,7 @@ Exports a SOP or LOP through a USD ROP and reopens it with pxr to confirm.
 | `set_metadata` | `bool` | `True` | If True (default), the ROP fills in upAxis and metersPerUnit (ensuremetricsset). Otherwise other DCCs do not know the orientation and units. |
 | `default_prim` | `str \| None` | `None` | Prim path to use as defaultPrim. Example: /wall_body. If omitted, SOPs use `/<SOP name>` (when set_metadata=True) and LOPs follow the ROP's default behavior. |
 | `run_usdchecker` | `bool` | `False` | If True, also runs a compliance check with $HFS/bin/usdchecker. |
-| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must be saved. Check with job_status and probe_file. |
+| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must have been saved once (it bakes a copy of the current session and does not save the user's .hip). Check with job_status and probe_file. |
 
 ### `interchange`
 
@@ -137,7 +137,7 @@ Exports a SOP through an Alembic ROP and reads it back to check point counts and
 | `comment` | `str` | required | Comment for the ROP that is created. Stored in the scene, so in English. Example: "Alembic of wall body for Maya layout" |
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. If omitted, the current frame only. Frames go into one Alembic file as time samples. |
-| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). Use it for long ranges. The scene must be saved. Check with job_status and probe_file. |
+| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). Use it for long ranges. The scene must have been saved once (it bakes a copy of the current session and does not save the user's .hip). Check with job_status and probe_file. |
 
 #### export_fbx
 
@@ -158,7 +158,7 @@ Exports an OBJ subtree or a single SOP through an FBX ROP and checks the header.
 | `convert_units` | `bool` | `False` | If True, converts Houdini units (meters by default) to FBX's default unit, centimeters (`convertunits`). Turn it on if things look 1/100 size in Unreal or Maya. |
 | `axis` | `FbxAxis \| None` | `None` | Axis system (`axissystem`, turns on `convertaxis`). yupright (Y-up right-handed, Maya and Unity), yupleft (Y-up left-handed), zupright (Z-up right-handed, 3ds Max and Unreal side), currentup (Houdini as is). No conversion if omitted. |
 | `deforms_as_vertex_cache` | `bool` | `False` | If True, objects with a Deform SOP are written as vertex caches instead of skins (`deformsasvcs`). Only meaningful with frame_range. |
-| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must be saved. Check with job_status and probe_file. |
+| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must have been saved once (it bakes a copy of the current session and does not save the user's .hip). Check with job_status and probe_file. |
 
 #### export_gltf
 
@@ -170,14 +170,14 @@ Exports a SOP or OBJ to .gltf/.glb through a glTF ROP and reads the file to conf
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP or OBJ node path to export. Examples: /obj/castle/wall_body, /obj/props |
+| `path` | `str` | required | SOP or OBJ node path to export. Examples: /obj/castle/wall_body, /obj/castle |
 | `file_path` | `str` | required | Path to save to. .glb (single file, recommended) or .gltf (JSON plus a .bin beside it). |
 | `comment` | `str` | required | Comment for the ROP that is created. Stored in the scene, so in English. Example: "glTF of castle props for the web viewer" |
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. When given, that range is stored as animation. If omitted, the current frame only. |
 | `export_materials` | `bool` | `True` | If False, leaves materials out and writes only geometry. |
 | `draco_compression` | `bool` | `False` | If True, compresses meshes with Draco. The receiver must support KHR_draco_mesh_compression. |
-| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must be saved. Check with job_status and probe_file. |
+| `background` | `bool` | `False` | If True, writes in a separate hython process and returns immediately (no verification). The scene must have been saved once (it bakes a copy of the current session and does not save the user's .hip). Check with job_status and probe_file. |
 
 ### `load`
 
@@ -202,7 +202,7 @@ probe_file(file_path: str, detail: bool = False)
 import_geometry(parent: str, file_path: str, comment: str, name: str | None = None)
 ```
 
-Creates a SOP that reads a geometry file, cooks it and returns what came in.
+Brings a geometry file on disk into a SOP (file -> SOP). Cooks it and returns what came in.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|

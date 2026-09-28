@@ -104,7 +104,7 @@ If a project `.mcp.json` also connects the same server, the tools appear twice; 
 
 | Pack | Contents | Tool list |
 |---|---|---|
-| `houdini_mcp` | server and registry (no tools) | [architecture.en.md](docs/architecture.en.md) |
+| `houdini_mcp` | server and registry (no tools) | - |
 | `houdini_mcp_base` | context-independent inspection, editing, parameters, geometry, viewport, caches, scene | [README](houdini_mcp_base/README.en.md) |
 | `houdini_mcp_sop` | SOP modelling, attributes, groups, UVs | [README](houdini_mcp_sop/README.en.md) |
 | `houdini_mcp_lop` | USD stage, layers, composition, lights | [README](houdini_mcp_lop/README.en.md) |
@@ -118,21 +118,21 @@ If a project `.mcp.json` also connects the same server, the tools appear twice; 
 | `houdini_mcp_io` | export (USD, Alembic, FBX) and import | [README](houdini_mcp_io/README.en.md) |
 | `houdini_mcp_vex` | VEXpression compile validation, wrangles | [README](houdini_mcp_vex/README.en.md) |
 | `houdini_mcp_cop` | checking COP (Copernicus) images | [README](houdini_mcp_cop/README.en.md) |
+| `houdini_mcp_top` | running TOP (PDG) networks, inspecting work items | [README](houdini_mcp_top/README.en.md) |
+| `houdini_mcp_groom` | hair and groom checks: strand statistics, groom chain wiring, card fit | [README](houdini_mcp_groom/README.en.md) |
 | `houdini_mcp_jev_judge` | asks TypeSafe what numbers cannot settle (external API) | [README](houdini_mcp_jev_judge/README.en.md) |
 | `houdini_mcp_example` | minimal example for writing a new pack | [README](houdini_mcp_example/README.en.md) |
 
 Each pack README is generated from the code by `scripts/gen_pack_readmes.py`; the English versions
-use the translation catalog in `docs/i18n/en/`. Tool names, descriptions and arguments are listed
-there.
+use an English translation catalog that is kept locally, outside the repository. Tool names,
+descriptions and arguments are listed there.
 
-## Documentation
+## Structure
 
-| Document | Contents |
-|---|---|
-| [docs/architecture.en.md](docs/architecture.en.md) | server / tool pack split, startup and call flow, failure model |
-| [docs/design/decisions.md](docs/design/decisions.md) | design decisions and the measurements behind them (Korean) |
-| [docs/design/packs/README.md](docs/design/packs/README.md) | per-pack design principles and index (Korean) |
-| `CLAUDE.md` | code and tool writing rules (Korean) |
+The server package `houdini_mcp` holds only the MCP server and the tool registry; it has no tools.
+Each tool pack is its own Houdini package that registers its tools from `pythonrc.py` at startup,
+and the server exposes whatever was registered once the UI is up. A broken pack only loses its own
+tools. Code and tool writing rules are in `CLAUDE.md` (Korean).
 
 ## Development
 
@@ -144,8 +144,10 @@ there.
 | Generate pack READMEs | `python scripts/gen_pack_readmes.py` |
 | Check pack READMEs and translations are current | `python scripts/gen_pack_readmes.py --check` |
 
-Start a new tool pack by copying `houdini_mcp_example`; the steps are in
-[docs/architecture.en.md](docs/architecture.en.md#creating-a-new-pack).
+Start a new tool pack by copying `houdini_mcp_example` and its package JSON and renaming them to
+`houdini_mcp_<domain>` (JSON file name, directory, Python package), then write `@tool` functions in a
+module and list the module in `TOOL_MODULES`. Generate the pack README and check the tools over MCP
+in GUI Houdini.
 
 Tools that need the UI, such as viewport and render tools, cannot be verified in hython. After
 changing a tool, hot-reload it into GUI Houdini and call it over MCP.

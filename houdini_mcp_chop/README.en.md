@@ -3,15 +3,15 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_chop.json` |
 | requires | `houdini_mcp` |
-| Tools | 15 |
-| Modules (`TOOL_MODULES`) | `build`, `data`, `transfer`, `files`, `bake`, `audio` |
+| Tools | 12 |
+| Modules (`TOOL_MODULES`) | `build`, `data`, `transfer`, `files`, `bake` |
 
 ## Overview
 
@@ -20,20 +20,21 @@ CHOP tool pack — treats channels as **analysis results** rather than lists of 
 
 KineFX animation (FBX character import, MotionClip, retargeting, character FBX export) is not
 this pack's job — `houdini_mcp_rig` handles it together with skeletons, MotionClips and APEX
-graphs. This pack only covers channel analysis, filters, transfer (CHOP<->parameters), files and
-audio. Setting, reading and deleting keys on a single parameter lives in the anim module of
-`houdini_mcp_base`.
+graphs. This pack only covers channel analysis, filters, transfer (CHOP<->parameters) and files
+(including audio). Setting, reading and deleting keys on a single parameter lives in the anim
+module of `houdini_mcp_base`. Creating CHOP networks and nodes is not this pack's job either —
+`houdini_mcp_base`'s `create_node` creates nodes in any context
+(`create_node(node_type="chopnet")`; for CHOP nodes, `report=True` also returns a channel
+summary).
 
-    build      CHOP network and node creation, applying filters (before/after statistics)
+    build      applying filters after a CHOP (before/after statistics)
     data       channel lists, statistics (including loop and spike checks) and samples — numpy bulk path
     transfer   CHOP <-> parameters (bake to keys, pull parameters in, export flag)
-    files      Houdini channel file I/O (.clip/.bclip, .chan/.bchan)
+    files      Houdini channel file I/O (.clip/.bclip, .chan/.bchan, .wav/.aiff audio analysis)
     bake       bakes parameter expressions to keyframes and verifies the values match
-    audio      reads audio files and analyses the waveform
 
 Samples are not read one by one. `hou.Track.allSamples()` returns the whole range at once and
-numpy condenses it. Measured, the difference is 360x for 240 samples (see
-docs/design/packs/chop.md).
+numpy condenses it. Measured, the difference is 360x for 240 samples.
 
 This pack does not import other tool packs (including `houdini_mcp_base`). The path and ROP
 helpers it uses are copied into `_paths.py`/`_common.py` (decision 1 — packs are fully
@@ -49,8 +50,6 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`create_chop_network`](#create_chop_network) | `build` | Creates a CHOP network (chopnet). | ✓ |
-| [`create_chop_node`](#create_chop_node) | `build` | Creates a CHOP inside a CHOP network, cooks it and returns its channels. | ✓ |
 | [`apply_chop_filter`](#apply_chop_filter) | `build` | Appends a filter after a CHOP and returns **a comparison of before/after statistics**. | ✓ |
 | [`list_channels`](#list_channels) | `data` | A CHOP's channel list. One line each with name, sample count and value range. |  |
 | [`channel_stats`](#channel_stats) | `data` | Full analysis of channels. The core tool of this pack. |  |
@@ -58,49 +57,17 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`export_to_keyframes`](#export_to_keyframes) | `transfer` | Bakes CHOP channels into parameter keyframes. Returns them **after verifying the values match**. | ✓ |
 | [`import_from_parms`](#import_from_parms) | `transfer` | Brings animated parameters into a Channel CHOP. | ✓ |
 | [`set_chop_export`](#set_chop_export) | `transfer` | Turns a CHOP's export flag on or off. Drives parameters **live**. | ✓ |
-| [`export_channels`](#export_channels) | `files` | Writes a CHOP's output to a clip file. Channel names are preserved. | ✓ |
+| [`export_channels`](#export_channels) | `files` | Writes a CHOP node's output (channels) to a clip file — not parameter keyframes. Channel names are preserved. | ✓ |
 | [`import_channels`](#import_channels) | `files` | Reads a channel file into a File CHOP and returns what actually came in. | ✓ |
-| [`export_parm_channels`](#export_parm_channels) | `files` | Writes parameter animation to `.chan` / `.bchan`, which other DCCs read. |  |
-| [`import_parm_channels`](#import_parm_channels) | `files` | Reads `.chan` / `.bchan` into parameter keyframes. | ✓ |
-| [`bake_channels`](#bake_channels) | `bake` | Bakes the expressions on parameters into keyframes. Returns them after checking the values were preserved. | ✓ |
-| [`load_audio`](#load_audio) | `audio` | Reads an audio file into a File CHOP and returns an analysis of the waveform. | ✓ |
+| [`export_parm_channels`](#export_parm_channels) | `files` | Writes parameter keyframes (animation) to `.chan` / `.bchan` — not a CHOP node output. Other DCCs read them. |  |
+| [`import_parm_channels`](#import_parm_channels) | `files` | Reads `.chan` / `.bchan` into parameter keyframes — creates no CHOP node. | ✓ |
+| [`bake_channels`](#bake_channels) | `bake` | Bakes the expressions on parameters into keyframes — creates no CHOP node. Returns them after checking the values were preserved. | ✓ |
 
 ## Details by module
 
 ### `build`
 
-Create CHOP networks and nodes and apply filters.
-
-#### create_chop_network
-
-```python
-create_chop_network(parent: str, comment: str, name: str | None = None)
-```
-
-Creates a CHOP network (chopnet).
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `parent` | `str` | required | Parent path to place the network in. Example: /obj |
-| `comment` | `str` | required | What this network is for. Write it in English. |
-| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
-
-#### create_chop_node
-
-```python
-create_chop_node(parent: str, node_type: str, comment: str, name: str | None = None, parms: dict[str, Any] | None = None, inputs: Sequence[str] | None = None)
-```
-
-Creates a CHOP inside a CHOP network, cooks it and returns its channels.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `parent` | `str` | required | CHOP network path, as returned by create_chop_network. |
-| `node_type` | `str` | required | CHOP type name. Examples: noise, wave, constant |
-| `comment` | `str` | required | What this node does. Write it in English. |
-| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
-| `parms` | `dict[str, Any] \| None` | `None` | Parameters to set. Example: {"channelname": "shake", "amp": 0.4} |
-| `inputs` | `Sequence[str] \| None` | `None` | CHOP paths to wire as inputs, in order from input 0. |
+Apply filters after a CHOP.
 
 #### apply_chop_filter
 
@@ -202,7 +169,7 @@ Brings animated parameters into a Channel CHOP.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | required | CHOP network path, as returned by create_chop_network. |
+| `parent` | `str` | required | CHOP network path, as returned by create_node(node_type="chopnet"). |
 | `parms` | `Sequence[str]` | required | Parameter paths to bring in. Example: ["/obj/cam/tx", "/obj/cam/ty"] |
 | `comment` | `str` | required | What is being brought in. Write it in English. |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
@@ -230,7 +197,7 @@ Exchange channels as Houdini-format files. No custom JSON format is invented.
 export_channels(path: str, file_path: str, start_frame: float | None = None, end_frame: float | None = None, step: float = 1.0)
 ```
 
-Writes a CHOP's output to a clip file. Channel names are preserved.
+Writes a CHOP node's output (channels) to a clip file — not parameter keyframes. Channel names are preserved.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -243,7 +210,7 @@ Writes a CHOP's output to a clip file. Channel names are preserved.
 #### import_channels
 
 ```python
-import_channels(parent: str, file_path: str, comment: str, name: str | None = None)
+import_channels(parent: str, file_path: str, comment: str, name: str | None = None, envelope_points: int = ENVELOPE_POINTS, set_audio_flag: bool = False)
 ```
 
 Reads a channel file into a File CHOP and returns what actually came in.
@@ -254,6 +221,8 @@ Reads a channel file into a File CHOP and returns what actually came in.
 | `file_path` | `str` | required | File path to read. Variables such as $HIP are used as-is - set verbatim on the File CHOP. |
 | `comment` | `str` | required | What these channels are. Write it in English. |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `envelope_points` | `int` | `ENVELOPE_POINTS` | Number of audio envelope points. Ignored for non-audio files. Default 64 |
+| `set_audio_flag` | `bool` | `False` | If True, makes this CHOP the scene audio source. Errors if the file is not audio (.wav/.aif/.aiff). |
 
 #### export_parm_channels
 
@@ -261,7 +230,7 @@ Reads a channel file into a File CHOP and returns what actually came in.
 export_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | None = None, end_frame: float | None = None)
 ```
 
-Writes parameter animation to `.chan` / `.bchan`, which other DCCs read.
+Writes parameter keyframes (animation) to `.chan` / `.bchan` — not a CHOP node output. Other DCCs read them.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -276,7 +245,7 @@ Writes parameter animation to `.chan` / `.bchan`, which other DCCs read.
 import_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | None = None, end_frame: float | None = None)
 ```
 
-Reads `.chan` / `.bchan` into parameter keyframes.
+Reads `.chan` / `.bchan` into parameter keyframes — creates no CHOP node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -295,7 +264,7 @@ Bake parameter expressions to keyframes and **verify the baked values match the 
 bake_channels(parms: Sequence[str], start_frame: float | None = None, end_frame: float | None = None, step: float = 1.0, interpolation: str = 'linear', keep_expression: bool = False)
 ```
 
-Bakes the expressions on parameters into keyframes. Returns them after checking the values were preserved.
+Bakes the expressions on parameters into keyframes — creates no CHOP node. Returns them after checking the values were preserved.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -305,24 +274,3 @@ Bakes the expressions on parameters into keyframes. Returns them after checking 
 | `step` | `float` | `1.0` | Key spacing (frames). 1 means every frame. |
 | `interpolation` | `str` | `'linear'` | constant / linear / cubic / bezier / ease. Default linear. |
 | `keep_expression` | `bool` | `False` | If True, keeps the expression and only adds keys. Usually False. |
-
-### `audio`
-
-Read audio and **analyse the waveform.**
-
-#### load_audio
-
-```python
-load_audio(parent: str, file_path: str, comment: str, name: str | None = None, envelope_points: int = ENVELOPE_POINTS, set_audio_flag: bool = False)
-```
-
-Reads an audio file into a File CHOP and returns an analysis of the waveform.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `parent` | `str` | required | CHOP network path, as returned by create_chop_network. |
-| `file_path` | `str` | required | Audio file path. .wav has been verified. Variables such as $HIP are used as-is. |
-| `comment` | `str` | required | What this audio is. Write it in English. |
-| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
-| `envelope_points` | `int` | `ENVELOPE_POINTS` | Number of envelope points. Default 64 |
-| `set_audio_flag` | `bool` | `False` | If True, makes this CHOP the scene's audio source. |

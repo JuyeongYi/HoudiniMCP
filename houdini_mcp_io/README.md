@@ -3,8 +3,8 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
@@ -57,7 +57,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`export_fbx`](#export_fbx) | `interchange` | OBJ 서브트리나 SOP 하나를 FBX ROP 으로 내보내고, 헤더를 확인한다. | ✓ |
 | [`export_gltf`](#export_gltf) | `interchange` | SOP 이나 OBJ 를 glTF ROP 으로 .gltf/.glb 로 내보내고, 파일을 읽어 확인한다. | ✓ |
 | [`probe_file`](#probe_file) | `load` | 파일을 **실제로 열어** 안에 무엇이 들었는지 돌려준다. |  |
-| [`import_geometry`](#import_geometry) | `load` | 지오메트리 파일을 읽는 SOP 을 만들고, 쿡해서 무엇이 들어왔는지 돌려준다. | ✓ |
+| [`import_geometry`](#import_geometry) | `load` | 디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다. | ✓ |
 | [`import_fbx`](#import_fbx) | `load` | 씬 FBX(카메라·라이트·오브젝트 계층·애니메이션)를 /obj 로 들이고, 무엇이 들어왔는지 센다. | ✓ |
 | [`import_scene`](#import_scene) | `load` | 다른 .hip 의 노드를 현재 씬에 합친다. 무엇이 들어왔는지 세어 준다. | ✓ |
 
@@ -83,7 +83,7 @@ SOP 지오메트리를 Geometry ROP 으로 네이티브 포맷에 쓰고, 다시
 | `overwrite` | `bool` | `False` | 이미 있는 파일을 덮어쓸 때 True. 아니면 하나라도 있으면 거절한다. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 생략하면 현재 프레임 하나. ROP 의 f1/f2 식($FSTART/$FEND)은 지우고 이 값을 건다. |
 | `verify` | `bool` | `True` | False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다. |
-| `background` | `bool` | `False` | True 면 같은 ROP 을 별도 hython 프로세스에서 굽고 바로 돌아온다. 긴 시퀀스(수백 프레임)는 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 씬이 저장돼 있어야 하고(현재 경로로 다시 저장한다), 완료를 기다리지 않아 검증도 하지 않는다. job_status 와 probe_file 로 확인한다. |
+| `background` | `bool` | `False` | True 면 같은 ROP 을 별도 hython 프로세스에서 굽고 바로 돌아온다. 긴 시퀀스(수백 프레임)는 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 씬이 한 번은 저장돼 있어야 한다($HIP 을 정하려고). 저장하지 않은 변경까지 담은 현재 세션의 사본을 잡 디렉토리에 떠서 그 사본을 굽는다 — 사용자의 .hip 은 저장하지도 덮어쓰지도 않는다. 완료를 기다리지 않아 검증도 하지 않는다. job_status 와 probe_file 로 확인한다. |
 
 #### export_formats
 
@@ -116,7 +116,7 @@ SOP 이나 LOP 을 USD ROP 으로 내보내고, pxr 로 다시 열어 확인한�
 | `set_metadata` | `bool` | `True` | True(기본)면 ROP 이 upAxis·metersPerUnit 을 채운다 (ensuremetricsset). 그냥 두면 다른 DCC 가 방향과 단위를 모른다. |
 | `default_prim` | `str \| None` | `None` | defaultPrim 으로 쓸 프림 경로. 예: /wall_body. 생략하면 SOP 은 `/<SOP 이름>`(set_metadata=True 일 때), LOP 은 ROP 기본 동작을 따른다. |
 | `run_usdchecker` | `bool` | `False` | True 면 $HFS/bin/usdchecker 로 규격 검사까지 돌린다. |
-| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 저장돼 있어야 한다. job_status 와 probe_file 로 확인한다. |
+| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서 굽고 사용자의 .hip 은 저장하지 않는다). job_status 와 probe_file 로 확인한다. |
 
 ### `interchange`
 
@@ -137,7 +137,7 @@ SOP 을 Alembic ROP 으로 내보내고, 다시 읽어 점 수와 계층을 확�
 | `comment` | `str` | 필수 | 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로. 예: "Alembic of wall body for Maya layout" |
 | `overwrite` | `bool` | `False` | 이미 있는 파일을 덮어쓸 때 True. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 생략하면 현재 프레임만. Alembic 한 파일 안에 프레임들이 시간 샘플로 들어간다. |
-| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 긴 범위에 쓴다. 씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다. |
+| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 긴 범위에 쓴다. 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서 굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다. |
 
 #### export_fbx
 
@@ -158,7 +158,7 @@ OBJ 서브트리나 SOP 하나를 FBX ROP 으로 내보내고, 헤더를 확인�
 | `convert_units` | `bool` | `False` | True 면 Houdini 단위(기본 미터)를 FBX 기본 단위 센티미터로 바꾼다(`convertunits`). Unreal·Maya 로 보낼 때 크기가 1/100 로 보이면 켠다. |
 | `axis` | `FbxAxis \| None` | `None` | 축 체계(`axissystem`, `convertaxis` 를 켠다). yupright(Y-up 오른손, Maya·Unity), yupleft(Y-up 왼손), zupright(Z-up 오른손, 3ds Max·Unreal 쪽), currentup(Houdini 그대로). 생략하면 변환하지 않는다. |
 | `deforms_as_vertex_cache` | `bool` | `False` | True 면 Deform SOP 이 있는 오브젝트를 스킨 대신 버텍스 캐시로 쓴다(`deformsasvcs`). frame_range 가 있어야 의미가 있다. |
-| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다. |
+| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서 굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다. |
 
 #### export_gltf
 
@@ -170,14 +170,14 @@ SOP 이나 OBJ 를 glTF ROP 으로 .gltf/.glb 로 내보내고, 파일을 읽어
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str` | 필수 | 내보낼 SOP 또는 OBJ 노드 경로. 예: /obj/castle/wall_body, /obj/props |
+| `path` | `str` | 필수 | 내보낼 SOP 또는 OBJ 노드 경로. 예: /obj/castle/wall_body, /obj/castle |
 | `file_path` | `str` | 필수 | 저장할 경로. .glb(한 파일, 권장) 또는 .gltf(JSON + 옆에 .bin). |
 | `comment` | `str` | 필수 | 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로. 예: "glTF of castle props for the web viewer" |
 | `overwrite` | `bool` | `False` | 이미 있는 파일을 덮어쓸 때 True. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 주면 그 범위를 애니메이션 으로 담는다. 생략하면 현재 프레임만. |
 | `export_materials` | `bool` | `True` | False 면 머티리얼을 빼고 지오메트리만 쓴다. |
 | `draco_compression` | `bool` | `False` | True 면 Draco 로 메시를 압축한다. 받는 쪽이 KHR_draco_mesh_compression 을 지원해야 한다. |
-| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다. |
+| `background` | `bool` | `False` | True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음). 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서 굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다. |
 
 ### `load`
 
@@ -202,7 +202,7 @@ probe_file(file_path: str, detail: bool = False)
 import_geometry(parent: str, file_path: str, comment: str, name: str | None = None)
 ```
 
-지오메트리 파일을 읽는 SOP 을 만들고, 쿡해서 무엇이 들어왔는지 돌려준다.
+디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|

@@ -3,14 +3,14 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_vex.json` |
 | requires | `houdini_mcp` |
-| Tools | 10 |
+| Tools | 9 |
 | Modules (`TOOL_MODULES`) | `validate`, `wrangle`, `reference`, `opencl` |
 
 ## Overview
@@ -36,8 +36,9 @@ helpers it needs.
     validate   validate_vex - validation without creating nodes (compares against an input when given)
     wrangle    create_wrangle, update_wrangle, list_wrangles, diagnose_wrangle
     channels   automatic spare parameters for ch()-family calls, attribute statistics (no tools)
-    reference  list_vex_contexts, vex_function_info, search_vex_functions,
-               expression_function_info - reference for the VEX/HScript expression languages themselves
+    reference  list_vex_contexts, vex_function_info (looks up by name or by query - absorbed
+               search_vex_functions in 2026-09), expression_function_info -
+               reference for the VEX/HScript expression languages themselves
     opencl     diagnose_opencl - OpenCL SOP kernel diagnostics
 
 Modules are not imported here. register_pack reads TOOL_MODULES and loads each module in
@@ -57,8 +58,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`list_wrangles`](#list_wrangles) | `wrangle` | Scans the wrangles in a range and their code. |  |
 | [`diagnose_wrangle`](#diagnose_wrangle) | `wrangle` | Looks at one wrangle from three directions: compile errors, cook errors, attributes. |  |
 | [`list_vex_contexts`](#list_vex_contexts) | `reference` | List of VEX contexts. Given one context, also returns its global variables. |  |
-| [`vex_function_info`](#vex_function_info) | `reference` | Looks up a VEX function's signatures. If the name is not exact, returns similar ones. |  |
-| [`search_vex_functions`](#search_vex_functions) | `reference` | Finds VEX functions by what you want to do. You do not need to know the name. |  |
+| [`vex_function_info`](#vex_function_info) | `reference` | Finds VEX functions. Use name if you know the name, query if you only know the purpose. |  |
 | [`expression_function_info`](#expression_function_info) | `reference` | Finds HScript expression functions, the ones used in parameter expressions such as set_expression. |  |
 | [`diagnose_opencl`](#diagnose_opencl) | `opencl` | Cooks an OpenCL SOP kernel and reads its compile errors and binding problems. |  |
 
@@ -109,7 +109,7 @@ Creates a wrangle node and puts VEX code in it. Compiles it first before putting
 | `group` | `str \| None` | `None` | Group name to process. All if omitted. |
 | `input_paths` | `list[str] \| None` | `None` | Node paths to wire as inputs, to inputs 0, 1, 2, 3 in order (at most 4; if the node type takes fewer, wiring errors). Inputs after the first are read in code like `@opinput1_P`. |
 | `attrib_types` | `dict[str, VexType] \| None` | `None` | Types of attributes written without a prefix. Example: {"myvec": "vector"} |
-| `create_channel_parms` | `bool` | `True` | Creates a spare parameter of the matching type for every `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` call in the code. On by default - otherwise ch() silently reads 0 until the parameter exists. Paths pointing at other nodes, like `ch("../other/amp")`, are not created here - they are reported separately in channel_parms.external_refs. |
+| `create_channel_parms` | `bool` | `True` | Creates a spare parameter of the matching type for every `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` call in the code. On by default - otherwise ch() silently reads 0 until the parameter exists. Paths pointing at other nodes, like `ch("../other/amp")`, are not created here - they are reported separately in channel_parms.external_refs. If the same name is read by differently shaped functions, like chf("k") and chv("k"), it is not created and is reported in channel_parms.conflicts. |
 | `channel_values` | `dict[str, Any] \| None` | `None` | Initial values for the created (or existing) channel parameters. Example: {"scale": 0.5}. Missing names are skipped and reported in skipped_values; mismatched types (e.g. a string for a vector parameter) are reported in invalid_values without raising. |
 
 #### update_wrangle
@@ -175,29 +175,17 @@ List of VEX contexts. Given one context, also returns its global variables.
 #### vex_function_info
 
 ```python
-vex_function_info(name: str, context: str = 'cvex')
+vex_function_info(name: str | None = None, query: str | None = None, context: str | None = None, offset: int = 0)
 ```
 
-Looks up a VEX function's signatures. If the name is not exact, returns similar ones.
+Finds VEX functions. Use name if you know the name, query if you only know the purpose.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `name` | `str` | required | Function name. Part of it is enough. Examples: "noise", "pcopen", "prim" |
-| `context` | `str` | `'cvex'` | Which context to check availability in. Wrangle snippets are all "cvex". Change to "surface" and so on only for shader source. |
-
-#### search_vex_functions
-
-```python
-search_vex_functions(query: str, context: str | None = None, offset: int = 0)
-```
-
-Finds VEX functions by what you want to do. You do not need to know the name.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `query` | `str` | required | Words to look for. English words match best - the help is in English. Examples: "point cloud", "ray intersect", "curl noise". |
-| `context` | `str \| None` | `None` | Keeps only functions actually usable in this context. Examples: sop, cvex, surface. If omitted, searches every context - wrangles are all cvex, so it can usually be omitted. |
-| `offset` | `int` | `0` | Start position for seeing more when there are many results. |
+| `name` | `str \| None` | `None` | Function name. Part of it is enough. Give it instead of query. Examples: "noise", "pcopen", "prim" |
+| `query` | `str \| None` | `None` | For searching by purpose. Give it instead of name. English words match best - the help is in English. Examples: "point cloud", "ray intersect", "curl noise". |
+| `context` | `str \| None` | `None` | For a name lookup, which context to check availability in - "cvex" if omitted (all wrangle snippets are cvex). Change to "surface" and so on only for shader source. For a query search, keeps only functions actually usable in that context - searches all contexts if omitted (wrangles are all cvex, so it can usually be omitted). |
+| `offset` | `int` | `0` | Start position to continue from when a query search has many results. |
 
 #### expression_function_info
 

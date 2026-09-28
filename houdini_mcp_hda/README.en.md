@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -146,7 +146,7 @@ Adds a new parameter to an HDA definition's interface and saves it to the .hda f
 | `name` | `str` | required | Internal name, used by expressions and set_parms. Example: wall_height |
 | `label` | `str` | required | Name shown in the UI, in English. Example: "Wall Height" |
 | `size` | `int` | `1` | Number of components. Only meaningful for float/int/string. |
-| `default` | `Any` | `None` | Default value. For vectors, give a list or one value to fill all components. |
+| `default` | `Any` | `None` | Default value. For vectors, give a list or one value to fill all components. For menu, a token ("b") or a zero-based index (1). |
 | `min_value` | `float \| None` | `None` | Slider minimum. |
 | `max_value` | `float \| None` | `None` | Slider maximum. |
 | `menu_items` | `list[str] \| None` | `None` | Values to choose from, for the menu kind. |
@@ -162,7 +162,7 @@ Adds a new parameter to an HDA definition's interface and saves it to the .hda f
 #### promote_parm
 
 ```python
-promote_parm(path: str, inner: str, parm: str, name: str | None = None, label: str | None = None, folder: list[str] | None = None, link: bool = True)
+promote_parm(path: str, inner: str, parm: str, name: str | None = None, label: str | None = None, folder: list[str] | None = None, link: bool = True, relock: bool = True)
 ```
 
 Promotes an inner node's parameter to the HDA interface and links it with an expression.
@@ -176,6 +176,7 @@ Promotes an inner node's parameter to the HDA interface and links it with an exp
 | `label` | `str \| None` | `None` | Name shown in the UI, in English. Keeps the original label if omitted. |
 | `folder` | `list[str] \| None` | `None` | Folder path to put it in. Example: ["Controls"]. Created if missing. |
 | `link` | `bool` | `True` | If True, links the inner parameter with an expression. If False, only promotes it. |
+| `relock` | `bool` | `True` | If True, locks the instance after saving (only meaningful with link=True). If False, leaves it unlocked so you can keep editing. |
 
 #### remove_hda_parm
 
@@ -216,9 +217,9 @@ Edits an existing HDA interface parameter in place.
 | `target` | `str` | required | An HDA instance node path or a node type name. |
 | `name` | `str` | required | Internal name of the parameter to edit. Vectors by tuple name (e.g. size; t does not work). |
 | `label` | `str \| None` | `None` | New label, in English. Unchanged if omitted. |
-| `default` | `Any` | `None` | New default. For vectors, give a list or one value to fill all components. Unchanged if omitted. |
-| `min_value` | `float \| None` | `None` | New slider minimum. Only float/int. |
-| `max_value` | `float \| None` | `None` | New slider maximum. Only float/int. |
+| `default` | `Any` | `None` | New default. For vectors, give a list or one value to fill all components. For menu, a token ("b") or a zero-based index (1). Unchanged if omitted. |
+| `min_value` | `float \| None` | `None` | New slider minimum. Only float/int. Truncated to an integer for int parameters. |
+| `max_value` | `float \| None` | `None` | New slider maximum. Only float/int. Truncated to an integer for int parameters. |
 | `disable_when` | `str \| None` | `None` | Disable condition. Example: `{ usefile == 0 }` |
 | `hide_when` | `str \| None` | `None` | Hide condition. Example: `{ mode != 1 }` |
 | `help_text` | `str \| None` | `None` | New tooltip, in English. |
@@ -302,7 +303,7 @@ Reads the whole contents of one section.
 #### set_hda_section
 
 ```python
-set_hda_section(target: str, name: str, contents: str, language: Literal['python', 'hscript', 'text'] = 'python')
+set_hda_section(target: str, name: str, contents: str, language: Literal['python', 'hscript', 'text'] | None = None)
 ```
 
 Writes a section's contents and saves them to the .hda file. Created if missing.
@@ -310,9 +311,9 @@ Writes a section's contents and saves them to the .hda file. Created if missing.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `target` | `str` | required | An HDA instance node path or a node type name. |
-| `name` | `str` | required | Section name. Examples: PythonModule, OnCreated, Help. See EVENT_SECTIONS for known names. |
+| `name` | `str` | required | Section name. Examples: PythonModule, OnCreated, Help. Known names are in the list above. |
 | `contents` | `str` | required | Contents to write. For scripts, write comments in English. |
-| `language` | `Literal['python', 'hscript', 'text']` | `'python'` | python / hscript / text. text is for sections that are not scripts. |
+| `language` | `Literal['python', 'hscript', 'text'] \| None` | `None` | python / hscript / text. text is for sections that are not scripts. If omitted, Help is text and everything else is python. |
 
 #### remove_hda_section
 

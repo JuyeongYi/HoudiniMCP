@@ -3,8 +3,8 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
@@ -66,7 +66,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`add_sublayer`](#add_sublayer) | `composition` | USD 파일을 서브레이어로 깐다. `sublayer` LOP 을 끼워 넣는다. | ✓ |
 | [`set_prim_transform`](#set_prim_transform) | `layout` | 프림을 이 위치·회전·크기로 놓는다(절대값). `pythonscript` LOP 을 끼워 넣는다. | ✓ |
 | [`set_prim_active`](#set_prim_active) | `layout` | 프림을 비활성화하거나 다시 활성화한다. `configureprimitive` LOP 을 끼워 넣는다. | ✓ |
-| [`import_sop`](#import_sop) | `layout` | SOP 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다. | ✓ |
+| [`import_sop`](#import_sop) | `layout` | 살아있는 **SOP 노드**의 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다. 인자로 받는 것은 디스크의 파일이 아니라 SOP 노드 경로다 - 디스크의 지오메트리 파일(.abc/.usd/.gltf/...)을 먼저 SOP 으로 읽으려면 houdini_mcp_io 의 `import_geometry` 를 쓰고, 그 결과 SOP 경로를 여기 `sop_path` 로 넘기세요. | ✓ |
 | [`create_camera`](#create_camera) | `camera` | USD 카메라를 만든다(camera LOP). frame_prims 를 주면 그 프림들이 화면에 차게 놓는다. | ✓ |
 | [`list_lights`](#list_lights) | `lights` | 스테이지의 라이트 전부 - 타입, 세기, 색, 위치. |  |
 | [`light_info`](#light_info) | `lights` | 라이트 하나의 전부 - 세기, 색, 모양, 셰이핑, 그림자, 링킹, 변환. |  |
@@ -394,7 +394,7 @@ set_prim_active(lop: str, primpath: str, active: bool, comment: str, node_name: 
 import_sop(lop: str, sop_path: str, primpath: str, comment: str, node_name: str | None = None)
 ```
 
-SOP 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다.
+살아있는 **SOP 노드**의 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다. 인자로 받는 것은 디스크의 파일이 아니라 SOP 노드 경로다 - 디스크의 지오메트리 파일(.abc/.usd/.gltf/...)을 먼저 SOP 으로 읽으려면 houdini_mcp_io 의 `import_geometry` 를 쓰고, 그 결과 SOP 경로를 여기 `sop_path` 로 넘기세요.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
@@ -549,7 +549,7 @@ create_light_rig(lop: str, comment: str, target: str | None = None, camera: str 
 #### validate_stage
 
 ```python
-validate_stage(lop: str = DEFAULT_LOP, check_materials: bool = True, check_render: bool = True)
+validate_stage(lop: str = DEFAULT_LOP, check_materials: bool = True)
 ```
 
 스테이지를 훑어 흔한 문제를 찾는다 - 깨진 에셋 경로, 빈 프림, 바인딩 누락.
@@ -558,4 +558,3 @@ validate_stage(lop: str = DEFAULT_LOP, check_materials: bool = True, check_rende
 |---|---|---|---|
 | `lop` | `str` | `DEFAULT_LOP` | LOP 노드 또는 LOP 네트워크 경로. |
 | `check_materials` | `bool` | `True` | 머티리얼 바인딩이 없는 지오메트리를 찾는다. 머티리얼 자체를 만들고 고치는 것은 houdini_mcp_mat 의 일이다. |
-| `check_render` | `bool` | `True` | 렌더 설정과 카메라가 있는지 본다. 렌더 설정을 쓰고 렌더를 실제로 거는 것은 houdini_mcp_render 의 일이다. |

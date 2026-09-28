@@ -3,14 +3,14 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_mat.json` |
 | requires | `houdini_mcp` |
-| Tools | 17 |
+| Tools | 13 |
 | Modules (`TOOL_MODULES`) | `build`, `query`, `assign`, `texture`, `color`, `preset` |
 
 ## Overview
@@ -26,8 +26,8 @@ creating and wiring nodes: results are checked with the specialist libraries bun
     pxr (OpenUSD)      queries real bindings through UsdShade
     PyOpenColorIO 2.5  color space lists from the OCIO config
 
-    build      authoring and connecting material and shader nodes
-    query      material queries, graph structure, MaterialX validation
+    build      material authoring (wiring shaders, port queries and graph structure are base tools)
+    query      material queries, MaterialX validation
     assign     material assignment and checking the real binding (SOP attribute / LOP UsdShade)
     texture    attaching textures (including normal map and displacement wiring) and OIIO inspection
     color      OCIO color space queries and assignment
@@ -48,12 +48,8 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
 | [`create_material`](#create_material) | `build` | Creates a material, complete with its shader node and output wiring. | ✓ |
-| [`connect_shader`](#connect_shader) | `build` | Connects a shader node's output to another shader's input **by name**. | ✓ |
-| [`disconnect_shader`](#disconnect_shader) | `build` | Disconnects one shader input by name. | ✓ |
-| [`shader_inputs`](#shader_inputs) | `build` | Returns the inputs a shader node accepts and the outputs it produces, with types. |  |
 | [`list_materials`](#list_materials) | `query` | Lists the scene's materials with their comments and families. |  |
 | [`material_info`](#material_info) | `query` | Everything about one material — shaders, connections, textures, and the nodes that assign it. |  |
-| [`shader_graph`](#shader_graph) | `query` | The structure of the shader graph inside a material — nodes and connections. |  |
 | [`validate_material`](#validate_material) | `query` | Validates that a material is actually valid. The MaterialX library decides. |  |
 | [`assign_material`](#assign_material) | `assign` | Assigns a material to geometry and returns it **after checking it actually took**. | ✓ |
 | [`list_assignments`](#list_assignments) | `assign` | Shows which material is assigned to what. Reads the result, not the parameters. |  |
@@ -62,14 +58,14 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`list_color_spaces`](#list_color_spaces) | `color` | Available color spaces - from the OCIO config, and the values texture parameter menus accept. |  |
 | [`set_color_space`](#set_color_space) | `color` | Sets a texture node's color space. Values not in the menu are refused. | ✓ |
 | [`save_material`](#save_material) | `preset` | Saves a material as a MaterialX document (.mtlx) and reads it back to verify. |  |
-| [`list_presets`](#list_presets) | `preset` | Lists the MaterialX documents in a directory, including what they contain. |  |
+| [`list_material_presets`](#list_material_presets) | `preset` | Lists the MaterialX (.mtlx) documents in a directory, including what they contain. |  |
 | [`load_material`](#load_material) | `preset` | Reads a MaterialX document and builds it as a material. The reverse of save_material. | ✓ |
 
 ## Details by module
 
 ### `build`
 
-Tools that create materials and shader graphs.
+Tools that create materials.
 
 #### create_material
 
@@ -85,46 +81,6 @@ Creates a material, complete with its shader node and output wiring.
 | `name` | `str` | required | Material name, showing its role. Example: wall_stone |
 | `comment` | `str` | required | What this material is for. Required. In English. Example: "Weathered sandstone for the castle wall" |
 | `kind` | `Literal['materialx', 'karma', 'usdpreview', 'principled']` | `'materialx'` | Material family. materialx (default, Karma standard, can be saved as .mtlx) / karma (includes Karma-only properties, cannot be saved as .mtlx) / usdpreview (interoperability, Storm preview) / principled (Mantra legacy). |
-
-#### connect_shader
-
-```python
-connect_shader(source: str, target: str, to_input: str, from_output: str = 'out')
-```
-
-Connects a shader node's output to another shader's input **by name**.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `source` | `str` | required | Node that outputs the value. Example: /mat/wall_stone/base_color_tex |
-| `target` | `str` | required | Node that receives the value. Example: /mat/wall_stone/mtlxstandard_surface |
-| `to_input` | `str` | required | Input name on target. Examples: base_color, specular_roughness |
-| `from_output` | `str` | `'out'` | Output name on source. For MaterialX nodes it is usually "out". |
-
-#### disconnect_shader
-
-```python
-disconnect_shader(target: str, to_input: str)
-```
-
-Disconnects one shader input by name.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `target` | `str` | required | Path of the node whose input is disconnected. |
-| `to_input` | `str` | required | Name of the input to disconnect. Example: base_color |
-
-#### shader_inputs
-
-```python
-shader_inputs(path: str)
-```
-
-Returns the inputs a shader node accepts and the outputs it produces, with types.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Shader node path. |
 
 ### `query`
 
@@ -155,19 +111,6 @@ Everything about one material — shaders, connections, textures, and the nodes 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Material node path. Example: /mat/wall_stone |
-
-#### shader_graph
-
-```python
-shader_graph(path: str, max_nodes: int = 100)
-```
-
-The structure of the shader graph inside a material — nodes and connections.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Material node path. |
-| `max_nodes` | `int` | `100` | Upper limit on nodes returned. |
 
 #### validate_material
 
@@ -294,17 +237,17 @@ Saves a material as a MaterialX document (.mtlx) and reads it back to verify.
 | `material` | `str` | required | Material node path. Example: /mat/wall_stone |
 | `file` | `str` | required | Path to save to. .mtlx is appended if there is no extension. Example: $HIP/materials/wall_stone.mtlx |
 
-#### list_presets
+#### list_material_presets
 
 ```python
-list_presets(directory: str = '$HIP/materials')
+list_material_presets(directory: str = '$HIP/materials')
 ```
 
-Lists the MaterialX documents in a directory, including what they contain.
+Lists the MaterialX (.mtlx) documents in a directory, including what they contain.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `directory` | `str` | `'$HIP/materials'` | Directory to scan. Example: $HIP/materials |
+| `directory` | `str` | `'$HIP/materials'` | Directory to scan. e.g. $HIP/materials |
 
 #### load_material
 

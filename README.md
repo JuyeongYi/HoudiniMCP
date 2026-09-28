@@ -100,7 +100,7 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 
 | 팩 | 담는 것 | 툴 목록 |
 |---|---|---|
-| `houdini_mcp` | 서버와 레지스트리 (툴 없음) | [architecture.md](docs/architecture.md) |
+| `houdini_mcp` | 서버와 레지스트리 (툴 없음) | - |
 | `houdini_mcp_base` | 컨텍스트를 가리지 않는 조회·편집·파라미터·지오메트리·뷰포트·캐시·씬 | [README](houdini_mcp_base/README.md) |
 | `houdini_mcp_sop` | SOP 모델링·어트리뷰트·그룹·UV | [README](houdini_mcp_sop/README.md) |
 | `houdini_mcp_lop` | USD 스테이지·레이어·컴포지션·라이트 | [README](houdini_mcp_lop/README.md) |
@@ -114,20 +114,19 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 | `houdini_mcp_io` | 내보내기(USD·Alembic·FBX)·가져오기 | [README](houdini_mcp_io/README.md) |
 | `houdini_mcp_vex` | VEXpression 컴파일 검증·wrangle | [README](houdini_mcp_vex/README.md) |
 | `houdini_mcp_cop` | COP(Copernicus) 이미지 확인 | [README](houdini_mcp_cop/README.md) |
+| `houdini_mcp_top` | TOP(PDG) 네트워크 실행·작업 항목 검사 | [README](houdini_mcp_top/README.md) |
+| `houdini_mcp_groom` | 헤어·그룸 검사 — 스트랜드 통계, 그룸 체인 배선, 카드 적합도 | [README](houdini_mcp_groom/README.md) |
 | `houdini_mcp_jev_judge` | 수치로 못 가르는 것을 TypeSafe 에 물어 판정 (외부 API) | [README](houdini_mcp_jev_judge/README.md) |
 | `houdini_mcp_example` | 새 팩을 만드는 최소 예시 | [README](houdini_mcp_example/README.md) |
 
 각 팩 README 는 `scripts/gen_pack_readmes.py` 가 코드에서 만든다. 툴 이름·설명·인자는
 거기서 본다.
 
-## 문서
+## 구조
 
-| 문서 | 내용 |
-|---|---|
-| [docs/architecture.md](docs/architecture.md) | 서버와 툴 팩 분리 구조, 기동·호출 흐름, 실패 모델 |
-| [docs/design/decisions.md](docs/design/decisions.md) | 설계 결정과 실측 근거 |
-| [docs/design/packs/README.md](docs/design/packs/README.md) | 팩별 설계 원칙과 인덱스 |
-| `CLAUDE.md` | 코드와 툴 작성 규칙 |
+서버 패키지 `houdini_mcp` 는 MCP 서버와 툴 레지스트리만 갖고 툴은 없다. 툴 팩은 저마다 Houdini
+패키지로, 기동 때 `pythonrc.py` 에서 레지스트리에 툴을 등록하고, 서버는 UI 가 뜬 뒤 등록된 툴을
+그대로 내보낸다. 팩 하나가 깨져도 그 팩의 툴만 빠진다. 코드와 툴 작성 규칙은 `CLAUDE.md` 에 있다.
 
 ## 개발
 
@@ -139,8 +138,9 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 | 팩 README 생성 | `python scripts/gen_pack_readmes.py` |
 | 팩 README·번역이 최신인지 | `python scripts/gen_pack_readmes.py --check` |
 
-새 툴 팩은 `houdini_mcp_example` 을 복사해 시작한다. 절차는
-[docs/architecture.md](docs/architecture.md#새-팩-만들기) 에 있다.
+새 툴 팩은 `houdini_mcp_example` 과 그 패키지 JSON 을 복사해 이름을 `houdini_mcp_<도메인>` 으로
+바꾸고(JSON 파일명·디렉토리·파이썬 패키지), 모듈에 `@tool` 함수를 쓴 뒤 `TOOL_MODULES` 에 모듈
+이름을 적는다. 그다음 팩 README 를 생성하고 GUI Houdini 에서 MCP 로 불러 확인한다.
 
 뷰포트·렌더처럼 UI 가 필요한 툴은 hython 에서 검증할 수 없다. 툴을 고친 뒤에는 GUI Houdini 에
 핫 리로드해 MCP 로 불러 확인한다.

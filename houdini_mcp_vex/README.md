@@ -3,14 +3,14 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_vex.json` |
 | requires | `houdini_mcp` |
-| 툴 | 10개 |
+| 툴 | 9개 |
 | 모듈 (`TOOL_MODULES`) | `validate`, `wrangle`, `reference`, `opencl` |
 
 ## 개요
@@ -36,8 +36,9 @@ VEX 코드를 쓰고, **컴파일해 보고**, 진단한다. 핵심은 검증에
     validate   validate_vex - 노드를 만들지 않는 검증(입력을 주면 대조도 한다)
     wrangle    create_wrangle, update_wrangle, list_wrangles, diagnose_wrangle
     channels   ch() 계열 호출의 스페어 파라미터 자동 생성, 어트리뷰트 통계 (툴 없음)
-    reference  list_vex_contexts, vex_function_info, search_vex_functions,
-               expression_function_info - VEX/HScript 식 언어 자체의 레퍼런스
+    reference  list_vex_contexts, vex_function_info(name 또는 query 로 찾는다 -
+               2026-09 에 search_vex_functions 를 흡수), expression_function_info -
+               VEX/HScript 식 언어 자체의 레퍼런스
     opencl     diagnose_opencl - OpenCL SOP 커널 진단
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
@@ -57,8 +58,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`list_wrangles`](#list_wrangles) | `wrangle` | 범위 안의 wrangle 과 그 코드를 훑는다. |  |
 | [`diagnose_wrangle`](#diagnose_wrangle) | `wrangle` | wrangle 하나를 컴파일 에러·쿡 에러·어트리뷰트 세 방향에서 본다. |  |
 | [`list_vex_contexts`](#list_vex_contexts) | `reference` | VEX 컨텍스트 목록. 하나를 지정하면 그 컨텍스트의 전역 변수까지 준다. |  |
-| [`vex_function_info`](#vex_function_info) | `reference` | VEX 함수의 시그니처를 찾는다. 이름이 정확하지 않으면 비슷한 것을 준다. |  |
-| [`search_vex_functions`](#search_vex_functions) | `reference` | 무엇을 하고 싶은지로 VEX 함수를 찾는다. 이름을 몰라도 된다. |  |
+| [`vex_function_info`](#vex_function_info) | `reference` | VEX 함수를 찾는다. 이름을 알면 name, 목적만 알면 query 로 찾는다. |  |
 | [`expression_function_info`](#expression_function_info) | `reference` | HScript 식 함수를 찾는다. set_expression 등 파라미터 식에서 쓰는 함수다. |  |
 | [`diagnose_opencl`](#diagnose_opencl) | `opencl` | OpenCL SOP 커널을 쿡해서 컴파일 에러·바인딩 문제를 읽는다. |  |
 
@@ -175,29 +175,17 @@ VEX 컨텍스트 목록. 하나를 지정하면 그 컨텍스트의 전역 변�
 #### vex_function_info
 
 ```python
-vex_function_info(name: str, context: str = 'cvex')
+vex_function_info(name: str | None = None, query: str | None = None, context: str | None = None, offset: int = 0)
 ```
 
-VEX 함수의 시그니처를 찾는다. 이름이 정확하지 않으면 비슷한 것을 준다.
+VEX 함수를 찾는다. 이름을 알면 name, 목적만 알면 query 로 찾는다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `name` | `str` | 필수 | 함수 이름. 일부만 줘도 된다. 예: "noise", "pcopen", "prim" |
-| `context` | `str` | `'cvex'` | 어느 컨텍스트에서 쓸 수 있는지 볼지. wrangle 스니펫은 전부 "cvex" 다. 셰이더 소스를 볼 때만 "surface" 등으로 바꾼다. |
-
-#### search_vex_functions
-
-```python
-search_vex_functions(query: str, context: str | None = None, offset: int = 0)
-```
-
-무엇을 하고 싶은지로 VEX 함수를 찾는다. 이름을 몰라도 된다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `query` | `str` | 필수 | 찾을 말. 영어 낱말이 가장 잘 걸린다 - 도움말이 영어다. 예: "point cloud", "ray intersect", "curl noise". |
-| `context` | `str \| None` | `None` | 이 컨텍스트에서 실제로 쓸 수 있는 함수만 남긴다. 예: sop, cvex, surface. 생략하면 모든 컨텍스트에서 찾는다 - wrangle 은 전부 cvex 이므로 보통 생략해도 된다. |
-| `offset` | `int` | `0` | 결과가 많을 때 이어서 볼 시작 위치. |
+| `name` | `str \| None` | `None` | 함수 이름. 일부만 줘도 된다. query 대신 준다. 예: "noise", "pcopen", "prim" |
+| `query` | `str \| None` | `None` | 목적으로 찾을 때. name 대신 준다. 영어 낱말이 가장 잘 걸린다 - 도움말이 영어다. 예: "point cloud", "ray intersect", "curl noise". |
+| `context` | `str \| None` | `None` | name 조회에서는 어느 컨텍스트에서 쓸 수 있는지 볼지 - 생략하면 "cvex"(wrangle 스니펫은 전부 이것). 셰이더 소스를 볼 때만 "surface" 등으로 바꾼다. query 검색에서는 그 컨텍스트에서 실제로 쓸 수 있는 함수만 남긴다 - 생략하면 모든 컨텍스트에서 찾는다(wrangle 은 전부 cvex 이므로 보통 생략해도 된다). |
+| `offset` | `int` | `0` | query 로 찾을 때 결과가 많으면 이어서 볼 시작 위치. |
 
 #### expression_function_info
 

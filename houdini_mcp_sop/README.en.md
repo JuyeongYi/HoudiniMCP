@@ -3,8 +3,8 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
@@ -61,7 +61,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`reduce_polygons`](#reduce_polygons) | `topology` | Reduces the polygon count (PolyReduce SOP). | ✓ |
 | [`transform_geometry`](#transform_geometry) | `topology` | Moves, rotates and scales geometry (or part of it) (Transform SOP). | ✓ |
 | [`delete_geometry`](#delete_geometry) | `topology` | Deletes what a group or pattern matches (Blast SOP). | ✓ |
-| [`export_attribute`](#export_attribute) | `attribs` | Writes all values of an attribute to a .npy file and returns the path (a dump for analysis). |  |
+| [`export_attribute`](#export_attribute) | `attribs` | Writes all values of an attribute to a .npy file and returns the path (a dump for analysis, raw array). |  |
 | [`add_normals`](#add_normals) | `attribs` | Creates normals (Normal SOP). Says so before overwriting existing ones. | ✓ |
 | [`create_attribute`](#create_attribute) | `attribs` | Creates an attribute and fills it with a constant value (AttribCreate SOP). | ✓ |
 | [`create_group`](#create_group) | `groups` | Creates a group and returns **how many elements it actually caught** (GroupCreate SOP). | ✓ |
@@ -362,7 +362,7 @@ Tools that create and export attributes.
 export_attribute(path: str, name: str, file_path: str, owner: Literal['point', 'prim', 'vertex'] = 'point')
 ```
 
-Writes all values of an attribute to a .npy file and returns the path (a dump for analysis).
+Writes all values of an attribute to a .npy file and returns the path (a dump for analysis, raw array).
 
 | Argument | Type | Default | Description |
 |---|---|---|---|

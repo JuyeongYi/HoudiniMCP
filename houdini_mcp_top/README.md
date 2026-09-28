@@ -3,8 +3,8 @@
 English: [README.en.md](README.en.md)
 
 > 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는
-> [docs/architecture.md](../docs/architecture.md) 를 본다.
+> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
+> [저장소 README](../README.md) 를 본다.
 
 | 항목 | 값 |
 |---|---|
@@ -41,7 +41,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | 툴 | 모듈 | 설명 | Undo |
 |---|---|---|---|
 | [`cook_top`](#cook_top) | `cook` | TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel. |  |
-| [`top_status`](#top_status) | `cook` | TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다. |  |
+| [`top_status`](#top_status) | `cook` | 이 세션 TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다. |  |
 | [`failed_work_items`](#failed_work_items) | `workitems` | 실패한 워크아이템을 원인별로 묶어 커맨드·종료 코드·로그 꼬리와 함께 준다. |  |
 | [`work_item_info`](#work_item_info) | `workitems` | 워크아이템 하나의 어트리뷰트, 출력 파일, 커맨드, 의존, 로그를 준다. |  |
 | [`list_schedulers`](#list_schedulers) | `scheduler` | TOP 네트워크의 스케줄러마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 작업 수를 준다. |  |
@@ -55,32 +55,30 @@ TOP 네트워크를 쿡하고 상태를 센다.
 #### cook_top
 
 ```python
-cook_top(path: str | None = None, mode: CookMode = 'cook', background: bool = False, wait: bool = True, remove_outputs: bool = False, job: str | None = None)
+cook_top(path: str, mode: CookMode = 'cook', background: bool = False, wait: bool = True, remove_outputs: bool = False)
 ```
 
 TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames. mode=cancel 에 job 을 줄 때만 생략한다. |
-| `mode` | `CookMode` | `'cook'` | generate=워크아이템만 만들고 쿡하지 않는다(개수·어트리뷰트 확인용), cook=생성하고 쿡한다, dirty=워크아이템을 지운다(네트워크면 전체, 노드면 그 노드), cancel=도는 쿡을 멈춘다(job 을 주면 그 백그라운드 프로세스를 끝낸다). |
-| `background` | `bool` | `False` | True 면 지금 세션의 사본(saveAsBackup)을 잡 디렉토리에 떠 별도 hython 프로세스에서 쿡한다. 사용자 .hip 은 저장하지도 덮어쓰지도 않고 $HIP 은 원래 씬 디렉토리를 가리킨다. 완료를 기다리지 않고 job 을 돌려준다. mode 가 generate / cook 일 때만 쓴다. 한 번도 저장하지 않은 씬은 거절한다(save_scene 먼저). |
+| `path` | `str` | 필수 | TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames. |
+| `mode` | `CookMode` | `'cook'` | generate=워크아이템만 만들고 쿡하지 않는다(개수·어트리뷰트 확인용), cook=생성하고 쿡한다, dirty=워크아이템을 지운다(네트워크면 전체, 노드면 그 노드), cancel=이 세션에서 도는 쿡을 멈춘다(cancelCook). background=True 로 띄운 잡은 여기서 멈추지 않는다 - base 의 cancel_job(job=...) 을 쓴다. |
+| `background` | `bool` | `False` | True 면 지금 세션의 사본(saveAsBackup)을 잡 디렉토리에 떠 별도 hython 프로세스에서 쿡한다. 사용자 .hip 은 저장하지도 덮어쓰지도 않고 $HIP 은 원래 씬 디렉토리를 가리킨다. 저장하지 않은 변경도 사본에 들어간다. 완료를 기다리지 않고 job 을 돌려준다. mode 가 generate / cook 일 때만 쓴다. 한 번도 저장하지 않은 씬($HIP 이 없다)은 거절한다(save_scene 먼저). |
 | `wait` | `bool` | `True` | False 면 이 세션에서 비동기로 쿡을 걸고 바로 돌아온다. top_status 로 폴링한다. background=False 인 cook / generate 에만 해당한다. |
 | `remove_outputs` | `bool` | `False` | mode=dirty 일 때 워크아이템이 디스크에 쓴 출력 파일도 지운다. |
-| `job` | `str \| None` | `None` | mode=cancel 에서 끝낼 백그라운드 잡 id(cook_top(background=True) 가 준 것). |
 
 #### top_status
 
 ```python
-top_status(path: str | None = None, job: str | None = None)
+top_status(path: str)
 ```
 
-TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다.
+이 세션 TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | TOP 노드 또는 TOP 네트워크 경로. job 을 주면 생략한다. |
-| `job` | `str \| None` | `None` | cook_top(background=True) 가 돌려준 잡 id. |
+| `path` | `str` | 필수 | TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1. |
 
 ### `workitems`
 

@@ -3,14 +3,14 @@
 한국어: [README.md](README.md)
 
 > Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change
-> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.
-> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).
+> the tool docstrings (Korean) or the English translation catalog and regenerate.
+> For the full pack list and installation see the [repository README](../README.en.md).
 
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| Tools | 105 |
+| Tools | 103 |
 | Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `catalog`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## Overview
@@ -20,20 +20,20 @@ The tool pack every task builds on.
 
 Holds what is used regardless of context or task. Split into modules only.
 
-    info       scene, node and graph queries
+    info       scene, node and graph queries - ports, direct connections and indirect references in one graph
     edit       node creation, manipulation, wiring, flags and locks for any network type
     parms      parameter queries - search by name/label, instance menus, ramp values
     parmedit   changes parameters themselves - spares, links, locks, revert, buttons, ramps
     presets    finding and applying node parameter presets
     transform  node transforms and the OBJ hierarchy - world/parm/local/pre shown separately
-    context    node trees and dependencies - indirect references as well as direct connections, both directions
+    context    dependencies of one node - indirect references as well as direct connections, both directions
     explain    a combined explanation of one node - one call instead of five
     analyze    scans a whole network - summary, cook order, expensive nodes, snapshot comparison
     geometry   geometry counts, attributes and groups - a frame can be given
     geostats   distribution statistics, group members, prim intrinsics, trends over time
     cache      disk caches - write them, check they are current, delete them
     rop        running ROPs - bake regardless of type and check the output files. Long jobs go to the background
-    jobs       background job status - read from job files whichever pack launched them
+    jobs       background job status and cancellation - read from job files whichever pack launched them
     viewport   viewport capture, view and display options - see the result with your own eyes
     video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH
     visualize  attribute visualizers - see how values are distributed as colors
@@ -49,6 +49,7 @@ Holds what is used regardless of context or task. Split into modules only.
 Modules without tools are not in TOOL_MODULES.
 
     _common       helpers shared by the base modules (finding nodes, traversal, suggestions, geometry)
+    _ports        node input/output ports (names, labels, data types, connections), name->index, VOP/COP type checks
     parmset       the engine that sets parameter values (menu validation, vectors, suggestions, warnings)
     helpdocs      node help from $HFS/houdini/help/nodes.zip and the Tab menu index
     parmtemplate  shared helper that builds hou.ParmTemplate
@@ -70,25 +71,24 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 |---|---|---|---|
 | [`scene_info`](#scene_info) | `info` | The current scene file, save state, FPS, frame range, Houdini version and license. Call it when starting work. |  |
 | [`list_children`](#list_children) | `info` | Lists the child nodes under a network, with their comments. |  |
-| [`node_info`](#node_info) | `info` | Type, parent, child count, flags, connections and input/output labels of one node. |  |
+| [`node_info`](#node_info) | `info` | Type, parent, child count, flags, connections and input/output ports of one node. |  |
 | [`find_nodes`](#find_nodes) | `info` | Finds nodes by pattern. Comments are included. |  |
-| [`network_graph`](#network_graph) | `info` | Scans the nodes of a network and their direct connections (wires) in one call. |  |
+| [`network_graph`](#network_graph) | `info` | Scans the nodes of a network and their connections in one call, optionally including indirect references. |  |
 | [`create_node`](#create_node) | `edit` | Creates a node inside a network. Sets parameters, wires inputs and checks the result in one call. | ✓ |
 | [`set_comment`](#set_comment) | `edit` | Changes a node's comment. | ✓ |
 | [`delete_node`](#delete_node) | `edit` | Deletes a node. | ✓ |
 | [`rename_node`](#rename_node) | `edit` | Renames a node. | ✓ |
 | [`set_parms`](#set_parms) | `edit` | Sets node parameters. Returns the values that actually went in. | ✓ |
-| [`connect_nodes`](#connect_nodes) | `edit` | Connects the output of source to an input of target. | ✓ |
-| [`disconnect_input`](#disconnect_input) | `edit` | Disconnects one input of a node. | ✓ |
+| [`connect_nodes`](#connect_nodes) | `edit` | Connects the output of source to an input of target. Ports are given by index or **name**. | ✓ |
+| [`disconnect_input`](#disconnect_input) | `edit` | Disconnects one input of a node, given by index or name. | ✓ |
 | [`set_flags`](#set_flags) | `edit` | Sets node flags. Only the ones given change. | ✓ |
-| [`set_node_lock`](#set_node_lock) | `edit` | Freezes a node's cook result. Hard and soft locks differ. | ✓ |
+| [`set_node_lock`](#set_node_lock) | `edit` | Freezes a node's cook result (hard/soft lock). Parameter locks are lock_parm, HDA locks are set_hda_editable. | ✓ |
 | [`layout_children`](#layout_children) | `edit` | Lays out the nodes in a network neatly. | ✓ |
 | [`copy_node`](#copy_node) | `edit` | Duplicates a node. Parameters and the internal network are copied too. | ✓ |
 | [`reorder_inputs`](#reorder_inputs) | `edit` | Reorders a node's inputs. | ✓ |
 | [`set_node_appearance`](#set_node_appearance) | `edit` | Sets a node's color, position and shape in the network view. | ✓ |
 | [`get_selection`](#get_selection) | `edit` | The nodes the user has currently selected in the network view. |  |
-| [`select_by_pattern`](#select_by_pattern) | `edit` | Selects nodes in bulk by pattern or type. | ✓ |
-| [`set_selection`](#set_selection) | `edit` | Changes the network view selection. | ✓ |
+| [`set_selection`](#set_selection) | `edit` | Changes the network view selection - by a list of paths, or picked by pattern and type. | ✓ |
 | [`list_parms`](#list_parms) | `parms` | Lists a node's parameters with name, label, type and current value. The node comment is included. |  |
 | [`parm_info`](#parm_info) | `parms` | Looks at one parameter in detail: default, range, menu items and kind, help, ramp keys. |  |
 | [`add_spare_parm`](#add_spare_parm) | `parmedit` | Adds a spare parameter to a node. | ✓ |
@@ -101,12 +101,11 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`list_node_presets`](#list_node_presets) | `presets` | Names of the parameter presets for a node type, both installed and user-saved. |  |
 | [`apply_node_preset`](#apply_node_preset) | `presets` | Applies a parameter preset to a node. Returns the parameters that changed. | ✓ |
 | [`get_transform`](#get_transform) | `transform` | Shows a node's transform in all four spaces. |  |
-| [`set_transform`](#set_transform) | `transform` | Sets a node's transform. Only what is given changes. | ✓ |
+| [`set_transform`](#set_transform) | `transform` | Sets an OBJ node's transform (t/r/s parameters). Only what is given changes. | ✓ |
 | [`set_pivot`](#set_pivot) | `transform` | Sets the pivot for rotation and scale. | ✓ |
 | [`parent_node`](#parent_node) | `transform` | Parents an OBJ node to another OBJ node. The child follows when the parent moves. | ✓ |
 | [`unparent_node`](#unparent_node) | `transform` | Removes the parent in the OBJ hierarchy. | ✓ |
 | [`node_references`](#node_references) | `context` | Shows a node's dependencies - what it uses (uses) and who uses it (used_by). |  |
-| [`scene_context`](#scene_context) | `context` | Scans a network including nodes and dependencies in one call and turns it into context. |  |
 | [`explain_node`](#explain_node) | `explain` | A combined explanation of one node. Call this first to understand a node. |  |
 | [`network_overview`](#network_overview) | `analyze` | Shows at a glance what a network looks like. Call it when first looking at a scene. |  |
 | [`cook_chain`](#cook_chain) | `analyze` | Shows what cooks, and in what order, to produce this node. |  |
@@ -126,17 +125,17 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`cache_status`](#cache_status) | `cache` | Shows whether a cache exists and whether it is stale. |  |
 | [`clear_cache`](#clear_cache) | `cache` | Clears caches. Memory and disk are handled separately. |  |
 | [`run_rop`](#run_rop) | `rop` | Runs a ROP and opens the output files to verify them. Works for any type - caches, renders, exports. | ✓ |
-| [`job_status`](#job_status) | `jobs` | Status of background jobs (ROPs, caches, renders, sims): whether finished, percent done, whether files were written. |  |
+| [`job_status`](#job_status) | `jobs` | Status of background jobs (ROPs, caches, renders, sims, TOP cooks): whether finished, percent done, whether files were written. |  |
+| [`cancel_job`](#cancel_job) | `jobs` | Cancels a background job, whichever pack launched it - ROPs, caches, renders (start_render), TOP cooks. |  |
 | [`viewport_snapshot`](#viewport_snapshot) | `viewport` | Captures the current viewport and returns it as an image. |  |
 | [`viewport_sequence`](#viewport_sequence) | `viewport` | Captures several frames into one image. For seeing what happens over time. |  |
-| [`frame_all`](#frame_all) | `viewport` | Frames the viewport on the whole scene. |  |
-| [`frame_node`](#frame_node) | `viewport` | Frames the viewport on a specific node's geometry. |  |
+| [`frame_node`](#frame_node) | `viewport` | Frames the viewport on a specific node's geometry, or on the whole scene when path is empty. |  |
 | [`viewport_info`](#viewport_info) | `viewport` | The current viewport's name, size, camera state and current view (pivot, distance, azimuth, elevation). |  |
 | [`set_viewport_camera`](#set_viewport_camera) | `viewport` | Looks through a camera in the viewport. Used to check what the render actually captures. |  |
-| [`set_viewport_direction`](#set_viewport_direction) | `viewport` | Makes the viewport look from a fixed direction. |  |
+| [`set_viewport_direction`](#set_viewport_direction) | `viewport` | Switches the viewport to a fixed orthographic direction (top/front/...) or the persp/uv view. For free angles use set_view. |  |
 | [`set_viewport_display`](#set_viewport_display) | `viewport` | Sets how the viewport draws geometry: shading and number, normal and backface display. |  |
 | [`set_view`](#set_view) | `viewport` | Sets the free view by angles, distance and look-at target. Creates no camera node. |  |
-| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | Changes the viewport renderer. If the name is omitted, lists the available ones. |  |
+| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | Changes the viewport's Hydra renderer. If the name is omitted, lists the available ones. |  |
 | [`list_panes`](#list_panes) | `viewport` | The pane tabs currently open. Shows what the user is looking at. |  |
 | [`set_current_network`](#set_current_network) | `viewport` | Changes the network the network editor shows. |  |
 | [`make_video`](#make_video) | `video` | Bakes a camera OpenGL render or an image sequence into one video, then reads it back to verify. |  |
@@ -161,7 +160,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`set_current_take`](#set_current_take) | `takes` | Changes the current take. | ✓ |
 | [`delete_take`](#delete_take) | `takes` | Deletes a take. Parameter values that existed only in that take are lost. | ✓ |
 | [`take_include`](#take_include) | `takes` | Chooses which parameters vary separately in this take. | ✓ |
-| [`node_errors`](#node_errors) | `diagnose` | Reads one node's errors and warnings. |  |
+| [`node_errors`](#node_errors) | `diagnose` | Only reads one node's errors and warnings. Does not cook - the lightest check. |  |
 | [`find_error_nodes`](#find_error_nodes) | `diagnose` | Finds nodes with errors or warnings within a range. Call it first when the scene looks wrong and you do not know where. |  |
 | [`cook_node`](#cook_node) | `diagnose` | Cooks a node to confirm it actually computes. With cook=False, only reads the cook state without cooking. |  |
 | [`delete_unused`](#delete_unused) | `diagnose` | Finds nodes that do not contribute to the result and deletes them when dry_run=False. By default it only lists them. | ✓ |
@@ -206,11 +205,11 @@ Lists the child nodes under a network, with their comments.
 node_info(path: str, include_parameters: bool = False)
 ```
 
-Type, parent, child count, flags, connections and input/output labels of one node.
+Type, parent, child count, flags, connections and input/output ports of one node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Node path. Example: /obj/geo1 |
+| `path` | `str` | required | Node path. Examples: /obj/geo1, /mat/wall_stone/mtlxstandard_surface |
 | `include_parameters` | `bool` | `False` | If True, also returns the list of parameter names. Some nodes have hundreds, so the default is False. |
 
 #### find_nodes
@@ -229,15 +228,16 @@ Finds nodes by pattern. Comments are included.
 #### network_graph
 
 ```python
-network_graph(path: str = '/obj', depth: int = 1)
+network_graph(path: str = '/obj', depth: int = 1, include_references: bool = False)
 ```
 
-Scans the nodes of a network and their direct connections (wires) in one call.
+Scans the nodes of a network and their connections in one call, optionally including indirect references.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | `'/obj'` | Network path. |
+| `path` | `str` | `'/obj'` | Network path. Examples: /obj/geo1, /mat/wall_stone |
 | `depth` | `int` | `1` | How many levels of subnetworks to follow. 1 means only the direct children. |
+| `include_references` | `bool` | `False` | If True, indirect references such as Object Merge and parameter expressions are added to edges as well. Scans every parameter, so it is slower on large networks. |
 
 ### `edit`
 
@@ -259,7 +259,7 @@ Creates a node inside a network. Sets parameters, wires inputs and checks the re
 | `name` | `str \| None` | `None` | Node name, showing its role, in English. Houdini picks one if omitted. |
 | `parms` | `dict[str, ParmValue] \| None` | `None` | Parameters to set right after creation. Vectors can be given whole as a list; menus accept a token, label or index. Example: {"size": [2, 1, 2], "ty": 1.5, "type": "poly"} |
 | `inputs` | `list[str \| None] \| None` | `None` | Node paths to plug into the inputs, in input order; null leaves a slot empty. Example: ["/obj/geo1/wall_body", null, "/obj/geo1/points"] |
-| `report` | `bool` | `False` | If True, cooks and returns point/prim counts, bounding boxes and errors for the inputs (before) and the result (after). |
+| `report` | `bool` | `False` | If True, cooks and returns point/prim counts, bounding boxes and errors for the inputs (before) and the result (after). For a CHOP node, returns a channel summary instead (name, sample count, first/last, min/max, std). |
 | `display` | `bool` | `False` | If True, moves the display and render flags to this node (for nodes with flags, such as SOPs). |
 
 #### set_comment
@@ -316,30 +316,30 @@ Sets node parameters. Returns the values that actually went in.
 #### connect_nodes
 
 ```python
-connect_nodes(source: str, target: str, input_index: int = 0, output_index: int = 0)
+connect_nodes(source: str, target: str, input_index: Port = 0, output_index: Port = 0)
 ```
 
-Connects the output of source to an input of target.
+Connects the output of source to an input of target. Ports are given by index or **name**.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `source` | `str` | required | Path of the output-side node. |
 | `target` | `str` | required | Path of the input-side node. |
-| `input_index` | `int` | `0` | Which input of target to plug into. Labels are in node_info's input_labels. |
-| `output_index` | `int` | `0` | Which output of source to take. |
+| `input_index` | `Port` | `0` | Input of target. A 0-based index or the input name (labels are accepted too). Examples: 1, "base_color", "input2" |
+| `output_index` | `Port` | `0` | Output of source. An index or a name. MaterialX nodes usually use "out". |
 
 #### disconnect_input
 
 ```python
-disconnect_input(path: str, input_index: int = 0)
+disconnect_input(path: str, input_index: Port = 0)
 ```
 
-Disconnects one input of a node.
+Disconnects one input of a node, given by index or name.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `input_index` | `int` | `0` | Input number to disconnect. |
+| `input_index` | `Port` | `0` | Input to disconnect. A 0-based index or the input name. Examples: 1, "base_color" |
 
 #### set_flags
 
@@ -363,7 +363,7 @@ Sets node flags. Only the ones given change.
 set_node_lock(path: str, hard: bool | None = None, soft: bool | None = None)
 ```
 
-Freezes a node's cook result. Hard and soft locks differ.
+Freezes a node's cook result (hard/soft lock). Parameter locks are lock_parm, HDA locks are set_hda_editable.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -433,32 +433,20 @@ get_selection()
 
 The nodes the user has currently selected in the network view.
 
-#### select_by_pattern
-
-```python
-select_by_pattern(pattern: str = '*', root: str = '/obj', node_type: str | None = None, clear_existing: bool = True)
-```
-
-Selects nodes in bulk by pattern or type.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `pattern` | `str` | `'*'` | Node name pattern. `*` matches one level, `**` recurses. Examples: "*wall*", "**/*merlon*" |
-| `root` | `str` | `'/obj'` | Network path to start searching from. |
-| `node_type` | `str \| None` | `None` | Filters again by type. Version suffixes are ignored. Examples: box, copytopoints |
-| `clear_existing` | `bool` | `True` | Clears the existing selection before selecting. |
-
 #### set_selection
 
 ```python
-set_selection(paths: list[str], clear_existing: bool = True)
+set_selection(paths: list[str] | None = None, pattern: str | None = None, root: str = '/obj', node_type: str | None = None, clear_existing: bool = True)
 ```
 
-Changes the network view selection.
+Changes the network view selection - by a list of paths, or picked by pattern and type.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `list[str]` | required | Paths of the nodes to select. |
+| `paths` | `list[str] \| None` | `None` | Paths of the nodes to select. An empty list selects nothing new (clears the selection). |
+| `pattern` | `str \| None` | `None` | Node name pattern. `*` matches one level, `**` recurses. Examples: "*wall*", "**/*merlon*" |
+| `root` | `str` | `'/obj'` | Network path where the pattern search starts. |
+| `node_type` | `str \| None` | `None` | Filters the pattern matches by type as well. Version suffixes are ignored. Examples: box, copytopoints |
 | `clear_existing` | `bool` | `True` | Clears the existing selection before selecting. |
 
 ### `parms`
@@ -659,7 +647,7 @@ Shows a node's transform in all four spaces.
 set_transform(path: str, translate: list[float] | None = None, rotate: list[float] | None = None, scale: list[float] | None = None, space: Literal['parm', 'world'] = 'parm')
 ```
 
-Sets a node's transform. Only what is given changes.
+Sets an OBJ node's transform (t/r/s parameters). Only what is given changes.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -728,19 +716,6 @@ Shows a node's dependencies - what it uses (uses) and who uses it (used_by).
 | `direction` | `Direction` | `'uses'` | uses (what this node references) / used_by (what references this node) / both. |
 | `root` | `str` | `'/'` | Range to scan when finding used_by. Default is the whole scene. |
 | `depth` | `int` | `6` | How many levels to descend when finding used_by. |
-
-#### scene_context
-
-```python
-scene_context(path: str = '/obj', depth: int = 2)
-```
-
-Scans a network including nodes and dependencies in one call and turns it into context.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | `'/obj'` | Starting network path. |
-| `depth` | `int` | `2` | How many levels of subnetworks to follow. |
 
 ### `explain`
 
@@ -1046,7 +1021,7 @@ Runs a ROP and opens the output files to verify them. Works for any type - cache
 
 ### `jobs`
 
-Background job status - seen in one place, whichever pack launched the job.
+Background job status and cancellation - seen in one place, whichever pack launched the job.
 
 #### job_status
 
@@ -1054,12 +1029,24 @@ Background job status - seen in one place, whichever pack launched the job.
 job_status(job: str | None = None, pack: str | None = None)
 ```
 
-Status of background jobs (ROPs, caches, renders, sims): whether finished, percent done, whether files were written.
+Status of background jobs (ROPs, caches, renders, sims, TOP cooks): whether finished, percent done, whether files were written.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `job` | `str \| None` | `None` | Job id. Example: houdini_mcp_base-1a2b3c4d. If omitted, a list. |
 | `pack` | `str \| None` | `None` | Filters the list to jobs from this pack. Example: houdini_mcp_render |
+
+#### cancel_job
+
+```python
+cancel_job(job: str)
+```
+
+Cancels a background job, whichever pack launched it - ROPs, caches, renders (start_render), TOP cooks.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `job` | `str` | required | Job id returned by the background tool. Example: houdini_mcp_render-1a2b3c4d. If unknown, list them with job_status(). |
 
 ### `viewport`
 
@@ -1095,25 +1082,17 @@ Captures several frames into one image. For seeing what happens over time.
 | `tile_width` | `int` | `480` | Width of one tile in pixels. |
 | `tile_height` | `int` | `270` | Height of one tile in pixels. |
 
-#### frame_all
-
-```python
-frame_all()
-```
-
-Frames the viewport on the whole scene.
-
 #### frame_node
 
 ```python
-frame_node(path: str)
+frame_node(path: str | None = None)
 ```
 
-Frames the viewport on a specific node's geometry.
+Frames the viewport on a specific node's geometry, or on the whole scene when path is empty.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP or OBJ node path. Examples: /obj/castle/castle_wall, /obj/castle |
+| `path` | `str \| None` | `None` | SOP or OBJ node path. Examples: /obj/castle/castle_wall, /obj/castle. If omitted, frames the whole scene (Frame All). |
 
 #### viewport_info
 
@@ -1142,7 +1121,7 @@ Looks through a camera in the viewport. Used to check what the render actually c
 set_viewport_direction(direction: Direction = 'persp')
 ```
 
-Makes the viewport look from a fixed direction.
+Switches the viewport to a fixed orthographic direction (top/front/...) or the persp/uv view. For free angles use set_view.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1190,7 +1169,7 @@ Sets the free view by angles, distance and look-at target. Creates no camera nod
 set_viewport_renderer(name: str | None = None)
 ```
 
-Changes the viewport renderer. If the name is omitted, lists the available ones.
+Changes the viewport's Hydra renderer. If the name is omitted, lists the available ones.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1231,7 +1210,7 @@ Bakes a camera OpenGL render or an image sequence into one video, then reads it 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `output` | `str` | required | Video path to write. .mp4 / .mov / .mkv / .webm. Variables such as $HIP can be used. |
-| `source` | `str \| None` | `None` | If omitted, a viewport capture. An image sequence is a path containing a frame token, such as `$HIP/render/beauty.$F4.exr` or `.../frame.%04d.png`. Given a video file (.mp4 and so on), only the label is added and it is re-encoded. |
+| `source` | `str \| None` | `None` | If omitted, renders through an OpenGL ROP (`/out/<name>_flipbook`) with camera. An image sequence is a path containing a frame token, such as `$HIP/render/beauty.$F4.exr` or `.../frame.%04d.png`. Given a video file (.mp4 and so on), only the label is added and it is re-encoded. |
 | `start` | `float \| None` | `None` | Start frame. For the OpenGL render, defaults to the playbar start. For a sequence, if both start and end are omitted, every existing file is used. |
 | `end` | `float \| None` | `None` | End frame (inclusive). |
 | `fps` | `float` | `24.0` | Frames per second. |
@@ -1358,8 +1337,8 @@ Shows a type's parameters, inputs/outputs and help before creating the node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `category` | `str` | required | Sop / Object / Dop and so on. |
-| `type_name` | `str` | required | Node type name. Examples: tube, copytopoints::2.0 |
+| `category` | `str` | required | Sop / Object / Dop / Vop / Cop and so on. |
+| `type_name` | `str` | required | Node type name. Examples: tube, copytopoints::2.0, mtlxstandard_surface, worleynoise |
 | `parm_pattern` | `str` | `'*'` | Parameter name wildcard; several can be separated by spaces. Example: "rad* height cols". Default is all. |
 | `detailed` | `bool` | `False` | If True, also returns menu items, ranges, tooltips and conditional enable expressions (DisableWhen). |
 | `include_help` | `HelpPart` | `'summary'` | none / summary (summary and tags) / parms (parameter descriptions) / inputs (input/output descriptions) / all. |
@@ -1580,7 +1559,7 @@ Tools that find out what went wrong.
 node_errors(path: str)
 ```
 
-Reads one node's errors and warnings.
+Only reads one node's errors and warnings. Does not cook - the lightest check.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
