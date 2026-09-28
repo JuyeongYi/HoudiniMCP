@@ -10,7 +10,9 @@ tests/chop 과 같은 방식이다 — 시스템 python 으로도 돌아간다.
   - start_render 가 USD Render ROP 을 씬에 남기고 백그라운드 hython 으로 렌더한다.
     잡 파일 규약을 지키고, 로그에 ALF_PROGRESS 가 찍히고, 사용자 .hip 을 건드리지 않는다
   - .usd 파일도 같은 ROP(Render Existing File)으로 렌더된다
-  - cancel_render 가 렌더를 끊는다
+  - start_render 가 target 에 기존 ROP 경로를 직접 받고, 잡 파일에 cancel_job 이
+    필요로 하는 pid/pack/kind 를 남긴다(잡 취소 자체는 D6 이후 base 의 cancel_job 이
+    한다 - render 자체 cancel_render 는 삭제됐다)
   - image_info 가 통계·AOV·UDIM·용도 판정을 낸다
   - 실패 메시지가 다음에 무엇을 할지 알려 준다
 
@@ -55,8 +57,8 @@ PACKAGES = ("houdini_mcp", "houdini_mcp_render")
 
 TIMEOUT = 900
 
-REMOVED_TOOLS = ("render_rop", "render_status", "render_log", "list_aovs")
-"""다른 팩으로 흡수됐거나(base run_rop / job_status) image_info 로 합친 툴."""
+REMOVED_TOOLS = ("render_rop", "render_status", "render_log", "list_aovs", "cancel_render")
+"""다른 팩으로 흡수됐거나(base run_rop / job_status / cancel_job) image_info 로 합친 툴."""
 
 
 def _run_scenario() -> dict:
@@ -204,13 +206,16 @@ class RenderToolsTest(unittest.TestCase):
         self.assertEqual(from_file["exit_code"], 0)
         self.assertEqual(from_file["files"], ["fromfile.0001.exr"])
 
-    def test_cancel_render_stops_the_job(self) -> None:
-        cancel = self.result["cancel"]
-        self.assertEqual(cancel["state"], "cancelled")
-        self.assertTrue(cancel["record_cancelled"])
-        self.assertFalse(cancel["timed_out"])
-        self.assertEqual(cancel["again_state"], "finished")
+    def test_start_render_accepts_an_existing_rop_target(self) -> None:
+        # cancel_render 는 삭제됐다(D6) - base 의 cancel_job(job) 이 대신한다.
+        # 여기서는 target 에 usdrender_rop 경로를 직접 줬을 때 source 가 잡히고,
+        # cancel_job 이 필요로 하는 필드(pid/pack/kind)가 잡 파일에 남는지만 본다.
         self.assertEqual(self.result["rop_target_source"], "rop")
+        record = self.result["rop_target_record"]
+        self.assertIsInstance(record["pid"], int)
+        self.assertEqual(record["pack"], "houdini_mcp_render")
+        self.assertEqual(record["kind"], "render")
+        self.assertEqual(record["exit_code"], 0)
 
     # ---- 결과 이미지 ------------------------------------------------------
 
@@ -243,7 +248,6 @@ class RenderToolsTest(unittest.TestCase):
         self.assertIn("list_aov_sources", self.result["bad_aov_message"])
         self.assertIn("/cameras/shot_cam", self.result["bad_camera_message"])
         self.assertIn("run_rop", self.result["wrong_rop_message"])
-        self.assertIn("job_status", self.result["unknown_job_message"])
         self.assertIn("save_scene", self.result["unsaved_message"])
 
 

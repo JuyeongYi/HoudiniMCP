@@ -32,7 +32,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -51,7 +50,7 @@ PACK = "houdini_mcp_render"
 FRAME_PARMS = ("f1", "f2", "f3")
 
 JOBS_DIR = Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
-"""백그라운드 잡 파일 규약의 디렉토리. base 의 `job_status` 가 여기를 읽는다."""
+"""백그라운드 잡 파일 규약의 디렉토리. base 의 `job_status`/`cancel_job` 이 여기를 읽고 쓴다."""
 
 PROGRESS_REGEX = r"ALF_PROGRESS (\d+)%"
 """husk 가 `alfprogress` 로 찍는 진행률 줄. 프레임마다 0 에서 100 으로 다시 돈다."""
@@ -73,10 +72,6 @@ OUTPUT_PARMS = (
 넘기는 임시 USD 라 결과가 아니므로 `outputimage` 가 비었을 때도 뒤로 둔다."""
 
 MAX_LISTED_OUTPUTS = 20
-
-_PROCESSES: dict[str, subprocess.Popen] = {}
-"""이 세션이 띄운 잡. 끝난 뒤에도 남겨 둔다 - cancel 이 "이 세션의 잡인가" 를 여기서
-안다(pid 재사용 때문에 남의 pid 를 끊지 않기 위해). 거두기는 _reap 이 한다."""
 
 
 # ---- ROP 만들기와 범위 ----------------------------------------------------
@@ -309,7 +304,7 @@ def launch(
         # 콘솔 창을 띄우지 않는다. 다른 플랫폼에는 없는 플래그다.
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
-        # 프로세스 그룹을 따로 둬야 cancel 때 hython 과 husk 를 함께 끊을 수 있다.
+        # 프로세스 그룹을 따로 둬야 base 의 cancel_job 이 hython 과 husk 를 함께 끊을 수 있다.
         options["start_new_session"] = True
     handle = log.open("w", encoding="utf-8")
     try:
@@ -337,41 +332,5 @@ def launch(
     }
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     _write_job(job_file(job_id), record)
-    _PROCESSES[job_id] = process
     threading.Thread(target=_reap, args=(job_id, process), daemon=True).start()
     return record
-
-
-def kill_tree(pid: int) -> str:
-    """hython 과 그 아래 husk 까지 끊는다. 무엇을 했는지 한 줄로 돌려준다."""
-    if sys.platform == "win32":
-        # Windows 에는 프로세스 그룹 시그널이 없다. taskkill /T 가 자식까지 끊는다.
-        proc = subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
-        return (proc.stdout + proc.stderr).strip()[:300] or f"taskkill exit {proc.returncode}"
-    try:
-        os.killpg(pid, signal.SIGTERM)  # launch 가 start_new_session 으로 띄웠다.
-    except ProcessLookupError:
-        return "이미 끝난 프로세스입니다."
-    return f"SIGTERM 을 프로세스 그룹 {pid} 에 보냈습니다."
-
-
-def is_running(job_id: str) -> bool | None:
-    """이 세션이 띄운 잡이면 확실히 안다. 아니면 None(모른다)."""
-    process = _PROCESSES.get(job_id)
-    if process is not None:
-        return process.poll() is None
-    return None
-
-
-def mark_cancelled(job_id: str) -> None:
-    path = job_file(job_id)
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-        record["cancelled"] = True
-        _write_job(path, record)
-    except (OSError, ValueError):
-        pass

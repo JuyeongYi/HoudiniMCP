@@ -1,4 +1,4 @@
-"""렌더를 백그라운드로 거는 툴과 끊는 툴.
+"""렌더를 백그라운드로 거는 툴.
 
 **`start_render`** — 씬에 USD Render ROP(`usdrender_rop`, Karma)을 만들거나 다시 쓰고,
 범위·출력을 건 뒤 별도 hython 프로세스에서 그 ROP 을 렌더한다. Houdini 는 멈추지
@@ -7,12 +7,21 @@
 하나로 다시 돌릴 수 있고, 프레임마다 LOP 을 다시 쿡하므로 SOP Import 같은 애니메이션도
 프레임마다 맞게 렌더된다.
 
-진행 상황은 base 의 `job_status` 가 본다. 띄운 직후 잡 파일(`_common.md` 의
-백그라운드 잡 규약)을 쓰고, husk 가 `alfprogress` 로 찍는 `ALF_PROGRESS n%` 를
-진행률로 읽게 한다. 결과 이미지는 `image_info` / `image_sequence_report` 로 연다.
+시작 전에 `validate_render` 와 같은 점검을 돌려(pre-validation) 카메라·라이트·출력
+경로가 없는 채로 비싼 렌더를 거는 것을 막는다(`skip_validation=True` 로 끌 수 있다).
+확인 렌더는 `samples_percent` 로 Karma 샘플 수를 줄여 빨리 돌리고, `target` 에는 LOP
+뿐 아니라 이미 있는 `.usd`/`.usda`/`.usdc`/`.usdz` 파일 경로를 바로 줄 수도 있다(그
+파일을 ROP 의 Render Existing File 로 그대로 렌더한다 - LOP 으로 올리지 않는다).
 
-짧은 확인 렌더를 그 자리에서 끝까지 돌리고 싶으면(블로킹) base 의 `run_rop` 을 쓴다.
-ROP 의 `executebackground` 버튼은 쓰지 않는다(`_rop` 모듈의 실측 참고).
+진행 상황은 base 의 `job_status` 가 본다. 띄운 직후 잡 파일(`_common.md` 의
+백그라운드 잡 규약)을 pid·pack·kind 까지 채워 쓰고, husk 가 `alfprogress` 로 찍는
+`ALF_PROGRESS n%` 를 진행률로 읽게 한다. **중단은 base 의 `cancel_job(job)`** 이 한다 -
+render 자체 `cancel_render` 는 감사(D6) 이후 없앴다. render 는 잡 파일에 필요한 필드를
+남기는 것까지만 맡는다.
+
+짧은 확인 렌더를 그 자리에서 끝까지 돌리고 싶으면(블로킹, 진행률을 볼 필요가 없을
+때) base 의 `run_rop` 을 쓴다. `start_render` 는 항상 백그라운드다. ROP 의
+`executebackground` 버튼은 쓰지 않는다(`_rop` 모듈의 실측 참고).
 """
 
 from __future__ import annotations
@@ -27,7 +36,7 @@ from houdini_mcp import tool, undoable
 
 from . import _paths as paths
 from . import _rop as rop_util
-from ._common import clip, lop_stage
+from ._common import lop_stage
 from ._usdrender import expected_product_outputs, render_checks
 from .check import _resolve_lop
 
@@ -222,7 +231,8 @@ def start_render(
 
     돌려주는 `job` 으로 base 의 `job_status(job)` 를 부르면 진행률(ALF_PROGRESS)·로그
     끝부분·기대 출력의 존재를 볼 수 있다. 끝나면 `image_info` / `image_sequence_report`
-    로 결과 픽셀을 반드시 확인한다. 중단은 `cancel_render(job)`.
+    로 결과 픽셀을 반드시 확인한다. 중단은 base 의 `cancel_job(job)` 을 쓴다(render 는
+    잡 파일에 pid·pack·kind 를 남기기만 한다 - `cancel_render` 는 삭제됐다).
     짧은 확인 렌더를 블로킹으로 끝까지 돌리려면 base 의 `run_rop` 을 쓴다.
 
     Args:
@@ -300,46 +310,3 @@ def start_render(
     if validation and validation["warnings"]:
         result["warnings"] = validation["warnings"]
     return result
-
-
-@tool()
-def cancel_render(job: str) -> dict[str, Any]:
-    """start_render 로 띄운 백그라운드 렌더를 끊는다. hython 과 그 아래 husk 까지.
-
-    끊기 전까지 쓴 프레임은 남는다. 끊은 뒤 상태는 base 의 `job_status(job)` 로 본다.
-
-    Args:
-        job: start_render 가 돌려준 잡 id. 예: houdini_mcp_render-1a2b3c4d
-    """
-    record = rop_util.read_job(job)
-    if record.get("pack") != rop_util.PACK:
-        raise ValueError(
-            f"{job} 는 {record.get('pack')} 팩의 잡입니다. cancel_render 는 start_render 가 "
-            f"띄운 렌더만 끊습니다."
-        )
-    pid = int(record["pid"])
-    running = rop_util.is_running(job)
-    if running is False or "exit_code" in record:
-        return {
-            "job": job,
-            "state": "finished",
-            "exit_code": record.get("exit_code"),
-            "note": "이미 끝난 잡입니다. 끊을 것이 없습니다.",
-        }
-    if running is None:
-        # 이 Houdini 세션이 띄운 잡이 아니다. pid 는 재사용되므로 남의 프로세스를
-        # 끊을 수 있다 - 추측으로 죽이지 않는다.
-        raise ValueError(
-            f"{job} 는 이 Houdini 세션이 띄운 렌더가 아니라서 안전하게 끊을 수 없습니다"
-            f"(pid {pid} 가 이미 다른 프로세스일 수 있습니다). job_status('{job}') 로 "
-            f"살아 있는지 확인하고, 살아 있으면 OS 의 작업 관리자에서 pid {pid} 를 끊으세요."
-        )
-    detail = rop_util.kill_tree(pid)
-    rop_util.mark_cancelled(job)
-    return {
-        "job": job,
-        "state": "cancelled",
-        "pid": pid,
-        "detail": clip(detail, 300),
-        "next": f"job_status('{job}') 로 이미 쓴 프레임을 확인하세요.",
-    }

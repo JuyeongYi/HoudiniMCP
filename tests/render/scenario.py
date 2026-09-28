@@ -15,7 +15,9 @@ PYTHONPATH 에는 houdini_mcp(코어)와 houdini_mcp_render 만 올린다. **bas
     잡 파일 규약을 지키고, 로그에 ALF_PROGRESS 가 찍히고, 결과 EXR 이 생긴다
   - .usd 파일도 USD Render ROP(Render Existing File)으로 렌더된다
   - 사용자 .hip 을 덮어쓰지 않는다
-  - cancel_render 가 돌고 있는 렌더를 끊는다
+  - start_render 가 target 에 usdrender_rop 경로를 직접 받는다(잡 취소 자체는 base 의
+    cancel_job(job) 이 한다 - D6 감사 이후 render 자체 cancel_render 는 없앴다. render 는
+    잡 파일에 pid/pack/kind 를 남기는 것까지만 맡는다)
   - image_info 가 통계·AOV·UDIM·용도 판정을 낸다
 
 **등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
@@ -222,28 +224,24 @@ def main() -> int:
         "expected": from_file["expected_outputs"],
     }
 
-    # --- 중단 -----------------------------------------------------------
-    # ROP 경로를 직접 주는 경우도 여기서 본다.
-    long_job = run(
+    # --- ROP 경로를 직접 주는 경우 ------------------------------------------
+    # cancel_render 는 삭제됐다(D6 - base 의 cancel_job(job) 이 대신한다). 잡 취소
+    # 자체는 base 팩 테스트가 맡고, 여기서는 target 에 기존 ROP 경로를 직접 줬을 때
+    # source 가 "rop" 로 잡히고 잡 파일에 cancel_job 이 필요로 하는 필드(pid/pack/kind)가
+    # 그대로 남는지만 본다.
+    rop_target_job = run(
         "start_render",
         target=started["rop"],
-        comment="Regression render that gets cancelled",
-        frame_range=[1, 2],
-        resolution=[1280, 960],
+        comment="Regression render targeting an existing ROP directly",
+        frame_range=[1, 1],
     )
-    out["rop_target_source"] = long_job["source"]
-    time.sleep(3.0)
-    cancelled = run("cancel_render", job=long_job["job"])
-    cancel_record = _wait_job(Path(tempfile.gettempdir()) / "houdini_mcp_jobs" / f"{long_job['job']}.json", 60)
-    again = call["cancel_render"](job=long_job["job"])
-    out["cancel"] = {
-        "state": cancelled["state"],
-        "record_cancelled": cancel_record.get("cancelled"),
-        "exit_code": cancel_record.get("exit_code"),
-        "timed_out": cancel_record.get("timed_out", False),
-        "again_state": again["state"],
+    out["rop_target_source"] = rop_target_job["source"]
+    rop_target_record = _wait_job(
+        Path(tempfile.gettempdir()) / "houdini_mcp_jobs" / f"{rop_target_job['job']}.json"
+    )
+    out["rop_target_record"] = {
+        k: rop_target_record.get(k) for k in ("pid", "pack", "kind", "exit_code")
     }
-    out["unknown_job_message"] = _message(call["cancel_render"], job="houdini_mcp_render-nope")
     geo_rop = hou.node("/out").createNode("geometry", "regression_geo_out")
     out["wrong_rop_message"] = _message(
         call["start_render"], target=geo_rop.path(), comment="x"

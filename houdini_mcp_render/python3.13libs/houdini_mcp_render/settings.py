@@ -58,12 +58,15 @@ def render_settings(path: str, settings_prim: str | None = None) -> dict[str, An
 
 @tool()
 def list_renderers() -> dict[str, Any]:
-    """이 설치본에서 실제로 쓸 수 있는 Hydra 렌더 델리게이트.
+    """이 설치본에서 husk 로 최종 렌더에 쓸 수 있는 Hydra 렌더 델리게이트.
 
     `husk --list-renderers` 를 그대로 물어본다. 이름을 추측하지 않는다 -
     `start_render` 의 `renderer` 인자에 넣을 수 있는 값은 여기서 supported 인 것이다
     (예: BRAY_HdKarma). 지원되지 않는다고 표시된 델리게이트는 husk 로 최종 렌더를 낼
-    수 없다(뷰포트 전용이다). 결과는 세션 동안 캐시한다.
+    수 없다 - **뷰포트 전용 델리게이트**(예: Storm)는 여기 나와도 `start_render` 가
+    받지 않는다. 뷰포트에서 어느 델리게이트로 보고 있는지/바꾸는 것은 이 툴이 아니라
+    base 의 `set_viewport_renderer(name=None)` 이다(조회는 name 생략). 결과는 세션
+    동안 캐시한다.
     """
     global _RENDERERS_CACHE
     if _RENDERERS_CACHE is not None:
