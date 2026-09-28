@@ -63,11 +63,18 @@ def _describe(take: hou.Take) -> dict[str, Any]:
 
 
 @tool()
-def list_takes() -> dict[str, Any]:
-    """씬의 테이크를 전부 나열하고 지금 어느 것이 켜져 있는지 알려 준다.
+def list_takes(name: str | None = None) -> dict[str, Any]:
+    """씬의 테이크를 나열하고 지금 어느 것이 켜져 있는지 알려 준다. name 을 주면 그 테이크가 담은 파라미터를 본다.
 
-    파라미터 값이 예상과 다르면 다른 테이크에 있는지 먼저 확인한다.
+    파라미터 값이 예상과 다르면 다른 테이크에 있는지 먼저 확인한다. 테이크를 바꿔도
+    값이 안 변하면 그 파라미터가 담기지 않은 것이다 - name 으로 확인하고
+    `take_include` 로 담는다.
+
+    Args:
+        name: 테이크 이름. 주면 그 테이크에 담긴 파라미터(노드·이름·값)를 준다.
     """
+    if name:
+        return _includes(name)
     root = hou.takes.rootTake()
     current = hou.takes.currentTake()
     takes = _all_takes(root)
@@ -239,16 +246,8 @@ def take_include(
     }
 
 
-@tool()
-def take_includes(name: str) -> dict[str, Any]:
-    """이 테이크가 어떤 파라미터를 담고 있는지 본다.
-
-    테이크를 바꿔도 값이 안 변하면 그 파라미터가 담기지 않은 것이다. 여기서
-    확인하고 `take_include` 로 담는다.
-
-    Args:
-        name: 테이크 이름.
-    """
+def _includes(name: str) -> dict[str, Any]:
+    """이 테이크가 담고 있는 파라미터."""
     take = _require_take(name)
     entries: list[dict[str, Any]] = []
     for parm_tuple in take.parmTuples():

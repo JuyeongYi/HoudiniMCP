@@ -10,6 +10,12 @@
   - 전용 툴이 있으면 그것을 쓴다. 이건 마지막 수단이다.
   - 무엇을 왜 하는지 comment 에 남긴다. 로그에 코드와 함께 기록된다.
   - 되돌릴 수 있도록 Undo 그룹으로 묶는다.
+  - 캐시·렌더·익스포트처럼 디스크로 나가는 결과물은 여기서 만들지 않는다. ROP 툴
+    (run_rop, write_cache, 각 팩의 익스포트 툴)로 만든다 - ROP 은 씬에 남아 사람이
+    다시 돌릴 수 있고, 파이썬 직접 쓰기는 흔적이 남지 않는다.
+
+HScript 전용 기능(opparm, chwrite 등)도 여기서 `hou.hscript("...")` 로 부른다. 따로
+있던 run_hscript 툴은 comment 도 Undo 도 없어 이 툴로 합쳤다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -18,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import traceback
 from typing import Any
 
@@ -37,7 +44,11 @@ def run_python(code: str, comment: str) -> dict[str, Any]:
     """Houdini 안에서 Python 을 실행한다. 전용 툴로 안 될 때만 쓴다.
 
     `hou` 는 이미 import 되어 있다. 돌려받고 싶은 값은 `result` 변수에 담는다.
-    print 출력도 함께 온다.
+    print 출력도 함께 온다. HScript 명령은 `hou.hscript("opparm ...")` 로 부른다.
+
+    **캐시·렌더·익스포트에는 쓰지 않는다** - run_rop / write_cache / 각 팩의 익스포트
+    툴을 쓴다. 파라미터 이름·메뉴·노드 타입을 찾으려고 쓰지도 않는다 - list_parms(search=),
+    parm_info, node_type_info, list_node_types(query=) 가 한다.
 
         code:    "geo = hou.node('/obj/castle')\\n"
                  "result = [n.name() for n in geo.children()]"
@@ -83,33 +94,12 @@ def run_python(code: str, comment: str) -> dict[str, Any]:
     if "result" in namespace:
         value = namespace["result"]
         try:
+            # JSON 으로 못 내는 값(hou.Node, Vector ...)은 미리 repr 로 내린다.
+            json.dumps(value)
             result["result"] = value
-        except Exception:  # noqa: BLE001 - 직렬화 불가한 값도 있다
+        except (TypeError, ValueError):
             result["result"] = repr(value)[:MAX_OUTPUT]
+            result["result_note"] = "JSON 으로 낼 수 없는 값이라 repr 로 바꿨습니다."
     elif not printed:
         result["note"] = "result 변수도 print 도 없어 돌려줄 값이 없습니다."
-    return result
-
-
-@tool()
-def run_hscript(command: str) -> dict[str, Any]:
-    """HScript 명령을 실행한다.
-
-    일부 기능은 HScript 로만 노출된다(`opparm`, `chwrite`, 텍스트 포트 명령 등).
-    Python 으로 되는 일이면 run_python 을 쓴다.
-
-    Args:
-        command: HScript 명령 한 줄 또는 여러 줄.
-    """
-    if not command or not command.strip():
-        raise ValueError("command 가 비어 있습니다.")
-    _log.info("run_hscript: %s", command.strip().splitlines()[0][:120])
-
-    out, err = hou.hscript(command)
-    result: dict[str, Any] = {"command": command}
-    if out and out.strip():
-        result["output"] = out[:MAX_OUTPUT]
-    if err and err.strip():
-        # HScript 는 실패해도 예외를 던지지 않고 stderr 로만 알린다.
-        result["error"] = err[:MAX_OUTPUT]
     return result

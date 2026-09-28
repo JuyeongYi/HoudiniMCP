@@ -23,7 +23,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
@@ -97,9 +97,9 @@ def visualize_attribute(
     attribute: str,
     label: str,
     name: str | None = None,
-    geometry_class: str = "point",
-    color_mode: str = "attribramped",
-    range_mode: str = "auto",
+    geometry_class: Literal["vertex", "point", "primitive", "detail", "auto"] = "point",
+    color_mode: Literal["attribasis", "attribramped", "constant", "random", "attribrandom"] = "attribramped",
+    range_mode: Literal["auto", "min-max", "center-width"] = "auto",
     min_value: float | None = None,
     max_value: float | None = None,
 ) -> dict[str, Any]:

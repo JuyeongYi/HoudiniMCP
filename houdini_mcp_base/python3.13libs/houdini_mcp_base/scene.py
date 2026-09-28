@@ -6,6 +6,8 @@
 파일을 덮어쓰거나 저장하지 않은 변경을 버리는 일은 되돌릴 수 없으므로, 그런
 동작은 전부 명시적으로 요구한다(`overwrite`, `discard_changes`).
 
+현재 씬 경로·저장 상태·라이선스는 info 모듈의 `scene_info` 가 준다.
+
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
@@ -19,37 +21,9 @@ import hou
 from houdini_mcp import tool
 
 from . import paths
+from .info import license_hint
 
-# Apprentice 는 .hipnc 만 저장할 수 있다. 확장자를 강제하지 않고 안내만 한다.
-LICENSE_EXT = {
-    "Apprentice": ".hipnc",
-    "ApprenticeHD": ".hipnc",
-    "Indie": ".hiplc",
-}
-
-
-def _license_hint() -> tuple[str, str | None]:
-    """(라이선스 이름, 강제되는 확장자 또는 None)."""
-    name = str(hou.licenseCategory()).rsplit(".", 1)[-1]
-    return name, LICENSE_EXT.get(name)
-
-
-@tool()
-def scene_path() -> dict[str, Any]:
-    """현재 씬 파일 경로와 저장 상태.
-
-    저장 전에 무엇을 덮어쓰게 되는지 확인할 때 쓴다.
-    """
-    name, ext = _license_hint()
-    path = hou.hipFile.path()
-    return {
-        "path": path,
-        "name": hou.hipFile.basename(),
-        "exists": Path(path).exists(),
-        "has_unsaved_changes": hou.hipFile.hasUnsavedChanges(),
-        "license": name,
-        "required_extension": ext,
-    }
+_license_hint = license_hint
 
 
 @tool()

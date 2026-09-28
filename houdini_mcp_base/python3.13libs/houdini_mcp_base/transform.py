@@ -22,7 +22,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ObjNode.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
@@ -143,7 +143,7 @@ def set_transform(
     translate: list[float] | None = None,
     rotate: list[float] | None = None,
     scale: list[float] | None = None,
-    space: str = "parm",
+    space: Literal["parm", "world"] = "parm",
 ) -> dict[str, Any]:
     """노드의 변환을 정한다. 준 것만 바뀐다.
 
@@ -161,7 +161,7 @@ def set_transform(
         translate: 위치 세 값. 예: [0, 2, 0]
         rotate: 회전 세 값(도). 예: [0, 45, 0]
         scale: 스케일 세 값. 예: [1, 2, 1]
-        space: parm 또는 world.
+        space: parm(파라미터를 그대로) 또는 world(최종 위치를 역산해 건다).
     """
     if space not in ("parm", "world"):
         raise ValueError(
@@ -327,57 +327,3 @@ def unparent_node(path: str, keep_position: bool = True) -> dict[str, Any]:
         "parms": _parm_values(child),
         "world": _explode(child.worldTransform()),
     }
-
-
-@tool()
-@undoable("Set node lock")
-def set_node_lock(
-    path: str, hard: bool | None = None, soft: bool | None = None
-) -> dict[str, Any]:
-    """노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다.
-
-    **하드 락**은 지금 쿡 결과를 노드 안에 통째로 저장한다. 입력을 바꿔도
-    결과가 변하지 않고, 씬 파일에도 그 지오메트리가 들어가 파일이 커진다.
-    무거운 계산 결과를 굳혀 두거나, 입력 없이 결과만 남길 때 쓴다.
-
-    **소프트 락**은 결과를 저장하지 않고 다시 쿡하지 않게만 한다. 씬 파일이
-    커지지 않는 대신, 씬을 다시 열면 결과가 없다.
-
-    둘 다 파라미터 잠금(`lock_parm`)과는 다르다. 그쪽은 값이 바뀌는 것을
-    막고, 이쪽은 결과가 다시 계산되는 것을 막는다.
-
-    Args:
-        path: 노드 경로. 락을 지원하는 것은 대개 SOP 이다.
-        hard: 하드 락을 걸거나 푼다.
-        soft: 소프트 락을 걸거나 푼다.
-    """
-    if hard is None and soft is None:
-        raise ValueError("hard 나 soft 중 적어도 하나는 줘야 합니다.")
-    node = _require(path)
-
-    changed: dict[str, bool] = {}
-    for key, value, setter in (("hard", hard, "setHardLocked"), ("soft", soft, "setSoftLocked")):
-        if value is None:
-            continue
-        method = getattr(node, setter, None)
-        if method is None:
-            raise ValueError(
-                f"{path} 는 {key} 락을 지원하지 않습니다. "
-                f"(이 노드는 {node.type().category().name()} 입니다. 락은 대개 "
-                f"SOP 에서 쓸 수 있습니다.)"
-            )
-        try:
-            method(value)
-        except hou.OperationFailed as exc:
-            raise ValueError(
-                f"{path} 에 {key} 락을 걸지 못했습니다 ({exc}). 노드가 쿡될 수 "
-                f"있는 상태인지 cook_node 로 먼저 확인하세요."
-            ) from exc
-        changed[key] = value
-
-    state: dict[str, Any] = {"path": node.path(), "comment": node.comment(), "changed": changed}
-    for key, getter in (("hard_locked", "isHardLocked"), ("soft_locked", "isSoftLocked")):
-        method = getattr(node, getter, None)
-        if method is not None:
-            state[key] = bool(method())
-    return state

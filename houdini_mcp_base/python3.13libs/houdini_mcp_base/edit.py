@@ -1,10 +1,9 @@
 """네트워크 종류와 무관하게 쓰는 노드 생성·조작·연결 툴.
 
-OBJ / SOP / DOP / COP 어디서나 같은 방식으로 동작한다. 특정 컨텍스트에만
+OBJ / SOP / DOP / COP / LOP 어디서나 같은 방식으로 동작한다. 특정 컨텍스트에만
 의미가 있는 툴은 그 컨텍스트 전용 팩(houdini_mcp_sop 등)에 둔다.
 
-씬을 바꾸는 툴이다. Houdini 의 Undo 로 되돌릴 수 있도록 각 툴을
-hou.undos.group() 으로 감싼다.
+씬을 바꾸는 툴이다. 툴 호출 하나가 Undo 하나가 되도록 `@undoable` 로 감싼다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -17,15 +16,59 @@ import hou
 
 from houdini_mcp import tool, undoable
 
-# 파라미터로 받을 수 있는 값. 벡터 파라미터는 tx/ty/tz 처럼 성분 이름으로 건다.
-ParmValue = float | int | str | bool
+from ._common import geo_summary, messages, require, require_comment, suggest
+from ._common import set_comment as _set_comment
+from .parmset import ParmValue, apply_parms
 
 
-def _require(path: str) -> hou.Node:
-    node = hou.node(path)
-    if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    return node
+def _type_failure(parent: hou.Node, node_type: str, exc: Exception) -> ValueError:
+    """타입을 못 만들었을 때 비슷한 타입과 다음 호출을 알려 준다."""
+    category = parent.childTypeCategory()
+    if category is None:
+        return ValueError(f"{parent.path()} 는 안에 노드를 둘 수 있는 네트워크가 아닙니다. ({exc})")
+    types = category.nodeTypes()
+    base_names = {name.split("::")[-2] if "::" in name else name for name in types}
+    by_label = {t.description().lower(): name for name, t in types.items() if not t.hidden()}
+    close = suggest(node_type, list(types) + sorted(base_names))
+    close += [by_label[label] for label in suggest(node_type.lower(), by_label)]
+    close = list(dict.fromkeys(close))[:5]
+    listed = f" 비슷한 타입: {', '.join(close)}." if close else ""
+    return ValueError(
+        f"{parent.path()} ({category.name()} 네트워크) 안에 {node_type!r} 노드를 만들지 "
+        f"못했습니다.{listed} 하려는 일로 찾으려면 "
+        f"list_node_types(category={category.name()!r}, query='<하려는 일 키워드>') 를 부르세요. "
+        f"({str(exc).strip()})"
+    )
+
+
+def _first_geometry(node: hou.Node) -> dict[str, Any] | None:
+    getter = getattr(node, "geometry", None)
+    if getter is None:
+        return None
+    try:
+        geo = getter()
+    except hou.OperationFailed as exc:
+        return {"unavailable": str(exc).splitlines()[0][:300]}
+    return geo_summary(geo) if geo is not None else None
+
+
+def _report(node: hou.Node) -> dict[str, Any]:
+    """쿡한 뒤 입력(전)과 결과(후)를 비교한 요약. 에러도 함께."""
+    inputs = [n for n in node.inputs() if n is not None]
+    before = _first_geometry(inputs[0]) if inputs else None
+    cook_failed = None
+    try:
+        node.cook(force=True)
+    except hou.OperationFailed as exc:
+        cook_failed = str(exc).splitlines()[0][:400]
+    after = _first_geometry(node)
+    report: dict[str, Any] = {"before": before, "after": after}
+    if before and after and "points" in before and "points" in after:
+        report["delta"] = {k: after[k] - before[k] for k in ("points", "prims", "vertices")}
+    if cook_failed:
+        report["cook_failed"] = cook_failed
+    report.update(messages(node))
+    return report
 
 
 @tool()
@@ -36,51 +79,108 @@ def create_node(
     comment: str,
     name: str | None = None,
     parms: dict[str, ParmValue] | None = None,
+    inputs: list[str | None] | None = None,
+    report: bool = False,
+    display: bool = False,
 ) -> dict[str, Any]:
-    """네트워크 안에 노드를 만든다. 만들면서 파라미터도 함께 걸 수 있다.
+    """네트워크 안에 노드를 만든다. 파라미터·입력 연결·결과 확인까지 한 번에 한다.
 
     comment 는 생략할 수 없다. 나중에 이 씬을 여는 사람(사람이든 모델이든)이
-    노드가 왜 있는지 알 수 있어야 하기 때문이다. 코멘트는 네트워크 뷰에도
-    표시된다.
+    노드가 왜 있는지 알 수 있어야 하기 때문이다. 코멘트는 네트워크 뷰에도 표시된다.
 
     name 은 무엇을 하는 노드인지 드러나게 짓는다. box1, geo2 같은 기본 이름은
     나중에 그래프를 읽을 수 없게 만든다. 좋은 예: wall_body, merlon_points,
-    copy_merlons.
+    copy_merlons. 노드 이름과 코멘트는 씬 파일에 저장되고 Houdini UI 에 그대로
+    뜨므로 영어로 쓴다.
 
-    노드 이름과 코멘트는 씬 파일에 저장되고 Houdini UI 에 그대로 뜨므로 영어로
-    쓴다.
+    **원자적이다.** parms 나 inputs 가 실패하면 만든 노드를 지우고 실패한다 -
+    고쳐서 다시 불러도 name_bricks1 같은 중복이 쌓이지 않는다.
+
+    SOP 을 하나 놓을 때는 `inputs` 로 잇고 `display=True` 로 표시 플래그를 옮기고
+    `report=True` 로 쿡 결과를 받으면 네 번 부르던 것(create → connect → set_flags →
+    explain)이 한 번이 된다. 타입 이름을 모르면 `list_node_types(query=...)`,
+    파라미터 이름을 모르면 `node_type_info` 를 먼저 본다.
 
     Args:
         parent: 부모 네트워크 경로. 예: /obj, /obj/geo1
         node_type: 노드 타입 이름. 예: geo, box, merge, copytopoints
         comment: 이 노드가 무엇을 위한 것인지. 필수. 씬 파일에 저장되고 다른
             도구에서도 읽히므로 영어로 쓴다. 예: "Wall body, 20 x 4 x 1.2"
-        name: 노드 이름. 역할이 드러나게 짓는다. 생략하면 Houdini 가 정한다.
-        parms: 만들자마자 걸 파라미터. 예: {"sizex": 2.0, "ty": 1.5}
+        name: 노드 이름. 역할이 드러나게, 영어로. 생략하면 Houdini 가 정한다.
+        parms: 만들자마자 걸 파라미터. 벡터는 리스트로 통째로 줄 수 있고, 메뉴는
+            토큰·라벨·인덱스를 받는다. 예: {"size": [2, 1, 2], "ty": 1.5, "type": "poly"}
+        inputs: 입력에 꽂을 노드 경로들. 번호 순서대로, 비울 자리는 null.
+            예: ["/obj/geo1/wall_body", null, "/obj/geo1/points"]
+        report: True 면 쿡해서 입력(전)과 결과(후)의 점·프림 수, 바운딩 박스, 에러를 준다.
+        display: True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 등 플래그가 있는 노드).
     """
-    if not comment or not comment.strip():
-        raise ValueError(
-            "comment 가 비어 있습니다. 이 노드가 무엇을 위한 것인지 적어 주세요."
-        )
-
-    parent_node = _require(parent)
+    comment = require_comment(comment)
+    parent_node = require(parent)
     try:
         node = parent_node.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
-        raise ValueError(
-            f"{parent} 안에 {node_type!r} 노드를 만들지 못했습니다. "
-            f"그 네트워크에서 쓸 수 있는 타입인지 확인하세요. ({exc})"
-        ) from exc
-    _set_comment(node, comment)
-    if parms:
-        _apply_parms(node, parms)
+        raise _type_failure(parent_node, node_type, exc) from exc
 
-    return {
+    try:
+        _set_comment(node, comment)
+        applied = apply_parms(node, parms) if parms else {"applied": [], "warnings": []}
+        connected = _connect_inputs(node, inputs or [])
+    except Exception as exc:
+        created = node.path()
+        node.destroy()
+        raise ValueError(f"{exc} — 노드를 만들지 않았습니다({created} 는 지웠습니다). 고쳐서 다시 부르세요.") from exc
+
+    result: dict[str, Any] = {
         "path": node.path(),
         "name": node.name(),
         "type": node.type().name(),
         "comment": node.comment(),
     }
+    if applied["applied"]:
+        result["parms"] = applied["applied"]
+    if applied["warnings"]:
+        result["warnings"] = applied["warnings"]
+    if connected:
+        result["inputs"] = connected
+    if display:
+        result["flags"] = _move_display(node)
+    if report:
+        result["report"] = _report(node)
+    return result
+
+
+def _connect_inputs(node: hou.Node, inputs: list[str | None]) -> list[str | None]:
+    connected: list[str | None] = []
+    for index, source in enumerate(inputs):
+        if source is None or source == "":
+            connected.append(None)
+            continue
+        source_node = require(source)
+        try:
+            node.setInput(index, source_node)
+        except hou.OperationFailed as exc:
+            raise ValueError(
+                f"{source} 를 {node.path()} 의 입력 {index} 에 잇지 못했습니다({exc}). "
+                f"node_type_info 로 입력 수와 라벨을 확인하세요."
+            ) from exc
+        connected.append(source_node.path())
+    return connected
+
+
+def _move_display(node: hou.Node) -> dict[str, bool]:
+    changed: dict[str, bool] = {}
+    for key, setter in (("display", "setDisplayFlag"), ("render", "setRenderFlag")):
+        method = getattr(node, setter, None)
+        if method is None:
+            continue
+        method(True)
+        changed[key] = True
+    if not changed:
+        raise ValueError(
+            f"{node.path()} ({node.type().category().name()}) 에는 표시 플래그가 없습니다. "
+            f"display=False 로 다시 부르세요."
+        )
+    return changed
 
 
 @tool()
@@ -94,17 +194,10 @@ def set_comment(path: str, comment: str) -> dict[str, str]:
         path: 노드 경로.
         comment: 새 코멘트. 씬에 저장되므로 영어로 쓴다.
     """
-    if not comment or not comment.strip():
-        raise ValueError("comment 가 비어 있습니다.")
-    node = _require(path)
+    comment = require_comment(comment)
+    node = require(path)
     _set_comment(node, comment)
     return {"path": node.path(), "comment": node.comment()}
-
-
-def _set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
-    node.setComment(comment.strip())
-    node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 @tool()
@@ -115,7 +208,7 @@ def delete_node(path: str) -> dict[str, str]:
     Args:
         path: 지울 노드 경로.
     """
-    node = _require(path)
+    node = require(path)
     deleted = node.path()
     node.destroy()
     return {"deleted": deleted}
@@ -133,7 +226,7 @@ def rename_node(path: str, name: str) -> dict[str, str]:
         path: 노드 경로.
         name: 새 이름. 역할이 드러나게, 영어로.
     """
-    node = _require(path)
+    node = require(path)
     node.setName(name, unique_name=True)
     return {"path": node.path(), "name": node.name()}
 
@@ -141,18 +234,30 @@ def rename_node(path: str, name: str) -> dict[str, str]:
 @tool()
 @undoable("Set parameters")
 def set_parms(path: str, parms: dict[str, ParmValue]) -> dict[str, Any]:
-    """노드 파라미터를 건다.
+    """노드 파라미터를 건다. 건 뒤 실제로 들어간 값을 돌려준다.
 
-    벡터 파라미터는 성분 이름으로 건다. 예를 들어 위치는 t 가 아니라
-    tx / ty / tz 로 준다.
+    먼저 전부 검증하고 그다음에 건다 - 이름 하나가 틀려 절반만 걸리는 일이 없다.
+
+    - 벡터는 리스트로 통째로(`{"t": [0, 1, 0]}`) 주거나 성분 이름(`tx`)으로 준다.
+    - 메뉴는 토큰(`"poly"`), 라벨(`"Polygon"`), 0부터 센 인덱스를 모두 받는다.
+      틀리면 쓸 수 있는 값을 알려 준다.
+    - USD 속성 이름(`inputs:intensity`)도 그대로 받는다.
+    - 버튼은 `press_button`, 램프는 `set_ramp` 로 건다. 멀티파라미터 개수는
+      그 개수 파라미터(예: `remap`)에 정수로 건다.
+    - 식이나 키프레임이 걸린 파라미터는 값이 무시될 수 있어 warnings 로 알린다.
 
     Args:
         path: 노드 경로.
-        parms: 이름과 값. 예: {"sizex": 2.0, "ty": 1.5, "group": "0-3"}
+        parms: 이름과 값. 예: {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}
     """
-    node = _require(path)
-    applied = _apply_parms(node, parms)
-    return {"path": node.path(), "applied": applied}
+    node = require(path)
+    if not parms:
+        raise ValueError("parms 가 비어 있습니다. 예: {\"sizex\": 2.0}")
+    result = apply_parms(node, parms)
+    out: dict[str, Any] = {"path": node.path(), "applied": result["applied"]}
+    if result["warnings"]:
+        out["warnings"] = result["warnings"]
+    return out
 
 
 @tool()
@@ -162,24 +267,28 @@ def connect_nodes(
 ) -> dict[str, Any]:
     """source 의 출력을 target 의 입력에 잇는다.
 
+    새로 만드는 노드라면 `create_node(inputs=[...])` 로 만들면서 잇는 편이 호출이 적다.
+
     Args:
         source: 출력 쪽 노드 경로.
         target: 입력 쪽 노드 경로.
-        input_index: target 의 몇 번째 입력에 꽂을지.
+        input_index: target 의 몇 번째 입력에 꽂을지. 라벨은 node_info 의 input_labels.
         output_index: source 의 몇 번째 출력에서 뽑을지.
     """
-    source_node = _require(source)
-    target_node = _require(target)
+    source_node = require(source)
+    target_node = require(target)
     try:
         target_node.setInput(input_index, source_node, output_index)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{source} 를 {target} 의 입력 {input_index} 에 잇지 못했습니다. ({exc})"
+            f"{source} 를 {target} 의 입력 {input_index} 에 잇지 못했습니다({exc}). "
+            f"node_info 로 입력 라벨과 개수를 확인하세요."
         ) from exc
     return {
         "source": source_node.path(),
         "target": target_node.path(),
         "input_index": input_index,
+        "output_index": output_index,
     }
 
 
@@ -196,7 +305,7 @@ def disconnect_input(path: str, input_index: int = 0) -> dict[str, Any]:
         path: 노드 경로.
         input_index: 끊을 입력 번호.
     """
-    node = _require(path)
+    node = require(path)
     node.setInput(input_index, None)
     return {"path": node.path(), "input_index": input_index}
 
@@ -208,36 +317,100 @@ def set_flags(
     display: bool | None = None,
     render: bool | None = None,
     bypass: bool | None = None,
+    template: bool | None = None,
 ) -> dict[str, bool]:
     """노드 플래그를 건다. 준 것만 바뀐다.
 
-    플래그는 컨텍스트마다 있는 것이 다르다. 그 노드에 없는 플래그를 주면
-    무엇이 없는지 알려주고 실패한다.
+    플래그는 컨텍스트마다 있는 것이 다르다. 그 노드에 없는 플래그를 주면 무엇이
+    없는지 알려주고 아무것도 바꾸지 않는다. 쿡 결과를 굳히는 락은 `set_node_lock` 이다.
 
     Args:
         path: 노드 경로.
         display: 뷰포트 표시 플래그.
         render: 렌더 플래그.
         bypass: 바이패스 플래그.
+        template: 템플릿(회색 참고 표시) 플래그.
     """
-    node = _require(path)
-    wanted = {"display": display, "render": render, "bypass": bypass}
+    node = require(path)
+    wanted = {"display": display, "render": render, "bypass": bypass, "template": template}
     setters = {
         "display": "setDisplayFlag",
         "render": "setRenderFlag",
         "bypass": "bypass",
+        "template": "setTemplateFlag",
     }
-
+    missing = [
+        key for key, value in wanted.items()
+        if value is not None and getattr(node, setters[key], None) is None
+    ]
+    if missing:
+        raise ValueError(
+            f"{path} ({node.type().category().name()}) 에는 {', '.join(missing)} 플래그가 없습니다. "
+            f"node_info 의 flags 로 있는 플래그를 확인하세요."
+        )
     changed: dict[str, bool] = {}
     for key, value in wanted.items():
         if value is None:
             continue
-        method = getattr(node, setters[key], None)
-        if method is None:
-            raise ValueError(f"{path} 에는 {key} 플래그가 없습니다.")
-        method(value)
+        getattr(node, setters[key])(value)
         changed[key] = value
+    if not changed:
+        raise ValueError("display, render, bypass, template 중 적어도 하나는 줘야 합니다.")
     return changed
+
+
+@tool()
+@undoable("Set node lock")
+def set_node_lock(
+    path: str, hard: bool | None = None, soft: bool | None = None
+) -> dict[str, Any]:
+    """노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다.
+
+    **하드 락**은 지금 쿡 결과를 노드 안에 통째로 저장한다. 입력을 바꿔도
+    결과가 변하지 않고, 씬 파일에도 그 지오메트리가 들어가 파일이 커진다.
+    무거운 계산 결과를 굳혀 두거나, 입력 없이 결과만 남길 때 쓴다.
+
+    **소프트 락**은 결과를 저장하지 않고 다시 쿡하지 않게만 한다. 씬 파일이
+    커지지 않는 대신, 씬을 다시 열면 결과가 없다.
+
+    둘 다 파라미터 잠금(`lock_parm`)과는 다르다. 그쪽은 값이 바뀌는 것을
+    막고, 이쪽은 결과가 다시 계산되는 것을 막는다.
+
+    Args:
+        path: 노드 경로. 락을 지원하는 것은 대개 SOP 이다.
+        hard: 하드 락을 걸거나 푼다.
+        soft: 소프트 락을 걸거나 푼다.
+    """
+    if hard is None and soft is None:
+        raise ValueError("hard 나 soft 중 적어도 하나는 줘야 합니다.")
+    node = require(path)
+
+    changed: dict[str, bool] = {}
+    for key, value, setter in (("hard", hard, "setHardLocked"), ("soft", soft, "setSoftLocked")):
+        if value is None:
+            continue
+        method = getattr(node, setter, None)
+        if method is None:
+            raise ValueError(
+                f"{path} 는 {key} 락을 지원하지 않습니다. "
+                f"(이 노드는 {node.type().category().name()} 입니다. 락은 대개 "
+                f"SOP 에서 쓸 수 있습니다.)"
+            )
+        try:
+            method(value)
+        except hou.OperationFailed as exc:
+            raise ValueError(
+                f"{path} 에 {key} 락을 걸지 못했습니다 ({exc}). 노드가 쿡될 수 "
+                f"있는 상태인지 cook_node 로 먼저 확인하세요."
+            ) from exc
+        changed[key] = value
+
+    state: dict[str, Any] = {"path": node.path(), "comment": node.comment(), "changed": changed}
+    for key, getter in (("hard_locked", "isHardLocked"), ("soft_locked", "isSoftLocked")):
+        method = getattr(node, getter, None)
+        if method is not None:
+            state[key] = bool(method())
+    return state
 
 
 @tool()
@@ -250,28 +423,9 @@ def layout_children(path: str) -> dict[str, Any]:
     Args:
         path: 네트워크 경로.
     """
-    node = _require(path)
+    node = require(path)
     node.layoutChildren()
     return {"path": node.path(), "child_count": len(node.children())}
-
-
-def _apply_parms(node: hou.Node, parms: dict[str, ParmValue]) -> list[str]:
-    """파라미터를 걸고, 실제로 건 이름들을 돌려준다."""
-    applied: list[str] = []
-    for name, value in parms.items():
-        parm = node.parm(name)
-        if parm is None:
-            # 벡터를 통째로 주려 한 경우를 짚어 준다.
-            tuple_parm = node.parmTuple(name)
-            if tuple_parm is not None:
-                components = ", ".join(p.name() for p in tuple_parm)
-                raise ValueError(
-                    f"{name!r} 은 벡터 파라미터입니다. 성분 이름으로 거세요: {components}"
-                )
-            raise ValueError(f"{node.path()} 에 그런 파라미터가 없습니다: {name}")
-        parm.set(value)
-        applied.append(name)
-    return applied
 
 
 @tool()
@@ -282,10 +436,10 @@ def copy_node(path: str, parent: str | None = None, name: str | None = None) -> 
     Args:
         path: 복사할 노드 경로.
         parent: 붙여 넣을 네트워크. 생략하면 원본과 같은 부모.
-        name: 새 이름. 생략하면 Houdini 가 정한다.
+        name: 새 이름. 역할이 드러나게, 영어로. 생략하면 Houdini 가 정한다.
     """
-    source = _require(path)
-    target = _require(parent) if parent else source.parent()
+    source = require(path)
+    target = require(parent) if parent else source.parent()
     if target is None:
         raise ValueError(f"{path} 의 부모를 찾지 못했습니다. parent 를 지정하세요.")
 
@@ -295,7 +449,7 @@ def copy_node(path: str, parent: str | None = None, name: str | None = None) -> 
     copy = copies[0]
     if name:
         copy.setName(name, unique_name=True)
-    return {"source": source.path(), "path": copy.path(), "name": copy.name()}
+    return {"source": source.path(), "path": copy.path(), "name": copy.name(), "comment": copy.comment()}
 
 
 @tool()
@@ -310,7 +464,7 @@ def reorder_inputs(path: str, order: list[int]) -> dict[str, Any]:
         path: 노드 경로.
         order: 새 순서. 현재 입력 번호를 원하는 순서대로.
     """
-    node = _require(path)
+    node = require(path)
     current = list(node.inputs())
     if sorted(order) != list(range(len(current))):
         raise ValueError(
@@ -331,6 +485,19 @@ def reorder_inputs(path: str, order: list[int]) -> dict[str, Any]:
     }
 
 
+def _node_shapes() -> list[str] | None:
+    """네트워크 에디터가 아는 노드 모양 이름. UI 가 없으면 None."""
+    if not hou.isUIAvailable():
+        return None
+    for tab in hou.ui.paneTabs():
+        if tab.type() == hou.paneTabType.NetworkEditor:
+            try:
+                return list(tab.nodeShapes())
+            except hou.Error:
+                return None
+    return None
+
+
 @tool()
 @undoable("Set node appearance")
 def set_node_appearance(
@@ -342,14 +509,15 @@ def set_node_appearance(
     """네트워크 뷰에서의 노드 색·위치·모양을 정한다.
 
     그래프를 사람이 읽기 쉽게 정리할 때 쓴다. 결과 지오메트리에는 영향이 없다.
+    모양 이름이 틀리면 네트워크 에디터가 아는 모양 목록을 주고 거절한다(GUI 세션).
 
     Args:
         path: 노드 경로.
         color: RGB 0~1 세 값. 예: [0.9, 0.3, 0.3]
         position: 네트워크 뷰 좌표 두 값. 예: [3.0, -2.0]
-        shape: 노드 모양 이름. 예: circle, oval, box
+        shape: 노드 모양 이름. 예: circle, oval, rect, bulge, cloud
     """
-    node = _require(path)
+    node = require(path)
     changed: dict[str, Any] = {}
 
     if color is not None:
@@ -365,15 +533,24 @@ def set_node_appearance(
         changed["position"] = list(position)
 
     if shape is not None:
+        known = _node_shapes()
+        if known is not None and shape not in known:
+            raise ValueError(f"그런 노드 모양이 없습니다: {shape!r}. 쓸 수 있는 것: {', '.join(known)}")
         try:
             node.setUserData("nodeshape", shape)
         except hou.OperationFailed as exc:
             raise ValueError(f"모양을 바꾸지 못했습니다: {shape} ({exc})") from exc
         changed["shape"] = shape
+        if known is None:
+            changed["shape_note"] = "UI 가 없어 모양 이름을 검증하지 못했습니다."
 
     if not changed:
         raise ValueError("color, position, shape 중 적어도 하나는 줘야 합니다.")
     return {"path": node.path(), **changed}
+
+
+def _brief(node: hou.Node) -> dict[str, Any]:
+    return {"path": node.path(), "type": node.type().name(), "comment": node.comment()}
 
 
 @tool()
@@ -383,13 +560,7 @@ def get_selection() -> dict[str, Any]:
     "이거 고쳐 줘" 처럼 대상이 생략된 요청을 받을 때 무엇을 가리키는지 확인한다.
     """
     selected = hou.selectedNodes()
-    return {
-        "count": len(selected),
-        "nodes": [
-            {"path": n.path(), "type": n.type().name(), "comment": n.comment()}
-            for n in selected
-        ],
-    }
+    return {"count": len(selected), "nodes": [_brief(n) for n in selected]}
 
 
 @tool()
@@ -412,10 +583,10 @@ def select_by_pattern(
         pattern: 노드 이름 패턴. `*` 는 한 단계, `**` 는 재귀.
             예: "*wall*", "**/*merlon*"
         root: 검색을 시작할 네트워크 경로.
-        node_type: 타입으로 한 번 더 거른다. 예: box, copytopoints
+        node_type: 타입으로 한 번 더 거른다. 버전 접미사는 무시한다. 예: box, copytopoints
         clear_existing: 기존 선택을 지우고 새로 고른다.
     """
-    matched = _require(root).glob(pattern)
+    matched = require(root).glob(pattern)
     if node_type:
         # 버전 접미사(box::2.0)가 붙은 타입도 같은 것으로 본다.
         matched = [n for n in matched if n.type().name().split("::", 1)[0] == node_type]
@@ -430,10 +601,7 @@ def select_by_pattern(
         "root": root,
         "node_type": node_type,
         "count": len(matched),
-        "selected": [
-            {"path": n.path(), "type": n.type().name(), "comment": n.comment()}
-            for n in matched
-        ],
+        "selected": [_brief(n) for n in matched],
     }
 
 
@@ -448,11 +616,11 @@ def set_selection(paths: list[str], clear_existing: bool = True) -> dict[str, An
         paths: 고를 노드 경로들.
         clear_existing: 기존 선택을 지우고 새로 고른다.
     """
+    nodes = [require(path) for path in paths]
     if clear_existing:
         hou.clearAllSelected()
-    chosen = []
-    for path in paths:
-        node = _require(path)
+    for node in nodes:
         node.setSelected(True)
-        chosen.append(node.path())
-    return {"selected": chosen, "count": len(chosen)}
+    return {"selected": [n.path() for n in nodes], "count": len(nodes)}
+
+

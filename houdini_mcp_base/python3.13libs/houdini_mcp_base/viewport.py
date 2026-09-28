@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import hou
 import toolutils
@@ -229,33 +229,73 @@ def frame_all() -> dict[str, Any]:
 def frame_node(path: str) -> dict[str, Any]:
     """뷰포트를 특정 노드의 지오메트리에 맞춘다.
 
+    SOP 이면 그 지오메트리, OBJ 이면 표시 SOP 의 지오메트리에 오브젝트 변환을 곱한
+    월드 바운딩 박스에 맞춘다.
+
     Args:
-        path: 노드 경로. 예: /obj/castle/castle_wall
+        path: SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle
     """
     node = hou.node(path)
     if node is None:
         raise ValueError(f"그런 노드가 없습니다: {path}")
 
-    geometry = getattr(node, "geometry", None)
-    if geometry is None:
-        raise ValueError(f"{path} 에는 지오메트리가 없습니다. SOP 경로를 주세요.")
-    geo = geometry()
-    if geo is None:
-        raise ValueError(f"{path} 의 지오메트리를 읽지 못했습니다.")
-
+    bbox = _world_bbox(node)
     viewport = _scene_viewer().curViewport()
-    viewport.frameBoundingBox(geo.boundingBox())
-    return {"framed": node.path()}
+    viewport.frameBoundingBox(bbox)
+    return {"framed": node.path(), "center": list(bbox.center()), "size": list(bbox.sizevec())}
+
+
+def _world_bbox(node: hou.Node) -> hou.BoundingBox:
+    """노드의 월드 바운딩 박스. SOP 은 부모 OBJ 의 변환을, OBJ 는 자기 변환을 곱한다."""
+    obj = node
+    sop = node
+    if getattr(node, "geometry", None) is None:
+        display = getattr(node, "displayNode", None)
+        sop = display() if display is not None else None
+        if sop is None or getattr(sop, "geometry", None) is None:
+            raise ValueError(
+                f"{node.path()} ({node.type().category().name()}) 에는 지오메트리가 없습니다. "
+                f"SOP 이나 표시 SOP 이 있는 OBJ 경로를 주세요. 전체를 맞추려면 frame_all."
+            )
+    else:
+        # SOP 이면 변환을 가진 가장 가까운 조상(OBJ)의 월드 변환을 쓴다.
+        obj = node.parent()
+        while obj is not None and getattr(obj, "worldTransform", None) is None:
+            obj = obj.parent()
+    geo = sop.geometry()
+    if geo is None:
+        raise ValueError(f"{sop.path()} 의 지오메트리를 읽지 못했습니다. cook_node 로 먼저 쿡해 보세요.")
+    bbox = geo.boundingBox()
+    transform = getattr(obj, "worldTransform", None) if obj is not None else None
+    if transform is not None and bbox.isValid():
+        bbox = _transformed(bbox, transform())
+    return bbox
+
+
+def _transformed(bbox: hou.BoundingBox, matrix: hou.Matrix4) -> hou.BoundingBox:
+    """여덟 모서리를 옮겨 다시 감싼 박스."""
+    lo, hi = bbox.minvec(), bbox.maxvec()
+    out = hou.BoundingBox()
+    for x in (lo[0], hi[0]):
+        for y in (lo[1], hi[1]):
+            for z in (lo[2], hi[2]):
+                out.enlargeToContain(hou.Vector3(x, y, z) * matrix)
+    return out
 
 
 @tool()
 def viewport_info() -> dict[str, Any]:
-    """현재 뷰포트의 이름, 크기, 카메라 상태."""
+    """현재 뷰포트의 이름, 크기, 카메라 상태, 지금 시점(피벗·거리·방위각·고도).
+
+    view 는 set_view 에 그대로 되돌려 줄 수 있는 모양이다. 캡처하려고 시점을 바꾸기
+    전에 읽어 두면 끝나고 사용자의 시점으로 되돌릴 수 있다.
+    """
     viewer = _scene_viewer()
     viewport = viewer.curViewport()
     size = viewport.size()
     camera = viewport.camera()
     return {
+        "view": _current_view(viewport),
         "name": viewport.name(),
         "size": [size[2], size[3]],
         "type": str(viewport.type()),
@@ -304,24 +344,38 @@ SHADING = {
 def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str, Any]:
     """뷰포트를 카메라로 본다. 렌더가 실제로 무엇을 담는지 확인할 때 쓴다.
 
-    path 를 생략하면 카메라에서 빠져나와 자유 시점으로 돌아간다.
+    OBJ 카메라 노드(/obj/shot_cam)와, LOP 스테이지를 보고 있을 때는 USD 카메라 프림
+    경로(/cameras/shot_cam)를 받는다. path 를 생략하면 자유 시점으로 돌아간다.
+    카메라가 아니면 씬의 카메라 목록을 알려 준다.
 
     Args:
-        path: 카메라 노드 경로. 예: /obj/shot_cam
+        path: 카메라 노드 경로 또는 USD 카메라 프림 경로. 예: /obj/shot_cam, /cameras/shot_cam
         lock: True 면 뷰를 카메라에 잠가 실수로 시점이 움직이지 않게 한다.
     """
-    viewport = _scene_viewer().curViewport()
+    viewer = _scene_viewer()
+    viewport = viewer.curViewport()
     if path is None:
         viewport.useDefaultCamera()
         return {"camera": None, "note": "자유 시점으로 돌아갔습니다."}
 
     camera = hou.node(path)
-    if camera is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    if camera.type().category().name() != "Object":
+    if camera is None and viewer.isViewingSceneGraph():
+        # LOP 스테이지를 볼 때는 USD 카메라 프림 경로를 받는다.
+        try:
+            viewport.setCamera(path)
+        except (hou.Error, TypeError) as exc:
+            raise ValueError(
+                f"USD 카메라 프림 {path} 로 보지 못했습니다({exc}). 스테이지에 그 프림이 있는지 "
+                f"stage_info 등으로 확인하세요."
+            ) from exc
+        viewport.lockCameraToView(lock)
+        return {"camera": path, "usd_prim": True, "locked": lock}
+    if camera is None or not camera.type().name().startswith("cam"):
+        cams = _scene_cameras()
+        what = "그런 노드가 없습니다" if camera is None else f"카메라가 아닙니다({camera.type().name()})"
         raise ValueError(
-            f"{path} 는 카메라가 아닙니다 ({camera.type().name()}). "
-            f"/obj 아래의 cam 노드 경로를 주세요."
+            f"{path}: {what}. 씬의 카메라: {', '.join(cams) or '(없음 - create_node 로 cam 을 만드세요)'}. "
+            f"USD 카메라 프림은 LOP 스테이지를 띄운 뷰어에서만 받습니다."
         )
 
     viewport.setCamera(camera)
@@ -329,8 +383,22 @@ def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str
     return {"camera": camera.path(), "comment": camera.comment(), "locked": lock}
 
 
+def _scene_cameras() -> list[str]:
+    root = hou.node("/obj")
+    if root is None:
+        return []
+    return [n.path() for n in root.allSubChildren() if n.type().name().startswith("cam")][:20]
+
+
+Direction = Literal["top", "bottom", "front", "back", "left", "right", "persp", "uv"]
+Shading = Literal[
+    "wire", "wire_ghost", "hidden_line", "hidden_line_ghost", "flat", "flat_wire",
+    "smooth", "smooth_wire", "bbox",
+]
+
+
 @tool()
-def set_viewport_direction(direction: str = "persp") -> dict[str, Any]:
+def set_viewport_direction(direction: Direction = "persp") -> dict[str, Any]:
     """뷰포트를 정해진 방향에서 보게 한다.
 
     배치가 맞는지는 top 에서, 높이가 맞는지는 front 에서 봐야 안다. 방향을
@@ -348,36 +416,166 @@ def set_viewport_direction(direction: str = "persp") -> dict[str, Any]:
     return {"direction": direction, "type": str(viewport.type())}
 
 
-@tool()
-def set_viewport_display(shading: str = "smooth_wire", ghost_others: bool = False) -> dict[str, Any]:
-    """뷰포트가 지오메트리를 어떻게 그릴지 정한다.
+_MARKERS = {
+    "point_numbers": "showPointNumbers",
+    "prim_numbers": "showPrimNumbers",
+    "vertex_numbers": "showVertexNumbers",
+    "point_markers": "showPointMarkers",
+    "point_normals": "showPointNormals",
+    "prim_normals": "showPrimNormals",
+    "vertex_normals": "showVertexNormals",
+    "backfaces": "showPrimBackfaces",
+}
+"""표시 옵션 이름 -> hou.GeometryViewportDisplaySet 메서드(22.0.368 에서 확인)."""
 
-    형태만 볼 때는 `smooth`, 토폴로지를 볼 때는 `wire` 나 `smooth_wire`,
-    아주 무거운 씬은 `bbox` 가 빠르다.
+
+@tool()
+def set_viewport_display(
+    shading: Shading | None = None,
+    ghost_others: bool = False,
+    point_numbers: bool | None = None,
+    prim_numbers: bool | None = None,
+    vertex_numbers: bool | None = None,
+    point_markers: bool | None = None,
+    point_normals: bool | None = None,
+    prim_normals: bool | None = None,
+    vertex_normals: bool | None = None,
+    backfaces: bool | None = None,
+) -> dict[str, Any]:
+    """뷰포트가 지오메트리를 어떻게 그릴지 정한다. 셰이딩과 번호·노멀·백페이스 표시.
+
+    형태만 볼 때는 `smooth`, 토폴로지를 볼 때는 `wire` 나 `smooth_wire`, 아주 무거운
+    씬은 `bbox` 가 빠르다. 노멀이 뒤집혔는지(point_normals/prim_normals, backfaces),
+    점 순서가 맞는지(point_numbers) 를 스냅샷으로 확인할 때 켠다. 준 것만 바뀐다.
 
     ghost_others 를 켜면 지금 작업 중인 오브젝트 말고는 반투명으로 그린다.
-    한 노드가 전체 안에서 어디쯤인지 볼 때 쓴다.
 
     Args:
-        shading: wire / wire_ghost / hidden_line / hidden_line_ghost /
-            flat / flat_wire / smooth / smooth_wire / bbox
+        shading: wire / wire_ghost / hidden_line / hidden_line_ghost / flat / flat_wire /
+            smooth / smooth_wire / bbox. 생략하면 그대로.
         ghost_others: 작업 중이 아닌 오브젝트를 반투명으로.
+        point_numbers: 포인트 번호 표시.
+        prim_numbers: 프리미티브 번호 표시.
+        vertex_numbers: 버텍스 번호 표시.
+        point_markers: 포인트 마커 표시.
+        point_normals: 포인트 노멀 표시.
+        prim_normals: 프리미티브(면) 노멀 표시.
+        vertex_normals: 버텍스 노멀 표시.
+        backfaces: 뒷면을 다른 색으로 표시(뒤집힌 면 찾기).
     """
-    if shading not in SHADING:
+    if shading is not None and shading not in SHADING:
         raise ValueError(
             f"shading 은 {', '.join(SHADING)} 중 하나여야 합니다: {shading!r}"
         )
     settings = _scene_viewer().curViewport().settings()
+    display_sets = [
+        settings.displaySet(hou.displaySetType.SceneObject),
+        settings.displaySet(hou.displaySetType.DisplayModel),
+    ]
 
-    changed = ["current"]
-    settings.displaySet(hou.displaySetType.SceneObject).setShadedMode(SHADING[shading])
-    settings.displaySet(hou.displaySetType.DisplayModel).setShadedMode(SHADING[shading])
+    changed: dict[str, Any] = {}
+    if shading is not None:
+        for display_set in display_sets:
+            display_set.setShadedMode(SHADING[shading])
+        changed["shading"] = shading
     if ghost_others:
         settings.displaySet(hou.displaySetType.GhostObject).setShadedMode(
             hou.glShadingType.WireGhost
         )
-        changed.append("ghost")
-    return {"shading": shading, "applied_to": changed, "ghost_others": ghost_others}
+        changed["ghost_others"] = True
+    wanted = {
+        "point_numbers": point_numbers, "prim_numbers": prim_numbers,
+        "vertex_numbers": vertex_numbers, "point_markers": point_markers,
+        "point_normals": point_normals, "prim_normals": prim_normals,
+        "vertex_normals": vertex_normals, "backfaces": backfaces,
+    }
+    for key, value in wanted.items():
+        if value is None:
+            continue
+        for display_set in display_sets:
+            getattr(display_set, _MARKERS[key])(bool(value))
+        changed[key] = bool(value)
+    if not changed:
+        raise ValueError("바꿀 것을 적어도 하나 주세요. 예: shading='smooth_wire', point_numbers=True")
+    return {"changed": changed, "applied_to": ["scene_objects", "display_model"]}
+
+
+def _current_view(viewport: Any) -> dict[str, Any]:
+    """기본 카메라의 피벗·거리·방위각·고도. set_view 와 같은 좌표계."""
+    try:
+        camera = viewport.defaultCamera()
+        pivot = list(camera.pivot())
+        translation = list(camera.translation())
+        rotation = camera.rotation()
+    except (hou.Error, AttributeError):
+        return {}
+    matrix = hou.Matrix4(1.0)
+    for row in range(3):
+        for column in range(3):
+            matrix.setAt(row, column, rotation.at(row, column))
+    euler = matrix.extractRotates()
+    return {
+        "target": pivot,
+        "distance": round(abs(translation[2]), 4),
+        "elevation": round(-euler[0], 3),
+        "azimuth": round(euler[1], 3),
+        "orthographic": bool(camera.isOrthographic()),
+    }
+
+
+@tool()
+def set_view(
+    azimuth: float = 45.0,
+    elevation: float = 30.0,
+    distance: float | None = None,
+    target: str | list[float] | None = None,
+) -> dict[str, Any]:
+    """자유 시점을 각도·거리·바라볼 대상으로 정한다. 카메라 노드를 만들지 않는다.
+
+    "3/4 각도에서 위로 내려다보기" 같은 확인 시점을 씬을 오염시키지 않고 잡는다.
+    viewport_info 의 view 를 그대로 주면 사용자가 보던 시점으로 되돌아간다.
+
+    Args:
+        azimuth: 위에서 봤을 때의 방위각(도). 0 은 +Z 쪽(앞)에서, 90 은 +X 쪽에서 본다.
+        elevation: 고도(도). 양수면 위에서 내려다본다. -89~89.
+        distance: 대상까지의 거리. 생략하면 대상의 크기로 정한다.
+        target: 바라볼 노드 경로(SOP/OBJ) 또는 [x, y, z]. 생략하면 지금 피벗.
+    """
+    if not -89.0 <= elevation <= 89.0:
+        raise ValueError(f"elevation 은 -89~89 도여야 합니다: {elevation}")
+    viewport = _scene_viewer().curViewport()
+    if viewport.camera() is not None:
+        viewport.useDefaultCamera()
+    camera = viewport.defaultCamera()
+
+    size = None
+    if isinstance(target, str):
+        node = hou.node(target)
+        if node is None:
+            raise ValueError(f"그런 노드가 없습니다: {target}")
+        bbox = _world_bbox(node)
+        pivot = hou.Vector3(bbox.center())
+        size = max(bbox.sizevec())
+    elif target is not None:
+        if len(target) != 3:
+            raise ValueError(f"target 은 노드 경로나 [x, y, z] 여야 합니다: {target}")
+        pivot = hou.Vector3(target)
+    else:
+        pivot = hou.Vector3(camera.pivot())
+    if distance is None:
+        distance = max(size * 2.0, 0.1) if size else max(abs(camera.translation()[2]), 1.0)
+    if distance <= 0:
+        raise ValueError(f"distance 는 0보다 커야 합니다: {distance}")
+
+    rotation = hou.hmath.buildRotate((-elevation, azimuth, 0.0)).extractRotationMatrix3()
+    camera.setPivot(pivot)
+    camera.setRotation(rotation)
+    camera.setTranslation(hou.Vector3(0.0, 0.0, float(distance)))
+    viewport.setDefaultCamera(camera)
+    return {"view": _current_view(viewport), "requested": {
+        "azimuth": azimuth, "elevation": elevation, "distance": distance,
+        "target": list(pivot),
+    }}
 
 
 @tool()

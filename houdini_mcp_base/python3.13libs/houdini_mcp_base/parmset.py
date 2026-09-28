@@ -1,0 +1,287 @@
+"""파라미터에 값을 거는 공통 엔진. 툴이 없으므로 TOOL_MODULES 에 넣지 않는다.
+
+`set_parms` 와 `create_node(parms=...)` 가 함께 쓴다. 전에는 값을 그대로
+`parm.set()` 에 넘겨서 Houdini 원문 예외('Invalid menu item')가 모델에게 그대로
+갔고, 벡터는 거절했고, 틀린 이름에는 후보가 없었다.
+
+여기서 하는 일:
+
+- **먼저 전부 검증하고 그다음에 건다.** 이름 하나가 틀려 절반만 걸리는 일이 없다.
+- 벡터(`t`)에 리스트를 주면 `parmTuple` 로 건다. 성분 이름(`tx`)도 그대로 받는다.
+- 메뉴는 **인스턴스** `parm.menuItems()` 로 대조한다(동적 메뉴도 채워진다).
+  토큰·라벨·정수 인덱스를 모두 받는다. 메뉴가 붙은 정수 파라미터는 토큰을
+  거부하므로(실측) 인덱스로 바꿔 건다.
+- 이름에 `:` 가 든 USD 속성 이름(`inputs:intensity`)은 `hou.text.encode` 로 다시
+  찾는다(LOP 노드의 파라미터 이름 규칙).
+- 없는 이름이면 비슷한 이름 5개와 `list_parms` 안내를 준다.
+- 버튼이면 `press_button`, 램프면 `set_ramp` 로 안내한다.
+- 식·키프레임이 걸린 파라미터는 값이 무시될 수 있어 경고한다.
+- 건 뒤 실제 eval 값을 돌려준다 - 들어갔는지 눈으로 확인할 수 있게.
+
+hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import hou
+
+from ._common import jsonable, suggest
+
+ParmValue = float | int | str | bool | list[float] | list[int] | list[str]
+"""파라미터로 받을 수 있는 값. 벡터는 리스트로 통째로 주거나 성분 이름으로 준다."""
+
+MAX_LISTED_MENU = 30
+
+
+@dataclass
+class _Plan:
+    """검증을 마친 설정 하나."""
+
+    name: str
+    target: Any  # hou.Parm 또는 hou.ParmTuple
+    value: Any
+    warnings: list[str] = field(default_factory=list)
+
+
+def _template_type(template: hou.ParmTemplate) -> str:
+    return str(template.type()).rsplit(".", 1)[-1]
+
+
+def find_parm(node: hou.Node, name: str) -> hou.Parm | hou.ParmTuple | None:
+    """이름으로 파라미터나 파라미터 튜플을 찾는다. USD 속성 이름도 받는다."""
+    for candidate in (name, _encoded(name)):
+        if not candidate:
+            continue
+        parm = node.parm(candidate)
+        if parm is not None:
+            return parm
+        tuple_parm = node.parmTuple(candidate)
+        if tuple_parm is not None:
+            return tuple_parm
+    return None
+
+
+def _encoded(name: str) -> str | None:
+    """`inputs:intensity` 같은 이름을 Houdini 파라미터 이름 규칙으로 인코딩한다."""
+    if ":" not in name:
+        return None
+    try:
+        return hou.text.encode(name)
+    except (AttributeError, hou.Error):
+        return None
+
+
+def not_found(node: hou.Node, name: str) -> ValueError:
+    """없는 이름이면 비슷한 이름과 다음 호출을 알려 준다."""
+    names = [p.name() for p in node.parms()] + [t.name() for t in node.parmTuples()]
+    labels = {p.parmTemplate().label().lower(): p.name() for p in node.parms()}
+    close = suggest(name, names)
+    by_label = [labels[label] for label in suggest(name.lower(), labels)]
+    hints = list(dict.fromkeys(close + by_label))[:5]
+    listed = f" 비슷한 것: {', '.join(hints)}." if hints else ""
+    return ValueError(
+        f"{node.path()} 에 그런 파라미터가 없습니다: {name}.{listed} "
+        f"list_parms(path={node.path()!r}, search={name!r}) 로 이름·라벨을 찾아보세요."
+    )
+
+
+def menu_items(parm: hou.Parm) -> tuple[list[str], list[str]]:
+    """인스턴스 메뉴 항목과 라벨. 동적(스크립트) 메뉴도 여기서는 채워진다."""
+    try:
+        items = list(parm.menuItems() or [])
+        labels = list(parm.menuLabels() or [])
+    except (hou.OperationFailed, AttributeError):
+        return [], []
+    return items, labels
+
+
+def _menu_is_strict(template: hou.ParmTemplate) -> bool:
+    """토큰을 강제하는 메뉴인지. replace 류 메뉴는 자유 문자열을 받는다."""
+    getter = getattr(template, "menuType", None)
+    if getter is None:
+        return True
+    try:
+        kind = str(getter()).rsplit(".", 1)[-1]
+    except hou.OperationFailed:
+        return True
+    return kind in ("Normal", "Mini")
+
+
+def _menu_listing(items: list[str], labels: list[str]) -> str:
+    pairs = [
+        f"{item}({labels[i]})" if i < len(labels) and labels[i] and labels[i] != item else item
+        for i, item in enumerate(items[:MAX_LISTED_MENU])
+    ]
+    more = f" 외 {len(items) - MAX_LISTED_MENU}개" if len(items) > MAX_LISTED_MENU else ""
+    return ", ".join(pairs) + more
+
+
+def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
+    """메뉴 파라미터에 넣을 값을 정한다. 틀리면 쓸 수 있는 값을 나열한다."""
+    template = parm.parmTemplate()
+    items, labels = menu_items(parm)
+    if not items or isinstance(value, bool):
+        return value
+    strict = _menu_is_strict(template)
+    kind = _template_type(template)
+
+    if isinstance(value, str):
+        if value in items:
+            token = value
+        else:
+            lowered = [label.lower() for label in labels]
+            if value.lower() in lowered:
+                token = items[lowered.index(value.lower())]
+            elif not strict:
+                return value
+            else:
+                raise ValueError(
+                    f"{parm.path()} 에 {value!r} 는 없는 메뉴 값입니다. 쓸 수 있는 값: "
+                    f"{_menu_listing(items, labels)}. 토큰이나 0부터 센 정수 인덱스를 주세요."
+                )
+        # 메뉴가 달린 정수 파라미터는 토큰을 받지 않는다(실측). 인덱스로 건다.
+        if kind == "Int":
+            try:
+                return int(token)
+            except ValueError:
+                return items.index(token)
+        return token
+
+    if isinstance(value, int) and strict and kind in ("Menu",):
+        if not 0 <= value < len(items):
+            raise ValueError(
+                f"{parm.path()} 메뉴 인덱스 {value} 가 범위를 벗어났습니다(0~{len(items) - 1}). "
+                f"쓸 수 있는 값: {_menu_listing(items, labels)}"
+            )
+    return value
+
+
+def _animated(parm: hou.Parm) -> str | None:
+    """식이나 키가 걸려 있으면 무엇이 걸렸는지."""
+    try:
+        keys = parm.keyframes()
+    except hou.OperationFailed:
+        return None
+    if not keys:
+        return None
+    try:
+        return f"식 {parm.expression()!r}"
+    except hou.OperationFailed:
+        return f"키프레임 {len(keys)}개"
+
+
+def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
+    target = find_parm(node, name)
+    if target is None:
+        raise not_found(node, name)
+
+    if isinstance(target, hou.ParmTuple):
+        if len(target) == 1:
+            target = target[0]
+        else:
+            components = [p.name() for p in target]
+            if not isinstance(value, (list, tuple)):
+                raise ValueError(
+                    f"{name!r} 은 성분 {len(target)}개짜리 벡터입니다. 리스트로 통째로 주거나 "
+                    f"성분 이름으로 거세요: {', '.join(components)}"
+                )
+            if len(value) != len(target):
+                raise ValueError(
+                    f"{name!r} 은 성분이 {len(target)}개({', '.join(components)})인데 값이 "
+                    f"{len(value)}개입니다."
+                )
+            plan = _Plan(name, target, tuple(value))
+            for parm in target:
+                reason = _animated(parm)
+                if reason:
+                    plan.warnings.append(
+                        f"{parm.name()} 에 {reason} 가 걸려 있어 값이 무시될 수 있습니다. "
+                        f"clear_expression 으로 떼고 다시 거세요."
+                    )
+            return plan
+
+    parm = target
+    template = parm.parmTemplate()
+    kind = _template_type(template)
+    if kind == "Button":
+        raise ValueError(
+            f"{parm.path()} 는 버튼입니다. 값을 거는 것이 아니라 누릅니다: "
+            f"press_button(path={node.path()!r}, name={parm.name()!r})"
+        )
+    if kind == "Ramp":
+        raise ValueError(
+            f"{parm.path()} 는 램프입니다. set_ramp(path={node.path()!r}, name={parm.name()!r}, "
+            f"keys=[{{'pos': 0, 'value': 0}}, {{'pos': 1, 'value': 1}}]) 로 거세요."
+        )
+    if isinstance(value, (list, tuple)):
+        tuple_parm = parm.tuple()
+        if tuple_parm is not None and len(tuple_parm) == len(value) and len(value) > 1:
+            return _plan_one(node, tuple_parm.name(), list(value))
+        raise ValueError(f"{parm.path()} 는 값 하나를 받습니다. 리스트가 아니라 값 하나를 주세요.")
+
+    plan = _Plan(parm.name(), parm, _resolve_menu(parm, value))
+    reason = _animated(parm)
+    if reason:
+        plan.warnings.append(
+            f"{parm.name()} 에 {reason} 가 걸려 있어 값이 무시될 수 있습니다. clear_expression 으로 "
+            f"떼고 다시 거세요."
+        )
+    if parm.isLocked():
+        raise ValueError(
+            f"{parm.path()} 는 잠겨 있습니다. lock_parm(path={node.path()!r}, names=[{parm.name()!r}], "
+            f"locked=False) 로 풀고 다시 거세요."
+        )
+    return plan
+
+
+def _set(plan: _Plan) -> None:
+    target, value = plan.target, plan.value
+    if isinstance(target, hou.ParmTuple):
+        target.set(value)
+        return
+    try:
+        target.set(value)
+    except TypeError:
+        # 메뉴가 달린 정수 파라미터에 토큰이 들어간 경우(검증을 통과한 토큰).
+        items, _ = menu_items(target)
+        if isinstance(value, str) and value in items:
+            target.set(items.index(value))
+        else:
+            raise
+
+
+def _evaluated(target: Any) -> Any:
+    """건 뒤의 실제 값. 메뉴는 인덱스가 아니라 토큰으로 보여 준다."""
+    if isinstance(target, hou.ParmTuple):
+        return jsonable(target.eval())
+    items, _labels = menu_items(target)
+    if items:
+        return target.evalAsString()
+    return jsonable(target.eval())
+
+
+def apply_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
+    """파라미터를 검증한 뒤 전부 건다.
+
+    돌려주는 것: {"applied": [{name, value}], "warnings": [...]}. 검증에서 하나라도
+    틀리면 아무것도 걸지 않고 실패한다. 거는 도중 Houdini 가 거절하면 무엇이 이미
+    걸렸는지 에러에 담는다.
+    """
+    plans = [_plan_one(node, name, value) for name, value in parms.items()]
+    applied: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for plan in plans:
+        try:
+            _set(plan)
+        except (hou.Error, TypeError, ValueError) as exc:
+            done = ", ".join(a["name"] for a in applied) or "없음"
+            raise ValueError(
+                f"{node.path()} 의 {plan.name} 을 걸지 못했습니다({exc}). 이미 건 것: {done}. "
+                f"parm_info 로 넣을 수 있는 값을 확인하세요."
+            ) from exc
+        applied.append({"name": plan.name, "value": _evaluated(plan.target)})
+        warnings.extend(plan.warnings)
+    return {"applied": applied, "warnings": warnings}

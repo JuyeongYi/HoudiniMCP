@@ -2,7 +2,9 @@
 
 `parms` 모듈은 읽기만 하고 `set_parms`(edit)는 값만 건다. 여기는 그 사이에
 없던 것들이다 - 없는 파라미터를 새로 붙이고, 두 파라미터를 묶고, 실수로
-바뀌지 않게 잠그고, 기본값으로 되돌린다.
+바뀌지 않게 잠그고, 기본값으로 되돌리고, 버튼을 누르고, 램프를 건다.
+
+스페어 파라미터 목록은 `list_parms(spare_only=True)` 가 준다.
 
 파라미터 템플릿을 만드는 일은 `parmtemplate` 헬퍼에 있다. `houdini_mcp_hda`
 팩이 HDA 인터페이스를 짤 때 같은 헬퍼를 쓴다.
@@ -12,13 +14,14 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
 from houdini_mcp import tool, undoable
 
-from .parmtemplate import KINDS, build_parm_template, component_names, describe_parm_template
+from ._common import messages, ramp_keys
+from .parmtemplate import build_parm_template, component_names, describe_parm_template
 
 
 def _require(path: str) -> hou.Node:
@@ -50,7 +53,9 @@ def _require_parm(path: str, name: str) -> hou.Parm:
 @undoable("Add spare parameter")
 def add_spare_parm(
     path: str,
-    kind: str,
+    kind: Literal[
+        "float", "int", "string", "toggle", "menu", "button", "ramp_float", "ramp_color", "separator"
+    ],
     name: str,
     label: str,
     size: int = 1,
@@ -59,7 +64,7 @@ def add_spare_parm(
     max_value: float | None = None,
     menu_items: list[str] | None = None,
     menu_labels: list[str] | None = None,
-    string_type: str = "regular",
+    string_type: Literal["regular", "file", "node", "node_list"] = "regular",
     help_text: str | None = None,
     folder: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -87,7 +92,7 @@ def add_spare_parm(
         max_value: 슬라이더 최댓값.
         menu_items: menu 종류일 때 고를 값들.
         menu_labels: 그 값들의 표시 이름.
-        string_type: string 종류일 때 regular / file / node / node_list.
+        string_type: string 종류일 때 regular / file(파일 경로) / node(노드 경로) / node_list.
         help_text: 파라미터 툴팁. 영어로.
         folder: 넣을 폴더 경로. 예: ["Controls"]. 없으면 만든다.
     """
@@ -307,32 +312,121 @@ def revert_parm(path: str, names: list[str] | None = None) -> dict[str, Any]:
 
 
 @tool()
-def spare_parms(path: str) -> dict[str, Any]:
-    """노드에 붙어 있는 스페어 파라미터를 나열한다.
+@undoable("Press button")
+def press_button(path: str, name: str) -> dict[str, Any]:
+    """버튼 파라미터를 누른다. 누른 뒤 노드의 에러·경고를 돌려준다.
 
-    `list_parms` 는 본래 파라미터와 스페어를 섞어서 준다. 무엇이 나중에 붙인
-    것인지 알아야 `remove_spare_parm` 으로 뗄 수 있다.
+    Reload Geometry, HDA 의 Build/Update 버튼처럼 콜백으로 도는 동작에 쓴다.
+    무엇이 도는지는 `parm_info` 의 callback 으로 먼저 볼 수 있다.
+
+    ROP 실행은 이 툴이 아니라 `run_rop`, File Cache 굽기는 `write_cache`,
+    DOP 리셋은 dop 팩의 전용 툴을 쓴다 - 결과 확인과 프레임 범위 처리가 붙어 있다.
+    모달 대화상자를 띄우는 버튼은 Houdini 를 멈출 수 있고, 긴 쿡을 거는 버튼은
+    메인 스레드 120초 제한에 걸릴 수 있다.
 
     Args:
         path: 노드 경로.
+        name: 버튼 파라미터 이름. 예: reload, execute
     """
     node = _require(path)
-    parms = []
-    for parm in node.spareParms():
-        template = parm.parmTemplate()
-        parms.append(
-            {
-                "name": parm.name(),
-                "label": template.label(),
-                "kind": type(template).__name__.replace("ParmTemplate", "").lower(),
-                "value": parm.eval(),
-                "locked": parm.isLocked(),
-            }
+    parm = node.parm(name)
+    buttons = [
+        p.name() for p in node.parms()
+        if p.parmTemplate().type() == hou.parmTemplateType.Button
+    ]
+    if parm is None or parm.parmTemplate().type() != hou.parmTemplateType.Button:
+        what = "없습니다" if parm is None else "버튼이 아닙니다(값은 set_parms 로 겁니다)"
+        raise ValueError(
+            f"{path} 의 {name!r} 는 {what}. 이 노드의 버튼: {', '.join(buttons) or '(없음)'}"
         )
-    return {
-        "path": node.path(),
-        "comment": node.comment(),
-        "count": len(parms),
-        "parms": parms,
-        "kinds": list(KINDS),
-    }
+    try:
+        parm.pressButton()
+    except hou.Error as exc:
+        raise ValueError(
+            f"{parm.path()} 를 눌렀지만 실패했습니다({exc}). node_errors 로 원인을 확인하세요."
+        ) from exc
+    result: dict[str, Any] = {"path": node.path(), "comment": node.comment(), "pressed": name}
+    result.update(messages(node))
+    result["clean"] = "errors" not in result and "warnings" not in result
+    return result
+
+
+RampInterp = Literal[
+    "constant", "linear", "catmull-rom", "monotonecubic", "bezier", "bspline", "hermite"
+]
+
+_BASES = {
+    "constant": hou.rampBasis.Constant,
+    "linear": hou.rampBasis.Linear,
+    "catmull-rom": hou.rampBasis.CatmullRom,
+    "catmullrom": hou.rampBasis.CatmullRom,
+    "monotonecubic": hou.rampBasis.MonotoneCubic,
+    "bezier": hou.rampBasis.Bezier,
+    "bspline": hou.rampBasis.BSpline,
+    "hermite": hou.rampBasis.Hermite,
+}
+
+
+@tool()
+@undoable("Set ramp")
+def set_ramp(
+    path: str,
+    name: str,
+    keys: list[dict[str, Any]],
+    default_interp: RampInterp = "linear",
+) -> dict[str, Any]:
+    """램프 파라미터를 키 목록으로 통째로 건다. 건 뒤의 램프를 같은 모양으로 돌려준다.
+
+    attribremap, 컬러 램프, pyro/vellum 의 램프 계열처럼 `ramp1pos/ramp1value` 로
+    흩어진 파라미터를 하나씩 걸지 않는다. 지금 값은 `parm_info` 의 ramp 로 읽고, 그
+    keys 를 고쳐 그대로 넘기면 된다.
+
+    값 램프는 value 가 숫자, 컬러 램프는 [r, g, b] 다. pos 는 0~1.
+
+    Args:
+        path: 노드 경로.
+        name: 램프 파라미터 이름. 예: remap, ramp
+        keys: 키 목록. 예: [{"pos": 0, "value": 0}, {"pos": 1, "value": 1, "interp": "linear"}].
+            interp 는 constant / linear / catmull-rom / monotonecubic / bezier / bspline / hermite.
+        default_interp: 키에 interp 가 없을 때 쓸 보간.
+    """
+    node = _require(path)
+    parm = node.parm(name)
+    if parm is None or parm.parmTemplate().type() != hou.parmTemplateType.Ramp:
+        ramps = [
+            p.name() for p in node.parms()
+            if p.parmTemplate().type() == hou.parmTemplateType.Ramp
+        ]
+        raise ValueError(
+            f"{path} 의 {name!r} 는 램프 파라미터가 아닙니다. 이 노드의 램프: {', '.join(ramps) or '(없음)'}"
+        )
+    if not keys:
+        raise ValueError("keys 가 비어 있습니다. 적어도 키 하나를 주세요: [{'pos': 0, 'value': 0}]")
+
+    is_color = bool(parm.eval().isColor())
+    ordered = sorted(keys, key=lambda k: float(k.get("pos", 0.0)))
+    bases, positions, values = [], [], []
+    for index, key in enumerate(ordered):
+        if "pos" not in key or "value" not in key:
+            raise ValueError(f"keys[{index}] 에 pos 와 value 가 모두 있어야 합니다: {key}")
+        interp = str(key.get("interp", default_interp)).lower()
+        if interp not in _BASES:
+            raise ValueError(
+                f"keys[{index}] 의 interp {interp!r} 는 모릅니다. 쓸 수 있는 값: "
+                f"constant, linear, catmull-rom, monotonecubic, bezier, bspline, hermite"
+            )
+        value = key["value"]
+        if is_color:
+            if not isinstance(value, (list, tuple)) or len(value) != 3:
+                raise ValueError(f"{name} 는 컬러 램프입니다. keys[{index}] 의 value 를 [r, g, b] 로 주세요.")
+            value = tuple(float(v) for v in value)
+        else:
+            if isinstance(value, (list, tuple)):
+                raise ValueError(f"{name} 는 값 램프입니다. keys[{index}] 의 value 를 숫자 하나로 주세요.")
+            value = float(value)
+        bases.append(_BASES[interp])
+        positions.append(float(key["pos"]))
+        values.append(value)
+
+    parm.set(hou.Ramp(tuple(bases), tuple(positions), tuple(values)))
+    return {"path": node.path(), "name": name, **ramp_keys(parm.eval())}

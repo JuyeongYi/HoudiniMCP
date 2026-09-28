@@ -1,0 +1,263 @@
+"""houdini_mcp_base 회귀 테스트.
+
+hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 결과가 기대한 값인지 검사한다.
+tests/sop 과 같은 방식이다 - 시스템 python 으로도 돌아간다.
+
+여기서 못 박는 것:
+
+  - 등록된 툴이 전부 호출된다(시나리오에서 빠뜨리면 실패)
+  - set_parms / create_node 가 벡터·메뉴 토큰·라벨·인덱스를 받고, 틀리면 후보를 준다
+  - create_node 가 실패하면 노드를 남기지 않는다(원자성)
+  - run_rop 이 $FSTART/$FEND 식이 걸린 전체 범위를 범위 없이 돌리지 않는다
+  - 백그라운드 ROP·캐시가 잡 파일을 남기고 job_status 로 끝까지 따라갈 수 있다
+  - delete_unused 가 참조되는 노드를 지키고, 플래그 없는 네트워크는 거절한다
+  - 설치본 도움말(nodes.zip)에서 노드 요약과 파라미터 설명을 읽는다
+  - make_video 가 OpenGL ROP 으로 프레임을 굽는다
+
+실행:
+    python -m pytest tests/base -q
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "package_order"))
+
+from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: E402
+
+
+def _load_scenario():
+    """시나리오 모듈을 팩 전용 이름으로 읽는다(tests/rig 의 주석 참고)."""
+    path = Path(__file__).with_name("scenario.py")
+    spec = importlib.util.spec_from_file_location("houdini_mcp_base_scenario", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_SCENARIO = _load_scenario()
+MARKER = _SCENARIO.MARKER
+GUI_ONLY = _SCENARIO.GUI_ONLY
+
+REPO = Path(__file__).resolve().parents[2]
+
+PACKAGES = ("houdini_mcp", "houdini_mcp_base")
+"""PYTHONPATH 에 올릴 패키지들. 팩은 서버 레지스트리가 있어야 등록된다."""
+
+TIMEOUT = 900
+
+
+def _run_scenario() -> dict:
+    hfs = find_hfs()
+    tag = python_tag(hfs)
+
+    env = dict(os.environ)
+    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    env.pop("HOME", None)
+    lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
+    existing = env.get("PYTHONPATH")
+    if existing:
+        lib_dirs.append(existing)
+    env["PYTHONPATH"] = os.pathsep.join(lib_dirs)
+
+    proc = subprocess.run(
+        [str(hython_path(hfs)), str(Path(__file__).with_name("scenario.py"))],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=TIMEOUT,
+    )
+    for line in proc.stdout.splitlines():
+        if line.startswith(MARKER):
+            return json.loads(line[len(MARKER):])
+    raise AssertionError(
+        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
+    )
+
+
+class BaseToolsTest(unittest.TestCase):
+    result: dict
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        try:
+            find_hfs()
+        except HoudiniNotFound as exc:
+            raise unittest.SkipTest(str(exc)) from exc
+        cls.result = _run_scenario()
+
+    # ---- 등록과 호출 -----------------------------------------------------
+
+    def test_no_step_failed(self) -> None:
+        self.assertEqual(self.result["errors"], {})
+
+    def test_every_module_registers(self) -> None:
+        names = set(self.result["registered"])
+        for expected in (
+            "scene_info", "create_node", "list_parms", "press_button", "list_node_presets",
+            "get_transform", "node_references", "explain_node", "network_overview",
+            "geometry_stats", "attrib_stats", "write_cache", "run_rop", "job_status",
+            "viewport_snapshot", "make_video", "visualize_attribute", "list_node_types",
+            "list_packs", "save_scene", "list_dependencies", "list_takes", "cook_node",
+            "set_keyframes", "run_python",
+        ):
+            self.assertIn(expected, names)
+
+    def test_merged_tools_are_gone(self) -> None:
+        """병합으로 없앤 툴이 다시 생기지 않는다(툴 중복 불허)."""
+        names = set(self.result["registered"])
+        for removed in (
+            "sample_points", "scene_path", "houdini_version", "node_flags", "spare_parms",
+            "get_parms", "find_referencing_nodes", "cook_status", "validate_scene",
+            "run_hscript", "take_includes", "node_type_help", "set_keyframe",
+        ):
+            self.assertNotIn(removed, names)
+
+    def test_every_registered_tool_was_called(self) -> None:
+        self.assertEqual(
+            self.result["uncalled"], [],
+            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. tests/base/scenario.py 에 추가하세요.",
+        )
+
+    def test_gui_only_tools_explain_missing_ui(self) -> None:
+        self.assertEqual(sorted(self.result["gui_messages"]), sorted(GUI_ONLY))
+
+    # ---- 생성·파라미터 ---------------------------------------------------
+
+    def test_create_node_takes_vectors_and_menu_labels(self) -> None:
+        self.assertEqual(self.result["box_type"], "polymesh")
+        report = self.result["create_report"]
+        self.assertEqual(report["delta"]["points"], 0)
+        self.assertAlmostEqual(report["after"]["bbox"]["center"][1], 1.0, places=5)
+        self.assertEqual(self.result["create_flags"], {"display": True, "render": True})
+
+    def test_create_node_is_atomic(self) -> None:
+        self.assertEqual(self.result["create_bad_parm_left_nodes"], 0)
+        self.assertIn("sizex", self.result["create_bad_parm"])
+        self.assertIn("노드를 만들지 않았습니다", self.result["create_bad_parm"])
+
+    def test_bad_type_suggests(self) -> None:
+        message = self.result["create_bad_type"]
+        self.assertIn("box", message)
+        self.assertIn("list_node_types", message)
+
+    def test_menu_tokens_and_indices(self) -> None:
+        self.assertEqual(self.result["set_menu_token"][0]["value"], "primitive")
+        self.assertEqual(self.result["class_after_index"], "point")
+        self.assertIn("primitive", self.result["bad_menu_message"])
+        self.assertIn("sizex", self.result["bad_name_message"])
+        self.assertIn("list_parms", self.result["bad_name_message"])
+
+    def test_buttons_and_ramps_are_routed(self) -> None:
+        self.assertIn("press_button", self.result["button_message"])
+        self.assertIn("set_ramp", self.result["ramp_via_set_parms"])
+        self.assertEqual(self.result["press_button"]["pressed"], "reload")
+        keys = self.result["set_ramp"]["keys"]
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(keys[1]["interp"], "constant")
+        self.assertIn("버튼", self.result["press_not_button"])
+
+    def test_parm_discovery(self) -> None:
+        self.assertEqual(self.result["list_parms_search"], ["sizex", "sizey", "sizez"])
+        self.assertEqual(self.result["parm_info_menu"]["menu_source"], "instance")
+        self.assertTrue(self.result["parm_info_menu"]["menu_strict"])
+        self.assertIn("wall_height", self.result["spare_only"])
+        self.assertIn("lock_parm", self.result["locked_parm"])
+
+    # ---- 지오메트리 ------------------------------------------------------
+
+    def test_geometry_reads_obj_display_sop(self) -> None:
+        self.assertEqual(self.result["geometry_stats_obj"], "/obj/regression/attrs_wrangle")
+
+    def test_groups_and_arrays(self) -> None:
+        self.assertEqual(self.result["list_groups"]["point"][0]["count"], 28)
+        self.assertEqual(self.result["group_members"]["count"], 28)
+        self.assertEqual(self.result["attribute_values_array"], [[0, 1], [1, 1]])
+        self.assertEqual(self.result["attrib_stats"]["size"], 3)
+        self.assertEqual(self.result["prim_intrinsics"]["typename"], "Poly")
+
+    def test_time_queries_do_not_move_the_playhead(self) -> None:
+        heights = self.result["geometry_over_time"]
+        self.assertAlmostEqual(heights[0], 0.0, places=4)
+        self.assertAlmostEqual(heights[-1], 5.0, places=4)
+        self.assertAlmostEqual(self.result["stats_at_24"], 5.0, places=4)
+        self.assertEqual(self.result["current_frame_after"], 1.0)
+
+    def test_vector_keyframes_expand(self) -> None:
+        self.assertEqual(self.result["set_keyframes"]["keys_written"], 6)
+        self.assertEqual(self.result["clear_expression"]["removed_keyframes"], 1)
+
+    # ---- 참조·정리 -------------------------------------------------------
+
+    def test_used_by_finds_object_merge(self) -> None:
+        self.assertIn("/obj/merge_holder/pull_sphere", self.result["used_by"])
+
+    def test_delete_unused_keeps_referenced(self) -> None:
+        dry = self.result["delete_unused_dry"]
+        self.assertTrue(dry["dry_run"])
+        self.assertTrue(self.result["referenced_kept"])
+        self.assertTrue(self.result["junk_listed"])
+        self.assertTrue(self.result["leftover_removed"])
+        self.assertIn("플래그", self.result["delete_unused_flagless"])
+
+    # ---- 발견 ------------------------------------------------------------
+
+    def test_offline_help(self) -> None:
+        self.assertIn("box", self.result["type_summary"].lower())
+        self.assertTrue(any("Size" in text for text in self.result["type_help"]))
+        self.assertEqual(self.result["explain_purpose"]["help_source"], "nodes.zip:sop/box.txt")
+
+    def test_intent_search_finds_fracture(self) -> None:
+        self.assertTrue(any("fracture" in name for name in self.result["query_fracture"]))
+        self.assertTrue(all("/" not in name for name in self.result["query_fracture"]))
+
+    def test_catalog(self) -> None:
+        self.assertGreater(self.result["list_packs"], 50)
+        self.assertEqual(self.result["describe_tool"]["pack"], "houdini_mcp_base")
+        self.assertTrue(self.result["describe_tool"]["undoable"])
+
+    # ---- 출력 ------------------------------------------------------------
+
+    def test_run_rop_refuses_expression_range(self) -> None:
+        self.assertIn("frame_range", self.result["rop_range_refused"])
+        self.assertIn("1~2", self.result["rop_range_refused"])
+
+    def test_run_rop_inspects_outputs(self) -> None:
+        outputs = self.result["run_rop"]["outputs"]
+        self.assertEqual(len(outputs), 2)
+        self.assertTrue(all(o["exists"] for o in outputs))
+        self.assertEqual(outputs[0]["geometry"]["points"], 56)
+
+    def test_background_jobs_finish(self) -> None:
+        self.assertEqual(self.result["jobs_timed_out"], [])
+        states = {job: data["state"] for job, data in self.result["jobs_finished"].items()}
+        self.assertEqual(len(states), 2)
+        self.assertTrue(all(state == "finished" for state in states.values()), states)
+
+    def test_write_cache(self) -> None:
+        self.assertEqual(self.result["write_cache"], 2)
+
+    def test_make_video_uses_opengl_rop(self) -> None:
+        video = self.result["make_video"]
+        if video is None:
+            self.skipTest("FFMPEG_BIN_PATH 가 없어 영상은 건너뛰었습니다.")
+        self.assertEqual(video["source"]["kind"], "opengl_rop")
+        self.assertEqual(video["frames"], 3)
+
+    def test_scene_round_trip(self) -> None:
+        self.assertTrue(self.result["reloaded_has_regression"])
+        self.assertIn("video", self.result["scene_info"])
+
+
+if __name__ == "__main__":
+    unittest.main()

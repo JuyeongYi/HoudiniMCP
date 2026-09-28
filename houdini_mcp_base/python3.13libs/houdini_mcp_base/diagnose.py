@@ -9,97 +9,74 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 from __future__ import annotations
 
 import time
-from typing import Any, Iterator
+from typing import Any
 
 import hou
 
 from houdini_mcp import tool, undoable
 
+from ._common import MAX_TEXT, messages, require, walk
+from .context import collect_referenced
+
 MAX_NODES = 500
-MAX_TEXT = 1200
 
-
-def _require(path: str) -> hou.Node:
-    node = hou.node(path)
-    if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    return node
-
-
-def _walk(root: hou.Node, depth: int) -> Iterator[tuple[hou.Node, int]]:
-    stack: list[tuple[hou.Node, int]] = [(c, 1) for c in root.children()]
-    seen = 0
-    while stack:
-        node, level = stack.pop(0)
-        yield node, level
-        seen += 1
-        if seen >= MAX_NODES:
-            return
-        if level < depth:
-            stack.extend((c, level + 1) for c in node.children())
-
-
-def _messages(node: hou.Node) -> dict[str, Any]:
-    """노드에 붙은 에러·경고. 쿡하지 않은 노드는 비어 있을 수 있다."""
-    out: dict[str, Any] = {}
-    for kind, getter in (("errors", "errors"), ("warnings", "warnings")):
-        method = getattr(node, getter, None)
-        if method is None:
-            continue
-        try:
-            items = [t.strip() for t in method() if t and t.strip()]
-        except hou.OperationFailed:
-            items = []
-        if items:
-            out[kind] = [t[:MAX_TEXT] for t in items[:5]]
-    return out
+_messages = messages
+"""analyze·explain 이 예전 이름으로 쓴다."""
 
 
 @tool()
 def node_errors(path: str) -> dict[str, Any]:
     """노드 하나의 에러와 경고를 읽는다.
 
-    쿡하지 않은 노드는 메시지가 비어 있을 수 있다. 그럴 때는 cook_node 를 먼저
-    부른다.
+    쿡하지 않은 노드는 메시지가 비어 있을 수 있다(cook_count 가 0). 그럴 때는
+    cook_node 를 먼저 부른다.
 
     Args:
         path: 노드 경로.
     """
-    node = _require(path)
+    node = require(path)
     result: dict[str, Any] = {
         "path": node.path(),
         "type": node.type().name(),
         "comment": node.comment(),
-        "cooked": bool(getattr(node, "isTimeDependent", lambda: False)()) or None,
     }
-    result.update(_messages(node))
+    count = getattr(node, "cookCount", None)
+    if count is not None:
+        try:
+            result["cook_count"] = count()
+            result["cooked"] = count() > 0
+        except hou.OperationFailed:
+            pass
+    result.update(messages(node))
     if "errors" not in result and "warnings" not in result:
         result["clean"] = True
+        if result.get("cooked") is False:
+            result["note"] = "한 번도 쿡되지 않아 메시지가 없을 수 있습니다. cook_node 로 쿡해 보세요."
     return result
 
 
 @tool()
-def find_error_nodes(root: str = "/obj", depth: int = 3) -> dict[str, Any]:
-    """범위 안에서 에러나 경고가 붙은 노드를 찾는다.
+def find_error_nodes(root: str = "/", depth: int = 4) -> dict[str, Any]:
+    """범위 안에서 에러나 경고가 붙은 노드를 찾는다. 씬이 이상한데 어디가 문제인지 모를 때 먼저 부른다.
 
-    씬이 이상한데 어디가 문제인지 모를 때 먼저 부른다.
+    기본 범위는 씬 전체(/obj, /out, /stage, /mat ...)다. 느리면 root 를 좁힌다.
 
     Args:
-        root: 훑기 시작할 경로.
+        root: 훑기 시작할 경로. 예: "/", "/obj/castle", "/stage"
         depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
     """
-    scope = _require(root)
+    scope = require(root)
     found = []
     scanned = 0
-    for node, _level in _walk(scope, depth):
+    for node, _level in walk(scope, depth, MAX_NODES):
         scanned += 1
-        messages = _messages(node)
-        if messages:
+        found_messages = messages(node)
+        if found_messages:
             found.append({
                 "path": node.path(),
                 "type": node.type().name(),
                 "comment": node.comment(),
-                **messages,
+                **found_messages,
             })
     return {
         "root": scope.path(),
@@ -110,61 +87,16 @@ def find_error_nodes(root: str = "/obj", depth: int = 3) -> dict[str, Any]:
     }
 
 
-@tool()
-def cook_node(path: str, force: bool = False) -> dict[str, Any]:
-    """노드를 쿡해서 실제로 계산되는지 확인한다.
-
-    에러는 쿡해야 드러나는 경우가 많다. 무거운 노드면 오래 걸릴 수 있다.
-
-    Args:
-        path: 노드 경로.
-        force: 이미 쿡된 노드도 다시 쿡한다.
-    """
-    node = _require(path)
-    started = time.time()
-    failed = None
-    try:
-        node.cook(force=force)
-    except hou.OperationFailed as exc:
-        failed = str(exc).splitlines()[0][:MAX_TEXT]
-
-    result: dict[str, Any] = {
-        "path": node.path(),
-        "seconds": round(time.time() - started, 3),
-    }
-    if failed:
-        result["cook_failed"] = failed
-    result.update(_messages(node))
-
-    getter = getattr(node, "geometry", None)
-    if getter is not None:
-        try:
-            geo = getter()
-        except hou.OperationFailed:
-            geo = None
-        if geo is not None:
-            result["points"] = len(geo.points())
-            result["prims"] = len(geo.prims())
-    return result
-
-
-@tool()
-def cook_status(path: str) -> dict[str, Any]:
-    """노드가 쿡됐는지, 얼마나 걸렸는지, 시간에 의존하는지.
-
-    Args:
-        path: 노드 경로.
-    """
-    node = _require(path)
-    out: dict[str, Any] = {"path": node.path(), "type": node.type().name()}
+def _cook_state(node: hou.Node) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     for key, attr in (
         ("cook_count", "cookCount"),
-        # 걸린 시간은 lastCookTime() 이다. cookTime 은 이 HOM 에 없어서,
-        # 그 이름으로 찾으면 조용히 빠진 채 결과가 나간다(실측 확인).
-        ("cook_time", "lastCookTime"),
+        # 걸린 시간은 lastCookTime() 이다(밀리초). cookTime 은 이 HOM 에 없다(실측 확인).
+        ("last_cook_ms", "lastCookTime"),
+        ("needs_cook", "needsToCook"),
         ("time_dependent", "isTimeDependent"),
         ("bypassed", "isBypassed"),
-        ("locked", "isHardLocked"),
+        ("hard_locked", "isHardLocked"),
     ):
         method = getattr(node, attr, None)
         if method is None:
@@ -173,58 +105,133 @@ def cook_status(path: str) -> dict[str, Any]:
             out[key] = method()
         except hou.OperationFailed:
             pass
-    out.update(_messages(node))
     return out
 
 
 @tool()
-@undoable("Delete unused nodes")
-def delete_unused(parent: str, keep: list[str] | None = None) -> dict[str, Any]:
-    """출력으로 이어지지 않는 노드를 지운다.
+def cook_node(path: str, force: bool = False, cook: bool = True) -> dict[str, Any]:
+    """노드를 쿡해서 실제로 계산되는지 확인한다. cook=False 면 쿡하지 않고 쿡 상태만 본다.
 
-    시행착오로 만든 노드가 네트워크에 남아 있을 때 정리용이다. display 나 render
-    플래그가 걸린 노드와 그 조상은 남긴다.
+    에러는 쿡해야 드러나는 경우가 많다. 무거운 노드면 오래 걸릴 수 있다. 쿡 횟수·
+    마지막 쿡 시간·시간 의존 여부도 함께 준다.
 
     Args:
-        parent: 정리할 네트워크 경로.
-        keep: 무조건 남길 노드 이름들.
+        path: 노드 경로.
+        force: 이미 쿡된 노드도 다시 쿡한다.
+        cook: False 면 쿡하지 않고 지금 상태(쿡 횟수, 걸린 시간, 에러)만 읽는다.
     """
-    network = _require(parent)
-    protected: set[str] = set(keep or [])
+    node = require(path)
+    result: dict[str, Any] = {"path": node.path(), "type": node.type().name(), "comment": node.comment()}
+    if cook:
+        started = time.time()
+        try:
+            node.cook(force=force)
+        except hou.OperationFailed as exc:
+            result["cook_failed"] = str(exc).splitlines()[0][:MAX_TEXT]
+        result["seconds"] = round(time.time() - started, 3)
+    result.update(_cook_state(node))
+    result.update(messages(node))
 
-    # 플래그가 걸린 노드와 그 조상은 결과에 기여하므로 남긴다.
-    anchors = []
-    for child in network.children():
-        for attr in ("isDisplayFlagSet", "isRenderFlagSet"):
-            method = getattr(child, attr, None)
-            if method is not None:
-                try:
-                    if method():
-                        anchors.append(child)
-                        break
-                except hou.OperationFailed:
-                    pass
+    getter = getattr(node, "geometry", None)
+    if getter is not None and cook:
+        try:
+            geo = getter()
+        except hou.OperationFailed:
+            geo = None
+        if geo is not None:
+            result["points"] = geo.pointCount()
+            result["prims"] = geo.primCount()
+    return result
+
+
+def _has_flags(node: hou.Node) -> bool:
+    return any(getattr(node, attr, None) is not None for attr in ("isDisplayFlagSet", "isRenderFlagSet"))
+
+
+def _flagged(node: hou.Node) -> bool:
+    for attr in ("isDisplayFlagSet", "isRenderFlagSet"):
+        method = getattr(node, attr, None)
+        if method is None:
+            continue
+        try:
+            if method():
+                return True
+        except hou.OperationFailed:
+            pass
+    return False
+
+
+@tool()
+@undoable("Delete unused nodes")
+def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = True) -> dict[str, Any]:
+    """결과에 기여하지 않는 노드를 찾고, dry_run=False 면 지운다. 기본은 목록만 준다.
+
+    시행착오로 만든 노드가 네트워크에 남아 있을 때 정리용이다. 남기는 것:
+
+    - display·render 플래그가 걸린 노드와 그 입력 조상
+    - 씬 어디서든 참조하는 노드와 그 조상 - Object Merge(objpath), ch() 식, 노드 경로
+      파라미터로 가리키는 것. 입력 연결만 보면 이것들을 지운다.
+    - keep 에 준 이름
+
+    플래그 개념이 없는 네트워크(matnet/VOP, /out 의 ROP, 대부분의 LOP·DOP)는 거절한다 -
+    "결과"가 무엇인지 알 수 없어 전부 지우게 된다.
+
+    Args:
+        parent: 정리할 네트워크 경로. 예: /obj/castle
+        keep: 무조건 남길 노드 이름들.
+        dry_run: True(기본)면 지우지 않고 지울 목록만 돌려준다. 확인한 뒤 False 로 다시 부른다.
+    """
+    network = require(parent)
+    children = list(network.children())
+    if children and not any(_has_flags(child) for child in children):
+        raise ValueError(
+            f"{network.path()} ({network.childTypeCategory().name()} 네트워크)의 노드에는 "
+            f"display/render 플래그가 없어 무엇이 결과인지 알 수 없습니다. 이런 네트워크는 "
+            f"자동으로 정리하지 않습니다 - network_overview 와 node_references 로 보고 "
+            f"delete_node 로 하나씩 지우세요."
+        )
+    protected: set[str] = set(keep or [])
+    unknown_keep = [name for name in protected if network.node(name) is None]
+
+    anchors = [child for child in children if _flagged(child)]
+    if not anchors:
+        raise ValueError(
+            f"{network.path()} 에 display/render 플래그가 걸린 노드가 없습니다. 결과가 무엇인지 "
+            f"정할 수 없어 아무것도 지우지 않습니다. set_flags 로 결과 노드를 먼저 지정하세요."
+        )
+
+    # 씬 전체에서 이 네트워크의 노드를 가리키는 참조(objpath, ch(), 노드 경로 파라미터).
+    referenced = collect_referenced(network)
+    seeds = anchors + [child for child in children if child.path() in referenced or child.name() in protected]
 
     alive: set[str] = set()
-    for anchor in anchors:
-        alive.add(anchor.name())
+    for seed in seeds:
+        alive.add(seed.name())
         try:
-            for ancestor in anchor.inputAncestors():
-                alive.add(ancestor.name())
+            for ancestor in seed.inputAncestors():
+                if ancestor.parent() == network:
+                    alive.add(ancestor.name())
         except hou.OperationFailed:
             pass
 
-    removed = []
-    for child in list(network.children()):
-        name = child.name()
-        if name in alive or name in protected:
-            continue
-        removed.append(name)
-        child.destroy()
-
-    return {
+    doomed = [child for child in children if child.name() not in alive]
+    result: dict[str, Any] = {
         "parent": network.path(),
-        "kept": sorted(alive | protected),
-        "removed": removed,
-        "removed_count": len(removed),
+        "dry_run": dry_run,
+        "kept": sorted(alive),
+        "kept_by_reference": sorted(
+            c.name() for c in children if c.path() in referenced and c not in anchors
+        ),
+        "removed" if not dry_run else "would_remove": [
+            {"name": c.name(), "type": c.type().name(), "comment": c.comment()} for c in doomed
+        ],
+        "count": len(doomed),
     }
+    if unknown_keep:
+        result["unknown_keep"] = unknown_keep
+    if dry_run:
+        result["note"] = "지우지 않았습니다. 목록이 맞으면 dry_run=False 로 다시 부르세요. Undo 로도 되돌릴 수 있습니다."
+        return result
+    for child in doomed:
+        child.destroy()
+    return result

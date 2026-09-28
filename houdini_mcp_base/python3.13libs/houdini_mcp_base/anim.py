@@ -8,7 +8,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
@@ -28,6 +28,12 @@ INTERP_EXPR = {
     "spline": "spline",
 }
 INTERPOLATIONS = tuple(INTERP_EXPR)
+
+Language = Literal["hscript", "python"]
+Interpolation = Literal["constant", "linear", "cubic", "bezier", "ease", "easein", "easeout", "spline"]
+
+MAX_KEYS = 500
+"""set_keyframes 한 번에 받을 키 수."""
 
 
 def _require_parm(path: str, name: str) -> hou.Parm:
@@ -74,7 +80,7 @@ def get_expression(path: str, name: str) -> dict[str, Any]:
 @tool()
 @undoable("Set expression")
 def set_expression(
-    path: str, name: str, expression: str, language: str = "hscript"
+    path: str, name: str, expression: str, language: Language = "hscript"
 ) -> dict[str, Any]:
     """파라미터에 식을 건다.
 
@@ -100,73 +106,122 @@ def set_expression(
 @tool()
 @undoable("Clear expression")
 def clear_expression(path: str, name: str, keep_value: bool = True) -> dict[str, Any]:
-    """파라미터의 식을 떼고 보통 값으로 되돌린다.
+    """파라미터의 식과 키프레임을 떼고 보통 값으로 되돌린다. **키 애니메이션도 함께 지워진다.**
+
+    Houdini 에서 식은 키프레임에 붙어 저장되므로 식을 떼는 방법은 키를 전부 지우는
+    것이다. 애니메이션을 남기고 싶으면 이 툴 대신 delete_keyframes 로 구간만 지운다.
+    결과의 removed_keyframes 로 몇 개가 사라졌는지 알려 준다.
 
     Args:
         path: 노드 경로.
         name: 파라미터 이름.
-        keep_value: 식이 마지막으로 낸 값을 그대로 남긴다.
+        keep_value: 식이 지금 프레임에서 낸 값을 그대로 남긴다.
     """
     parm = _require_parm(path, name)
     value = parm.eval()
+    removed = len(parm.keyframes())
     try:
         parm.deleteAllKeyframes()
     except hou.OperationFailed:
         pass
     if keep_value:
         parm.set(value)
-    return {"path": path, "name": name, "value": parm.eval()}
+    return {"path": path, "name": name, "value": parm.eval(), "removed_keyframes": removed}
+
+
+def _targets(node: hou.Node, name: str, value: Any) -> list[tuple[hou.Parm, Any]]:
+    """키를 찍을 (파라미터, 값) 목록. 벡터 이름(t)이면 성분으로 펼친다."""
+    parm = node.parm(name)
+    if parm is not None:
+        if isinstance(value, (list, tuple)):
+            raise ValueError(f"{parm.path()} 는 값 하나를 받습니다. 벡터면 튜플 이름(예: t)을 주세요.")
+        return [(parm, value)]
+    tuple_parm = node.parmTuple(name)
+    if tuple_parm is None:
+        raise ValueError(
+            f"{node.path()} 에 그런 파라미터가 없습니다: {name}. list_parms(search=...) 로 이름을 찾으세요."
+        )
+    if value is None:
+        return [(component, None) for component in tuple_parm]
+    if not isinstance(value, (list, tuple)) or len(value) != len(tuple_parm):
+        components = ", ".join(p.name() for p in tuple_parm)
+        raise ValueError(
+            f"{name!r} 은 성분 {len(tuple_parm)}개({components})짜리 벡터입니다. value 를 "
+            f"길이 {len(tuple_parm)} 리스트로 주거나 성분 이름으로 키를 찍으세요."
+        )
+    return list(zip(tuple_parm, value))
 
 
 @tool()
-@undoable("Set keyframe")
-def set_keyframe(
-    path: str,
-    name: str,
-    frame: float,
-    value: float | None = None,
-    expression: str | None = None,
-    interpolation: str = "cubic",
-) -> dict[str, Any]:
-    """파라미터에 키프레임을 찍는다.
+@undoable("Set keyframes")
+def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
+    """키프레임을 여러 개 한 번에 찍는다. 여러 파라미터·여러 프레임이 Undo 하나로 묶인다.
 
-    value 나 expression 중 하나를 준다. 둘 다 생략하면 그 프레임의 현재 값을
-    그대로 키로 굳힌다.
+    키 하나는 {parm, frame, value?, expression?, interpolation?, slope?} 이다.
+
+    - parm 에 벡터 이름(t, r, s)을 주면 value 를 [x, y, z] 로 받아 성분별로 찍는다.
+    - value 와 expression 을 둘 다 생략하면 그 프레임의 현재 값을 키로 굳힌다.
+    - interpolation: constant / linear / cubic / bezier / ease / easein / easeout / spline
+      (Hscript 채널 함수로 건다). expression 을 주면 그 식이 그대로 키의 식이 된다.
+    - slope 를 주면 키의 들어오고 나가는 기울기를 같은 값으로 건다(bezier·cubic 에서 의미).
+
+    OBJ 하나를 3개 키로 움직이는 것이 호출 한 번이다:
+    keys=[{"parm": "t", "frame": 1, "value": [0, 0, 0]}, {"parm": "t", "frame": 24, "value": [0, 5, 0]}]
 
     Args:
         path: 노드 경로.
-        name: 파라미터 이름.
-        frame: 프레임 번호.
-        value: 키의 값.
-        expression: 값 대신 걸 식.
-        interpolation: constant / linear / cubic / bezier / ease 등.
+        keys: 키 목록. 최대 500개. 각 항목의 parm 과 frame 은 필수.
     """
-    if interpolation not in INTERPOLATIONS:
-        raise ValueError(
-            f"interpolation 은 {', '.join(INTERPOLATIONS)} 중 하나여야 합니다: {interpolation!r}"
-        )
-    parm = _require_parm(path, name)
+    node = hou.node(path)
+    if node is None:
+        raise ValueError(f"그런 노드가 없습니다: {path}")
+    if not keys:
+        raise ValueError('keys 가 비어 있습니다. 예: [{"parm": "ty", "frame": 1, "value": 0}]')
+    if len(keys) > MAX_KEYS:
+        raise ValueError(f"키가 {len(keys)}개입니다. 한 번에 {MAX_KEYS}개까지 받습니다. 나눠서 부르세요.")
 
-    key = hou.Keyframe()
-    key.setFrame(frame)
-    if expression is not None:
-        key.setExpression(expression, hou.exprLanguage.Hscript)
-    else:
-        key.setValue(parm.evalAtFrame(frame) if value is None else value)
-        # Houdini 는 보간을 식으로 표현한다. linear() / cubic() / constant() 처럼.
-        key.setExpression(f"{INTERP_EXPR[interpolation]}()", hou.exprLanguage.Hscript)
+    planned: list[tuple[hou.Parm, float, Any, str | None, str, float | None]] = []
+    for index, key in enumerate(keys):
+        if "parm" not in key or "frame" not in key:
+            raise ValueError(f"keys[{index}] 에 parm 과 frame 이 있어야 합니다: {key}")
+        interpolation = str(key.get("interpolation", "cubic"))
+        if interpolation not in INTERPOLATIONS:
+            raise ValueError(
+                f"keys[{index}] 의 interpolation {interpolation!r} 는 모릅니다. "
+                f"쓸 수 있는 값: {', '.join(INTERPOLATIONS)}"
+            )
+        expression = key.get("expression")
+        slope = key.get("slope")
+        for parm, value in _targets(node, str(key["parm"]), key.get("value")):
+            planned.append((parm, float(key["frame"]), value, expression, interpolation, slope))
 
-    try:
-        parm.setKeyframe(key)
-    except hou.OperationFailed as exc:
-        raise ValueError(f"키프레임을 찍지 못했습니다: {exc}") from exc
+    written: dict[str, int] = {}
+    for parm, frame, value, expression, interpolation, slope in planned:
+        key = hou.Keyframe()
+        key.setFrame(frame)
+        if expression is not None:
+            key.setExpression(str(expression), hou.exprLanguage.Hscript)
+        else:
+            key.setValue(parm.evalAtFrame(frame) if value is None else float(value))
+            # Houdini 는 보간을 식으로 표현한다. linear() / cubic() / constant() 처럼.
+            key.setExpression(f"{INTERP_EXPR[interpolation]}()", hou.exprLanguage.Hscript)
+        if slope is not None:
+            key.setSlope(float(slope))
+            key.setInSlope(float(slope))
+        try:
+            parm.setKeyframe(key)
+        except hou.OperationFailed as exc:
+            raise ValueError(f"{parm.path()} 프레임 {frame:g} 에 키를 찍지 못했습니다: {exc}") from exc
+        written[parm.name()] = written.get(parm.name(), 0) + 1
 
     return {
-        "path": path,
-        "name": name,
-        "frame": frame,
-        "value": parm.evalAtFrame(frame),
-        "keyframes": len(parm.keyframes()),
+        "path": node.path(),
+        "comment": node.comment(),
+        "keys_written": len(planned),
+        "parms": {
+            name: {"keys_written": count, "keyframes": len(node.parm(name).keyframes())}
+            for name, count in written.items()
+        },
     }
 
 

@@ -1,14 +1,20 @@
 """영상 툴 - 프레임을 영상 하나로 굽고, 두 소스를 나란히 붙여 비교한다.
 
-    make_video      뷰포트 캡처·이미지 시퀀스·영상 파일을 영상 하나로
+    make_video      카메라 OpenGL 렌더·이미지 시퀀스·영상 파일을 영상 하나로
     compare_videos  두 소스를 나란히(또는 위아래로) 붙인 A/B 비교 영상
 
 영상 처리는 전부 `FFMPEG_BIN_PATH` 의 외부 ffmpeg 이 한다(ffmpeg.py 참고). 변수가
 없으면 두 툴 모두 아무것도 하기 전에 멈춘다.
 
+**결과물 영상은 ROP 으로 만든다.** source 를 생략하면 `/out` 에 OpenGL ROP 을
+만들거나 다시 써서(카메라·해상도·`$HIP/flip/<이름>.$F4.jpg`) 프레임을 굽고, 그
+시퀀스를 인코딩한다. ROP 이 씬에 남으므로 사람이 같은 프레임을 다시 뽑을 수 있다.
+뷰포트 flipbook 은 모델이 보는 확인용 캡처(viewport_snapshot, viewport_sequence)에만
+쓴다.
+
 스레드: 툴은 워커 스레드(affinity any)에서 돈다. 인코딩은 수십 초씩 걸리고,
-뷰포트 캡처는 프레임 수만큼 길어져 메인 스레드 한도(120초)를 넘기기 쉽다. 그래서
-`hou` 를 만지는 일(경로 전개, 프레임 한 장 캡처)만 조각내어 run_in_main_thread
+ROP 렌더는 프레임 수만큼 길어져 메인 스레드 한도(120초)를 넘기기 쉽다. 그래서
+`hou` 를 만지는 일(경로 전개, ROP 준비, 범위 렌더)만 조각내어 run_in_main_thread
 로 넘긴다. 조각 사이에 Houdini UI 도 멈추지 않는다.
 
 이미지 시퀀스는 concat 목록(ffconcat)으로 넘긴다. 파일 이름 패턴(image2)으로
@@ -24,19 +30,21 @@ zscale 은 입력·출력의 transfer·primaries·matrix 를 전부 적어야 �
 from __future__ import annotations
 
 import re
-import shutil
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
-from houdini_mcp import AFFINITY_ANY, run_in_main_thread, tool
+from houdini_mcp import AFFINITY_ANY, run_in_main_thread, tool, undoable
 
-from . import ffmpeg, paths, viewport
+from . import ffmpeg, paths, rop, viewport
 
 MAX_FRAMES = 2000
 """소스 하나에서 받을 프레임 수 상한."""
+
+MAX_FOREGROUND_FRAMES = 200
+"""source 를 생략했을 때 OpenGL ROP 으로 앞창에서 구울 프레임 수 상한."""
 
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif"})
 """영상 파일로 보는 소스 확장자. 나머지는 이미지 시퀀스로 본다."""
@@ -149,23 +157,69 @@ def _sequence_files(
     return filled, info
 
 
-def _capture_frame(frame: float, width: int, height: int, directory: Path, index: int) -> Path:
-    viewer = viewport._scene_viewer()
-    scratch = directory / f"capture_{index:06d}"
-    scratch.mkdir()
+def _viewport_camera() -> str | None:
+    """GUI 뷰포트가 카메라로 보고 있으면 그 경로."""
+    if not hou.isUIAvailable():
+        return None
     try:
-        # PNG 로 받으면 배경이 투명해 영상에서 검게 나온다(실측). JPG 는 뷰포트 배경이 남는다.
-        written = viewport._flipbook_frame(viewer, frame, width, height, scratch, image_format="jpg")
-        target = directory / f"frame.{index + 1:06d}.jpg"
-        shutil.move(str(written), str(target))
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    return target
+        camera = viewport._scene_viewer().curViewport().camera()
+    except (RuntimeError, hou.Error):
+        return None
+    return camera.path() if camera is not None else None
 
 
-def _playbar_state() -> tuple[float, tuple[float, float]]:
-    start, end = hou.playbar.frameRange()
-    return hou.frame(), (float(start), float(end))
+def _prepare_opengl_rop(
+    name: str, camera: str | None, width: int, height: int, start: float | None, end: float | None
+) -> dict[str, Any]:
+    """OpenGL ROP 을 만들거나 다시 쓰고 카메라·해상도·출력·범위를 건다."""
+    camera = camera or _viewport_camera()
+    if not camera:
+        cams = [n.path() for n in hou.node("/obj").allSubChildren() if n.type().name().startswith("cam")][:10]
+        raise ValueError(
+            "결과물 영상은 카메라로 렌더합니다. camera 에 카메라 경로를 주거나 "
+            "set_viewport_camera 로 뷰포트를 카메라에 맞춘 뒤 부르세요. 씬의 카메라: "
+            f"{', '.join(cams) or '(없음 - create_node 로 cam 을 만드세요)'}"
+        )
+    cam = hou.node(camera)
+    if cam is None:
+        raise ValueError(f"그런 카메라가 없습니다: {camera}")
+    first, last = hou.playbar.frameRange()
+    first = float(first) if start is None else float(start)
+    last = float(last) if end is None else float(end)
+    frames = _frame_list(first, last)
+    if len(frames) > MAX_FOREGROUND_FRAMES:
+        raise ValueError(
+            f"프레임이 {len(frames)}개입니다. 앞창 렌더는 {MAX_FOREGROUND_FRAMES}개까지입니다(메인 스레드 "
+            f"120초 제한). 긴 범위는 OpenGL ROP 을 run_rop(background=True) 로 구운 뒤 "
+            f"make_video(source='$HIP/flip/<이름>.$F4.jpg') 로 인코딩하세요."
+        )
+    node = rop.ensure_rop("/out", "opengl", f"{name}_flipbook", f"OpenGL frames for video {name}")
+    node.parm("camera").set(cam.path())
+    node.parm("tres").set(1)
+    node.parm("res1").set(int(width))
+    node.parm("res2").set(int(height))
+    rop.set_output(node, "picture", f"$HIP/flip/{name}.$F4.jpg")
+    rop.set_range(node, first, last, 1.0)
+    return {"rop": node.path(), "camera": cam.path(), "frames": frames}
+
+
+def _render_opengl_range(rop_path: str, frames: list[float]) -> list[Path]:
+    """OpenGL ROP 을 **한 번의 render() 호출로** 범위 전체를 굽는다.
+
+    프레임마다 render() 를 따로 부르면 hython 에서 두 번째 호출이 Vulkan 렌더러
+    안에서 죽는다(22.0.368 실측: GR_FillAttributesVK::createNormalAttribute 세그폴트).
+    범위를 한 번에 주면 멀쩡하다. 그래서 한 번에 굽고, 긴 범위는 앞에서 거절한다.
+    """
+    node = hou.node(rop_path)
+    try:
+        node.render(frame_range=(frames[0], frames[-1], 1.0), verbose=False)
+    except hou.OperationFailed as exc:
+        raise ValueError(f"{rop_path} 렌더가 실패했습니다: {exc}") from exc
+    written = [Path(node.parm("picture").evalAsStringAtFrame(frame)) for frame in frames]
+    missing = [p.as_posix() for p in written if not p.is_file()]
+    if len(missing) == len(written):
+        raise ValueError(f"{rop_path} 가 파일을 하나도 쓰지 않았습니다. 첫 경로: {missing[0]}")
+    return written
 
 
 # --------------------------------------------------------------------------
@@ -228,13 +282,13 @@ def _prepare_source(
     fps: float,
     exposure: float,
     directory: Path,
-    viewport_size: tuple[int, int] | None = None,
+    render: dict[str, Any] | None = None,
 ) -> Source:
     directory.mkdir()
     if source is None:
-        if viewport_size is None:
+        if render is None:
             raise ValueError("소스가 비어 있습니다. 영상 파일이나 프레임 시퀀스 경로를 주세요.")
-        files, info = _capture_viewport(start, end, viewport_size, directory)
+        files, info = _render_frames(render)
         return _image_source(ff, files, info, fps, exposure, directory)
 
     if _is_video_file(source):
@@ -251,24 +305,17 @@ def _prepare_source(
     return _image_source(ff, files, {"kind": "images", **info}, fps, exposure, directory)
 
 
-def _capture_viewport(
-    start: float | None, end: float | None, size: tuple[int, int], directory: Path
-) -> tuple[list[Path], dict[str, Any]]:
-    width, height = size
-    if not (16 <= width <= viewport.MAX_SIDE and 16 <= height <= viewport.MAX_SIDE):
-        raise ValueError(f"해상도는 한 변 16~{viewport.MAX_SIDE} 로 주세요: {width}x{height}")
-    original, (range_start, range_end) = run_in_main_thread(_playbar_state)
-    first = range_start if start is None else float(start)
-    last = range_end if end is None else float(end)
-    frames = _frame_list(first, last)
-    files: list[Path] = []
-    try:
-        for index, frame in enumerate(frames):
-            # 프레임마다 따로 넘긴다. 통째로 넘기면 메인 스레드 한도(120초)를 넘긴다.
-            files.append(run_in_main_thread(_capture_frame, frame, width, height, directory, index))
-    finally:
-        run_in_main_thread(hou.setFrame, original)
-    return files, {"kind": "viewport", "start": first, "end": last}
+def _render_frames(render: dict[str, Any]) -> tuple[list[Path], dict[str, Any]]:
+    """OpenGL ROP 으로 범위를 굽는다. 렌더는 메인 스레드에서 한 번에 한다."""
+    files = run_in_main_thread(_render_opengl_range, render["rop"], render["frames"])
+    return files, {
+        "kind": "opengl_rop",
+        "rop": render["rop"],
+        "camera": render["camera"],
+        "start": render["frames"][0],
+        "end": render["frames"][-1],
+        "sequence": files[0].parent.as_posix() if files else None,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -339,17 +386,19 @@ def make_video(
     fps: float = 24.0,
     width: int = 1280,
     height: int = 720,
+    camera: str | None = None,
     label: str | None = None,
     font_file: str | None = None,
     exposure: float = 0.0,
     crf: int = 18,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """뷰포트 캡처나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다.
+    """카메라 OpenGL 렌더나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다.
 
-    source 를 생략하면 현재 뷰포트를 start~end 프레임마다 캡처한다(GUI 필요).
-    끝나면 사용자의 현재 프레임으로 되돌린다. 시뮬레이션은 앞 프레임부터 계산되므로
-    처음 캡처할 때는 오래 걸린다.
+    source 를 생략하면 `/out/<output 이름>_flipbook` OpenGL ROP 을 만들거나 다시 써서
+    camera 로 start~end 를 `$HIP/flip/<이름>.$F4.jpg` 에 굽고 그것을 인코딩한다. ROP 이
+    씬에 남으므로 같은 프레임을 사람이 다시 뽑을 수 있다. 시뮬레이션은 앞 프레임부터
+    계산되므로 처음에는 오래 걸린다. 모델이 확인만 하려는 것이면 viewport_sequence 가 낫다.
 
     `FFMPEG_BIN_PATH` 환경변수(ffmpeg·ffprobe 가 든 bin 디렉토리)가 없으면 아무것도
     하지 않고 에러를 낸다.
@@ -357,11 +406,13 @@ def make_video(
     Args:
         output: 쓸 영상 경로. .mp4 / .mov / .mkv / .webm. $HIP 같은 변수를 써도 된다.
         source: 생략하면 뷰포트 캡처. 이미지 시퀀스는 `$HIP/render/beauty.$F4.exr` 나 `.../frame.%04d.png` 처럼 프레임 토큰이 든 경로. 영상 파일(.mp4 등)을 주면 라벨만 입혀 다시 굽는다.
-        start: 시작 프레임. 뷰포트 캡처에서 생략하면 플레이바 시작. 시퀀스에서 start/end 를 둘 다 생략하면 있는 파일을 전부 쓴다.
+        start: 시작 프레임. OpenGL 렌더에서 생략하면 플레이바 시작. 시퀀스에서 start/end 를 둘 다 생략하면 있는 파일을 전부 쓴다.
         end: 끝 프레임(포함).
         fps: 초당 프레임.
-        width: 뷰포트 캡처의 가로 픽셀. 시퀀스는 원본 크기를 쓴다.
-        height: 뷰포트 캡처의 세로 픽셀.
+        width: OpenGL 렌더의 가로 픽셀. 시퀀스는 원본 크기를 쓴다.
+        height: OpenGL 렌더의 세로 픽셀.
+        camera: OpenGL 렌더에 쓸 카메라. 예: /obj/shot_cam. 생략하면 뷰포트가 보고 있는
+            카메라(GUI). 카메라가 없으면 씬의 카메라 목록을 알려 주고 멈춘다.
         label: 왼쪽 위에 넣을 글자. 예: "flag loop - after relax"
         font_file: 라벨 폰트(.ttf/.ttc/.otf). 생략하면 영문은 ffmpeg 기본 글꼴, 한글이 있으면 OS 의 한글 글꼴을 찾는다.
         exposure: EXR·HDR 같은 선형 이미지에 더할 노출(스톱). 다른 이미지에는 쓰지 않는다.
@@ -374,12 +425,18 @@ def make_video(
     ffmpeg.require_filters(ff, ["fps", "scale", "setsar"] + (["drawtext"] if label else []))
     font = _fonts_for([label], font_file)
     target = run_in_main_thread(paths.prepare_output, output, overwrite)
+    render = None
+    if source is None:
+        if not (16 <= width <= viewport.MAX_SIDE and 16 <= height <= viewport.MAX_SIDE):
+            raise ValueError(f"해상도는 한 변 16~{viewport.MAX_SIDE} 로 주세요: {width}x{height}")
+        name = re.sub(r"[^A-Za-z0-9_]", "_", target.name.split(".")[0]) or "video"
+        # ROP 을 만들고 거는 일은 씬을 바꾸므로 Undo 하나로 묶는다(렌더는 Undo 대상이 아니다).
+        prepare = undoable("Prepare video ROP")(_prepare_opengl_rop)
+        render = run_in_main_thread(prepare, name, camera, width, height, start, end)
 
     with tempfile.TemporaryDirectory(prefix="hmcp_video_") as tmp:
         work = Path(tmp)
-        src = _prepare_source(
-            ff, source, start, end, fps, exposure, work / "source", viewport_size=(width, height)
-        )
+        src = _prepare_source(ff, source, start, end, fps, exposure, work / "source", render=render)
         text = _label_filter(label, font, src.height, work, "label")
         graph = (
             f"[0:v]{src.pre_filter}fps={fps:g},setsar=1{text},"
@@ -414,7 +471,7 @@ def compare_videos(
     output: str,
     label_a: str | None = "A",
     label_b: str | None = "B",
-    layout: str = "horizontal",
+    layout: Literal["horizontal", "vertical"] = "horizontal",
     start: float | None = None,
     end: float | None = None,
     fps: float = 24.0,
