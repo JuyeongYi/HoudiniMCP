@@ -2,11 +2,12 @@
 설치하고, 버전 관리한다.
 
     create      서브넷 → HDA, 정의 복사
-    interface   HDA **정의**의 파라미터 인터페이스 — 추가·승격·삭제·재배치
+    interface   HDA **정의**의 파라미터 인터페이스 — 추가·승격·수정·삭제·재배치
+    edit_loop   내용물 편집 루프 — 서브넷 묶기, 잠금 해제, 정의에 다시 굽기
     sections    정의 안의 섹션 — PythonModule, OnCreated 등 콜백 스크립트
-    manage      설치·해제·리로드·조회
+    manage      설치·해제·리로드·조회·Tab 메뉴/입력 개수 옵션
     vcs         Git 친화 디렉토리로 펼치고 다시 접기
-    check       인스턴스를 실제로 놓고 쿡해서 검증
+    check       인스턴스를 실제로 놓고 쿡해서 검증(입력 와이어링 포함)
 
 `houdini_mcp_base` 의 parmedit 과 경계가 다르다. 거기는 **노드 인스턴스 하나**에
 스페어 파라미터를 붙인다(그 노드에만 남는다). 여기는 **HDA 정의**의 인터페이스를
@@ -22,6 +23,7 @@ DialogScript 문자열을 손으로 조립하지 않는다.
 TOOL_MODULES = (
     "create",
     "interface",
+    "edit_loop",
     "sections",
     "manage",
     "vcs",

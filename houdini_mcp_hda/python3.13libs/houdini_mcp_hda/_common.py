@@ -30,8 +30,8 @@ from typing import Any
 
 import hou
 
-from houdini_mcp_base import paths
-from houdini_mcp_base.parmtemplate import component_names, describe_parm_template
+from . import paths
+from .parmtemplate import component_names, describe_parm_template
 
 EMBEDDED = "Embedded"
 """hip 파일 안에 박힌 정의의 라이브러리 경로. 디스크 파일이 아니다."""
@@ -119,6 +119,29 @@ def resolve_node_type(name: str) -> hou.NodeType:
             f"{name!r} 이 여러 카테고리에 있습니다. 카테고리를 붙여 주세요: {where}"
         )
     return found[0]
+
+
+def require_node(path: str) -> hou.Node:
+    """노드 경로로 hou.Node 를 찾는다. HDA 인스턴스여야 하는 자리에서 쓴다."""
+    node = hou.node(path)
+    if node is None:
+        raise ValueError(
+            f"그런 노드가 없습니다: {path}. "
+            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+        )
+    return node
+
+
+def require_hda_instance(path: str) -> tuple[hou.Node, hou.HDADefinition]:
+    """HDA 인스턴스 노드와 그 정의를 함께 찾는다. 편집 루프 툴들이 공통으로 쓴다."""
+    node = require_node(path)
+    definition = node.type().definition()
+    if definition is None:
+        raise ValueError(
+            f"{path} 는 {node.type().name()} 타입이라 HDA 가 아닙니다. "
+            f"디지털 에셋 인스턴스의 경로를 주거나 create_hda 로 먼저 구우세요."
+        )
+    return node, definition
 
 
 def type_components(definition: hou.HDADefinition) -> dict[str, str]:

@@ -19,12 +19,11 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Node.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base.parmtemplate import component_names
 
 from ._common import (
     TEMP_PREFIX,
@@ -33,6 +32,7 @@ from ._common import (
     make_container,
     require_definition,
 )
+from .parmtemplate import component_names
 
 NO_COOK = frozenset({"Driver"})
 """쿡이 곧 렌더/실행인 카테고리. 검증하느라 렌더를 돌리지 않는다."""
@@ -52,6 +52,78 @@ def _expected_parm_names(definition: hou.HDADefinition) -> list[str]:
 
     walk(definition.parmTemplateGroup().parmTemplates())
     return names
+
+
+TEST_INPUT_SHAPES = {"box": "box", "grid": "grid"}
+"""test_input 이 받는 이름 -> 만들 SOP 노드 타입. Sop 카테고리에서만 쓴다."""
+
+
+def _wire_inputs(
+    instance: hou.Node,
+    category: str,
+    inputs: list[str] | None,
+    test_input: str | None,
+) -> list[dict[str, Any]]:
+    """검증용 인스턴스에 입력을 건다. 건 자리들의 기록을 돌려준다.
+
+    Sop 카테고리에서 인스턴스와 다른 네트워크에 있는 입력은 임시
+    `object_merge` 로 끌어온다(실측: Sop 은 같은 부모 안의 노드만 바로
+    setInput 할 수 있다). 다른 카테고리는 경로를 바로 잇는다 — Lop/Vop 등은
+    보통 같은 네트워크 안에서 검증하기 때문이다.
+    """
+    wired: list[dict[str, Any]] = []
+    if test_input:
+        if category != "Sop":
+            raise ValueError(
+                f"test_input 은 Sop 카테고리에서만 씁니다({category} 아님). "
+                f"inputs 로 실제 노드 경로를 주세요."
+            )
+        shape = TEST_INPUT_SHAPES.get(test_input)
+        if shape is None:
+            raise ValueError(
+                f"test_input 은 {', '.join(TEST_INPUT_SHAPES)} 중 하나여야 합니다: "
+                f"{test_input!r}"
+            )
+        probe_input = instance.parent().createNode(
+            shape, node_name=f"{TEMP_PREFIX}_test_input"
+        )
+        instance.setInput(0, probe_input)
+        wired.append({"index": 0, "source": probe_input.path(), "kind": "test_input"})
+        return wired
+
+    for index, source in enumerate(inputs or []):
+        source_node = hou.node(source)
+        if source_node is None:
+            raise ValueError(
+                f"inputs[{index}] 에 그런 노드가 없습니다: {source}."
+            )
+        if category == "Sop" and source_node.parent() != instance.parent():
+            merge = instance.parent().createNode(
+                "object_merge", node_name=f"{TEMP_PREFIX}_input{index}"
+            )
+            merge.parm("objpath1").set(source_node.path())
+            instance.setInput(index, merge)
+            wired.append(
+                {
+                    "index": index,
+                    "source": source_node.path(),
+                    "kind": "object_merge",
+                    "via": merge.path(),
+                }
+            )
+        else:
+            try:
+                instance.setInput(index, source_node)
+            except hou.OperationFailed as exc:
+                raise ValueError(
+                    f"{source_node.path()} 를 입력 {index}에 물리지 못했습니다: {exc} "
+                    f"{category} 카테고리는 대부분 같은 네트워크 안의 노드만 입력으로 "
+                    f"받습니다 - 소스를 인스턴스와 같은 네트워크로 옮기거나, "
+                    f"Sop 카테고리 에셋이면 네트워크가 달라도 자동으로 "
+                    f"object_merge 로 끌어옵니다."
+                ) from exc
+            wired.append({"index": index, "source": source_node.path(), "kind": "direct"})
+    return wired
 
 
 def _geometry_stats(node: hou.Node) -> dict[str, Any] | None:
@@ -77,12 +149,21 @@ def _geometry_stats(node: hou.Node) -> dict[str, Any] | None:
 @tool()
 @undoable("Validate digital asset")
 def validate_hda(
-    target: str, parms: dict[str, Any] | None = None, frame: float | None = None
+    target: str,
+    parms: dict[str, Any] | None = None,
+    frame: float | None = None,
+    inputs: list[str] | None = None,
+    test_input: Literal["box", "grid"] | None = None,
 ) -> dict[str, Any]:
     """HDA 를 실제로 인스턴스화하고 쿡해서 동작하는지 확인한다. 임시 노드는 지운다.
 
     구운 직후, 인터페이스를 고친 뒤, `collapse_hda` 로 왕복한 뒤에 부른다.
     "만들어졌다"와 "동작한다"는 다르다.
+
+    입력이 필요한 에셋(`min_inputs>0`)은 `inputs` 나 `test_input` 없이 부르면
+    "Not enough sources" 로 실패한다 — 정상 동작이지 버그가 아니다. `inputs`
+    로 씬의 실제 노드를 물리거나(Sop 은 임시 object_merge 로 끌어온다),
+    `test_input="box"`(또는 "grid")로 즉석 테스트 지오메트리를 물린다.
 
     임시 컨테이너를 만들어 그 안에서만 돌리므로 사용자의 씬은 그대로다. 검증이
     실패해도 임시 노드는 지워진다. 그래서 이 툴에는 comment 를 받지 않는다 —
@@ -97,7 +178,17 @@ def validate_hda(
             (Sop/ns::brick_maker::1.0).
         parms: 쿡하기 전에 걸어 볼 파라미터. 예: {"size": 2.0}
         frame: 검증할 프레임. 생략하면 현재 프레임.
+        inputs: 인스턴스에 물릴 입력들의 노드 경로. 인덱스 순서대로. Sop 은
+            다른 네트워크의 노드라도 임시 object_merge 로 끌어온다.
+        test_input: 즉석 테스트 지오메트리. box / grid. Sop 카테고리에서만
+            쓴다. inputs 와 같이 주면 안 된다 — 하나만 고르세요.
     """
+    if inputs and test_input:
+        raise ValueError(
+            "inputs 와 test_input 을 같이 줄 수 없습니다. 실제 노드를 물리려면 "
+            "inputs, 즉석 테스트 지오메트리면 test_input 하나만 고르세요."
+        )
+
     definition = require_definition(target)
     node_type = definition.nodeType()
     if node_type is None:
@@ -123,6 +214,24 @@ def validate_hda(
                 f"못했습니다: {exc} 정의가 그 카테고리({category})에 맞는지 "
                 f"hda_info 로 확인하세요."
             ) from exc
+
+        wired_inputs = _wire_inputs(instance, category, inputs, test_input)
+        input_note: str | None = None
+        min_required = definition.minNumInputs()
+        if min_required > 0 and len(wired_inputs) < min_required:
+            if not wired_inputs:
+                input_note = (
+                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요합니다. "
+                    f"inputs 나 test_input 을 주지 않아 'Not enough sources' 로 실패할 "
+                    f"수 있습니다 — 이 에셋이 깨진 것이 아니라 검증 호출에 입력이 "
+                    f"빠진 것입니다."
+                )
+            else:
+                input_note = (
+                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요한데 "
+                    f"{len(wired_inputs)}개만 물렸습니다. test_input 은 입력 0번만 "
+                    f"뭅니다 - 나머지는 inputs 로 실제 노드 경로를 주세요."
+                )
 
         expected = _expected_parm_names(definition)
         actual = {parm.name() for parm in instance.parms()}
@@ -178,7 +287,10 @@ def validate_hda(
             "missing_parms": missing,
             "applied_parms": applied,
             "frame": hou.frame(),
+            "wired_inputs": wired_inputs,
         }
+        if input_note:
+            result["input_note"] = input_note
         if cook_error:
             result["cook_error"] = cook_error
         if category in NO_COOK:
