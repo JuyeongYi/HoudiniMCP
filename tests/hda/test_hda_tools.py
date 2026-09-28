@@ -164,6 +164,24 @@ class HdaToolsTest(unittest.TestCase):
     def test_edit_loop_saves_contents_from_unlocked_instance(self) -> None:
         self.assertTrue(self.result["editable"])
         self.assertTrue(self.result["contents_saved_to"])
+        self.assertEqual(
+            self.result["contents_save_note"], "Add extra detail sphere for variation"
+        )
+
+    def test_save_hda_contents_does_not_overwrite_definition_comment(self) -> None:
+        # save_hda_contents 는 정의 코멘트(에셋 설명)가 아니라 note 만 결과에
+        # 담아야 한다 - note 가 정의 코멘트를 덮어쓰던 회귀를 잡는다.
+        self.assertEqual(
+            self.result["comment_before_save"], self.result["comment_after_save"]
+        )
+        self.assertNotEqual(
+            self.result["comment_after_save"], "Add extra detail sphere for variation"
+        )
+
+    def test_save_hda_contents_bakes_inner_node_into_definition(self) -> None:
+        # 정의에 실제로 구워졌는지는 그 정의의 다른 인스턴스에도 extra_detail 이
+        # 나타나는지로 확인한다.
+        self.assertIn("extra_detail", self.result["new_instance_children"])
 
     def test_set_hda_options_changes_are_reported(self) -> None:
         self.assertEqual(
@@ -174,6 +192,9 @@ class HdaToolsTest(unittest.TestCase):
                 "tab_submenu": ["Krafton", "Regression"],
             },
         )
+        # hidden=True 는 세션에도 hou.NodeType.setHidden(True) 를 걸어 바로
+        # 반영해야 한다(정의의 Tools.shelf 저장과 별개).
+        self.assertTrue(self.result["options_hidden_session_hidden"])
         self.assertEqual(
             self.result["options_inputs_changed"],
             {
@@ -181,6 +202,8 @@ class HdaToolsTest(unittest.TestCase):
                 "tab_submenu": ["Krafton", "Regression"],
                 "min_inputs": 1,
                 "max_inputs": 1,
+                "label": "Wall Builder (Regression)",
+                "icon": "SOP_subnet",
             },
         )
 
@@ -201,6 +224,7 @@ class HdaToolsTest(unittest.TestCase):
     def test_hda_info_reflects_set_hda_options(self) -> None:
         self.assertEqual(self.result["hda_info_inputs"], {"min": 1, "max": 1})
         self.assertTrue(self.result["hda_info_preferred"])
+        self.assertEqual(self.result["hda_info_icon"], "SOP_subnet")
 
     def test_set_hda_section_writes_and_reads_back(self) -> None:
         self.assertIn("greet", self.result["python_module_contents"])

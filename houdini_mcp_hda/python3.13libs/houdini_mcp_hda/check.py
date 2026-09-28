@@ -112,7 +112,16 @@ def _wire_inputs(
                 }
             )
         else:
-            instance.setInput(index, source_node)
+            try:
+                instance.setInput(index, source_node)
+            except hou.OperationFailed as exc:
+                raise ValueError(
+                    f"{source_node.path()} 를 입력 {index}에 물리지 못했습니다: {exc} "
+                    f"{category} 카테고리는 대부분 같은 네트워크 안의 노드만 입력으로 "
+                    f"받습니다 - 소스를 인스턴스와 같은 네트워크로 옮기거나, "
+                    f"Sop 카테고리 에셋이면 네트워크가 달라도 자동으로 "
+                    f"object_merge 로 끌어옵니다."
+                ) from exc
             wired.append({"index": index, "source": source_node.path(), "kind": "direct"})
     return wired
 
@@ -209,13 +218,20 @@ def validate_hda(
         wired_inputs = _wire_inputs(instance, category, inputs, test_input)
         input_note: str | None = None
         min_required = definition.minNumInputs()
-        if min_required > 0 and not wired_inputs:
-            input_note = (
-                f"{node_type.name()} 은 입력이 최소 {min_required}개 필요합니다. "
-                f"inputs 나 test_input 을 주지 않아 'Not enough sources' 로 실패할 "
-                f"수 있습니다 — 이 에셋이 깨진 것이 아니라 검증 호출에 입력이 "
-                f"빠진 것입니다."
-            )
+        if min_required > 0 and len(wired_inputs) < min_required:
+            if not wired_inputs:
+                input_note = (
+                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요합니다. "
+                    f"inputs 나 test_input 을 주지 않아 'Not enough sources' 로 실패할 "
+                    f"수 있습니다 — 이 에셋이 깨진 것이 아니라 검증 호출에 입력이 "
+                    f"빠진 것입니다."
+                )
+            else:
+                input_note = (
+                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요한데 "
+                    f"{len(wired_inputs)}개만 물렸습니다. test_input 은 입력 0번만 "
+                    f"뭅니다 - 나머지는 inputs 로 실제 노드 경로를 주세요."
+                )
 
         expected = _expected_parm_names(definition)
         actual = {parm.name() for parm in instance.parms()}

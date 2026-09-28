@@ -8,11 +8,12 @@
     collapse_to_subnet   HDA 를 굽기 전 단계 - 흩어진 노드를 서브넷으로 묶는다
     set_hda_editable     인스턴스의 내용물 잠금을 풀거나 되돌린다
     save_hda_contents    푼 인스턴스의 내용을 정의에 굽고 .hda 파일에 저장한다
+                          (정의 코멘트는 건드리지 않는다 - `note` 는 기록용)
 
 전형적인 흐름: `create_hda` 로 굽는다 → 필요하면 `collapse_to_subnet` 으로
 먼저 노드를 묶는다 → `set_hda_editable(editable=True)` → 안의 노드를
-`create_node`/`connect` 등으로 고친다 → `save_hda_contents` → `validate_hda`
-로 확인한다.
+`create_node`/`connect` 등으로 고친다 → `save_hda_contents(path, note=...)` →
+`validate_hda` 로 확인한다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
 """
@@ -118,7 +119,7 @@ def set_hda_editable(path: str, editable: bool) -> dict[str, Any]:
 
 @tool()
 @undoable("Save HDA contents from instance")
-def save_hda_contents(path: str, comment: str, relock: bool = True) -> dict[str, Any]:
+def save_hda_contents(path: str, note: str, relock: bool = True) -> dict[str, Any]:
     """잠금을 푼 인스턴스의 내용물을 정의에 굽고 .hda 파일에 저장한다.
 
     Houdini UI 의 "Save Operator Type" 메뉴와 같은 일이다(`updateFromNode`).
@@ -129,19 +130,27 @@ def save_hda_contents(path: str, comment: str, relock: bool = True) -> dict[str,
 
     인터페이스(파라미터)는 건드리지 않는다 - 그건 `add_hda_parm` /
     `edit_hda_parm` / `promote_parm` 의 몫이다. 이 툴은 **내부 노드 그래프**만
-    정의로 옮긴다.
+    정의로 옮긴다. **정의 코멘트("이 에셋이 무엇을 하는지")도 건드리지 않는다**
+    - `create_hda` 때 단 코멘트가 그대로 남는다. `note` 는 이번에 무엇을
+    고쳤는지 남기는 기록일 뿐이고, 이 결과의 `note` 필드에만 담긴다(정의에
+    저장되지 않는다). 예전 버전은 이 인자 이름이 `comment` 였고 정의 코멘트를
+    덮어써서 에셋의 존재 이유가 지워졌다 - 그래서 이름과 동작을 바꿨다.
 
     Args:
         path: 편집을 푼 HDA 인스턴스의 노드 경로.
-        comment: 무엇을 왜 고쳤는지. 영어로. 정의 코멘트에 남는다.
+        note: 이번에 무엇을 왜 고쳤는지. 영어로. 정의 코멘트는 그대로 두고
+            결과에만 담긴다.
         relock: True 면 저장한 뒤 인스턴스를 다시 잠근다. False 면 계속
             편집할 수 있게 풀어 둔다.
     """
-    require_comment(comment)
+    if not note or not note.strip():
+        raise ValueError(
+            "note 가 비어 있습니다. 이번에 무엇을 왜 고쳤는지 영어로 적어 주세요. "
+            "정의 코멘트(에셋 설명)는 건드리지 않으니 그건 다시 적을 필요 없습니다."
+        )
     node, definition = require_hda_instance(path)
 
     definition.updateFromNode(node)
-    definition.setComment(comment.strip())
     saved = persist(definition)
     if relock:
         node.matchCurrentDefinition()
@@ -152,6 +161,7 @@ def save_hda_contents(path: str, comment: str, relock: bool = True) -> dict[str,
         "definition": definition_summary(definition),
         "interface": describe_group(group),
         "interface_parm_count": interface_parm_count(group),
+        "note": note.strip(),
         "relocked": relock,
         "saved_to": saved,
         "next": "validate_hda 로 실제 인스턴스를 놓아 확인하세요.",

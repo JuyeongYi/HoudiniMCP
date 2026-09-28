@@ -140,14 +140,33 @@ def main() -> int:
     instance_node = hou.node(asset_path)
     instance_node.createNode("sphere", node_name="extra_detail")
 
+    comment_before_save = run("hda_info", target=asset_path)["definition"]["comment"]
+
     saved_contents = run(
         "save_hda_contents",
         path=asset_path,
-        comment="Add extra detail sphere for variation",
+        note="Add extra detail sphere for variation",
         relock=True,
     )
     out["contents_children_after_save"] = saved_contents["interface_parm_count"]
     out["contents_saved_to"] = bool(saved_contents["saved_to"])
+    out["contents_save_note"] = saved_contents["note"]
+
+    # save_hda_contents 가 정의 코멘트(에셋 설명)를 건드리지 않는지 - note 를
+    # 정의 코멘트 자리에 덮어쓰던 회귀를 잡는다.
+    comment_after_save = run("hda_info", target=asset_path)["definition"]["comment"]
+    out["comment_before_save"] = comment_before_save
+    out["comment_after_save"] = comment_after_save
+
+    # save_hda_contents 가 실제로 내부 노드를 정의에 굽는지 - 새 인스턴스를
+    # 하나 더 놓아 그 안에 extra_detail 이 있는지로 확인한다(updateFromNode 가
+    # 그 인스턴스만이 아니라 정의 자체를 바꿨는지 보는 것).
+    other_instance = geo.createNode(instance_node.type().name(), node_name="wall_builder_check")
+    # 갓 만든 잠긴 인스턴스는 matchCurrentDefinition 을 부르기 전까지 내용물이
+    # 비어 보인다(실측) - 이건 검증 도구의 사정일 뿐, save_hda_contents 가
+    # 굽는 대상은 이 인스턴스가 아니라 정의라서 상관없다.
+    other_instance.matchCurrentDefinition()
+    out["new_instance_children"] = sorted(child.name() for child in other_instance.children())
 
     # --- Tab 메뉴/입력 개수 옵션 --------------------------------------------
     options_hidden = run(
@@ -158,9 +177,16 @@ def main() -> int:
         tab_submenu=["Krafton", "Regression"],
     )
     out["options_hidden_changed"] = options_hidden["changed"]
+    out["options_hidden_session_hidden"] = options_hidden["session_hidden"]
 
     options_inputs = run(
-        "set_hda_options", target=asset_path, hidden=False, min_inputs=1, max_inputs=1
+        "set_hda_options",
+        target=asset_path,
+        hidden=False,
+        min_inputs=1,
+        max_inputs=1,
+        label="Wall Builder (Regression)",
+        icon="SOP_subnet",
     )
     out["options_inputs_changed"] = options_inputs["changed"]
 
@@ -184,6 +210,7 @@ def main() -> int:
     info = run("hda_info", target=asset_path)
     out["hda_info_inputs"] = info["inputs"]
     out["hda_info_preferred"] = info["preferred"]
+    out["hda_info_icon"] = info["icon"]
 
     # --- 섹션 ---------------------------------------------------------------
     run(
