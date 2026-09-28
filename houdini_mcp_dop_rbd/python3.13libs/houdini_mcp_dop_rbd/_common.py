@@ -78,7 +78,8 @@ def _pieces(geo: hou.Geometry, path: str) -> Pieces:
     - packed: assemble, 솔버 출력(packed 입력일 때). 프림 하나가 조각 하나.
     - polygons: rbdmaterialfracture, voronoifracture 출력. 같은 name 프림이 조각 하나.
       RBD Bullet Solver 는 이것을 스스로 packed 로 만든다(실측).
-    - points: RBD Bullet Solver 의 Simulation Points. 점 하나가 조각 하나. 가장 가볍다.
+    - points: DOP Import(Import Style=Create Points to Represent Objects) 출력.
+      점 하나가 조각 하나. 가장 가볍다.
     """
     total = geo.intrinsicValue("primitivecount")
     packed = geo.countPrimType(hou.primType.PackedPrim)
@@ -232,34 +233,61 @@ def constraint_type_values(geo: hou.Geometry) -> tuple[str, list[str], bool] | N
     return None
 
 
-def constraint_param_distributions(
-    geo: hou.Geometry, type_attrib: str, type_values: list[str]
-) -> dict[str, dict[str, dict[str, float] | None]]:
-    """constraint_name 값별로 그 종류에 맞는 파라미터 어트리뷰트 분포를 낸다.
+def _attrib_values_at(geo: hou.Geometry, attrib: str, idx: numpy.ndarray) -> numpy.ndarray | None:
+    if geo.findPrimAttrib(attrib) is None:
+        return None
+    return numpy.asarray(geo.primFloatAttribValues(attrib), dtype=numpy.float64)[idx]
 
-    TYPE_PARAM_ATTRIBS 에 없는 종류(커스텀 이름)는 건너뛴다 - 어떤 어트리뷰트를
-    봐야 할지 모르기 때문이다. type_attrib 이 constraint_name 이 아니면(name
-    폴백) 값이 실제 종류 이름과 안 맞을 수 있어 그대로 비운다.
+
+def infer_constraint_type(geo: hou.Geometry, name: str, idx: numpy.ndarray) -> str | None:
+    """constraint_name 값 하나가 실제로 glue/hard/soft 중 무엇인지 정한다.
+
+    rbdconstraintproperties 는 glue_constraintname/hard_constraintname/
+    soft_constraintname 으로 이름을 바꿀 수 있어(실측) 이름만으로는 모른다.
+    이름이 glue/hard/soft 면 그대로 믿고, 아니면 실린 파라미터로 가른다 -
+    합친(merge) 지오메트리에서는 다른 종류의 어트리뷰트도 기본값 0 으로 존재하므로
+    존재 여부가 아니라 그 프림들에서 0 이 아닌 값이 있는지로 본다.
+    strength → glue, stiffness/dampingratio → soft, cfm/erp → hard.
+    어느 것도 아니면 None(커스텀).
     """
-    if type_attrib != CONSTRAINT_NAME_ATTRIB:
-        return {}
+    lowered = name.lower()
+    if lowered in TYPE_PARAM_ATTRIBS:
+        return lowered
+    for type_name in ("glue", "soft", "hard"):
+        for attrib in TYPE_PARAM_ATTRIBS[type_name]:
+            values = _attrib_values_at(geo, attrib, idx)
+            if values is not None and values.size and numpy.any(values != 0):
+                return type_name
+    return None
+
+
+def constraint_type_indices(type_values: list[str]) -> dict[str, numpy.ndarray]:
     by_type: dict[str, list[int]] = {}
     for i, value in enumerate(type_values):
         by_type.setdefault(value, []).append(i)
-    out: dict[str, dict[str, dict[str, float] | None]] = {}
-    for type_name, indices in by_type.items():
-        attribs = TYPE_PARAM_ATTRIBS.get(type_name.lower())
-        if attribs is None:
-            continue
-        idx = numpy.asarray(indices)
+    return {k: numpy.asarray(v, dtype=numpy.int64) for k, v in by_type.items()}
+
+
+def constraint_param_distributions(
+    geo: hou.Geometry, type_attrib: str, type_values: list[str]
+) -> dict[str, dict[str, Any]]:
+    """constraint_name 값별로 추정 종류(inferred_type)와 그 종류의 파라미터 분포를 낸다.
+
+    종류는 infer_constraint_type 으로 정한다 - 이름을 바꾼 hard 제약("wall_hard")도
+    cfm/erp 로 hard 로 잡힌다. 종류를 못 정하면 inferred_type=None 이고 파라미터는
+    비운다. type_attrib 이 constraint_name 이 아니면(name 폴백) 값이 실제 종류
+    이름과 안 맞을 수 있어 통째로 비운다.
+    """
+    if type_attrib != CONSTRAINT_NAME_ATTRIB:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for type_name, idx in constraint_type_indices(type_values).items():
+        inferred = infer_constraint_type(geo, type_name, idx)
         params: dict[str, dict[str, float] | None] = {}
-        for attrib in attribs:
-            if geo.findPrimAttrib(attrib) is None:
-                params[attrib] = None
-                continue
-            values = numpy.asarray(geo.primFloatAttribValues(attrib), dtype=numpy.float64)
-            params[attrib] = _percentiles(values[idx])
-        out[type_name] = params
+        for attrib in TYPE_PARAM_ATTRIBS.get(inferred or "", ()):
+            values = _attrib_values_at(geo, attrib, idx)
+            params[attrib] = None if values is None else _percentiles(values)
+        out[type_name] = {"inferred_type": inferred, **params}
     return out
 
 

@@ -163,6 +163,19 @@ class DopRbdToolsTest(unittest.TestCase):
         # 프레임이 갈수록 제약이 줄어들어야(끊겨야) 한다.
         self.assertEqual(counts, sorted(counts, reverse=True))
         self.assertGreater(sim_break["broken_last"], 0)
+        # 제약은 path 가 아니라 따로 준 constraints 노드에서 읽었어야 한다.
+        self.assertEqual(sim_break["constraints_path"], sim_break["expected_constraints_path"])
+
+    def test_constraint_stats_infers_renamed_types_and_scopes_strength(self) -> None:
+        """이름을 바꾼 hard 제약도 cfm/erp 로 hard 로 추정하고, 최상위 strength 는
+        glue 프림만으로 잰다 - 합친 hard 프림의 기본값 0 이 섞이면 안 된다."""
+        merged = self.result["constraint_stats_merged"]
+        self.assertEqual(set(merged["by_type"]), {"Glue", "wall_hard"})
+        self.assertEqual(merged["inferred"], {"Glue": "glue", "wall_hard": "hard"})
+        self.assertEqual(merged["hard_params"], ["cfm", "erp", "inferred_type"])
+        self.assertEqual(merged["strength_scope"], "glue")
+        self.assertEqual(merged["strength"], merged["glue_strength"])
+        self.assertGreater(merged["strength"]["p1"], 0)
 
     def test_sop_level_rbd_bullet_solver_is_rejected(self) -> None:
         """확정 결정: SOP 레벨 RBD Bullet Solver 는 지원하지 않는다."""

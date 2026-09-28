@@ -108,21 +108,19 @@ def main() -> int:
     )
     breaking.cook(force=True)
 
-    # rbd_sim_report 는 한 노드에서 조각(output)과 제약(constraints_output)을 함께
-    # 읽는다. RBD Bullet Solver SOP 처럼 여러 출력을 가진 노드를 흉내 내려고 subnet
-    # 에 Output 노드 둘을 놓는다 - 0번은 조각(fall), 1번은 끊기는 제약(breaking).
-    multi = geo.createNode("subnet", node_name="fake_multi_output_sim")
-    import_pieces = multi.createNode("object_merge", node_name="import_pieces")
-    import_pieces.parm("objpath1").set(fall.path())
-    import_constraints = multi.createNode("object_merge", node_name="import_constraints")
-    import_constraints.parm("objpath1").set(breaking.path())
-    out_pieces = multi.createNode("output", node_name="output_pieces")
-    out_pieces.setInput(0, import_pieces)
-    out_pieces.parm("outputidx").set(0)
-    out_constraints = multi.createNode("output", node_name="output_constraints")
-    out_constraints.setInput(0, import_constraints)
-    out_constraints.parm("outputidx").set(1)
-    multi.setDisplayFlag(True)
+    # 이름을 바꾼 hard 제약("wall_hard")과 glue 를 합친 지오메트리 -
+    # rbdconstraintproperties 는 hard_constraintname 으로 이름을 바꿀 수 있다(실측).
+    # 이름이 glue/hard/soft 가 아니어도 cfm/erp 로 hard 로 추정해야 하고, 최상위
+    # strength 는 hard 프림에 생기는 기본값 0 없이 glue 프림만으로 재야 한다.
+    props_hard = geo.createNode("rbdconstraintproperties", node_name="renamed_hard_properties")
+    props_hard.setInput(0, assemble)
+    props_hard.setInput(1, connect)
+    props_hard.parm("constrainttype").set("hard")
+    props_hard.parm("hard_constraintname").set("wall_hard")
+    merged_constraints = geo.createNode("merge", node_name="merge_glue_and_hard")
+    merged_constraints.setInput(0, props, CONSTRAINT_OUTPUT)
+    merged_constraints.setInput(1, props_hard, CONSTRAINT_OUTPUT)
+    merged_constraints.cook(force=True)
 
     # --- rbd_piece_stats ----------------------------------------------------
     # connectadjacentpieces 의 출력은 point name(조각 연결)은 있지만
@@ -191,14 +189,17 @@ def main() -> int:
         "warnings": sim_report["warnings"],
     }
 
-    # 조각(0번)과 끊기는 제약(1번)을 한 번에 낸다 - RBD Bullet Solver SOP 처럼
-    # 여러 출력을 가진 노드를 subnet 의 Output 노드 둘로 흉내 냈다.
+    # 조각과 제약을 서로 다른 SOP 에서 읽는다 - dopnet·dopimport 는 출력이 하나뿐
+    # 이라 실제 워크플로에서는 제약을 DOP Import(Geometry Data Path=
+    # ConstraintGeometry)로 따로 가져온다. 여기서는 그 자리를 끊기는 가짜 제약이
+    # 대신한다.
     sim_report_break = run(
         "rbd_sim_report",
-        path=multi.path(),
+        path=fall.path(),
         start=1,
         end=6,
-        constraints_output=1,
+        constraints=breaking.path(),
+        constraints_output=0,
         moved_threshold=1e9,  # 이동은 안 보고 제약 끊김만 본다.
         output=0,
         limit=5,
@@ -206,6 +207,22 @@ def main() -> int:
     out["sim_report_break"] = {
         "constraints_by_frame": [row["constraints"] for row in sim_report_break["frames"]],
         "broken_last": sim_report_break["frames"][-1]["broken"],
+        "constraints_path": sim_report_break["constraints_path"],
+        "expected_constraints_path": breaking.path(),
+    }
+
+    merged_stats = run(
+        "rbd_constraint_stats", path=merged_constraints.path(), output=0, limit=5,
+    )
+    out["constraint_stats_merged"] = {
+        "by_type": merged_stats["by_type"],
+        "inferred": {
+            name: entry["inferred_type"] for name, entry in merged_stats["params_by_type"].items()
+        },
+        "hard_params": sorted(merged_stats["params_by_type"].get("wall_hard", {})),
+        "strength_scope": merged_stats["strength_scope"],
+        "strength": merged_stats["strength"],
+        "glue_strength": merged_stats["params_by_type"].get("Glue", {}).get("strength"),
     }
 
     # --- SOP 레벨 RBD Bullet Solver 는 거절한다(확정 결정) ---------------------

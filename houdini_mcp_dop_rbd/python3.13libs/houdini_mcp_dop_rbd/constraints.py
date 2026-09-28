@@ -40,6 +40,7 @@ from ._common import (
     constraint_counts_per_piece,
     constraint_param_distributions,
     constraint_strength_values,
+    constraint_type_indices,
     constraint_type_values,
 )
 
@@ -70,6 +71,13 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
       제약인데 strength 어트리뷰트가 없으면 - 대부분의 glue 는 RBD Constraint
       Properties 출력에 strength 를 직접 싣는다 - 정상이 아니라 RBD Constraint
       Properties 를 거치지 않았을 가능성으로 보고한다.
+
+    params_by_type 은 constraint_name 값마다 inferred_type(glue/hard/soft/None)
+    을 함께 준다. rbdconstraintproperties 는 제약 이름을 바꿀 수 있으므로(예:
+    "wall_hard") 이름이 glue/hard/soft 가 아니면 실린 파라미터로 종류를 정한다 -
+    strength→glue, stiffness/dampingratio→soft, cfm/erp→hard. 최상위 strength 는
+    glue 로 판정된 프림만으로 잰다(strength_scope="glue") - 합친 지오메트리의
+    hard/soft 프림에 생기는 기본값 0 이 분포를 끌어내리지 않게 한다.
 
     조각별 연결 수(per_piece)는 point name 이 있어야 나온다. constraint_name 은
     있어도 point name 이 없는 단계를 줄 수 있다 - 그럴 땐 per_piece 가 None 이고
@@ -125,21 +133,44 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
         if len(by_type) == 1:
             only = next(iter(by_type))
             hints.append(f"제약이 전부 {attrib_name}={only!r} 하나뿐입니다. 다른 종류를 섞을 계획이었다면 확인하세요.")
-            if only.lower() == "glue" and not result["params_by_type"].get(only, {}).get("strength"):
+        for type_name, entry in result["params_by_type"].items():
+            inferred = entry.get("inferred_type")
+            if inferred is None:
                 hints.append(
-                    "glue 제약인데 strength 어트리뷰트가 지오메트리에 없습니다 - RBD "
-                    "Constraint Properties 출력(1번)에서는 보통 strength 가 실립니다. "
+                    f"constraint_name={type_name!r} 은 glue/hard/soft 어느 파라미터도 실려 있지 "
+                    f"않아 종류를 정하지 못했습니다(커스텀). 파라미터 분포는 비웠습니다."
+                )
+            elif inferred == "glue" and not entry.get("strength"):
+                hints.append(
+                    f"glue 제약({type_name!r})인데 strength 어트리뷰트가 지오메트리에 없습니다 - "
+                    "RBD Constraint Properties 출력(1번)에서는 보통 strength 가 실립니다. "
                     "이 지오메트리가 그 노드를 거치지 않았을 가능성이 있습니다."
                 )
 
+    # 최상위 strength 는 glue 프림만으로 잰다. glue 와 hard/soft 를 합친 지오메트리
+    # 에서는 hard/soft 프림에도 strength 가 기본값 0 으로 생겨 분포가 약한 glue 처럼
+    # 아래로 끌린다. 종류를 모를 때(constraint_name 없음)만 전체 프림으로 잰다.
     strength_found = constraint_strength_values(geo)
+    result["strength_scope"] = None
     if strength_found is None:
         result["strength_attribute"] = None
         result["strength"] = None
     else:
         attrib_name, values = strength_found
         result["strength_attribute"] = attrib_name
-        result["strength"] = _percentiles(values)
+        glue_names = [
+            name for name, entry in result["params_by_type"].items()
+            if entry.get("inferred_type") == "glue"
+        ]
+        if type_found is not None and not type_found[2] and len(values) == total:
+            indices = constraint_type_indices(type_found[1])
+            picked = [indices[name] for name in glue_names]
+            glue_idx = numpy.concatenate(picked) if picked else numpy.zeros(0, dtype=numpy.int64)
+            result["strength"] = _percentiles(values[glue_idx])
+            result["strength_scope"] = "glue"
+        else:
+            result["strength"] = _percentiles(values)
+            result["strength_scope"] = "all"
 
     # 조각 연결(point "name")은 constraint_name 과 다른 지오메트리 단계에서만
     # 살아있는 경우가 있다 - 예를 들어 point name 을 지우는 후처리(attribdelete)를

@@ -71,22 +71,23 @@ RBD 조각을 시뮬 전에 점검한다. 시작하자마자 떨어질 조각을
 #### rbd_sim_report
 
 ```python
-rbd_sim_report(path: str, frames: list[float] | None = None, start: float = 1, end: float = 24, exclude: str = '', quiet_until: float | None = None, constraints_output: int | None = None, moved_threshold: float = 0.1, output: int = 0, group_by: str = '', limit: int = 10)
+rbd_sim_report(path: str, frames: list[float] | None = None, start: float = 1, end: float = 24, exclude: str = '', quiet_until: float | None = None, constraints: str | None = None, constraints_output: int | None = None, moved_threshold: float = 0.1, output: int = 0, group_by: str = '', limit: int = 10)
 ```
 
 RBD 시뮬을 프레임별로 읽어 무엇이 언제 움직이고 끊겼는지 돌려준다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `path` | `str` | 필수 | 시뮬 결과 조각을 내는 SOP. 예: dopimport, dopnet 안의 출력 SOP |
+| `path` | `str` | 필수 | 시뮬 결과 조각을 내는 SOP. 예: dopimport, SOP 레벨 dopnet 노드 |
 | `frames` | `list[float] \| None` | `None` | 볼 프레임들. 생략하면 start~end 를 12개쯤으로 나눈다. |
 | `start` | `float` | `1` | frames 를 생략했을 때 시작 프레임. |
 | `end` | `float` | `24` | frames 를 생략했을 때 끝 프레임. |
 | `exclude` | `str` | `''` | 통계에서 뺄 조각 이름 패턴. 공백으로 여러 개. 예: "projectile". 빠진 조각은 위치만 따로 보여 준다. |
 | `quiet_until` | `float \| None` | `None` | 이 프레임까지는 조각이 가만히 있어야 한다(보통 충돌 직전). |
-| `constraints_output` | `int \| None` | `None` | 제약 출력 번호. 생략하면 라벨에 Constraint 가 든 출력을 찾는다(RBD Bullet Solver 는 1). |
+| `constraints` | `str \| None` | `None` | 제약 지오메트리를 프레임별로 내는 SOP. 예: Geometry Data Path =ConstraintGeometry 로 둔 dopimport. 생략하면 path 노드의 다른 출력 중 라벨에 Constraint 가 든 것을 찾고, 없으면 제약은 세지 않는다. |
+| `constraints_output` | `int \| None` | `None` | 제약을 읽을 출력 번호. constraints 를 주면 그 노드의 포트(생략 시 0), 아니면 path 노드의 포트다. |
 | `moved_threshold` | `float` | `0.1` | 이보다 많이 움직이면 "움직였다" 로 센다(m). |
-| `output` | `int` | `0` | 조각을 읽을 출력 번호. RBD Bullet Solver 는 3(Simulation Points)이 조각마다 점 하나라 가장 빠르다. |
+| `output` | `int` | `0` | 조각을 읽을 출력 번호. dopimport·dopnet 은 0 뿐이다. 조각마다 점 하나만 보면 가장 빠르다 - DOP Import 를 Import Style=Create Points to Represent Objects 로 두고 그 경로를 path 로 준다. |
 | `group_by` | `str` | `''` | 조각별 문자열 어트리뷰트 이름. 주면 프레임마다 그 값별로 움직인 수를 나눠 준다(0번 출력에서 읽는다). 예: "part" - 지붕만 떨어지는지 벽도 밀리는지 가른다. |
 | `limit` | `int` | `10` | 목록에 담을 조각 수. 최대 50. |
 

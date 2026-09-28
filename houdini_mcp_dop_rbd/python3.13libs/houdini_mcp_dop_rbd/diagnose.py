@@ -11,13 +11,13 @@ name 으로 묶인 폴리곤, name 붙은 점(_common._pieces 참고).
     rbd_piece_stats      시뮬 전에 조각을 본다 - 실제 부피와 질량, 얇은 파편,
                          제약이 안 걸린 조각, 이웃 조각 사이 거리
     rbd_sim_report       시뮬을 프레임별로 읽는다 - 움직인 조각, 끊긴 제약,
-                         부딪히기 전에 움직인 것. base 에 아직 geometry_over_time
-                         같은 컨텍스트 무관 범용 프레임별 리더는 없다(이 팩
-                         작성 시점 기준) - 이쪽은 RBD 특화 리더다. quiet_until
-                         로 충돌 전 조기 붕괴를 잡고, 첫 스텝 제약 붕괴를 따로
-                         경고하고, 조각 표현 셋(packed/polygons/points)을 직접
-                         안다. base 가 나중에 범용 리더를 추가하면 이 툴과의
-                         관계를 다시 적는다.
+                         부딪히기 전에 움직인 것. 컨텍스트 무관 범용 프레임별
+                         어트리뷰트 통계는 base 의 geometry_over_time 이 한다 -
+                         이쪽은 RBD 특화 리더다. quiet_until 로 충돌 전 조기
+                         붕괴를 잡고, 첫 스텝 제약 붕괴를 따로 경고하고, 조각
+                         표현 셋(packed/polygons/points)과 점 출력의 pivot 기준
+                         자세 보정을 직접 안다. 이 팩은 완전 독립이라 base 를
+                         import 하지 않는다.
     (제약 종류·강도는 constraints.rbd_constraint_stats 참고)
 
 만든 계기(2026-09-13, 성 파괴 씬): 성이 투사체에 맞기 전부터 무너졌다. 원인을
@@ -32,9 +32,16 @@ name 으로 묶인 폴리곤, name 붙은 점(_common._pieces 참고).
   이름별로 합하면 정확하다(사면체 합과 소수점 넷째 자리까지 같다).
 - 조각 이름은 assemble 출력에서 점 어트리뷰트, 솔버 출력에서 프림 어트리뷰트다.
 - geometryAtFrame(frame, output) 은 사용자의 현재 프레임을 바꾸지 않는다.
-- RBD Bullet Solver 의 Simulation Points P(=pivot)는 시작 프레임에 bbox 중심이고
-  첫 스텝에 질량 중심으로 옮겨진다. 가만히 있는 조각이 2m 튄 것처럼 보였다(v 는
+- 조각마다 점 하나를 내는 출력(DOP Import 의 Import Style = Create Points to
+  Represent Objects, 곧 Bullet 솔버의 Simulation Points 와 같은 것)의 P(=pivot)는
+  시작 프레임에 bbox 중심이고 첫 스텝에 질량 중심으로 옮겨진다. 가만히 있는 조각이 2m 튄 것처럼 보였다(v 는
   0.005). 그래서 점 출력은 다음 프레임을 기준 자세로 삼는다.
+- dopnet SOP 과 dopimport/dopimportrecords SOP 은 출력이 하나뿐이다(실측,
+  outputLabels == ('Output 1',)). 그래서 제약 수는 조각과 같은 노드의 다른 포트가
+  아니라 **제약을 따로 가져오는 SOP**(rbd_sim_report 의 constraints)에서 읽는다.
+  SOP 레벨 솔버는 안에서 DOP Import(Import Style=Fetch, Geometry Data Path=
+  ConstraintGeometry)로 Constraint Network 지오메트리를 가져온다 - 같은 셋업을
+  dopnet 옆에 직접 두면 된다.
 - 조각이 거의 안 움직여도 glue 는 첫 스텝에 대량으로 끊길 수 있다(성 씬: 강도
   200000 에서 이동 0.01m 인데 62% 끊김). 끊김 수와 이동을 따로 봐야 한다.
 - 폴리곤 조각을 받을 때 솔버는 투사체의 density 어트리뷰트(점·프림)를 무시했다.
@@ -296,14 +303,27 @@ def _sample_frames(frames: Sequence[float] | None, start: float, end: float) -> 
     return picked
 
 
-def _constraint_port(node: hou.SopNode, requested: int | None, output: int) -> int | None:
-    labels = list(node.outputLabels())
+def _constraint_source(
+    node: hou.SopNode, constraints: str | None, requested: int | None, output: int
+) -> tuple[hou.SopNode, int] | None:
+    """제약 수를 읽을 (노드, 포트). 없으면 None.
+
+    constraints 가 주어지면 그 SOP 의 requested 포트(생략 시 0)다 - dopnet 기반
+    워크플로에서 쓰는 길이다(dopnet·dopimport 는 출력이 하나뿐이라 조각과 같은
+    노드에서 제약을 못 꺼낸다). 없으면 path 노드 자신의 다른 출력에서 찾는다 -
+    출력이 여럿인 SOP(예: subnet)용이다.
+    """
+    if constraints:
+        cnode = _require_sop(constraints)
+        port = 0 if requested is None else requested
+        _port(cnode, port)
+        return cnode, port
     if requested is not None:
         _port(node, requested)
-        return requested
-    for index, label in enumerate(labels):
+        return node, requested
+    for index, label in enumerate(node.outputLabels()):
         if index != output and "constraint" in label.lower():
-            return index
+            return node, index
     return None
 
 
@@ -342,6 +362,7 @@ def rbd_sim_report(
     end: float = 24,
     exclude: str = "",
     quiet_until: float | None = None,
+    constraints: str | None = None,
     constraints_output: int | None = None,
     moved_threshold: float = 0.1,
     output: int = 0,
@@ -352,10 +373,20 @@ def rbd_sim_report(
 
     dopnet 안의 Bullet RBD Solver DOP 이 낸 결과를 SOP 으로 읽어 온 것을 받는다
     (dopnet 자체의 진행·발산 확인은 houdini_mcp_dop 의 test_simulation). 조각은
-    packed 프림, name 으로 묶인 폴리곤, name 이 붙은 점(Simulation Points) 어느
-    것이든 된다. 폴리곤 조각의 위치는 bbox 중심이다. 첫 표본 프레임을 기준 자세로
-    삼아 조각마다 이동 거리를 재고, 제약 출력이 있으면 끊긴 수를 센다. 사용자의
-    현재 프레임은 바꾸지 않는다.
+    packed 프림, name 으로 묶인 폴리곤, name 이 붙은 점 어느 것이든 된다. 폴리곤
+    조각의 위치는 bbox 중심이다. 첫 표본 프레임을 기준 자세로 삼아 조각마다 이동
+    거리를 재고, constraints 를 주면 끊긴 제약 수를 센다. 사용자의 현재 프레임은
+    바꾸지 않는다.
+
+    범용 프레임별 어트리뷰트 통계는 base 의 geometry_over_time 을, RBD 특화 판단
+    (quiet_until 조기 붕괴, 첫 스텝 제약 붕괴, 점 출력 pivot 기준 자세 보정)은 이
+    툴을 쓴다.
+
+    dopnet·dopimport SOP 은 출력이 하나뿐이라 제약은 따로 가져와야 한다. dopnet
+    옆에 DOP Import SOP 을 하나 더 두고 Import Style=Fetch Geometry, Object
+    Mask=RBD 오브젝트, Geometry Data Path=ConstraintGeometry(Constraint Network
+    DOP 의 데이터 이름)로 두면 프레임마다 남은 제약 프림이 나온다 - 그 경로를
+    constraints 에 준다.
 
     무너지는 원인을 찾을 때 이렇게 쓴다.
     - quiet_until 에 충돌 프레임을 주면, 그 전에 움직인 조각을 이름·이동 방향과
@@ -365,18 +396,22 @@ def rbd_sim_report(
       제약 종류별 분포를 본다.
 
     Args:
-        path: 시뮬 결과 조각을 내는 SOP. 예: dopimport, dopnet 안의 출력 SOP
+        path: 시뮬 결과 조각을 내는 SOP. 예: dopimport, SOP 레벨 dopnet 노드
         frames: 볼 프레임들. 생략하면 start~end 를 12개쯤으로 나눈다.
         start: frames 를 생략했을 때 시작 프레임.
         end: frames 를 생략했을 때 끝 프레임.
         exclude: 통계에서 뺄 조각 이름 패턴. 공백으로 여러 개. 예: "projectile".
             빠진 조각은 위치만 따로 보여 준다.
         quiet_until: 이 프레임까지는 조각이 가만히 있어야 한다(보통 충돌 직전).
-        constraints_output: 제약 출력 번호. 생략하면 라벨에 Constraint 가 든
-            출력을 찾는다(RBD Bullet Solver 는 1).
+        constraints: 제약 지오메트리를 프레임별로 내는 SOP. 예: Geometry Data Path
+            =ConstraintGeometry 로 둔 dopimport. 생략하면 path 노드의 다른 출력 중
+            라벨에 Constraint 가 든 것을 찾고, 없으면 제약은 세지 않는다.
+        constraints_output: 제약을 읽을 출력 번호. constraints 를 주면 그 노드의
+            포트(생략 시 0), 아니면 path 노드의 포트다.
         moved_threshold: 이보다 많이 움직이면 "움직였다" 로 센다(m).
-        output: 조각을 읽을 출력 번호. RBD Bullet Solver 는 3(Simulation Points)이
-            조각마다 점 하나라 가장 빠르다.
+        output: 조각을 읽을 출력 번호. dopimport·dopnet 은 0 뿐이다. 조각마다 점
+            하나만 보면 가장 빠르다 - DOP Import 를 Import Style=Create Points to
+            Represent Objects 로 두고 그 경로를 path 로 준다.
         group_by: 조각별 문자열 어트리뷰트 이름. 주면 프레임마다 그 값별로 움직인 수를
             나눠 준다(0번 출력에서 읽는다). 예: "part" - 지붕만 떨어지는지 벽도
             밀리는지 가른다.
@@ -385,7 +420,7 @@ def rbd_sim_report(
     limit = max(1, min(int(limit), MAX_LIMIT))
     node = _require_sop(path)
     picked = _sample_frames(frames, start, end)
-    cport = _constraint_port(node, constraints_output, output)
+    csource = _constraint_source(node, constraints, constraints_output, output)
     skip = _patterns(exclude)
 
     rest: dict[str, numpy.ndarray] = {}
@@ -411,7 +446,7 @@ def rbd_sim_report(
             rest_pos = pos
             rest_frame_used = frame
             if pieces.kind == "points":
-                # Simulation Points 의 P 는 pivot 이다. 시작 프레임에는 bbox 중심이고 첫
+                # 조각별 점 출력(DOP Import Points 스타일)의 P 는 pivot 이다. 시작 프레임에는 bbox 중심이고 첫
                 # 스텝부터 질량 중심으로 옮겨져, 가만히 있는 조각도 수 m 튄 것처럼 보인다
                 # (실측: v 가 0.005 인데 P 가 2m 이동). 다음 프레임을 기준 자세로 삼는다.
                 rest_frame_used = frame + 1
@@ -458,8 +493,8 @@ def rbd_sim_report(
                 # 본관 전체가 +x 로 1.2m 밀렸는데 moved_1m 만 보면 붕괴처럼 보였다).
                 entry["mean_disp"] = [round(float(v), 2) for v in sums[key] / entry["count"]]
             row["by_group"] = by_group
-        if cport is not None:
-            count = _geometry(node, cport, frame).intrinsicValue("primitivecount")
+        if csource is not None:
+            count = _geometry(csource[0], csource[1], frame).intrinsicValue("primitivecount")
             if first_constraints is None:
                 first_constraints = count
             row["constraints"] = count
@@ -484,12 +519,13 @@ def rbd_sim_report(
     result: dict[str, Any] = {
         "path": node.path(),
         "rest_frame": rest_frame_used,
-        "constraint_output": cport,
+        "constraints_path": csource[0].path() if csource else None,
+        "constraint_output": csource[1] if csource else None,
         "frames": rows,
     }
 
     warnings: list[str] = []
-    if cport is not None and len(rows) > 1 and first_constraints:
+    if csource is not None and len(rows) > 1 and first_constraints:
         lost = first_constraints - rows[1]["constraints"]
         if lost / first_constraints > START_BREAK_WARN:
             span = (
