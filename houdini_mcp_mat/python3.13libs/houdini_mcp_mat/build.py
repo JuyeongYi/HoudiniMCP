@@ -1,10 +1,17 @@
-"""머티리얼과 셰이더 그래프를 만드는 툴.
+"""머티리얼을 만드는 툴.
 
-노드를 만들고 잇는 것으로 끝내지 않는다. 셰이더 입력은 이름이 42개씩 되고
-타입이 맞아야 하므로, 인덱스가 아니라 **이름으로 잇고 타입을 검사한다.**
+셰이더 노드를 잇고 끊는 것, 포트(입력·출력 이름과 타입)를 보는 것은 이 팩에
+전용 툴을 두지 않는다. 네트워크 종류를 가리지 않는 개념이라 base 가 맡는다
+(툴 중복 불허):
 
-셰이더 파라미터 값(색·벡터 포함)은 이 팩에 전용 툴을 두지 않는다. base 의
-`set_parms` 가 리스트 값을 parmTuple 로 받는다(툴 중복 불허).
+    잇기/끊기     base `connect_nodes` / `disconnect_input` — 포트 이름을 받고
+                  VOP 는 데이터 타입을 검사한다
+    포트 조회     base `node_info` 의 ports (인스턴스, 연결 상태 포함),
+                  `node_type_info` 의 ports (타입)
+    그래프 구조   base `network_graph` — 엣지에 포트 이름이 실린다
+
+셰이더 파라미터 값(색·벡터 포함)도 base 의 `set_parms` 가 리스트 값을
+parmTuple 로 받는다.
 
 Houdini 22 의 머티리얼 계열은 넷이다 (실측으로 정리).
 
@@ -23,7 +30,6 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-import hou
 
 from houdini_mcp import tool, undoable
 
@@ -33,11 +39,9 @@ from .common import (
     KIND_MATERIALX,
     KIND_PRINCIPLED,
     KIND_USD_PREVIEW,
-    connector_names,
     material_kind,
     node_summary,
     require_comment,
-    require_vop,
     set_comment,
     terminal_shader,
     vop_container,
@@ -120,149 +124,3 @@ def create_material(
             "assign_material 로 지오메트리에 겁니다."
         ),
     }
-
-
-def _resolve_input(node: hou.VopNode, name: str) -> int:
-    """입력 이름을 인덱스로. 없으면 무엇이 있는지 알려 준다."""
-    names = list(node.inputNames())
-    if name in names:
-        return names.index(name)
-    lowered = name.lower()
-    close = [candidate for candidate in names if lowered in candidate.lower()]
-    hint = f" 비슷한 것: {', '.join(close[:8])}" if close else ""
-    raise ValueError(
-        f"{node.path()} 에 {name!r} 이라는 입력이 없습니다.{hint} "
-        f"shader_graph 나 material_info 로 입력 목록을 먼저 보세요."
-    )
-
-
-def _resolve_output(node: hou.VopNode, name: str) -> int:
-    names = list(node.outputNames())
-    if name in names:
-        return names.index(name)
-    raise ValueError(
-        f"{node.path()} 에 {name!r} 이라는 출력이 없습니다. "
-        f"쓸 수 있는 출력: {', '.join(names) or '(없음)'}"
-    )
-
-
-@tool()
-@undoable("Connect shader")
-def connect_shader(
-    source: str, target: str, to_input: str, from_output: str = "out"
-) -> dict[str, Any]:
-    """셰이더 노드의 출력을 다른 셰이더의 입력에 **이름으로** 잇는다.
-
-    셰이더 노드는 입력이 수십 개라 인덱스로는 잘못 꽂기 쉽다. 이름으로 걸고,
-    거는 즉시 양쪽 타입을 확인해 돌려준다. 타입이 다르면 그대로 두지 않고
-    무엇을 끼워야 하는지 알려 준다.
-
-    Args:
-        source: 값을 내보내는 노드. 예: /mat/wall_stone/base_color_tex
-        target: 값을 받는 노드. 예: /mat/wall_stone/mtlxstandard_surface
-        to_input: target 의 입력 이름. 예: base_color, specular_roughness
-        from_output: source 의 출력 이름. MaterialX 노드는 대개 "out" 이다.
-    """
-    source_node = require_vop(source)
-    target_node = require_vop(target)
-
-    output_index = _resolve_output(source_node, from_output)
-    input_index = _resolve_input(target_node, to_input)
-
-    source_types = list(source_node.outputDataTypes())
-    target_types = list(target_node.inputDataTypes())
-    from_type = source_types[output_index] if output_index < len(source_types) else ""
-    to_type = target_types[input_index] if input_index < len(target_types) else ""
-
-    target_node.setNamedInput(to_input, source_node, from_output)
-
-    mismatch = bool(from_type and to_type and from_type != to_type)
-    result: dict[str, Any] = {
-        "source": source_node.path(),
-        "from_output": from_output,
-        "from_type": from_type,
-        "target": target_node.path(),
-        "to_input": to_input,
-        "to_type": to_type,
-        "type_match": not mismatch,
-    }
-    if mismatch:
-        # 끊지는 않는다. Houdini 가 암묵 변환을 하는 조합도 있기 때문이다.
-        # 대신 그대로 두면 안 되는 경우를 모델이 판단할 수 있게 알려 준다.
-        result["warning"] = (
-            f"타입이 다릅니다: {from_type} -> {to_type}. "
-            f"Houdini 가 변환해 주는 조합도 있지만, 의도한 것이 아니라면 "
-            f"mtlxconvert 나 mtlxseparate3c 같은 변환 노드를 사이에 넣으세요."
-        )
-    if target_node.errors():
-        result["errors"] = list(target_node.errors())
-    return result
-
-
-@tool()
-@undoable("Disconnect shader")
-def disconnect_shader(target: str, to_input: str) -> dict[str, Any]:
-    """셰이더 입력 하나를 이름으로 끊는다.
-
-    끊고 나면 그 입력은 노드의 파라미터 값을 쓴다. 끊은 뒤의 값을 함께
-    돌려주므로 결과가 어떻게 되는지 바로 알 수 있다.
-
-    Args:
-        target: 입력을 끊을 노드 경로.
-        to_input: 끊을 입력 이름. 예: base_color
-    """
-    node = require_vop(target)
-    index = _resolve_input(node, to_input)
-
-    removed = None
-    for connection in node.inputConnections():
-        if connection.outputName() == to_input:
-            removed = connection.inputNode().path()
-            break
-
-    node.setInput(index, None)
-
-    value: Any = None
-    parm_tuple = node.parmTuple(to_input)
-    parm = node.parm(to_input)
-    if parm_tuple is not None:
-        value = list(parm_tuple.eval())
-    elif parm is not None:
-        value = parm.eval()
-
-    return {
-        "path": node.path(),
-        "to_input": to_input,
-        "disconnected_from": removed,
-        "value_now_in_effect": value,
-    }
-
-
-@tool()
-def shader_inputs(path: str) -> dict[str, Any]:
-    """셰이더 노드가 받을 수 있는 입력과 낼 수 있는 출력을 타입과 함께 준다.
-
-    connect_shader 를 쓰기 전에 이름과 타입을 확인하는 용도다. 어느 입력에
-    이미 무엇이 물려 있는지도 함께 준다.
-
-    Args:
-        path: 셰이더 노드 경로.
-    """
-    node = require_vop(path)
-    connections = {
-        connection.outputName(): connection.inputNode().path()
-        for connection in node.inputConnections()
-    }
-    ports = connector_names(node)
-    for entry in ports["inputs"]:
-        source = connections.get(entry["name"])
-        if source is not None:
-            entry["connected_from"] = source
-    return {
-        "path": node.path(),
-        "type": node.type().name(),
-        "comment": node.comment(),
-        "render_mask": node.renderMask(),
-        **ports,
-    }
-

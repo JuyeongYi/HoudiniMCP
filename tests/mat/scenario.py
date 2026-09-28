@@ -85,20 +85,6 @@ def main() -> int:
                      "karma_exportable": karma["materialx_exportable"]}
     surface = wall["surface_shader"]
 
-    inputs = run("shader_inputs", path=surface)
-    out["shader_inputs_has_base_color"] = any(
-        entry["name"] == "base_color" for entry in inputs["inputs"])
-
-    constant = hou.node(wall["path"]).createNode("mtlxconstant", node_name="tint")
-    constant.parm("signature").set("color3")
-    connected = run("connect_shader", source=constant.path(), target=surface,
-                    to_input="base_color")
-    out["connect"] = {"type_match": connected["type_match"],
-                      "from_type": connected["from_type"]}
-    disconnected = run("disconnect_shader", target=surface, to_input="base_color")
-    out["disconnect_from"] = disconnected["disconnected_from"]
-    constant.destroy()
-
     # --- 텍스처 ------------------------------------------------------------
     color = run("assign_texture", material=wall["path"], to_input="base_color",
                 file=textures["color"], comment="Sandstone base color", usage="color",
@@ -162,8 +148,6 @@ def main() -> int:
     out["listed"] = sorted(entry["name"] for entry in listed["materials"])
     info = run("material_info", path=wall["path"])
     out["info_texture_count"] = len(info["textures"])
-    graph = run("shader_graph", path=wall["path"])
-    out["graph_nodes"] = len(graph["nodes"])
     validated = run("validate_material", path=wall["path"])
     out["validate"] = {"valid": validated["valid"], "problems": validated["problems"],
                        "exportable": validated["materialx"].get("exportable")}
@@ -173,7 +157,7 @@ def main() -> int:
     preset_dir = tmp / "presets"
     saved = run("save_material", material=wall["path"], file=(preset_dir / "wall_stone").as_posix())
     out["saved"] = {"valid": saved["materialx_valid"], "suffix": Path(saved["file"]).suffix}
-    presets = run("list_presets", directory=preset_dir.as_posix())
+    presets = run("list_material_presets", directory=preset_dir.as_posix())
     out["preset_count"] = presets["count"]
     loaded = run("load_material", file=saved["file"], parent="/mat", name="wall_stone_loaded",
                  comment="Wall stone reloaded from MaterialX")

@@ -108,16 +108,17 @@ class MatToolsTest(unittest.TestCase):
     def test_removed_tools_stay_removed(self) -> None:
         """다른 팩으로 흡수된 툴이 다시 생기지 않는다(툴 중복 불허)."""
         names = set(self.result["registered"])
-        for gone in ("texture_info", "set_material_parms", "texture_parm_colorspaces"):
+        # 셰이더 잇기·포트·그래프는 base 의 connect_nodes / disconnect_input /
+        # node_info(ports) / network_graph 가 맡는다. list_presets 는
+        # list_material_presets 로 개명됐다(base list_node_presets 와 혼동).
+        for gone in ("texture_info", "set_material_parms", "texture_parm_colorspaces",
+                     "shader_graph", "connect_shader", "disconnect_shader",
+                     "shader_inputs", "list_presets"):
             self.assertNotIn(gone, names)
 
     def test_create_material_wires_surface(self) -> None:
         self.assertTrue(self.result["create"]["surface_shader"].endswith("mtlxstandard_surface"))
         self.assertFalse(self.result["create"]["karma_exportable"])
-
-    def test_connect_and_disconnect_by_name(self) -> None:
-        self.assertTrue(self.result["connect"]["type_match"])
-        self.assertTrue(self.result["disconnect_from"].endswith("/tint"))
 
     def test_normal_map_goes_through_normalmap(self) -> None:
         texture = self.result["texture"]

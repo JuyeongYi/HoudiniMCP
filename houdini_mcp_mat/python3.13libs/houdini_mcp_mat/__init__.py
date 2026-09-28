@@ -8,8 +8,8 @@
     pxr (OpenUSD)      UsdShade 로 실제 바인딩 질의
     PyOpenColorIO 2.5  컬러스페이스 목록을 OCIO 설정에서
 
-    build      머티리얼·셰이더 노드 저작과 연결
-    query      머티리얼 조회·그래프 구조·MaterialX 검증
+    build      머티리얼 저작 (셰이더 잇기·포트 조회·그래프 구조는 base 툴)
+    query      머티리얼 조회·MaterialX 검증
     assign     머티리얼 할당과 실제 바인딩 확인 (SOP 어트리뷰트 / LOP UsdShade)
     texture    텍스처 부착(노멀맵·디스플레이스먼트 배선 포함)과 OIIO 검사
     color      OCIO 컬러스페이스 조회와 지정

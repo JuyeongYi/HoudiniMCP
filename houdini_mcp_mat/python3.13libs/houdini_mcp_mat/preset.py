@@ -152,8 +152,12 @@ def save_material(material: str, file: str) -> dict[str, Any]:
 
 
 @tool()
-def list_presets(directory: str = "$HIP/materials") -> dict[str, Any]:
-    """디렉토리의 MaterialX 문서를 나열한다. 안에 무엇이 들었는지까지.
+def list_material_presets(directory: str = "$HIP/materials") -> dict[str, Any]:
+    """디렉토리의 MaterialX(.mtlx) 문서를 나열한다. 안에 무엇이 들었는지까지.
+
+    노드 타입의 파라미터 프리셋(Houdini 의 Save Preset)이 아니다. 그것은 base 의
+    `list_node_presets` 가 본다. 이 툴은 save_material 로 저장한 머티리얼 파일을
+    load_material 로 되살리기 전에 고르는 용도다.
 
     파일 이름만 주지 않는다. 각 문서를 열어 노드그래프 이름, 노드 수, 출력을
     읽고 유효한지 검증한다.
@@ -368,7 +372,7 @@ def load_material(
     if not path.is_file():
         raise ValueError(
             f"MaterialX 문서가 없습니다: {path}. "
-            f"list_presets 로 디렉토리의 프리셋을 먼저 보세요."
+            f"list_material_presets 로 디렉토리의 프리셋을 먼저 보세요."
         )
 
     document = mx.createDocument()

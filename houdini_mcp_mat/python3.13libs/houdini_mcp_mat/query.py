@@ -36,9 +36,6 @@ from .common import (
 MAX_MATERIALS = 200
 """한 번에 돌려줄 머티리얼 수 상한. 넘으면 잘라내고 몇 개인지 알려 준다."""
 
-MAX_GRAPH_NODES = 200
-"""shader_graph 가 돌려줄 노드 수 상한."""
-
 
 # ---- 목록 ------------------------------------------------------------
 
@@ -203,7 +200,10 @@ def _assignment_users(material_path: str) -> list[dict[str, Any]]:
 def material_info(path: str) -> dict[str, Any]:
     """머티리얼 하나를 전부 본다 — 셰이더, 연결, 텍스처, 이 머티리얼을 거는 노드.
 
-    여러 번 왕복하지 않고 한 번에 판단할 수 있게 다 담는다.
+    여러 번 왕복하지 않고 한 번에 판단할 수 있게 다 담는다. 연결은 포트 이름
+    (from_output/to_input)으로 준다. 그래프 모양만 가볍게 볼 때는 base 의
+    `network_graph(path)`, 셰이더 노드 하나의 입력 이름·타입은 base `node_info` 의
+    ports 를 쓴다.
 
     Args:
         path: 머티리얼 노드 경로. 예: /mat/wall_stone
@@ -239,54 +239,6 @@ def material_info(path: str) -> dict[str, Any]:
         "errors": list(material.errors()),
         "warnings": list(material.warnings()),
     }
-
-
-@tool()
-def shader_graph(path: str, max_nodes: int = 100) -> dict[str, Any]:
-    """머티리얼 안의 셰이더 그래프 구조 — 노드와 연결.
-
-    material_info 보다 가볍다. 그래프가 어떻게 생겼는지만 볼 때 쓴다.
-
-    Args:
-        path: 머티리얼 노드 경로.
-        max_nodes: 돌려줄 노드 수 상한.
-    """
-    material = require_material(path)
-    limit = min(max_nodes, MAX_GRAPH_NODES)
-
-    nodes = []
-    edges = []
-    children = list(material.children())
-    for child in children[:limit]:
-        entry = {
-            "name": child.name(),
-            "type": child.type().name(),
-            "comment": child.comment(),
-        }
-        if child.type().name() in SUBNET_PLUMBING:
-            entry["role"] = "plumbing"
-        nodes.append(entry)
-        for connection in child.inputConnections():
-            edges.append(
-                {
-                    "from": connection.inputNode().name(),
-                    "from_output": connection.inputName(),
-                    "to": child.name(),
-                    "to_input": connection.outputName(),
-                }
-            )
-
-    result: dict[str, Any] = {
-        "path": material.path(),
-        "kind": material_kind(material),
-        "comment": material.comment(),
-        "nodes": nodes,
-        "edges": edges,
-    }
-    if len(children) > limit:
-        result["truncated"] = True
-        result["total_nodes"] = len(children)
-    return result
 
 
 # ---- 검증 ------------------------------------------------------------

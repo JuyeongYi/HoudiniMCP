@@ -166,24 +166,6 @@ def input_connections(node: hou.VopNode) -> list[dict[str, Any]]:
     return result
 
 
-def connector_names(node: hou.VopNode) -> dict[str, Any]:
-    """노드가 받을 수 있는 입력과 낼 수 있는 출력. 타입까지 함께."""
-    inputs = list(node.inputNames())
-    input_types = list(node.inputDataTypes())
-    outputs = list(node.outputNames())
-    output_types = list(node.outputDataTypes())
-    return {
-        "inputs": [
-            {"name": name, "type": input_types[i] if i < len(input_types) else ""}
-            for i, name in enumerate(inputs)
-        ],
-        "outputs": [
-            {"name": name, "type": output_types[i] if i < len(output_types) else ""}
-            for i, name in enumerate(outputs)
-        ],
-    }
-
-
 def set_comment(node: hou.Node, comment: str) -> None:
     """코멘트를 달고 네트워크 뷰에 보이게 한다."""
     node.setComment(comment.strip())

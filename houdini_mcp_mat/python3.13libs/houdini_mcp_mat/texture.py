@@ -350,7 +350,7 @@ def assign_texture(
         raise ValueError(
             f"{shader.path()} 에 {to_input!r} 이라는 입력도, 같은 이름의 파일 "
             f"파라미터도 없습니다.{hint} 쓸 수 있는 입력: {', '.join(names[:40])}. "
-            f"shader_inputs 로 타입까지 보세요."
+            f"base node_info 의 ports 로 입력 이름과 타입을 보세요."
         )
 
     input_type = list(shader.inputDataTypes())[names.index(to_input)]
