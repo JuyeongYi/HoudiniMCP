@@ -54,7 +54,7 @@ COP 노드의 결과 이미지를 보고 수치로 읽는다.
 #### cop_preview
 
 ```python
-cop_preview(nodes: list[str], frame: float | None = None, tile_size: int = 384, columns: int = 4, normalize: str = 'auto')
+cop_preview(nodes: list[str], frame: float | None = None, tile_size: int = 384, columns: int = 4, normalize: Literal['auto', 'on', 'off'] = 'auto')
 ```
 
 COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신한다.
@@ -65,7 +65,7 @@ COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신
 | `frame` | `float \| None` | `None` | 볼 프레임. 생략하면 현재 프레임. |
 | `tile_size` | `int` | `384` | 칸 하나의 한 변 픽셀. 이미지 비율은 유지한다. |
 | `columns` | `int` | `4` | 한 줄의 칸 수. |
-| `normalize` | `str` | `'auto'` | "auto", "on"(항상 범위로 늘림), "off"(항상 0..1 로 자름). |
+| `normalize` | `Literal['auto', 'on', 'off']` | `'auto'` | "auto", "on"(항상 범위로 늘림), "off"(항상 0..1 로 자름). |
 
 #### cop_layer_info
 
@@ -116,7 +116,7 @@ Copernicus 결과를 디스크로 굽는다.
 #### export_cop_layers
 
 ```python
-export_cop_layers(cop_path: str, outputs: list[str], file_pattern: str, frame_range: list[float] | None, comment: str, color: Literal['auto', 'raw', 'converted'] = 'auto', resolution: list[int] | None = None)
+export_cop_layers(cop_path: str, outputs: list[str], file_pattern: str, comment: str, frame_range: list[float] | None = None, color: Literal['auto', 'raw', 'converted'] = 'auto', resolution: list[int] | None = None)
 ```
 
 COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검증한다.
@@ -126,7 +126,7 @@ COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검�
 | `cop_path` | `str` | 필수 | 내보낼 COP 노드 경로. 예: "/img/tex/worley1" |
 | `outputs` | `list[str]` | 필수 | 내보낼 출력들. 이름(`cop_layer_info` 나 `cop_node_ports` 로 확인) 이나 숫자 인덱스 문자열. 예: ["dist1", "2"] |
 | `file_pattern` | `str` | 필수 | 출력 파일 경로 원문($HIP 등 변수 가능). 출력이 둘 이상이면 "{output}" 자리표시자가 있어야 한다(출력 이름으로 채운다). 여러 프레임을 구우면 "$F4" 같은 프레임 토큰도 있어야 한다. 예: "$HIP/tex/{output}.$F4.exr" |
-| `frame_range` | `list[float] \| None` | 필수 | [start] / [start, end] / [start, end, step]. 생략하면 현재 프레임 한 장만 굽는다. |
 | `comment` | `str` | 필수 | 만들거나 재사용하는 각 ROP 에 달 코멘트. 왜 이 내보내기가 있는지 나중에 씬을 여는 사람이 알 수 있어야 한다. |
-| `color` | `Literal['auto', 'raw', 'converted']` | `'auto'` | "auto"(출력의 typeInfo 로 판단 - Color 만 색 변환, 나머지는 raw), "raw"(전부 색 변환 없이), "converted"(전부 ROP 의 기본 OCIO 변환). 데이터 맵(높이·거칠기·노멀·마스크)은 raw 로 둬야 값이 그대로 남는다. |
-| `resolution` | `list[int] \| None` | `None` | [가로, 세로]. 주면 COP 네트워크 기본 해상도 대신 이 크기로 굽는다. |
+| `frame_range` | `list[float] \| None` | `None` | [start] / [start, end] / [start, end, step]. 생략하면 현재 프레임 한 장만 굽는다. |
+| `color` | `Literal['auto', 'raw', 'converted']` | `'auto'` | "auto"(기본), "raw"(전부 색 변환 없이), "converted"(전부 ROP 의 OCIO 변환). auto 규칙: typeInfo 가 Color 면 변환. RGB/RGBA 이고 typeInfo 가 Raw 면(constant·ramp 등 절차적 색은 대개 Raw 다) png/jpg/tga/bmp 로 쓸 때만 변환하고 EXR 등에는 raw 로 쓰며 `color_warning` 을 준다. Mono/UV/ID 와 노멀·위치·SDF 같은 데이터는 raw. RGB 데이터 맵을 PNG 로 쓸 때는 color="raw" 를 명시한다. |
+| `resolution` | `list[int] \| None` | `None` | [가로, 세로] 양의 정수(최대 16384). 주면 COP 네트워크 기본 해상도 대신 이 크기로 굽는다. |

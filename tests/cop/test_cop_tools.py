@@ -162,9 +162,12 @@ class CopToolsTest(unittest.TestCase):
     def test_validate_catches_real_type_mismatch_only(self) -> None:
         validate = self.result["validate"]
         self.assertFalse(validate["ok"])
-        # 4(직속) + subnet 자신 + subnet 안 노드 2개 = 7. subnet 의 자동 input/output
-        # 인터페이스 프록시는 세지 않는다(사용자가 이은 노드가 아니다).
-        self.assertEqual(validate["node_count"], 7)
+        # 4(직속) + rop_image + output + subnet 자신 + subnet 안 노드 2개 + subnet 의
+        # 자동 inputs/outputs 프록시 2개 = 11. 프록시와 output 은 타입 대조만 건너뛰고
+        # 에러·경고는 본다.
+        self.assertEqual(validate["node_count"], 11)
+        self.assertIn("/img/regression_cop/in_net_image_rop", validate["nodes"])
+        self.assertIn("/img/regression_cop/final_output", validate["nodes"])
         self.assertIn("type_mismatch", validate["issue_kinds"])
         self.assertIn("error", validate["issue_kinds"])
         # Mono -> Mono 로 이은 smooth_noise 는 안 걸려야 한다(오검출 없음). subnet
@@ -177,6 +180,11 @@ class CopToolsTest(unittest.TestCase):
             ],
         )
         self.assertGreater(validate["disconnected_count"], 0)
+
+    def test_node_ports_on_rop_cop_explains_instead_of_crashing(self) -> None:
+        rop = self.result["rop_ports"]
+        self.assertEqual(rop["input_names"], ["input1"])
+        self.assertIn("RopNode", rop["note"])
 
     def test_not_a_network_message_explains_scope(self) -> None:
         message = self.result["not_a_network_message"]
@@ -230,7 +238,25 @@ class CopToolsTest(unittest.TestCase):
         self.assertEqual(data["output_count"], 2)
         self.assertTrue(data["all_exist"])
 
+    def test_rgb_raw_layer_to_png_is_color_converted_by_auto(self) -> None:
+        """constant(RGB) 는 typeInfo=Raw 다. PNG 로는 auto 가 sRGB 로 변환해야 한다."""
+        data = self.result["export_rgb_auto"]
+        self.assertFalse(data["png_raw"])
+        self.assertIsNone(data["png_warning"])
+        self.assertGreater(data["png_avg"][0], 0.7)  # 선형 0.5 -> sRGB 약 0.735
+        # EXR 은 선형 포맷이라 raw 로 두되 경고한다.
+        self.assertTrue(data["exr_raw"])
+        self.assertIn('color="converted"', data["exr_warning"])
+
+    def test_file_cop_outputs_come_from_addaovs(self) -> None:
+        self.assertIn("addaovs", self.result["file_cop_no_outputs_message"])
+        self.assertIn("C", self.result["file_cop_after_addaovs"])
+
     # ---- 실패가 다음에 무엇을 할지 알려 주는가 ------------------------------
+
+    def test_bad_resolution_message_shows_an_example(self) -> None:
+        message = self.result["bad_resolution_message"]
+        self.assertIn("[2048, 2048]", message)
 
     def test_missing_placeholder_message_shows_an_example(self) -> None:
         message = self.result["missing_placeholder_message"]

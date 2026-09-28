@@ -28,6 +28,9 @@ from houdini_mcp import tool
 _PORT_PROBE_NET = "hmcp_cop_ports_probe"
 """cop_node_ports 가 쓰는 임시 copnet 이름. 매번 같은 이름을 재사용해 지운다."""
 
+_UNTYPED_PROXIES = ("input", "output")
+"""isInputCompatible 이 같은 타입에도 False 를 주는 노드 타입(validate_cop_network 참고)."""
+
 MAX_PORTS = 32
 """한 번에 읽어 줄 입출력 포트 수 상한. 포트가 그보다 많은 COP 노드는 없다."""
 
@@ -102,12 +105,19 @@ def cop_node_ports(node_type: str) -> dict[str, Any]:
                 node.cook()
             except hou.OperationFailed:
                 pass  # file COP 처럼 경로 없이는 쿡이 실패하는 것도 있다. 포트 이름은 읽힌다.
-            inputs = _ports(node.inputNames(), list(node.inputDataTypes()), node.inputLabels())
-            outputs = _ports(node.outputNames(), list(node.outputDataTypes()), node.outputLabels())
+            # Cop 카테고리에는 CopNode 가 아닌 것도 있다 - `rop_image` 는 copnet 안에
+            # 두는 ROP 이고 hou.RopNode 라 inputDataTypes() 가 없다(실측, 22.0.368).
+            # 타입이 붙은 이미지 포트가 없으니 이름만 주고 그렇게 알린다.
+            is_cop = isinstance(node, hou.CopNode)
+            in_types = list(node.inputDataTypes()) if is_cop else []
+            out_types = list(node.outputDataTypes()) if is_cop else []
+            inputs = _ports(node.inputNames(), in_types, node.inputLabels())
+            outputs = _ports(node.outputNames(), out_types, node.outputLabels())
+            node_class = type(node).__name__
         finally:
             container.destroy()
 
-    return {
+    result: dict[str, Any] = {
         "node_type": f"Cop/{node_type_obj.name()}",
         "label": node_type_obj.description(),
         "deprecated": bool(node_type_obj.deprecated()),
@@ -115,6 +125,13 @@ def cop_node_ports(node_type: str) -> dict[str, Any]:
         "inputs": inputs,
         "outputs": outputs,
     }
+    if not is_cop:
+        result["note"] = (
+            f"Cop/{node_type_obj.name()} 는 이미지 COP 이 아니라 {node_class} 입니다(copnet 안에 "
+            f"두는 ROP 등). 타입이 붙은 이미지 포트가 없어 data_type 은 '?' 입니다. "
+            f"파일로 굽는 것은 export_cop_layers(/out 의 `image` ROP)를 쓰세요."
+        )
+    return result
 
 
 def _require_cop_network(path: str) -> hou.Node:
@@ -146,6 +163,9 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
       안 되는 것만 잡는다
     - 연결되지 않은 입력 - 필수인지는 알 수 없어 정보로만 준다(`mask`, `size_ref`
       처럼 비어 있어도 되는 입력이 흔하다)
+    - copnet 안의 `rop_image`(ROP) 는 이미지 COP 이 아니라 타입 대조 없이 에러·경고와
+      빈 입력만 본다. `output`/`input` 노드도 타입 대조만 건너뛴다(Houdini 판정이 틀린다)
+    - `nodes` 에 실제로 본 노드 경로를 준다
 
     `dcc-mcp-houdini` 의 같은 이름 툴과 달리 캐시된 에러만 읽지 않고 실제로
     타입을 대조한다(설계 문서 참고).
@@ -163,15 +183,15 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
     # isEditable()==False), 그건 구현 디테일이지 사용자가 이은 노드가 아니다.
     # 실측(Houdini 22.0.368): recurse_in_locked_nodes=True 로 두면 worleynoise
     # 하나가 3개 노드로 부풀어 node_count 가 틀어진다.
-    # subnet 마다 자동으로 생기는 인터페이스 프록시 노드(타입 이름 "input"/"output")도
-    # 뺀다 - 사용자가 이은 노드가 아니라 subnet 경계 그 자체이고, 실측(Houdini
-    # 22.0.368)으로 subnet 외부 입력이 안 이어진 채로도 "outputs" 가 "inputs" 를
-    # 기본 통과 연결로 물고 있는데, 이 기본 연결에서조차 isInputCompatible 이
-    # 같은 타입(RGBA -> RGBA)을 False 로 돌려준다 - 거짓 type_mismatch 가 난다.
+    # 타입 이름 "input"/"output" 인 노드(subnet 인터페이스 프록시 "inputs"/"outputs",
+    # 그리고 사용자가 놓는 Cop/output·Cop/input)는 **타입 대조만** 건너뛴다.
+    # 실측(Houdini 22.0.368): 이 노드들은 inputNames() 가 비어 있는데도 연결을
+    # 물고 있고, 같은 타입(RGBA -> RGBA, RGB -> Output)조차 isInputCompatible 이
+    # False 를 돌려준다 - 대조하면 거짓 type_mismatch 가 난다. 에러·경고는 그대로
+    # 모은다(노드를 통째로 빼면 최상위 Output 노드의 쿡 에러가 사라진다 - 감사 지적).
     nodes = [
         child for child in net.allSubChildren(recurse_in_locked_nodes=False)
         if child.type().category().name() == "Cop"
-        and child.type().name() not in ("input", "output")
     ]
     if not nodes:
         raise ValueError(f"{path} 안에 COP 노드가 없습니다.")
@@ -180,7 +200,11 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
     disconnected: list[dict[str, Any]] = []
 
     for node in nodes:
-        if cook:
+        # Cop 카테고리의 `rop_image` 는 hou.RopNode 다 - inputDataTypes()/
+        # isInputCompatible 이 없다(실측 AttributeError). 쿡(=렌더 위험)과 타입
+        # 대조는 하지 않고 에러·경고와 빈 입력만 본다.
+        is_cop = isinstance(node, hou.CopNode)
+        if cook and is_cop:
             try:
                 node.cook()
             except hou.OperationFailed:
@@ -190,15 +214,18 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
         for message in node.warnings():
             issues.append({"node": node.path(), "kind": "warning", "detail": message})
 
+        check_types = is_cop and node.type().name() not in _UNTYPED_PROXIES
         input_names = list(node.inputNames())
-        input_types = list(node.inputDataTypes())
+        input_types = list(node.inputDataTypes()) if is_cop else []
         connected: set[int] = set()
         for conn in node.inputConnections():
             idx = conn.inputIndex()
             connected.add(idx)
+            if not check_types:
+                continue
             source = conn.inputNode()
             out_idx = conn.outputIndex()
-            if node.isInputCompatible(idx, source, out_idx):
+            if not isinstance(source, hou.CopNode) or node.isInputCompatible(idx, source, out_idx):
                 continue
             source_types = list(source.outputDataTypes())
             source_type = source_types[out_idx] if out_idx < len(source_types) else "?"
@@ -233,6 +260,7 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
         "network": net.path(),
         "cooked": cook,
         "node_count": len(nodes),
+        "nodes": [node.path() for node in nodes],
         "ok": not issues,
         "issues": issues,
         "disconnected_inputs": disconnected,

@@ -15,8 +15,9 @@
 - heighttonormal 의 offset 노멀은 typeInfo OffsetNormal, 값 0..1 이다.
 - 버퍼는 (y, x) 순서로 쌓이고(bufferIndex(x, y) 와 일치), 버퍼 y=0 이 이미지
   아래쪽이다(bufferToImage(0,0) 의 y 가 -1). 그림으로 만들 때 행을 뒤집는다.
-- file COP 은 쿡해도 outputLabels() 가 비어 있었다. 파일 레이어를 출력으로 따로
-  잡아 줘야 하는 것으로 보이며, 이 툴은 출력이 없으면 그렇게 알린다.
+- file COP 은 filename 을 걸고 쿡해도 outputLabels() 가 비어 있다. 출력은 `aovs`
+  멀티파라미터(aov#/type#/...)로 정해지고, `addaovs` 버튼을 누르면 파일의 레이어
+  (PNG 면 C, RGB)로 채워진다. 출력이 없으면 이 절차를 알린다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ImageLayer.html
 """
@@ -25,7 +26,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import hou
 import numpy
@@ -77,7 +78,12 @@ def _resolve(spec: str) -> tuple[hou.CopNode, int]:
         pass
     labels = list(node.outputLabels())
     if not labels:
-        raise ValueError(f"{path} 에는 출력이 없습니다. 출력 노드(rop_image 등)가 아니라 이미지를 내는 노드를 주세요.")
+        hint = (
+            " file COP 은 filename 을 건 뒤 `addaovs` 버튼을 눌러야 파일 레이어가 출력으로 생깁니다."
+            if node.type().name() == "file"
+            else " Cop/output 같은 끝 노드가 아니라 이미지를 내는 노드(예: 그 앞 노드)를 주세요."
+        )
+        raise ValueError(f"{path} 에는 출력이 없습니다.{hint}")
     if not output:
         index = 0
     elif output.isdigit():
@@ -187,7 +193,7 @@ def cop_preview(
     frame: float | None = None,
     tile_size: int = 384,
     columns: int = 4,
-    normalize: str = "auto",
+    normalize: Literal["auto", "on", "off"] = "auto",
 ) -> Any:
     """COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신한다.
 
@@ -214,8 +220,6 @@ def cop_preview(
         raise ValueError('nodes 가 비어 있습니다. 예: ["/img/tex/noise1"]')
     if len(nodes) > MAX_TILES:
         raise ValueError(f"노드가 {len(nodes)}개입니다. 한 장에 최대 {MAX_TILES}개까지 봅니다.")
-    if normalize not in ("auto", "on", "off"):
-        raise ValueError(f'normalize 는 "auto", "on", "off" 중 하나입니다: {normalize}')
     columns = max(1, min(int(columns), len(nodes)))
     rows = -(-len(nodes) // columns)
     if tile_size < 64 or max(tile_size * columns, tile_size * rows) > MAX_SIDE:

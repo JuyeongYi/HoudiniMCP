@@ -81,6 +81,14 @@ def main() -> int:
     nested_mismatched = nested_subnet.createNode("blur", "nested_mismatched_input")
     nested_mismatched.setInput(0, nested_sopimport, 0)  # Geometry -> Mono, 중첩
 
+    # copnet 안의 ROP COP(`rop_image`, hou.RopNode) - inputDataTypes() 가 없어
+    # validate_cop_network 가 AttributeError 로 죽었다(재감사 지적).
+    in_net_rop = net.createNode("rop_image", "in_net_image_rop")
+    in_net_rop.setInput(0, blur, 0)
+    # 사용자가 놓는 최상위 Cop/output - 타입 이름 "output" 이라 통째로 빠졌었다.
+    top_output = net.createNode("output", "final_output")
+    top_output.setInput(0, blur, 0)
+
     # --- preview (기존 구현) ------------------------------------------------
     preview = run("cop_preview", nodes=[noise.path() + ":dist1", noise.path() + ":id"])
     out["preview"] = {"has_data": preview is not None}
@@ -104,6 +112,12 @@ def main() -> int:
         "no_scene_trace": before_children == after_children,
     }
 
+    rop_ports = run("cop_node_ports", node_type="rop_image")
+    out["rop_ports"] = {
+        "input_names": [p["name"] for p in rop_ports["inputs"]],
+        "note": rop_ports.get("note", ""),
+    }
+
     try:
         call["cop_node_ports"](node_type="totally_not_a_real_cop_type")
         out["bad_node_type_message"] = ""
@@ -120,6 +134,7 @@ def main() -> int:
             issue["node"] for issue in validation["issues"] if issue["kind"] == "type_mismatch"
         ),
         "disconnected_count": len(validation["disconnected_inputs"]),
+        "nodes": validation["nodes"],
     }
 
     try:
@@ -255,7 +270,57 @@ def main() -> int:
         "all_exist": all(f["exists"] for entry in brace_frame["outputs"] for f in entry["files"]),
     }
 
+    # RGB 색 레이어(typeInfo=Raw)를 PNG 로 - auto 가 raw 로 쓰면 어둡게 나온다
+    # (재감사 지적: 0.5 가 PNG 에 0.503 로, 변환하면 0.737).
+    rgb_const = net.createNode("constant", "albedo_constant")
+    rgb_const.parm("signature").set("f3")
+    rgb_const.parmTuple("f3").set((0.5, 0.5, 0.5))
+    rgb_png = run(
+        "export_cop_layers",
+        cop_path=rgb_const.path(),
+        outputs=["0"],
+        file_pattern=f"{tmp}/albedo_auto.png",
+        comment="Regression: RGB constant to PNG with auto color",
+    )
+    rgb_exr = run(
+        "export_cop_layers",
+        cop_path=rgb_const.path(),
+        outputs=["0"],
+        file_pattern=f"{tmp}/albedo_auto.exr",
+        comment="Regression: RGB constant to EXR with auto color",
+    )
+    png_entry = rgb_png["outputs"][0]
+    exr_entry = rgb_exr["outputs"][0]
+    out["export_rgb_auto"] = {
+        "png_raw": png_entry["raw"],
+        "png_avg": png_entry["files"][0].get("stats", {}).get("avg"),
+        "png_warning": png_entry["color_warning"],
+        "exr_raw": exr_entry["raw"],
+        "exr_warning": exr_entry["color_warning"] or "",
+    }
+
+    # file COP: filename 만 걸어서는 출력이 없고, addaovs 를 눌러야 생긴다.
+    file_cop = net.createNode("file", "reload_albedo")
+    file_cop.parm("filename").set(f"{tmp}/albedo_auto.png")
+    try:
+        call["cop_layer_info"](path=file_cop.path())
+        out["file_cop_no_outputs_message"] = ""
+    except Exception as exc:
+        out["file_cop_no_outputs_message"] = str(exc)
+    file_cop.parm("addaovs").pressButton()
+    file_info = run("cop_layer_info", path=file_cop.path())
+    out["file_cop_after_addaovs"] = [o["name"] for o in file_info["outputs"]] if file_info else []
+
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는가 ------------------------
+    try:
+        call["export_cop_layers"](
+            cop_path=noise.path(), outputs=["dist1"],
+            file_pattern=f"{tmp}/zero_res.exr", comment="bad", resolution=[0, 0],
+        )
+        out["bad_resolution_message"] = ""
+    except Exception as exc:
+        out["bad_resolution_message"] = str(exc)
+
     try:
         call["export_cop_layers"](
             cop_path=noise.path(), outputs=["dist1", "id"],

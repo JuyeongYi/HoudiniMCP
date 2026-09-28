@@ -8,20 +8,26 @@
 라이선스 제한을 우회하는 일이라 하지 않는다(cop.md 참고). `preview` 모듈이 레이어
 버퍼를 읽는 것은 미리보기·수치 확인(툴 응답)에만 쓰고 파일로는 내보내지 않는다.
 
-실측(Houdini 22.0.368): COP 을 내보내는 ROP 의 노드 타입 이름은 **`image`**다
-("Comp" 카테고리 라벨이 아니라 Driver 카테고리의 `image`). 세이브셸프·문서에
-흔히 나오는 "rop_image"는 이 노드의 별명이 아니라 착오였다(구현 중 hython 실측으로
-바로잡음 - cop.md, 마켓플레이스 스킬도 같이 고쳤다). 멀티-AOV 멀티파라미터
+실측(Houdini 22.0.368): COP 을 /out 에서 파일로 굽는 드라이버 ROP 의 노드 타입
+이름은 **`image`**(Driver 카테고리)다. `rop_image` 는 그것과 다른 노드로, copnet
+**안에** 두는 ROP COP(Cop 카테고리, hou.RopNode)이다. 이 툴은 /out 의 `image` 를
+쓴다. 멀티-AOV 멀티파라미터
 (`outputaovs`/`aov{N}`/`port{N}`/`raw{N}`/`useport{N}`)가 있지만 `$AOV` 같은
 파일명 토큰은 지원하지 않는다 - 한 ROP 에 여러 AOV 를 걸면 채널이 여럿인 파일 하나가
 나온다(실측). 그래서 이 툴은 출력마다 별도의 `image` ROP 을 하나씩 둬서 출력마다
 별도 파일이 나오게 한다.
 
-색 변환: `hou.imageLayerTypeInfo` 값 중 `Color` 인 출력만 컬러(관례상 sRGB 계열)로
-보고, 나머지(Raw/Height/ID/Mask/Normal/OffsetNormal/Position/SDF/Texture/Vector)는
-데이터로 보아 원값 그대로(raw) 쓴다(cop.md "데이터 맵은 raw, 컬러 맵은 sRGB" 절과
-실측이 일치한다 - heighttonormal 의 노멀 출력은 outputDataTypes 로는 RGB 지만
-layer.typeInfo() 는 OffsetNormal 이라 raw 로 처리해야 한다).
+색 변환(color="auto"): typeInfo 만으로는 판단할 수 없다 - 실측으로 constant(RGB),
+ramp 처럼 절차적으로 만든 색 레이어도 typeInfo 가 `Color` 가 아니라 `Raw` 다.
+그래서 다음 규칙을 쓴다.
+- typeInfo `Color` -> 변환(OCIO)
+- 데이터 타입 RGB/RGBA 이고 typeInfo `Raw` 이며, 파일이 표시용 8비트 포맷
+  (png/jpg/jpeg/tga/bmp) -> 색으로 보고 변환. 안 그러면 0.5 선형값이 PNG 에 0.5 로
+  들어가 sRGB 로 읽는 쪽에서 어둡게 보인다(실측: raw 평균 0.503, 변환 0.737).
+- 그 밖(Mono/UV/ID, typeInfo Normal/OffsetNormal/Position/SDF/Height 등, 또는
+  EXR 같은 선형 포맷) -> raw. RGB/RGBA+Raw 인데 raw 를 고른 경우엔 `color_warning`
+  을 붙여 색 맵이면 color="converted" 를 쓰라고 알린다.
+heighttonormal 의 노멀은 데이터 타입 RGB 지만 typeInfo 가 OffsetNormal 이라 raw 다.
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
 격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
@@ -43,6 +49,12 @@ MAX_VERIFY_FRAMES = 20
 """읽어서 검증해 줄 프레임 수 상한. 그보다 긴 시퀀스는 앞에서부터 이만큼만 본다."""
 
 _COLOR_ENUM = "Color"
+_RAW_ENUM = "Raw"
+_COLOR_DATA_TYPES = ("RGB", "RGBA")
+_DISPLAY_EXTS = (".png", ".jpg", ".jpeg", ".tga", ".bmp")
+"""표시용(display-referred) 8비트 포맷. 색 맵을 여기에 raw 로 쓰면 어둡게 보인다."""
+
+MAX_RESOLUTION = 16384
 
 
 def _to_parm(text: str) -> str:
@@ -80,8 +92,9 @@ def _resolve_outputs(node: hou.CopNode, outputs: list[str]) -> list[tuple[int, s
     labels = list(node.outputLabels())
     if not labels:
         raise ValueError(
-            f"{node.path()} 에는 출력이 없습니다. file COP 처럼 경로가 아직 안 걸렸으면 "
-            f"먼저 파라미터를 걸고 쿡하세요."
+            f"{node.path()} 에는 출력이 없습니다. file COP 은 경로를 걸어도 출력이 생기지 "
+            "않습니다 - `aovs` 멀티파라미터로 정해지므로 filename 을 건 뒤 `addaovs` "
+            "버튼을 누르세요. 그러면 파일의 레이어(예: C)가 출력으로 생깁니다."
         )
     resolved: list[tuple[int, str]] = []
     for spec in outputs:
@@ -108,14 +121,43 @@ def _type_info(node: hou.CopNode, index: int) -> str | None:
     return _enum_name(layer.typeInfo())
 
 
-def _raw_flag(color: str, type_info: str | None) -> tuple[bool, str]:
+def _raw_flag(
+    color: str, type_info: str | None, data_type: str, extension: str
+) -> tuple[bool, str, str | None]:
+    """(raw 여부, 이유, 경고). 규칙은 모듈 docstring "색 변환" 절."""
     if color == "raw":
-        return True, "override: color=\"raw\""
+        return True, 'override: color="raw"', None
     if color == "converted":
-        return False, "override: color=\"converted\""
+        return False, 'override: color="converted"', None
     if type_info == _COLOR_ENUM:
-        return False, f"auto: typeInfo={type_info} -> 색 데이터로 보고 변환"
-    return True, f"auto: typeInfo={type_info or '읽지 못함'} -> raw 로 그대로 씀"
+        return False, f"auto: typeInfo={type_info} -> 색 데이터로 보고 변환", None
+    rgb_raw = data_type in _COLOR_DATA_TYPES and type_info == _RAW_ENUM
+    if rgb_raw and extension in _DISPLAY_EXTS:
+        return False, (
+            f"auto: {data_type}/typeInfo=Raw 를 표시용 포맷({extension})으로 씀 -> 색으로 보고 변환"
+        ), None
+    warning = None
+    if rgb_raw:
+        warning = (
+            f"{data_type} 출력(typeInfo=Raw)을 {extension or '(확장자 없음)'} 에 raw(선형)로 썼습니다. "
+            'albedo 같은 색 맵이면 color="converted" 로 다시 굽고, 노멀·마스크 같은 데이터면 그대로 두세요.'
+        )
+    return True, f"auto: {data_type}/typeInfo={type_info or '읽지 못함'} -> raw 로 그대로 씀", warning
+
+
+def _check_resolution(resolution: list[int] | None) -> None:
+    if resolution is None:
+        return
+    valid = (
+        len(resolution) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in resolution)
+        and all(0 < v <= MAX_RESOLUTION for v in resolution)
+    )
+    if not valid:
+        raise ValueError(
+            f"resolution 은 1..{MAX_RESOLUTION} 사이 정수 두 개 [가로, 세로] 여야 합니다: {resolution}. "
+            "예: [2048, 2048]. 네트워크 기본 해상도를 쓰려면 생략하세요."
+        )
 
 
 def _verify_file(rop: hou.RopNode, frame: float) -> dict[str, Any]:
@@ -155,8 +197,8 @@ def export_cop_layers(
     cop_path: str,
     outputs: list[str],
     file_pattern: str,
-    frame_range: list[float] | None,
     comment: str,
+    frame_range: list[float] | None = None,
     color: Literal["auto", "raw", "converted"] = "auto",
     resolution: list[int] | None = None,
 ) -> dict[str, Any]:
@@ -175,14 +217,18 @@ def export_cop_layers(
             "{output}" 자리표시자가 있어야 한다(출력 이름으로 채운다). 여러
             프레임을 구우면 "$F4" 같은 프레임 토큰도 있어야 한다. 예:
             "$HIP/tex/{output}.$F4.exr"
-        frame_range: [start] / [start, end] / [start, end, step]. 생략하면
-            현재 프레임 한 장만 굽는다.
         comment: 만들거나 재사용하는 각 ROP 에 달 코멘트. 왜 이 내보내기가
             있는지 나중에 씬을 여는 사람이 알 수 있어야 한다.
-        color: "auto"(출력의 typeInfo 로 판단 - Color 만 색 변환, 나머지는 raw),
-            "raw"(전부 색 변환 없이), "converted"(전부 ROP 의 기본 OCIO 변환).
-            데이터 맵(높이·거칠기·노멀·마스크)은 raw 로 둬야 값이 그대로 남는다.
-        resolution: [가로, 세로]. 주면 COP 네트워크 기본 해상도 대신 이 크기로 굽는다.
+        frame_range: [start] / [start, end] / [start, end, step]. 생략하면
+            현재 프레임 한 장만 굽는다.
+        color: "auto"(기본), "raw"(전부 색 변환 없이), "converted"(전부 ROP 의
+            OCIO 변환). auto 규칙: typeInfo 가 Color 면 변환. RGB/RGBA 이고
+            typeInfo 가 Raw 면(constant·ramp 등 절차적 색은 대개 Raw 다)
+            png/jpg/tga/bmp 로 쓸 때만 변환하고 EXR 등에는 raw 로 쓰며 `color_warning` 을
+            준다. Mono/UV/ID 와 노멀·위치·SDF 같은 데이터는 raw. RGB 데이터 맵을
+            PNG 로 쓸 때는 color="raw" 를 명시한다.
+        resolution: [가로, 세로] 양의 정수(최대 16384). 주면 COP 네트워크 기본 해상도
+            대신 이 크기로 굽는다.
     """
     node = _cop_node(cop_path)
     if not outputs:
@@ -192,8 +238,7 @@ def export_cop_layers(
         )
     resolved = _resolve_outputs(node, outputs)
 
-    if resolution is not None and len(resolution) != 2:
-        raise ValueError(f"resolution 은 [가로, 세로] 두 값이어야 합니다: {resolution}")
+    _check_resolution(resolution)
 
     start: float | None
     end: float | None
@@ -219,6 +264,7 @@ def export_cop_layers(
         )
 
     node_name = sanitize_name(node.name())
+    data_types = list(node.outputDataTypes())
     results: list[dict[str, Any]] = []
     for index, label in resolved:
         out_name = sanitize_name(label)
@@ -229,8 +275,14 @@ def export_cop_layers(
         rop.parm("port1").set(index)
         rop.parm("aov1").set(out_name)
 
+        # "{output}" 하나만 노려 바꾼다 - str.format 은 file_pattern 안의 다른
+        # 중괄호(예: "${F4}")에도 반응해 알 수 없는 KeyError 를 낸다.
+        target = file_pattern.replace("{output}", out_name) if per_output else file_pattern
         type_info = _type_info(node, index)
-        raw, reason = _raw_flag(color, type_info)
+        data_type = data_types[index] if index < len(data_types) else "?"
+        raw, reason, color_warning = _raw_flag(
+            color, type_info, data_type, Path(target).suffix.lower()
+        )
         rop.parm("raw1").set(1 if raw else 0)
         # ROP 을 재사용할 때마다 매번 명시적으로 건다 - 이전 호출에서 켠 값이
         # 이번 호출(예: resolution 생략)에 남아 있으면 안 된다(감사 지적).
@@ -240,10 +292,6 @@ def export_cop_layers(
             rop.parm("res1").set(int(resolution[0]))
             rop.parm("res2").set(int(resolution[1]))
 
-        # str.format 은 file_pattern 안의 다른 중괄호(Houdini 토큰이 아니라
-        # 사용자 패턴에 우연히 섞인 것)에도 반응해 알 수 없는 KeyError 를 낸다.
-        # "{output}" 하나만 노려 바꾼다.
-        target = file_pattern.replace("{output}", out_name) if per_output else file_pattern
         rop.parm("copoutput").set(_to_parm(target))
         rop.parm("mkpath").set(1)
 
@@ -267,7 +315,9 @@ def export_cop_layers(
             "rop": rop.path(),
             "type_info": type_info,
             "raw": raw,
+            "data_type": data_type,
             "color_reason": reason,
+            "color_warning": color_warning,
             "file_pattern": rop.parm("copoutput").unexpandedString(),
             "frame_count": frame_count,
             "files_verified": len(files),
