@@ -1,14 +1,22 @@
 """RBD 조각과 시뮬을 진단한다 - 무너지면 왜 무너졌는지 수치로 안다.
 
-DOP 네트워크 없이 도는 RBD 가 흔하다. RBD Bullet Solver SOP 은 안에 DOP 을
-감추고 조각을 SOP 으로 내보내므로, houdini_mcp_dop 의 test_simulation
-(dopnet 전용)으로는 볼 수 없다. 여기 툴은 조각을 내는 SOP 이면 무엇이든 받는다 -
-packed 프림, name 으로 묶인 폴리곤, name 붙은 점(_pieces 참고).
+대상은 **dopnet 안의 RBD Bullet Solver DOP 뿐이다**(확정 결정). SOP 레벨
+"RBD Bullet Solver" SOP(rbdbulletsolver)은 안에 DOP 을 통째로 감춰 사용자가
+dopnet 을 직접 못 보고 houdini_mcp_dop 의 test_simulation 으로도 못 잡으므로
+지원하지 않는다 - `_common._require_sop` 가 그 타입을 거절한다. dopnet 을 만들고
+안에 Bullet RBD Solver DOP 을 놓은 뒤, dopnet 의 출력 SOP 이나 dopimport SOP 을
+여기 툴에 주면 된다. 조각을 내는 SOP 이면 모양은 가리지 않는다 - packed 프림,
+name 으로 묶인 폴리곤, name 붙은 점(_common._pieces 참고).
 
-    rbd_piece_stats  시뮬 전에 조각을 본다 - 실제 부피와 질량, 얇은 파편,
-                     glue 가 안 걸린 조각, 이웃 조각 사이 거리
-    rbd_sim_report   시뮬을 프레임별로 읽는다 - 움직인 조각, 끊긴 제약,
-                     부딪히기 전에 움직인 것
+    rbd_piece_stats      시뮬 전에 조각을 본다 - 실제 부피와 질량, 얇은 파편,
+                         glue 가 안 걸린 조각, 이웃 조각 사이 거리
+    rbd_sim_report       시뮬을 프레임별로 읽는다 - 움직인 조각, 끊긴 제약,
+                         부딪히기 전에 움직인 것. base 의 geometry_over_time 이
+                         컨텍스트를 가리지 않는 범용 프레임별 리더라면, 이쪽은
+                         RBD 특화판이다 - quiet_until 로 충돌 전 조기 붕괴를
+                         잡고, 첫 스텝 glue 붕괴를 따로 경고하고, 조각 표현
+                         셋(packed/polygons/points)을 직접 안다.
+    (제약 종류·강도는 constraints.rbd_constraint_stats 참고)
 
 만든 계기(2026-09-13, 성 파괴 씬): 성이 투사체에 맞기 전부터 무너졌다. 원인을
 겹침, 바닥 접촉, 오목 조각 순으로 세 번 잘못 짚었고, 실제로는 부피가 거의 0인
@@ -35,16 +43,30 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-import fnmatch
 import time
-from typing import Any, NamedTuple, Sequence
+from typing import Any, Sequence
 
 import hou
 import numpy
 
 from houdini_mcp import tool
 
-MAX_LIMIT = 50
+from ._common import (
+    MAX_LIMIT,
+    Pieces,
+    _geometry,
+    _matches,
+    _names,
+    _patterns,
+    _percentiles,
+    _pieces,
+    _port,
+    _require_sop,
+    _sig,
+    constraint_counts_per_piece,
+    constraint_type_values,
+)
+
 NEIGHBOUR_CHUNK = 512
 """이웃 거리를 셀 때 한 번에 비교할 조각 수. 조각이 많아도 메모리가 터지지 않게."""
 
@@ -53,131 +75,6 @@ THIN_RATIO = 0.1
 
 START_BREAK_WARN = 0.2
 """첫 두 표본 사이에 제약이 이만큼 넘게 끊기면 시작하자마자 깨지는 것으로 본다."""
-
-
-# --------------------------------------------------------------------------
-# 공통
-# --------------------------------------------------------------------------
-
-
-def _require_sop(path: str) -> hou.SopNode:
-    node = hou.node(path)
-    if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    if not isinstance(node, hou.SopNode):
-        raise ValueError(
-            f"{path} 는 SOP 이 아닙니다({node.type().category().name()}). RBD 조각을 "
-            f"내는 SOP 경로를 주세요. 예: rbdmaterialfracture, assemble, rbdbulletsolver"
-        )
-    return node
-
-
-def _port(node: hou.SopNode, output: int) -> None:
-    labels = list(node.outputLabels())
-    if output < 0 or output >= len(labels):
-        listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels))
-        raise ValueError(f"{node.path()} 에는 {output}번 출력이 없습니다. 출력 포트: {listed}")
-
-
-def _geometry(node: hou.SopNode, output: int, frame: float | None = None) -> hou.Geometry:
-    _port(node, output)
-    geo = node.geometry(output) if frame is None else node.geometryAtFrame(frame, output)
-    if geo is None:
-        raise ValueError(
-            f"{node.path()} 의 {output}번 출력을 읽지 못했습니다. node_errors 로 쿡 에러를 보세요."
-        )
-    return geo
-
-
-class Pieces(NamedTuple):
-    """조각마다 이름·중심·크기. 지오메트리 모양이 달라도 같은 꼴로 읽는다."""
-
-    names: list[str]
-    centers: numpy.ndarray
-    extents: numpy.ndarray | None
-    """bbox 크기(n, 3). 조각 모양이 없는 점 출력이면 None."""
-    kind: str
-    """packed / polygons / points"""
-
-
-def _pieces(geo: hou.Geometry, path: str) -> Pieces:
-    """RBD 조각을 읽는다. 세 모양을 받는다.
-
-    - packed: assemble, 솔버 출력(packed 입력일 때). 프림 하나가 조각 하나.
-    - polygons: rbdmaterialfracture, voronoifracture 출력. 같은 name 프림이 조각 하나.
-      RBD Bullet Solver 는 이것을 스스로 packed 로 만든다(실측).
-    - points: RBD Bullet Solver 의 Simulation Points. 점 하나가 조각 하나. 가장 가볍다.
-    """
-    total = geo.intrinsicValue("primitivecount")
-    packed = geo.countPrimType(hou.primType.PackedPrim)
-    if total == 0:
-        if geo.intrinsicValue("pointcount") and geo.findPointAttrib("name") is not None:
-            return Pieces(list(geo.pointStringAttribValues("name")), _positions(geo), None, "points")
-        raise ValueError(
-            f"{path} 에 조각이 없습니다. 프림도, name 이 붙은 점도 없습니다. 조각을 내는 "
-            f"출력인지 output 번호를 확인하세요."
-        )
-    if packed == total:
-        extents = numpy.array([
-            (b[1] - b[0], b[3] - b[2], b[5] - b[4])
-            for b in (prim.intrinsicValue("bounds") for prim in geo.prims())
-        ])
-        return Pieces(_names(geo), _positions(geo), extents, "packed")
-    if packed:
-        raise ValueError(
-            f"{path} 에 packed 프림 {packed}개와 일반 프림 {total - packed}개가 섞여 있습니다. "
-            f"조각을 한 모양으로 맞추세요 - 전부 pack 하거나 전부 unpack."
-        )
-    if geo.findPrimAttrib("name") is None:
-        raise ValueError(
-            f"{path} 의 폴리곤에 name 프림 어트리뷰트가 없어 조각을 가를 수 없습니다. "
-            f"Bullet 은 name 으로 조각을 나눕니다. rbdmaterialfracture·voronoifracture "
-            f"출력을 주거나 name SOP 으로 붙이세요."
-        )
-    points = _positions(geo)
-    members: dict[str, list[int]] = {}
-    for prim, name in zip(geo.prims(), geo.primStringAttribValues("name")):
-        members.setdefault(name, []).extend(v.point().number() for v in prim.vertices())
-    lows = numpy.array([points[idx].min(axis=0) for idx in members.values()])
-    highs = numpy.array([points[idx].max(axis=0) for idx in members.values()])
-    return Pieces(list(members), (lows + highs) / 2, highs - lows, "polygons")
-
-
-def _names(geo: hou.Geometry) -> list[str]:
-    """packed 프림마다 이름. 프림 name 이 없으면 그 프림의 점 name 을 쓴다."""
-    if geo.findPrimAttrib("name") is not None:
-        return list(geo.primStringAttribValues("name"))
-    if geo.findPointAttrib("name") is not None:
-        point_names = geo.pointStringAttribValues("name")
-        return [point_names[prim.vertices()[0].point().number()] for prim in geo.prims()]
-    raise ValueError(
-        "조각에 name 어트리뷰트가 없습니다. Bullet 은 조각을 name 으로 구분합니다. "
-        "assemble 의 Create Name Attribute 를 켜세요."
-    )
-
-
-def _positions(geo: hou.Geometry) -> numpy.ndarray:
-    """packed 프림 하나에 점 하나다. 점 순서가 프림 순서와 같다."""
-    return numpy.asarray(geo.pointFloatAttribValues("P"), dtype=numpy.float64).reshape(-1, 3)
-
-
-def _sig(value: Any) -> float:
-    """유효숫자 4자리. 소수점 자리로 자르면 얇은 파편 부피가 0.0 으로 보인다."""
-    return float(f"{float(value):.4g}")
-
-
-def _percentiles(values: numpy.ndarray) -> dict[str, float] | None:
-    if values.size == 0:
-        return None
-    return {f"p{p}": _sig(numpy.percentile(values, p)) for p in (1, 10, 50, 90, 99)}
-
-
-def _patterns(text: str) -> list[str]:
-    return [p for p in text.split() if p]
-
-
-def _matches(name: str, patterns: Sequence[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
 
 
 # --------------------------------------------------------------------------
@@ -234,21 +131,6 @@ def _volumes(geo: hou.Geometry, kind: str) -> dict[str, float]:
     return {key: abs(value) for key, value in volumes.items()}
 
 
-def _constraint_counts(geo: hou.Geometry) -> dict[str, int]:
-    if geo.findPointAttrib("name") is None:
-        raise ValueError(
-            "제약 지오메트리의 점에 name 이 없어 어느 조각에 걸렸는지 알 수 없습니다. "
-            "connectadjacentpieces 나 RBD Constraint Properties 의 제약 출력(1번)을 주세요."
-        )
-    point_names = geo.pointStringAttribValues("name")
-    counts: dict[str, int] = {}
-    for prim in geo.prims():
-        for vertex in prim.vertices():
-            key = point_names[vertex.point().number()]
-            counts[key] = counts.get(key, 0) + 1
-    return counts
-
-
 def _nearest_distances(centers: numpy.ndarray) -> numpy.ndarray:
     nearest = numpy.full(len(centers), numpy.inf)
     for start in range(0, len(centers), NEIGHBOUR_CHUNK):
@@ -273,12 +155,14 @@ def rbd_piece_stats(
     """RBD 조각을 시뮬 전에 점검한다. 시작하자마자 떨어질 조각을 미리 찾는다.
 
     조각마다 **실제 부피**(bbox 가 아니다 - 얇은 판은 bbox 가 크다)와 추정 질량,
-    얇기, glue 가 몇 개 걸렸는지를 재고, 이웃 조각 중심 사이 거리를 준다.
+    얇기, 제약이 몇 개 걸렸는지를 재고, 이웃 조각 중심 사이 거리를 준다. 제약
+    개수만 필요하면 여기 constraints 인자로 충분하다 - 제약 **종류**(glue/hard/
+    soft)별 분포나 강도까지 보려면 rbd_constraint_stats 를 쓴다.
 
     다음을 잡는다.
     - 얇은 파편: 부피가 sliver_volume 보다 작은 조각. 무거운 이웃과 붙어 있으면
-      시작 충격에 glue 가 통째로 끊겨 떨어진다.
-    - glue 가 하나도 없는 조각: 그냥 쌓여만 있다가 무너진다. 이웃 거리 p99 보다
+      시작 충격에 제약이 통째로 끊겨 떨어진다.
+    - 제약이 하나도 없는 조각: 그냥 쌓여만 있다가 무너진다. 이웃 거리 p99 보다
       제약 검색 반경이 작으면 생긴다.
     - name 이 없거나 packed 와 일반 프림이 섞인 조각: 강체로 나뉘지 않는다.
 
@@ -286,7 +170,7 @@ def rbd_piece_stats(
 
     Args:
         path: 조각을 내는 SOP. 예: rbdmaterialfracture, voronoifracture, assemble
-        constraints: 제약 지오메트리를 내는 SOP. 주면 조각마다 glue 수를 센다.
+        constraints: 제약 지오메트리를 내는 SOP. 주면 조각마다 제약 수를 센다.
             예: connectadjacentpieces
         constraints_output: constraints 노드의 출력 번호. RBD Constraint
             Properties 는 1.
@@ -343,25 +227,48 @@ def rbd_piece_stats(
     hints: list[str] = []
     if constraints:
         cnode = _require_sop(constraints)
-        counts = _constraint_counts(_geometry(cnode, constraints_output))
-        per_piece = numpy.array([counts.get(n, 0) for n in names])
-        unconstrained = [names[i] for i in numpy.where(per_piece == 0)[0]]
-        result["constraints"] = {
-            "path": cnode.path(),
-            "per_piece": _percentiles(per_piece.astype(float)),
-            "unconstrained_count": len(unconstrained),
-            "unconstrained": unconstrained[:limit],
-        }
-        if unconstrained:
-            hints.append(
-                f"glue 가 하나도 없는 조각이 {len(unconstrained)}개입니다. 쌓여만 있다가 "
-                f"무너집니다. 제약 검색 반경을 이웃 거리 p99({result['nearest_neighbour_m']['p99']}m)"
-                f" 보다 크게 잡으세요."
-            )
+        cgeo = _geometry(cnode, constraints_output)
+        # 제약 종류를 실제로 읽는다 - 전부 'glue' 로 가정하지 않는다(2026-09-28
+        # 감사 RBD-01). 종류별 세부 분포는 rbd_constraint_stats 몫이다.
+        type_found = constraint_type_values(cgeo)
+        type_label = "제약"
+        types: list[str] | None = None
+        if type_found is not None:
+            _, type_values = type_found
+            types = sorted(set(type_values))
+            if len(types) == 1:
+                type_label = repr(types[0])
+        try:
+            counts = constraint_counts_per_piece(cgeo)
+        except ValueError as exc:
+            result["constraints"] = {
+                "path": cnode.path(), "types": types,
+                "error": (
+                    f"조각별 연결 수는 못 읽었습니다: {exc} connectadjacentpieces 의 "
+                    f"출력처럼 point name 이 남아 있는 단계를 constraints 로 주세요."
+                ),
+            }
+        else:
+            per_piece = numpy.array([counts.get(n, 0) for n in names])
+            unconstrained = [names[i] for i in numpy.where(per_piece == 0)[0]]
+            result["constraints"] = {
+                "path": cnode.path(),
+                "types": types,
+                "per_piece": _percentiles(per_piece.astype(float)),
+                "unconstrained_count": len(unconstrained),
+                "unconstrained": unconstrained[:limit],
+            }
+            if unconstrained:
+                hints.append(
+                    f"{type_label} 가 하나도 없는 조각이 {len(unconstrained)}개입니다. 쌓여만 있다가 "
+                    f"무너집니다. 제약 검색 반경을 이웃 거리 p99({result['nearest_neighbour_m']['p99']}m)"
+                    f" 보다 크게 잡으세요. 종류별 분포는 rbd_constraint_stats('{cnode.path()}', "
+                    f"output={constraints_output}) 로 보세요."
+                )
     if slivers.size:
         hints.append(
             f"부피 {sliver_volume}m³ 미만인 얇은 파편이 {slivers.size}개입니다. 시작 충격에 "
-            f"glue 가 통째로 끊겨 떨어지기 쉽습니다. 부피로 골라 지우거나 이웃에 합치세요."
+            f"제약이 통째로 끊겨 떨어지기 쉽습니다. 부피로 골라 지우거나 이웃에 합치세요."
         )
     if not hints:
         hints.append("조각 구성에서 눈에 띄는 문제는 없습니다.")
@@ -441,21 +348,22 @@ def rbd_sim_report(
 ) -> dict[str, Any]:
     """RBD 시뮬을 프레임별로 읽어 무엇이 언제 움직이고 끊겼는지 돌려준다.
 
-    RBD Bullet Solver SOP 처럼 조각을 내는 SOP 을 받는다(dopnet 은
-    houdini_mcp_dop 의 test_simulation). 조각은 packed 프림, name 으로 묶인 폴리곤,
-    name 이 붙은 점(Simulation Points) 어느 것이든 된다. 폴리곤 조각의 위치는 bbox
-    중심이다. 첫 표본 프레임을 기준 자세로 삼아 조각마다
-    이동 거리를 재고, 제약 출력이 있으면 끊긴 수를 센다. 사용자의 현재 프레임은
-    바꾸지 않는다.
+    dopnet 안의 Bullet RBD Solver DOP 이 낸 결과를 SOP 으로 읽어 온 것을 받는다
+    (dopnet 자체의 진행·발산 확인은 houdini_mcp_dop 의 test_simulation). 조각은
+    packed 프림, name 으로 묶인 폴리곤, name 이 붙은 점(Simulation Points) 어느
+    것이든 된다. 폴리곤 조각의 위치는 bbox 중심이다. 첫 표본 프레임을 기준 자세로
+    삼아 조각마다 이동 거리를 재고, 제약 출력이 있으면 끊긴 수를 센다. 사용자의
+    현재 프레임은 바꾸지 않는다.
 
     무너지는 원인을 찾을 때 이렇게 쓴다.
     - quiet_until 에 충돌 프레임을 주면, 그 전에 움직인 조각을 이름·이동 방향과
       함께 알려 준다. "부딪히기 전부터 무너진다" 를 수치로 잡는다.
     - 첫 두 표본 사이에 제약이 크게 끊기면 시작 충격 문제로 알린다. 그때는
-      rbd_piece_stats 로 얇은 파편과 glue 없는 조각을 본다.
+      rbd_piece_stats 로 얇은 파편과 제약 없는 조각을, rbd_constraint_stats 로
+      제약 종류별 분포를 본다.
 
     Args:
-        path: 시뮬 결과 조각을 내는 SOP. 예: rbdbulletsolver, dopimport
+        path: 시뮬 결과 조각을 내는 SOP. 예: dopimport, dopnet 안의 출력 SOP
         frames: 볼 프레임들. 생략하면 start~end 를 12개쯤으로 나눈다.
         start: frames 를 생략했을 때 시작 프레임.
         end: frames 를 생략했을 때 끝 프레임.
