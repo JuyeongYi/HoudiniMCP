@@ -62,7 +62,7 @@ def require_chop(path: str) -> hou.ChopNode:
         raise ValueError(
             f"{path} 는 CHOP 이 아니라 {node.type().category().name()} 노드입니다. "
             f"CHOP 경로를 주세요. 예: /obj/motion/noise_shake. "
-            f"CHOP 네트워크가 아직 없으면 create_chop_network 로 먼저 만드세요."
+            f'CHOP 네트워크가 아직 없으면 create_node(node_type="chopnet") 로 먼저 만드세요.'
         )
     return node
 
@@ -74,7 +74,7 @@ def require_chop_parent(path: str) -> hou.Node:
         raise ValueError(
             f"{path} 안에는 CHOP 을 만들 수 없습니다 "
             f"({node.childTypeCategory().name()} 네트워크입니다). "
-            f"create_chop_network 로 CHOP 네트워크를 먼저 만들고 그 경로를 주세요."
+            f'create_node(node_type="chopnet") 로 CHOP 네트워크를 먼저 만들고 그 경로를 주세요.'
         )
     return node
 

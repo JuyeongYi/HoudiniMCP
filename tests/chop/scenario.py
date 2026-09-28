@@ -59,11 +59,32 @@ def make_wav(path: Path, seconds: float = 0.5, rate: int = 22050) -> None:
         handle.writeframes(frames)
 
 
+def make_aiff(path: Path, seconds: float = 0.25, rate: int = 22050) -> None:
+    """16bit 모노 PCM AIFF. Python 3.13 에 `aifc` 가 없어 청크를 직접 쓴다."""
+    count = int(rate * seconds)
+    data = b"".join(
+        struct.pack(">h", int(20000 * math.sin(2 * math.pi * 440 * index / rate)))
+        for index in range(count)
+    )
+    # 샘플레이트는 80bit IEEE extended 다: 지수(바이어스 16383) + 명시적 1 비트 가수.
+    exponent = int(math.floor(math.log2(rate)))
+    mantissa = int(rate * (1 << 63) / (1 << exponent))
+    comm = struct.pack(">hLh", 1, count, 16) + struct.pack(">HQ", 16383 + exponent, mantissa)
+    ssnd = struct.pack(">LL", 0, 0) + data
+    body = (
+        b"AIFF"
+        + b"COMM" + struct.pack(">L", len(comm)) + comm
+        + b"SSND" + struct.pack(">L", len(ssnd)) + ssnd
+    )
+    path.write_bytes(b"FORM" + struct.pack(">L", len(body)) + body)
+
+
 def main() -> int:
     import hou
 
     from houdini_mcp import get_registry
     from houdini_mcp.pack import register_pack
+    from houdini_mcp_chop import _common as chop_common
 
     registered = set(register_pack("houdini_mcp_chop"))
     call = {spec.name: spec.fn for spec in get_registry().all()}
@@ -84,33 +105,45 @@ def main() -> int:
         called.add(tool_name)
         return result
 
+    def build_chop(parent_path, node_type, comment, name=None, parms=None, inputs=()):
+        """CHOP 네트워크/노드 생성은 이제 houdini_mcp_base 의 create_node 몫이다
+        (D8/D9). 이 시나리오는 base 를 PYTHONPATH 에 올리지 않으므로(팩 독립
+        회귀 시험, PACKAGES 참고) chop 팩이 내부적으로 쓰는 것과 같은
+        `_common.build`/`_common.node_report` 로 직접 만든다 — 등록된 툴을
+        부르는 것이 아니라서 `called` 에는 잡히지 않는다.
+        """
+        parent = hou.node(parent_path)
+        upstream = [chop_common.require_chop(path) for path in inputs]
+        node = chop_common.build(parent, node_type, comment, name, parms, upstream)
+        return chop_common.node_report(node)
+
     hou.playbar.setFrameRange(FIRST, LAST)
     hou.playbar.setPlaybackRange(FIRST, LAST)
 
     out: dict[str, object] = {"registered": sorted(registered)}
     tmp = Path(tempfile.mkdtemp())
 
-    # --- 네트워크 ---------------------------------------------------------
-    net = run(
-        "create_chop_network",
-        parent="/obj",
-        comment="Regression CHOP network",
-        name="regression_chops",
-    )
+    # --- 네트워크 -----------------------------------------------------------
+    # create_chop_network 는 삭제됐다(D8) — base 의 create_node(node_type=
+    # "chopnet") 몫이다. 여기서는 raw hou API 로 직접 만든다.
+    chopnet = hou.node("/obj").createNode("chopnet", node_name="regression_chops")
+    chop_common.set_comment(chopnet, "Regression CHOP network")
+    chopnet.moveToGoodPosition()
+    net_path = chopnet.path()
+    start, end = hou.playbar.frameRange()
     out["network"] = {
-        "fps": net["fps"],
-        "frame_range": net["frame_range"],
-        "expected_samples": net["expected_samples"],
+        "fps": float(hou.fps()),
+        "frame_range": [float(start), float(end)],
+        "expected_samples": int(round(end - start)) + 1,
     }
-    net_path = net["path"]
 
     # --- 난수 채널: 루프가 아니어야 한다 ----------------------------------
-    noise = run(
-        "create_chop_node",
-        parent=net_path,
-        node_type="noise",
-        comment="Handheld camera shake",
-        name="handheld_shake",
+    # create_chop_node 도 삭제됐다(D9) — build_chop 이 대신한다.
+    noise = build_chop(
+        net_path,
+        "noise",
+        "Handheld camera shake",
+        "handheld_shake",
         parms={"channelname": "shake", "amp": 0.5},
     )
     out["noise"] = {
@@ -201,12 +234,11 @@ def main() -> int:
 
     # --- 정확히 한 주기인 사인파: 루프여야 한다 ---------------------------
     # 121 샘플, 24fps -> 5.0초. period 5 면 첫 샘플과 끝 샘플이 같은 위상이다.
-    sine = run(
-        "create_chop_node",
-        parent=net_path,
-        node_type="wave",
-        comment="One full cycle for loop check",
-        name="loop_cycle",
+    sine = build_chop(
+        net_path,
+        "wave",
+        "One full cycle for loop check",
+        "loop_cycle",
         parms={"channelname": "cycle", "wavetype": 1, "period": 5.0, "amp": 1.0},
     )
     out["sine"] = {"samples": sine["samples"], "std": sine["channels"][0]["std"]}
@@ -220,12 +252,11 @@ def main() -> int:
     # 하지만 끝에서 1 -> 0 으로 떨어지므로 이어 붙이면 그 자리에서 튄다.
     # 기울기 항이 실제로 일하는지 여기서 갈린다.
     # (삼각파는 Houdini 에서 0 -> 1 -> -1 -> 0 이라 진짜로 이어진다 — 실측)
-    saw = run(
-        "create_chop_node",
-        parent=net_path,
-        node_type="wave",
-        comment="Sawtooth that pops at the seam",
-        name="sawtooth_seam",
+    saw = build_chop(
+        net_path,
+        "wave",
+        "Sawtooth that pops at the seam",
+        "sawtooth_seam",
         parms={"channelname": "seam", "wavetype": 4, "period": 5.0, "amp": 1.0},
     )
     out["saw_loop"] = run(
@@ -233,12 +264,11 @@ def main() -> int:
     )["channels"][0]["loop"]
 
     # --- 정지 채널: 전 구간이 정지여야 한다 -------------------------------
-    still = run(
-        "create_chop_node",
-        parent=net_path,
-        node_type="constant",
-        comment="Flat reference channel",
-        name="flat_reference",
+    still = build_chop(
+        net_path,
+        "constant",
+        "Flat reference channel",
+        "flat_reference",
         # constant CHOP 은 기본이 샘플 하나다. single 을 꺼야 전 구간이 나온다.
         parms={"value0": 2.5, "single": 0},
     )
@@ -251,12 +281,11 @@ def main() -> int:
     }
 
     # --- 입력 여러 개: merge 로 두 채널을 합친다 ---------------------------
-    merged = run(
-        "create_chop_node",
-        parent=net_path,
-        node_type="merge",
-        comment="Combine shake and cycle",
-        name="combine_motion",
+    merged = build_chop(
+        net_path,
+        "merge",
+        "Combine shake and cycle",
+        "combine_motion",
         inputs=[noise["path"], sine["path"]],
     )
     out["merge"] = {
@@ -404,11 +433,13 @@ def main() -> int:
         "source_tx_at_60": drift.parm("tx").evalAtFrame(60),
     }
 
-    # --- 오디오 ------------------------------------------------------------
+    # --- 오디오 --------------------------------------------------------------
+    # load_audio 는 삭제됐다(D10) — import_channels 가 확장자로 오디오를
+    # 감지해 같은 분석을 한다.
     wav = tmp / "tone.wav"
     make_wav(wav)
     audio = run(
-        "load_audio",
+        "import_channels",
         parent=net_path,
         file_path=str(wav),
         comment="Drive animation from tone",
@@ -423,6 +454,22 @@ def main() -> int:
         "envelope_head": audio["channels"][0]["envelope"][:4],
         "envelope_tail": audio["channels"][0]["envelope"][-4:],
         "has_hint": audio["hint"] is not None,
+    }
+
+    aiff = tmp / "tone.aiff"
+    make_aiff(aiff)
+    aiff_audio = run(
+        "import_channels",
+        parent=net_path,
+        file_path=str(aiff),
+        comment="AIFF tone is analysed like wav",
+        name="tone_aiff",
+    )
+    out["aiff"] = {
+        "format": aiff_audio["format"],
+        "sample_rate": aiff_audio["sample_rate"],
+        "duration": aiff_audio["duration_seconds"],
+        "peak": aiff_audio["channels"][0]["peak"],
     }
 
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ----------------------

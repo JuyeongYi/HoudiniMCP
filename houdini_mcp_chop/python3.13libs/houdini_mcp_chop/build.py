@@ -1,6 +1,10 @@
-"""CHOP 네트워크와 노드를 만들고 필터를 건다.
+"""CHOP 뒤에 필터를 건다.
 
-전부 만들고 끝내지 않는다. 반드시 쿡해서 채널 요약을 돌려주고, 필터는 **전후
+CHOP 네트워크(chopnet)나 CHOP 노드를 만드는 것은 `houdini_mcp_base` 의
+`create_node` 몫이다(`create_node(node_type="chopnet")`, CHOP 노드는
+`report=True` 로 채널 요약까지 받는다) — 이 팩은 그 위에 필터만 얹는다.
+
+필터를 걸고 끝내지 않는다. 반드시 쿡해서 채널 요약을 돌려주고, **전후
 표준편차를 나란히** 준다. 모델이 "lag 가 실제로 먹었나"를 다시 묻지 않아도
 되게 하기 위해서다.
 
@@ -9,17 +13,15 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any
 
-import hou
 
 from houdini_mcp import tool, undoable
 
 from . import _common as c
 
 # 필터 이름 -> (노드 타입, 강도 파라미터 이름들). 강도 하나로 조절할 수 있게
-# 묶어 두고, 세부는 parms 로 덮어쓴다. 실측한 파라미터 이름이다
-# (docs/design/packs/chop.md 참고).
+# 묶어 두고, 세부는 parms 로 덮어쓴다. Houdini 22.0 에서 실측한 파라미터 이름이다.
 FILTERS: dict[str, dict[str, Any]] = {
     "lag": {
         "type": "lag",
@@ -58,86 +60,6 @@ FILTERS: dict[str, dict[str, Any]] = {
     },
 }
 FILTER_NAMES = tuple(FILTERS)
-
-
-@tool()
-@undoable("Create CHOP network")
-def create_chop_network(
-    parent: str, comment: str, name: str | None = None
-) -> dict[str, Any]:
-    """CHOP 네트워크(chopnet)를 만든다.
-
-    CHOP 은 아무 데나 만들 수 없다. 먼저 이 네트워크를 만들고, 그 경로를
-    create_chop_node 에 준다. 씬의 샘플레이트와 프레임 범위를 함께 돌려주므로
-    모델이 채널이 몇 샘플이 될지 미리 알 수 있다.
-
-    이름은 역할이 드러나게 짓는다. `chopnet1` 이 아니라 `camera_shake`,
-    `audio_drive` 처럼.
-
-    Args:
-        parent: 네트워크를 놓을 부모 경로. 예: /obj
-        comment: 이 네트워크가 무엇을 위한 것인지. 영어로 적는다.
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-    """
-    c.require_comment(comment)
-    node = c.require_node(parent)
-    try:
-        net = node.createNode("chopnet", node_name=name)
-    except hou.OperationFailed as exc:
-        raise ValueError(
-            f"{parent} 안에 chopnet 을 만들지 못했습니다. "
-            f"/obj 나 geo 오브젝트 안처럼 chopnet 을 담을 수 있는 곳을 주세요. ({exc})"
-        ) from exc
-
-    c.set_comment(net, comment)
-    try:
-        net.moveToGoodPosition()
-    except hou.Error:
-        pass
-
-    start, end = hou.playbar.frameRange()
-    return {
-        "path": net.path(),
-        "name": net.name(),
-        "type": net.type().name(),
-        "comment": net.comment(),
-        "fps": float(hou.fps()),
-        "frame_range": [float(start), float(end)],
-        "expected_samples": int(round(end - start)) + 1,
-        "hint": "이 경로를 create_chop_node 의 parent 로 주세요.",
-    }
-
-
-@tool()
-@undoable("Create CHOP node")
-def create_chop_node(
-    parent: str,
-    node_type: str,
-    comment: str,
-    name: str | None = None,
-    parms: dict[str, Any] | None = None,
-    inputs: Sequence[str] | None = None,
-) -> dict[str, Any]:
-    """CHOP 네트워크 안에 CHOP 을 만들고 쿡해서 채널을 돌려준다.
-
-    자주 쓰는 타입: `noise`(난수), `wave`(사인·사각 등), `constant`(고정값),
-    `file`(파일·오디오), `channel`(파라미터), `math`, `merge`, `blend`,
-    `trigger`, `beat`. 필터를 걸 것이라면 apply_chop_filter 가 더 낫다.
-
-    이름은 역할이 드러나게 짓는다. `noise1` 이 아니라 `handheld_shake`.
-
-    Args:
-        parent: CHOP 네트워크 경로. create_chop_network 가 돌려준 것.
-        node_type: CHOP 타입 이름. 예: noise, wave, constant
-        comment: 이 노드가 무엇을 하는지. 영어로 적는다.
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        parms: 걸 파라미터. 예: {"channelname": "shake", "amp": 0.4}
-        inputs: 입력으로 이을 CHOP 경로들. 순서대로 0번 입력부터.
-    """
-    net = c.require_chop_parent(parent)
-    upstream = [c.require_chop(path) for path in (inputs or ())]
-    node = c.build(net, node_type, comment, name, parms, upstream)
-    return c.node_report(node)
 
 
 @tool()

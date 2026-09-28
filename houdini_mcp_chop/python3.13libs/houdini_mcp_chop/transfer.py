@@ -176,7 +176,7 @@ def import_from_parms(
     가져온 뒤 channel_stats 로 분석하거나 apply_chop_filter 로 고른다.
 
     Args:
-        parent: CHOP 네트워크 경로. create_chop_network 가 돌려준 것.
+        parent: CHOP 네트워크 경로. create_node(node_type="chopnet") 가 돌려준 것.
         parms: 가져올 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"]
         comment: 무엇을 가져오는지. 영어로 적는다.
         name: 노드 이름. 생략하면 Houdini 가 정한다.

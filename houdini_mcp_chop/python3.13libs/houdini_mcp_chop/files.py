@@ -4,12 +4,21 @@
 
     .clip .bclip .bclip.sc   CHOP 클립.  hou.ChopNode.saveClip / hou.Clip
     .chan .bchan             파라미터 채널. hscript chwrite / chread
+    .wav .aif .aiff          오디오. File CHOP 이 그대로 읽는다.
 
 `chopnode.saveClip("x.chan")` 은 실패하고, `chwrite ... x.clip` 은
-"Unrecognized channel extension" 을 낸다. File CHOP 은 넷 다 읽는다 — 다만
-`.chan`/`.bchan` 에는 채널 이름이 없어 `chan0`, `chan1`... 로 붙는다.
+"Unrecognized channel extension" 을 낸다. File CHOP 은 넷 다(+오디오) 읽는다 —
+다만 `.chan`/`.bchan` 에는 채널 이름이 없어 `chan0`, `chan1`... 로 붙는다.
 
 `.chan` 은 컬럼 텍스트라 Maya 나 Nuke 가 읽는다. 다른 DCC 와 주고받을 때 쓴다.
+
+`import_channels` 가 오디오(.wav/.aif/.aiff)를 읽으면 File CHOP 을 만드는 데서 끝내지 않고
+파형까지 분석한다(길이·샘플레이트·채널마다 피크·RMS·클리핑·포락선). 읽은
+직후 소리가 실제로 들어 있는지, 씬 FPS 와 샘플레이트가 맞는지 모델이 바로
+알아야 하기 때문이다. 분석은 File CHOP 이 쿡한 트랙으로 하므로 포맷에 매이지
+않는다. Houdini 22.0.368 에서 .wav 와 손으로 쓴 16bit PCM .aif/.aiff 를
+File CHOP 이 읽는 것을 실측했다(Python 3.13 에 `aifc` 가 없어 struct 로 썼다).
+그 밖의 포맷은 확인하지 않아 채널 파일로 다룬다(분석 없음).
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -20,6 +29,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import hou
+import numpy
 
 from houdini_mcp import tool, undoable
 
@@ -31,6 +41,26 @@ CLIP_SUFFIXES = (".clip", ".bclip", ".bclip.sc")
 
 CHAN_SUFFIXES = (".chan", ".bchan")
 """파라미터 채널 포맷. hscript chwrite/chread 만 다룬다."""
+
+AUDIO_SUFFIXES = (".wav", ".aif", ".aiff")
+"""오디오로 취급해 파형을 분석할 확장자. File CHOP 이 읽는 것을 실측한 것만 둔다."""
+
+ENVELOPE_POINTS = 64
+"""오디오 포락선 점 수. 구간마다 최대 진폭을 하나씩 낸다."""
+
+
+def _envelope(values: numpy.ndarray, points: int) -> list[float]:
+    """구간별 최대 절대값. 오디오는 등간격 추출로는 모양이 남지 않는다.
+
+    44,100 샘플에서 64개를 골라 뽑으면 파형이 아니라 잡음이 나온다. 구간마다
+    최대 진폭을 내야 소리가 어디서 큰지가 보인다.
+    """
+    if values.size == 0:
+        return []
+    points = max(min(points, values.size), 1)
+    usable = values.size - (values.size % points)
+    blocks = numpy.abs(values[:usable]).reshape(points, -1)
+    return [round(float(v), 6) for v in blocks.max(axis=1)]
 
 
 def _suffix_of(path: Path) -> str:
@@ -72,7 +102,7 @@ def export_channels(
     end_frame: float | None = None,
     step: float = 1.0,
 ) -> dict[str, Any]:
-    """CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다.
+    """CHOP 노드 출력(채널)을 클립 파일로 쓴다 — 파라미터 키프레임이 아니다. 채널 이름이 보존된다.
 
     `/out` 의 channel ROP(`rop_channel_<노드 이름>`)를 만들거나 재사용해서
     굽는다 — 디스크로 나가는 결과물은 ROP으로 만든다는 규칙을 따른다. 같은
@@ -150,19 +180,34 @@ def export_channels(
 @tool()
 @undoable("Import channel file")
 def import_channels(
-    parent: str, file_path: str, comment: str, name: str | None = None
+    parent: str,
+    file_path: str,
+    comment: str,
+    name: str | None = None,
+    envelope_points: int = ENVELOPE_POINTS,
+    set_audio_flag: bool = False,
 ) -> dict[str, Any]:
     """채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다.
 
-    `.clip` / `.bclip` / `.chan` / `.bchan` 을 전부 읽는다. `.chan`/`.bchan`
+    `.clip` / `.bclip` / `.chan` / `.bchan` 과 오디오(`.wav` / `.aif` / `.aiff`)를 읽는다. `.chan`/`.bchan`
     은 파일에 채널 이름이 없어 `chan0`, `chan1`... 로 붙는다 — 이름이 필요하면
-    rename CHOP 을 뒤에 단다.
+    rename CHOP 을 뒤에 단다. 오디오는 File CHOP 을 만드는 데서
+    끝내지 않는다 — 길이(초)·샘플레이트·채널 수와 함께 채널마다 피크·RMS·
+    클리핑 샘플 수·구간별 최대 진폭 포락선을 분석해서 돌려준다. 포락선의
+    봉우리가 소리가 큰 지점이므로, 그 프레임을 골라 애니메이션을 붙이면 된다.
+
+    오디오는 샘플레이트가 씬 FPS 와 다르다. 프레임 단위로 쓰려면
+    apply_chop_filter 의 `resample` 로 씬 FPS 에 맞춘 뒤 쓴다 — 돌려주는
+    `scene_fps` 와 `sample_rate` 를 비교하면 필요 여부를 알 수 있다.
 
     Args:
         parent: CHOP 네트워크 경로.
         file_path: 읽을 파일 경로. $HIP 같은 변수를 그대로 쓴다 - File CHOP 에 원문으로 걸린다.
         comment: 이 채널이 무엇인지. 영어로 적는다.
         name: 노드 이름. 생략하면 Houdini 가 정한다.
+        envelope_points: 오디오 포락선 점 수. 오디오가 아니면 무시된다. 기본 64
+        set_audio_flag: True 면 이 CHOP 을 씬의 오디오 소스로 지정한다. 오디오
+            파일(.wav/.aif/.aiff)이 아니면 에러가 난다.
     """
     try:
         source = paths.require_file(file_path)
@@ -171,12 +216,78 @@ def import_channels(
             f"{exc} export_channels 나 export_parm_channels 로 먼저 쓰거나 경로를 확인하세요."
         ) from exc
 
+    suffix = _suffix_of(source)
+    is_audio = suffix in AUDIO_SUFFIXES
+    if set_audio_flag and not is_audio:
+        raise ValueError(
+            f"set_audio_flag 는 오디오 파일에만 의미가 있습니다: {source.name} "
+            f"({', '.join(AUDIO_SUFFIXES)} 만 오디오로 봅니다)."
+        )
+    if envelope_points < 1:
+        raise ValueError(f"envelope_points 는 1 이상이어야 합니다: {envelope_points}")
+
     net = c.require_chop_parent(parent)
     # 파라미터에는 원문을 건다. 씬을 옮겨도 `$HIP` 이 풀린다.
     node = c.build(net, "file", comment, name, {"file": paths.to_parm(file_path)})
+
+    if is_audio:
+        tracks = c.cooked_tracks(node)
+        if not tracks:
+            raise ValueError(
+                f"{source} 에서 채널을 읽지 못했습니다. Houdini 22 의 File CHOP 이 "
+                f"읽을 수 있는 포맷인지 확인하세요 (.wav/.aif/.aiff 는 확인됨)."
+            )
+
+        rate = float(node.sampleRate())
+        count = tracks[0].numSamples()
+        channels = []
+        for track in tracks:
+            values = c.track_values(track)
+            magnitude = numpy.abs(values)
+            peak = float(magnitude.max()) if magnitude.size else 0.0
+            channels.append(
+                {
+                    "name": track.name(),
+                    "samples": int(values.size),
+                    "peak": peak,
+                    "rms": float(numpy.sqrt(numpy.mean(values**2))) if values.size else 0.0,
+                    "clipped_samples": int((magnitude > 1.0).sum()),
+                    "silent": peak < 1e-6,
+                    "envelope": _envelope(values, envelope_points),
+                }
+            )
+
+        if set_audio_flag:
+            node.setAudioFlag(True)
+
+        scene_fps = float(hou.fps())
+        return {
+            "path": node.path(),
+            "name": node.name(),
+            "type": node.type().name(),
+            "comment": node.comment(),
+            "file": paths.describe(file_path),
+            "format": suffix,
+            "sample_rate": rate,
+            "samples": int(count),
+            "duration_seconds": round(count / rate, 6) if rate else None,
+            "channel_count": len(channels),
+            "channels": channels,
+            "scene_fps": scene_fps,
+            "audio_flag": node.isAudioFlagSet(),
+            "warnings": list(node.warnings()),
+            "hint": (
+                f"샘플레이트 {rate:g} 가 씬 FPS {scene_fps:g} 와 다릅니다. "
+                f"프레임 단위로 쓰려면 apply_chop_filter 의 resample 에 "
+                f"strength={scene_fps:g} 를 주세요."
+                if rate and abs(rate - scene_fps) > 1e-6
+                else None
+            ),
+        }
+
     report = c.node_report(node)
     report["file"] = paths.describe(file_path)
-    report["format"] = _suffix_of(source)
+    report["format"] = suffix
     if report["format"] in CHAN_SUFFIXES:
         report["hint"] = (
             ".chan/.bchan 에는 채널 이름이 없어 chan0, chan1... 로 붙습니다. "
@@ -192,7 +303,7 @@ def export_parm_channels(
     start_frame: float | None = None,
     end_frame: float | None = None,
 ) -> dict[str, Any]:
-    """파라미터 애니메이션을 `.chan` / `.bchan` 으로 쓴다. 다른 DCC 가 읽는다.
+    """파라미터 키프레임(애니메이션)을 `.chan` / `.bchan` 으로 쓴다 — CHOP 노드 출력이 아니다. 다른 DCC 가 읽는다.
 
     `.chan` 은 프레임마다 한 줄, 채널마다 한 컬럼인 raw 텍스트다. Maya 와
     Nuke 가 이 포맷을 읽으므로 밖으로 내보낼 때 쓴다. CHOP 클립(`.clip`)은
@@ -202,7 +313,7 @@ def export_parm_channels(
 
     **ROP 규칙의 예외다.** export_channels 가 쓰는 channel ROP(`chopoutput`
     파라미터)은 .chan/.bchan 을 못 쓴다(실측) — hscript `chwrite` 로 직접
-    쓴다. `docs/design/decisions.md` 의 ROP 예외 3종 중 하나다.
+    쓴다. CLAUDE.md 의 ROP 규칙이 허용하는 예외 3종 중 하나다.
 
     Args:
         parms: 내보낼 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"]
@@ -255,7 +366,7 @@ def import_parm_channels(
     start_frame: float | None = None,
     end_frame: float | None = None,
 ) -> dict[str, Any]:
-    """`.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다.
+    """`.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다 — CHOP 노드를 만들지 않는다.
 
     export_parm_channels 의 반대다. 컬럼 순서대로 파라미터에 들어가므로
     **쓸 때와 같은 순서**로 줘야 한다.

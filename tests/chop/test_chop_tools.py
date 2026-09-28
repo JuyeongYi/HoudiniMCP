@@ -115,12 +115,11 @@ class ChopToolsTest(unittest.TestCase):
         # 모듈 하나가 깨지면 register_pack 이 그 모듈만 건너뛰므로, 모듈별로
         # 대표 툴이 하나씩 들어 있는지 본다.
         for expected in (
-            "create_chop_network",   # build
+            "apply_chop_filter",     # build
             "channel_stats",         # data (check_loop/find_spikes 흡수)
             "export_to_keyframes",   # transfer
-            "export_channels",       # files
+            "export_channels",       # files (import_channels 가 오디오 분석까지 흡수)
             "bake_channels",         # bake
-            "load_audio",            # audio
         ):
             self.assertIn(expected, names)
 
@@ -205,7 +204,7 @@ class ChopToolsTest(unittest.TestCase):
         self.assertGreaterEqual(after[0], -0.1 - 1e-6)
         self.assertLessEqual(after[1], 0.1 + 1e-6)
 
-    def test_create_chop_node_wires_multiple_inputs(self) -> None:
+    def test_merge_chop_wires_multiple_inputs(self) -> None:
         merge = self.result["merge"]
         self.assertEqual(merge["channel_count"], 2)
         self.assertEqual(sorted(merge["channels"]), ["cycle", "shake"])
@@ -301,6 +300,13 @@ class ChopToolsTest(unittest.TestCase):
         self.assertEqual(read["empty"], [])
         self.assertAlmostEqual(read["tx_at_60"], read["source_tx_at_60"], places=6)
 
+    def test_aiff_is_analysed_as_audio(self) -> None:
+        aiff = self.result["aiff"]
+        self.assertEqual(aiff["format"], ".aiff")
+        self.assertEqual(aiff["sample_rate"], 22050.0)
+        self.assertAlmostEqual(aiff["duration"], 0.25, places=4)
+        self.assertGreater(aiff["peak"], 0.5)
+
     def test_audio_reports_rate_duration_and_envelope(self) -> None:
         audio = self.result["audio"]
         self.assertEqual(audio["sample_rate"], 22050.0)
@@ -320,7 +326,7 @@ class ChopToolsTest(unittest.TestCase):
     def test_not_a_chop_message_says_what_to_do(self) -> None:
         message = self.result["not_a_chop_message"]
         self.assertIn("CHOP 이 아니라", message)
-        self.assertIn("create_chop_network", message)
+        self.assertIn('create_node(node_type="chopnet")', message)
 
     def test_wrong_format_message_points_at_the_other_tool(self) -> None:
         message = self.result["wrong_format_message"]

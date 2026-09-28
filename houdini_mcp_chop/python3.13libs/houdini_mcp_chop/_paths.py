@@ -1,7 +1,7 @@
 r"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
 
 `houdini_mcp_base.paths` 의 부분 복사다. **팩은 서로 완전히 독립이다**
-(CLAUDE.md, docs/design/handoff/_common.md 결정 1) — base 를 import 하지 않고
+(CLAUDE.md 툴 팩 분리 규칙) — base 를 import 하지 않고
 이 팩이 실제로 쓰는 함수만 그대로 옮겨 왔다. 원본의 실측 근거와 설명은 그쪽
 docstring 에 있으니 짧게만 남긴다. 원본이 바뀌면 이 파일도 손으로 맞춰야
 한다 - 코드 중복은 허용하지만 동작이 갈라지지 않게 조심한다.

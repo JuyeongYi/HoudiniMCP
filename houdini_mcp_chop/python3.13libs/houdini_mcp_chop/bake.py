@@ -36,7 +36,7 @@ def bake_channels(
     interpolation: str = "linear",
     keep_expression: bool = False,
 ) -> dict[str, Any]:
-    """파라미터에 걸린 식을 키프레임으로 굽는다. 값이 보존됐는지 확인해서 준다.
+    """파라미터에 걸린 식을 키프레임으로 굽는다 — CHOP 노드를 만들지 않는다. 값이 보존됐는지 확인해서 준다.
 
     식은 씬의 다른 부분에 묶여 있다. 참조하는 노드를 지우거나 다른 씬으로
     가져가면 깨진다. 구워 두면 값만 남아 독립적이 된다.
