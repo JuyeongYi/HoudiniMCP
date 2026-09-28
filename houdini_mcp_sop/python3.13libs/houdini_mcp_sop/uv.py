@@ -5,12 +5,13 @@
 어긋난다. 그걸 보려면 UV 를 읽어 봐야 한다.
 
 그래서 여기 툴은 UV 를 만든 뒤 곧바로 `uv_report` 와 같은 검사를 돌려
-결과에 붙인다. 검사는 numpy 벌크 경로로 한다.
+결과에 붙인다. 검사는 numpy 벌크 경로와 SOP verb(connectivity 의 UV 연결)로
+한다. 아일랜드 겹침은 아직 재지 않는다 — 점유율과 0~1 이탈만 본다.
 """
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 import hou
 import numpy
@@ -23,6 +24,7 @@ from ._common import (
     find_attrib,
     geometry_at,
     report,
+    rollback_on_error,
     set_menu,
     snapshot,
     vec3,
@@ -62,6 +64,31 @@ def _uv_array(geo: hou.Geometry, uv_attrib: str) -> tuple[numpy.ndarray, str]:
     )
 
 
+def _island_count(geo: hou.Geometry, uv_attrib: str) -> int | None:
+    """UV 아일랜드 수. connectivity verb 를 UV 연결 기준으로 돌려 class 최댓값을 센다.
+
+    씬에 노드를 만들지 않는다. 폴리곤이 없거나 verb 가 실패하면 None.
+    """
+    if geo.primCount() == 0:
+        return None
+    verb = hou.sopNodeTypeCategory().nodeVerb("connectivity")
+    # connecttype: 0 point, 1 prim. byuv 는 prim 연결을 UV 이음매로 끊는다.
+    verb.setParms(
+        {"connecttype": 1, "byuv": 1, "uvattrib": uv_attrib, "attribname": "__uv_island"}
+    )
+    out = hou.Geometry()
+    try:
+        verb.execute(out, [geo])
+    except hou.Error:
+        return None
+    if out.findPrimAttrib("__uv_island") is None:
+        return None
+    islands = numpy.frombuffer(
+        out.primIntAttribValuesAsString("__uv_island"), dtype=numpy.int32
+    )
+    return int(islands.max()) + 1 if islands.size else 0
+
+
 def _uv_metrics(geo: hou.Geometry, uv_attrib: str) -> dict[str, Any]:
     """UV 품질 지표. 전부 numpy 벌크 연산이라 점 루프가 없다."""
     array, owner = _uv_array(geo, uv_attrib)
@@ -90,6 +117,7 @@ def _uv_metrics(geo: hou.Geometry, uv_attrib: str) -> dict[str, Any]:
         "attribute": uv_attrib,
         "owner": owner,
         "count": int(uv.shape[0]),
+        "islands": _island_count(geo, uv_attrib),
         "bbox": {"min": [float(umin), float(vmin)], "max": [float(umax), float(vmax)]},
         "outside_unit_square": {
             "count": int(outside),
@@ -125,7 +153,9 @@ def _uv_notes(metrics: dict[str, Any]) -> list[str]:
 def uv_report(path: str, uv_attrib: str = "uv") -> dict[str, Any]:
     """UV 가 제대로 깔렸는지 확인한다.
 
-    UV 바운딩 박스, 0~1 밖으로 나간 비율, 점유 격자 사용률을 돌려준다.
+    UV 바운딩 박스, 0~1 밖으로 나간 비율, 점유 격자 사용률, UV 아일랜드 수를
+    돌려준다. 아일랜드끼리 겹치는지는 재지 않는다 — 겹침이 의심되면
+    auto_uv(method="flatten") 로 다시 배치한다(UVLayout 이 겹치지 않게 놓는다).
     "uvproject 를 놓았다"와 "UV 가 쓸 만하다"는 다르다.
 
     점유율은 UV 정점이 닿은 격자 칸만 세므로 실제 면적의 하한이다. 표본이 적으면
@@ -133,7 +163,7 @@ def uv_report(path: str, uv_attrib: str = "uv") -> dict[str, Any]:
 
     Args:
         path: SOP 노드 경로.
-        uv_attrib: UV 어트리뷰트 이름. 기본 uv.
+        uv_attrib: UV 어트리뷰트 이름. 기본 uv. vertex 에서 먼저 찾고 없으면 point.
     """
     _, geo = geometry_at(path)
     metrics = _uv_metrics(geo, uv_attrib)
@@ -146,10 +176,11 @@ def uv_report(path: str, uv_attrib: str = "uv") -> dict[str, Any]:
 
 @tool()
 @undoable("Project UVs")
+@rollback_on_error("path")
 def uv_project(
     path: str,
     comment: str,
-    projection: str = "texture",
+    projection: Literal["texture", "polar", "cylin", "torus", "wrap"] = "texture",
     uv_attrib: str = "uv",
     fit_to_bounds: bool = True,
     translate: Sequence[float] | None = None,
@@ -178,7 +209,7 @@ def uv_project(
         rotate: 투영 기준의 회전 (rx,ry,rz) 도 단위. 정사영 방향을 이걸로 돌린다.
         scale: 투영 기준의 배율 (sx,sy,sz).
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: uv_wall_front
+        name: 노드 이름. 역할이 드러나게. 예: uv_wall_front
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -222,10 +253,11 @@ def uv_project(
 
 @tool()
 @undoable("Auto UV")
+@rollback_on_error("path")
 def auto_uv(
     path: str,
     comment: str,
-    method: str = "flatten",
+    method: Literal["flatten", "unwrap"] = "flatten",
     uv_attrib: str = "uv",
     pack_scale: float = 1.0,
     padding: int = 2,
@@ -250,7 +282,8 @@ def auto_uv(
         padding: 아일랜드 사이 여백. 텍스처 픽셀 수로 준다. UVLayout 은 픽셀을
             그대로 받고, UVUnwrap 은 UV 비율만 받으므로 1024 로 나눠 넘긴다.
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: uv_rock_auto
+        name: 노드 이름. 역할이 드러나게. flatten 이면 <name>_flatten 도 생긴다.
+            예: uv_rock_auto
     """
     if method not in ("flatten", "unwrap"):
         raise ValueError(

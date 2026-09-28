@@ -1,25 +1,52 @@
 """팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
 
-세 가지를 모아 뒀다.
+네 가지를 모아 뒀다.
 
 1. **노드 해석과 스냅샷** — SOP 경로를 받아 지오메트리를 꺼내고, 포인트·프림 수와
    바운딩 박스를 찍는다.
 2. **조립과 리포트** — 입력 SOP 옆에 노드를 만들어 잇고, 쿡해서 전후를 비교한
    결과를 만든다. 이 팩의 조작 툴은 전부 이 경로를 탄다.
-3. **벌크 어트리뷰트 읽기** — `*AsString` 접근자로 바이트를 받아 numpy 로 꽂는다.
+3. **실패 되돌리기** — `rollback_on_error` 가 툴이 실패하면 그 호출이 만든 노드를
+   지우고 디스플레이/렌더 플래그를 원래 노드로 돌려놓는다. 반쯤 만든 노드가
+   남으면 모델이 고쳐서 다시 부를 때마다 중복 노드가 쌓인다.
+4. **벌크 어트리뷰트 읽기** — `*AsString` 접근자로 바이트를 받아 numpy 로 꽂는다.
    파이썬 점 루프를 돌지 않는다.
+
+파라미터 헬퍼(set_parms/set_menu)는 base 의 것과 비슷하지만 복사해서 둔다.
+팩은 서로 import 하지 않는다(코드 중복 허용).
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Sequence
+import functools
+import inspect
+from typing import Any, Callable, Iterable, Literal, Sequence, TypeVar
 
 import hou
 import numpy
 
 Vec3 = Sequence[float]
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+GroupKind = Literal["guess", "point", "prim", "edge", "vertex", "breakpoint"]
+"""팩 전체에서 쓰는 그룹 타입 이름. 단수형으로 통일한다.
+
+노드마다 메뉴 토큰이 다르다(polybevel 은 edges/points/prims, blast 는
+breakpoints 까지, groupcreate 는 primitive/point/edge/vertex). 툴 인자는 이
+단수형으로 받고 `set_group_type` 이 노드 토큰으로 바꾼다."""
+
+_GROUP_ALIASES = {
+    "points": "point",
+    "prims": "prim",
+    "primitive": "prim",
+    "primitives": "prim",
+    "edges": "edge",
+    "vertices": "vertex",
+    "breakpoints": "breakpoint",
+}
 
 # 벌크 접근자 이름표. owner 이름 -> (원소 수 메서드, float 바이트, int 바이트,
 # 문자열 튜플, 어트리뷰트 검색)
@@ -153,28 +180,6 @@ def prim_type_counts(geo: hou.Geometry) -> dict[str, int]:
     return counts
 
 
-def open_edge_count(geo: hou.Geometry) -> int:
-    """열린(공유되지 않은) 에지 개수. 0 이면 닫힌 메시다.
-
-    씬에 노드를 만들지 않고 SOP verb 로 계산한다. groupcreate verb 를 독립
-    지오메트리에 돌리므로 사용자의 네트워크가 더러워지지 않는다.
-    """
-    verb = hou.sopNodeTypeCategory().nodeVerb("groupcreate")
-    verb.setParms(
-        {
-            "groupname": "open_edges",
-            "grouptype": 2,  # edges
-            "groupbase": 0,
-            "groupedges": 1,
-            "unshared": 1,
-        }
-    )
-    out = hou.Geometry()
-    verb.execute(out, [geo])
-    group = out.findEdgeGroup("open_edges")
-    return group.edgeCount() if group is not None else 0
-
-
 # --------------------------------------------------------------------------
 # 조립과 리포트
 # --------------------------------------------------------------------------
@@ -237,7 +242,10 @@ def set_comment(node: hou.Node, comment: str) -> None:
 
 
 def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
-    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다."""
+    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다.
+
+    벡터 파라미터에 스칼라를 주거나 개수가 틀리면 성분 이름을 알려 준다.
+    """
     for name, value in parms.items():
         if value is None:
             continue
@@ -250,6 +258,12 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
             raise ValueError(
                 f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다. "
                 f"list_parms 로 이 노드의 파라미터 이름을 확인하세요."
+            )
+        components = [p.name() for p in tuple_parm]
+        if not isinstance(value, (list, tuple)) or len(value) != len(components):
+            raise ValueError(
+                f"{name!r} 는 값 {len(components)}개짜리 벡터 파라미터입니다. "
+                f"리스트로 주거나 성분 이름으로 거세요: {', '.join(components)}"
             )
         tuple_parm.set(tuple(value))
 
@@ -275,6 +289,28 @@ def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
         parm.set(token)
     except TypeError:
         parm.set(items.index(token))
+
+
+def set_group_type(node: hou.Node, parm_name: str, kind: str) -> None:
+    """단수형 그룹 타입(point/prim/edge/...)을 이 노드의 메뉴 토큰으로 건다.
+
+    복수형(points, edges)도 별칭으로 받는다. 이 노드가 모르는 종류면 이 노드가
+    받는 단수형 목록을 알려 준다.
+    """
+    parm = node.parm(parm_name)
+    if parm is None:
+        raise ValueError(f"{node.type().name()} 에 파라미터 {parm_name!r} 가 없습니다.")
+    wanted = _GROUP_ALIASES.get(kind, kind)
+    items = [item for item in parm.parmTemplate().menuItems() if item != "_separator_"]
+    for item in items:
+        if _GROUP_ALIASES.get(item, item) == wanted:
+            set_menu(node, parm_name, item)
+            return
+    usable = [_GROUP_ALIASES.get(item, item) for item in items]
+    raise ValueError(
+        f"{node.type().name()} 의 그룹 타입으로 {kind!r} 은 쓸 수 없습니다. "
+        f"쓸 수 있는 값: {', '.join(usable)}"
+    )
 
 
 def same_network(first: hou.Node, second: hou.Node) -> bool:
@@ -314,6 +350,108 @@ def report(
 
 
 # --------------------------------------------------------------------------
+# 실패 되돌리기
+# --------------------------------------------------------------------------
+
+
+def rollback_on_error(arg: str) -> Callable[[F], F]:
+    """툴이 실패하면 그 호출이 만든 노드를 지우고 플래그를 되돌린다.
+
+    `@undoable` 은 예외가 나도 되돌리지 않는다. 그래서 bevel 에 틀린 토큰을
+    주면 디스플레이 플래그를 가져간 노드가 남고, 모델이 고쳐 다시 부르면 중복
+    노드가 쌓인다. 여기서 막는다.
+
+        @tool()
+        @undoable("Bevel")
+        @rollback_on_error("path")
+        def bevel(path: str, ...):
+
+    Args:
+        arg: 네트워크를 알아낼 인자 이름. SOP 경로면 그 부모, SOP 을 담는
+            네트워크 경로면 그 자신을 본다.
+    """
+
+    def decorate(fn: F) -> F:
+        signature = inspect.signature(fn)
+
+        @functools.wraps(fn)
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            try:
+                bound = signature.bind_partial(*args, **kwargs)
+            except TypeError:
+                return fn(*args, **kwargs)
+            network = _network_of(bound.arguments.get(arg))
+            if network is None:
+                return fn(*args, **kwargs)
+
+            existing = {child.name() for child in network.children()}
+            display = _flag_node(network, "displayNode")
+            render = _flag_node(network, "renderNode")
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                removed = _discard_new_children(network, existing)
+                _restore_flag(display, "setDisplayFlag")
+                _restore_flag(render, "setRenderFlag")
+                if removed and isinstance(exc, ValueError):
+                    raise ValueError(
+                        f"{exc} (이 호출이 만든 노드 {', '.join(removed)} 는 지웠고 "
+                        f"디스플레이 플래그를 되돌렸습니다. 인자를 고쳐 같은 툴을 다시 "
+                        f"부르세요.)"
+                    ) from exc
+                raise
+
+        return wrapper  # type: ignore[return-value]
+
+    return decorate
+
+
+def _network_of(path: Any) -> hou.Node | None:
+    if not isinstance(path, str) or not path:
+        return None
+    node = hou.node(path)
+    if node is None:
+        return None
+    if isinstance(node, hou.SopNode):
+        return node.parent()
+    try:
+        if node.childTypeCategory() == hou.sopNodeTypeCategory():
+            return node
+    except hou.Error:
+        pass
+    return None
+
+
+def _flag_node(network: hou.Node, getter: str) -> hou.Node | None:
+    try:
+        return getattr(network, getter)()
+    except (AttributeError, hou.Error):
+        return None
+
+
+def _restore_flag(node: hou.Node | None, setter: str) -> None:
+    if node is None:
+        return
+    try:
+        getattr(node, setter)(True)
+    except (AttributeError, hou.Error, hou.ObjectWasDeleted):
+        pass
+
+
+def _discard_new_children(network: hou.Node, existing: set[str]) -> list[str]:
+    created = [child for child in network.children() if child.name() not in existing]
+    removed: list[str] = []
+    for child in reversed(created):
+        name = child.name()
+        try:
+            child.destroy()
+        except hou.Error:
+            continue
+        removed.append(name)
+    return list(reversed(removed))
+
+
+# --------------------------------------------------------------------------
 # 벌크 어트리뷰트 읽기
 # --------------------------------------------------------------------------
 
@@ -346,10 +484,6 @@ def _owner_attribs(geo: hou.Geometry, owner: str) -> Iterable[hou.Attrib]:
     }[owner]()
 
 
-def element_count(geo: hou.Geometry, owner: str) -> int:
-    return int(getattr(geo, _BULK[owner][0])())
-
-
 def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
     """수치 어트리뷰트를 numpy 배열로. 문자열 어트리뷰트는 여기로 오지 않는다.
 
@@ -375,64 +509,6 @@ def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
 
     size = attrib.size()
     return array.reshape(-1, size) if size > 1 else array.reshape(-1, 1)
-
-
-def summarize(array: numpy.ndarray, bins: int = 16) -> dict[str, Any]:
-    """성분별 통계와 히스토그램. 원본을 그대로 돌려주지 않는다.
-
-    성분이 여럿이면 크기(L2 노름)에도 통계를 내고 히스토그램은 크기로 낸다.
-    벡터를 성분별 히스토그램 3개로 보내면 읽히지 않는다.
-    """
-    count, size = array.shape
-    if count == 0:
-        return {"count": 0, "size": size, "components": [], "histogram": None}
-
-    data = array.astype(numpy.float64, copy=False)
-    components = [_component_stats(data[:, i], i) for i in range(size)]
-
-    result: dict[str, Any] = {
-        "count": int(count),
-        "size": int(size),
-        "components": components,
-    }
-
-    source = numpy.linalg.norm(data, axis=1) if size > 1 else data[:, 0]
-    if size > 1:
-        result["magnitude"] = _component_stats(source, None)
-    result["histogram"] = _histogram(source, bins)
-    return result
-
-
-def _component_stats(values: numpy.ndarray, index: int | None) -> dict[str, Any]:
-    quantiles = numpy.quantile(values, [0.05, 0.25, 0.5, 0.75, 0.95])
-    stats: dict[str, Any] = {
-        "min": float(values.min()),
-        "max": float(values.max()),
-        "mean": float(values.mean()),
-        "std": float(values.std()),
-        "quantiles": {
-            "p05": float(quantiles[0]),
-            "p25": float(quantiles[1]),
-            "p50": float(quantiles[2]),
-            "p75": float(quantiles[3]),
-            "p95": float(quantiles[4]),
-        },
-    }
-    if index is not None:
-        stats["index"] = index
-    return stats
-
-
-def _histogram(values: numpy.ndarray, bins: int) -> dict[str, Any]:
-    low, high = float(values.min()), float(values.max())
-    if low == high:
-        return {"edges": [low, high], "counts": [int(values.size)], "constant": True}
-    counts, edges = numpy.histogram(values, bins=bins, range=(low, high))
-    return {
-        "edges": [float(e) for e in edges],
-        "counts": [int(c) for c in counts],
-        "constant": False,
-    }
 
 
 def vec3(value: Vec3 | None, default: tuple[float, float, float]) -> tuple[float, ...]:
