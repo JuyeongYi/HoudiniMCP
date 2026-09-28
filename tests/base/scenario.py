@@ -127,6 +127,32 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     expect_error("bad_menu_message", "set_parms", path=wrangle["path"], parms={"class": "pointz"})
     expect_error("bad_name_message", "set_parms", path=box["path"], parms={"sizex2": 1.0})
 
+    # 메뉴 인덱스: 문자열 메뉴는 토큰으로 바꾸고, 정수 메뉴는 범위를 보고 토큰으로 알린다.
+    probe = hou.node("/obj").createNode("null", "menu_probe")
+    templates = probe.parmTemplateGroup()
+    templates.append(hou.StringParmTemplate("smenu", "S Menu", 1, menu_items=("alpha", "beta", "gamma")))
+    templates.append(hou.IntParmTemplate("imenu", "I Menu", 1, menu_items=("poly", "mesh", "nurbs")))
+    probe.setParmTemplateGroup(templates)
+    smenu = run("set_parms", path=probe.path(), parms={"smenu": 1})
+    out["string_menu_index"] = smenu["applied"][0]["value"] if smenu else None
+    imenu = run("set_parms", path=probe.path(), parms={"imenu": 1})
+    out["int_menu_token"] = imenu["applied"][0]["value"] if imenu else None
+    expect_error("int_menu_out_of_range", "set_parms", path=probe.path(), parms={"imenu": 7})
+    # 키프레임이 걸린 파라미터는 bezier() 식이 아니라 키프레임으로 경고한다.
+    for frame, value in ((1, 0.0), (10, 1.0)):
+        key = hou.Keyframe()
+        key.setFrame(frame)
+        key.setValue(value)
+        probe.parm("tx").setKeyframe(key)
+    keyed = run("set_parms", path=probe.path(), parms={"tx": 2.0})
+    out["keyframe_warning"] = (keyed.get("warnings") or [""])[0] if keyed else None
+    probe.destroy()
+
+    # 표시 플래그가 없는 노드에 display=True 를 주면 노드를 남기지 않고 실패한다.
+    expect_error("create_display_no_flag", "create_node", parent="/out", node_type="geometry",
+                 comment="No display flag", name="flagless_rop", display=True)
+    out["create_display_left"] = hou.node("/out/flagless_rop") is not None
+
     file_sop = run("create_node", parent=gpath, node_type="file", comment="Reload test",
                    name="reload_source")
     expect_error("button_message", "set_parms", path=file_sop["path"], parms={"reload": 1})
@@ -281,11 +307,19 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     status = run("cook_node", path=wrangle["path"], cook=False)
     out["cook_status"] = sorted(status) if status else None
     run("cook_node", path=wrangle["path"], force=True)
+    # 다른 네트워크에서 상대 경로 ch() 로 가리키는 플래그 없는 노드(link_parms 기본값).
+    rel_target = run("create_node", parent=gpath, node_type="box",
+                     comment="Referenced by relative ch()", name="rel_target")
+    rel_user = hou.node("/obj").createNode("geo", "rel_user")
+    rel_user.parm("tx").setExpression('ch("../regression/rel_target/sizex")')
+    rel_refs = run("node_references", path=rel_target["path"], direction="used_by")
+    out["relative_used_by"] = [r["path"] for r in rel_refs["referenced_by"]] if rel_refs else None
     junk = run("create_node", parent=gpath, node_type="null", comment="Leftover", name="leftover")
     dry = run("delete_unused", parent=gpath)
     out["delete_unused_dry"] = dry
     out["referenced_kept"] = bool(dry) and "referenced_sphere" in dry.get("kept", [])
     out["junk_listed"] = bool(dry) and any(e["name"] == "leftover" for e in dry.get("would_remove", []))
+    out["relative_kept"] = bool(dry) and "rel_target" in dry.get("kept", [])
     # 역참조 검사가 상한에 걸리면 목록에 표시하고, 실제 삭제는 거절해야 한다.
     from houdini_mcp_base import context as base_context
 
@@ -299,6 +333,8 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         base_context.REFERENCE_SCAN_LIMIT = saved_limit
     real = run("delete_unused", parent=gpath, keep=["reload_source"], dry_run=False)
     out["leftover_removed"] = hou.node(junk["path"]) is None if real else False
+    out["relative_survived"] = hou.node(rel_target["path"]) is not None
+    rel_user.destroy()
     matnet = hou.node("/obj").createNode("matnet", "flagless_net")
     matnet.createNode("principledshader::2.0", "shader_a")
     expect_error("delete_unused_flagless", "delete_unused", parent=matnet.path())
@@ -337,6 +373,12 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     run("list_caches", root="/obj")
     run("cache_status", path=cache["path"]) if cache else None
     run("clear_cache", path=cache["path"] if cache else None, delete_files=True)
+    # file_path 를 생략하면 filecache 의 constructed 경로(sopoutput)에 쓴다.
+    default_cache = run("write_cache", source=wrangle["path"], comment="Cached at default path",
+                        frame_start=1, frame_end=1, name="default_cache")
+    out["write_cache_default"] = default_cache["written_count"] if default_cache else None
+    default_status = run("cache_status", path=default_cache["path"]) if default_cache else None
+    out["cache_status_default"] = default_status["state"] if default_status else None
 
     rop = run("create_node", parent="/out", node_type="geometry", comment="Export attrs",
               name="attrs_rop", parms={"soppath": wrangle["path"], "trange": 1})
@@ -384,6 +426,14 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     inputs_only = run("list_dependencies", missing_only=True)
     listed = {e["raw"]: e["role"] for e in (inputs_only or {}).get("references", [])}
     out["filename_inputs_listed"] = {"heightfield_file": listed.get(missing_hf), "cop_file": listed.get(missing_tex)}
+    # filecache 의 경로 조각(basedir, descriptivelabel)은 읽는 파일이 아니다.
+    out["filecache_fragments_listed"] = sorted(
+        e["parm"] for e in (inputs_only or {}).get("references", [])
+        if e["parm"] in ("basedir", "descriptivelabel", "cachedir", "cachename")
+    )
+    if default_cache:
+        cleared = run("clear_cache", path=default_cache["path"], delete_files=True)
+        out["clear_cache_default"] = cleared.get("deleted_count") if cleared else None
     input_geo.destroy()
 
     deps = run("list_dependencies", check="portability", include_outputs=True)

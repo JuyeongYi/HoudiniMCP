@@ -23,6 +23,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -44,6 +45,14 @@ class _Plan:
     target: Any  # hou.Parm 또는 hou.ParmTuple
     value: Any
     warnings: list[str] = field(default_factory=list)
+
+
+_INTERPOLATION = re.compile(
+    r"^(bezier|linear|constant|cubic|ease|easein|easeout|easep|easeinp|easeoutp|"
+    r"qlinear|quintic|spline|match|matchin|matchout|repeat|repeatt|cycle|cyclet|"
+    r"cycleoffset|cycleoffsett|vmatch|vmatchin|vmatchout)\(\)$"
+)
+"""키프레임이 붙이는 보간 식. 이것뿐이면 식이 아니라 키프레임이다."""
 
 
 def _template_type(template: hou.ParmTemplate) -> str:
@@ -142,20 +151,25 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
                     f"{parm.path()} 에 {value!r} 는 없는 메뉴 값입니다. 쓸 수 있는 값: "
                     f"{_menu_listing(items, labels)}. 토큰이나 0부터 센 정수 인덱스를 주세요."
                 )
-        # 메뉴가 달린 정수 파라미터는 토큰을 받지 않는다(실측). 인덱스로 건다.
+        # 메뉴가 달린 정수 파라미터는 토큰을 받지 않고 인덱스를 저장한다(실측:
+        # 토큰이 '2','5','9' 인 메뉴에 1 을 걸면 1 로 읽힌다). 인덱스로 건다.
         if kind == "Int":
-            try:
-                return int(token)
-            except ValueError:
-                return items.index(token)
+            return items.index(token)
         return token
 
-    if isinstance(value, int) and strict and kind in ("Menu",):
-        if not 0 <= value < len(items):
+    if isinstance(value, int):
+        in_range = 0 <= value < len(items)
+        if kind == "String" and in_range:
+            # 문자열 메뉴는 정수를 받지 않는다(Houdini 가 C++ 오버로드 목록을 뱉는다).
+            # 0부터 센 인덱스를 토큰으로 바꾼다.
+            return items[value]
+        if strict and not in_range:
             raise ValueError(
                 f"{parm.path()} 메뉴 인덱스 {value} 가 범위를 벗어났습니다(0~{len(items) - 1}). "
                 f"쓸 수 있는 값: {_menu_listing(items, labels)}"
             )
+        if kind == "String":
+            return str(value)
     return value
 
 
@@ -167,10 +181,19 @@ def _animated(parm: hou.Parm) -> str | None:
         return None
     if not keys:
         return None
+    # 키프레임을 찍으면 키마다 bezier() 같은 보간 식이 붙는다(실측). 키가 둘
+    # 이상이거나, 시각이 0 이 아니거나, 식이 보간 함수뿐이면 키프레임으로 알린다.
+    # 식이라고 부르는 것은 식을 직접 건 시간 무관한 키 하나일 때뿐이다.
+    key = keys[0]
+    if len(keys) > 1 or key.time() != 0.0:
+        return f"키프레임 {len(keys)}개"
     try:
-        return f"식 {parm.expression()!r}"
+        expression = key.expression()
     except hou.OperationFailed:
         return f"키프레임 {len(keys)}개"
+    if _INTERPOLATION.match(expression.strip()):
+        return f"키프레임 {len(keys)}개"
+    return f"식 {expression!r}"
 
 
 def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
@@ -259,6 +282,12 @@ def _evaluated(target: Any) -> Any:
         return jsonable(target.eval())
     items, _labels = menu_items(target)
     if items:
+        if _template_type(target.parmTemplate()) == "Int":
+            # 정수 메뉴의 evalAsString 은 '1' 같은 인덱스다. 토큰으로 바꿔 준다.
+            index = target.eval()
+            if isinstance(index, int) and 0 <= index < len(items):
+                return items[index]
+            return jsonable(index)
         return target.evalAsString()
     return jsonable(target.eval())
 

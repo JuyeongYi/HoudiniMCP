@@ -140,11 +140,24 @@ def reference_entry(parm: hou.Parm | None, raw: str) -> dict[str, Any]:
     return entry
 
 
+FILECACHE_FRAGMENT_PARMS = frozenset({"basedir", "descriptivelabel", "cachedir", "cachename"})
+"""filecache 가 출력 경로를 조립하는 조각 파라미터. 디렉토리나 파일 이름 조각이지
+읽는 파일이 아니다. `hou.fileReferences()` 가 basedir·descriptivelabel 을 주므로
+(22.0.368 실측) 굽지 않은 File Cache 마다 '없는 입력 파일' 거짓 경보가 난다.
+실제 출력인 sopoutput 은 식이라 fileReferences 에 나오지 않는다."""
+
+
+def _is_cache_fragment(parm: hou.Parm | None) -> bool:
+    if parm is None or parm.name() not in FILECACHE_FRAGMENT_PARMS:
+        return False
+    return parm.node().type().nameComponents()[2] == "filecache"
+
+
 def iter_references(kinds: Sequence[str] | None = None) -> Iterator[dict[str, Any]]:
     """씬의 모든 파일 참조. kinds 로 hou.fileType 이름을 걸러낼 수 있다."""
     wanted = {k.lower() for k in kinds} if kinds else None
     for parm, raw in hou.fileReferences():
-        if not raw:
+        if not raw or _is_cache_fragment(parm):
             continue
         entry = reference_entry(parm, raw)
         if wanted is not None and entry["kind"].lower() not in wanted:

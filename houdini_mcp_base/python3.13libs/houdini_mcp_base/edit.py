@@ -125,6 +125,9 @@ def create_node(
         _set_comment(node, comment)
         applied = apply_parms(node, parms) if parms else {"applied": [], "warnings": []}
         connected = _connect_inputs(node, inputs or [])
+        # 표시 플래그가 없는 노드(Driver ROP, VOP)면 여기서 실패한다. 노드를 남기지
+        # 않도록 되돌림 구간 안에 둔다.
+        flags = _move_display(node) if display else None
     except Exception as exc:
         created = node.path()
         node.destroy()
@@ -142,8 +145,8 @@ def create_node(
         result["warnings"] = applied["warnings"]
     if connected:
         result["inputs"] = connected
-    if display:
-        result["flags"] = _move_display(node)
+    if flags is not None:
+        result["flags"] = flags
     if report:
         result["report"] = _report(node)
     return result

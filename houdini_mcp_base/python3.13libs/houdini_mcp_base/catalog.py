@@ -118,8 +118,13 @@ def describe_tool(name: str) -> dict[str, Any]:
         ) from None
     spec = get_registry().get(name)
     if spec is not None:
-        # @undoable 은 functools.wraps 로 감싸므로 __wrapped__ 가 있으면 Undo 로 묶인 것이다.
-        schema = {**schema, "undoable": hasattr(spec.fn, "__wrapped__"), "affinity": spec.affinity}
+        # undoable 은 코어가 UNDO_MARKER 로 판정한 값을 그대로 둔다. __wrapped__ 로
+        # 판정하면 functools.wraps 를 쓰는 다른 데코레이터도 Undo 로 오인한다.
+        extra: dict[str, Any] = {"affinity": spec.affinity}
+        if "undoable" not in schema:
+            is_undoable = getattr(_registry, "is_undoable", None)
+            extra["undoable"] = bool(is_undoable(spec.fn)) if callable(is_undoable) else None
+        schema = {**schema, **extra}
     if not callable(getter):
         schema["note"] = "코어가 tool_schema() 를 제공하지 않는 버전이라 시그니처에서 모았습니다."
     return schema

@@ -97,9 +97,8 @@ def _walk(root: hou.Node, depth: int) -> Iterator[hou.Node]:
             stack.extend((c, level + 1) for c in node.children())
 
 
-def _output_parm(node: hou.Node) -> hou.Parm:
-    """이 캐시 노드가 쓰는 파일 경로 파라미터."""
-    for name in ("file", "sopoutput", "filename"):
+def _find_parm(node: hou.Node, names: tuple[str, ...]) -> hou.Parm:
+    for name in names:
         parm = node.parm(name)
         if parm is not None:
             return parm
@@ -109,17 +108,48 @@ def _output_parm(node: hou.Node) -> hou.Parm:
     )
 
 
-def _output_file(node: hou.Node) -> dict[str, Any] | None:
-    """출력 경로의 원문과 전개판. 원문이 식이면(filecache 의 sopoutput) 값만 준다."""
+def _output_parm(node: hou.Node) -> hou.Parm:
+    """이 캐시 노드가 실제로 쓰는 파일 경로 파라미터(읽기용).
+
+    filecache::2.0 의 `sopoutput` 은 식으로 filemethod 를 따라 `file`(explicit)
+    또는 `cachedir/cachename`(constructed, 기본값)을 고른다. 기본값일 때 `file` 은
+    쓰이지 않는 엉뚱한 경로라서 sopoutput 을 먼저 본다(실측).
+    """
+    return _find_parm(node, ("sopoutput", "file", "filename"))
+
+
+def _explicit_parm(node: hou.Node) -> hou.Parm:
+    """경로를 직접 걸 파라미터(쓰기용). filecache 는 `file` 에 걸고 filemethod 를
+    explicit 으로 돌린다. sopoutput 은 식이라 덮어쓰면 안 된다."""
+    return _find_parm(node, ("file", "sopoutput", "filename"))
+
+
+def _output_pattern(node: hou.Node) -> str:
+    """출력 경로의 원문. 원문이 식이면(filecache 의 sopoutput) 따라가는 file 의
+    원문을, 그것도 아니면(constructed) 전개된 값을 준다."""
+    parm = _output_parm(node)
     try:
-        parm = _output_parm(node)
-    except ValueError:
-        return None
-    try:
-        return paths.describe(parm.unexpandedString())
+        return parm.unexpandedString()
     except hou.OperationFailed:
         # 키프레임·식이 걸린 파라미터는 원문을 꺼낼 수 없다(실측).
-        return paths.describe(parm.evalAsString())
+        pass
+    method = node.parm("filemethod")
+    explicit = node.parm("file")
+    if method is not None and explicit is not None and method.evalAsString() == "explicit":
+        # sopoutput 이 chs('file') 을 따르는 중이다. 원문은 file 에 있다.
+        try:
+            return explicit.unexpandedString()
+        except hou.OperationFailed:
+            pass
+    return parm.evalAsString()
+
+
+def _output_file(node: hou.Node) -> dict[str, Any] | None:
+    """출력 경로의 원문과 전개판."""
+    try:
+        return paths.describe(_output_pattern(node))
+    except ValueError:
+        return None
 
 
 def _written_files(node: hou.Node, start: int, end: int) -> list[dict[str, Any]]:
@@ -229,7 +259,7 @@ def write_cache(
         # 폴더가 생긴다(둘 다 실측). 디렉토리는 전개판으로 만든다.
         if not paths.has_sequence_token(PurePosixPath(paths.to_parm(file_path)).parent):
             paths.ensure_parent(paths.to_path(file_path))
-        _output_parm(cache).set(paths.to_parm(file_path))
+        _explicit_parm(cache).set(paths.to_parm(file_path))
 
     trange = cache.parm("trange")
     if frame_start is not None or frame_end is not None:
@@ -363,7 +393,6 @@ def cache_status(path: str) -> dict[str, Any]:
             f"list_caches 로 씬의 캐시 노드를 찾으세요."
         )
 
-    parm = _output_parm(node)
     trange = node.parm("trange")
     if trange is not None and trange.evalAsString() == "normal":
         start = node.parm("f1").eval() if node.parm("f1") else hou.frame()
@@ -385,7 +414,7 @@ def cache_status(path: str) -> dict[str, Any]:
         "path": node.path(),
         "type": node.type().name(),
         "comment": node.comment(),
-        "file_pattern": parm.unexpandedString(),
+        "file_pattern": _output_pattern(node),
         "frame_start": start,
         "frame_end": end,
         "expected_files": len(files),

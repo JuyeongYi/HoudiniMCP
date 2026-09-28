@@ -212,6 +212,7 @@ _LABEL_HOSTS = {
     "Lop": ("/stage", None),
     "Driver": ("/out", None),
     "Cop": ("/obj", "copnet"),
+    "Cop2": ("/obj", "cop2net"),
     "Vop": ("/mat", None),
 }
 """컴파일 노드의 라벨을 읽으려고 임시 인스턴스를 놓을 자리. 카테고리 -> (부모, 감쌀 네트워크)."""

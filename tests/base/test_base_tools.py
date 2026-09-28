@@ -145,6 +145,9 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["create_bad_parm_left_nodes"], 0)
         self.assertIn("sizex", self.result["create_bad_parm"])
         self.assertIn("노드를 만들지 않았습니다", self.result["create_bad_parm"])
+        # 표시 플래그가 없는 ROP 에 display=True 를 줘도 노드가 남지 않는다.
+        self.assertIn("표시 플래그", self.result["create_display_no_flag"])
+        self.assertFalse(self.result["create_display_left"])
 
     def test_bad_type_suggests(self) -> None:
         message = self.result["create_bad_type"]
@@ -157,6 +160,11 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("primitive", self.result["bad_menu_message"])
         self.assertIn("sizex", self.result["bad_name_message"])
         self.assertIn("list_parms", self.result["bad_name_message"])
+        self.assertEqual(self.result["string_menu_index"], "beta")
+        self.assertEqual(self.result["int_menu_token"], "mesh")
+        self.assertIn("범위", self.result["int_menu_out_of_range"])
+        self.assertIn("키프레임", self.result["keyframe_warning"])
+        self.assertNotIn("bezier", self.result["keyframe_warning"])
 
     def test_buttons_and_ramps_are_routed(self) -> None:
         self.assertIn("press_button", self.result["button_message"])
@@ -201,6 +209,8 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_used_by_finds_object_merge(self) -> None:
         self.assertIn("/obj/merge_holder/pull_sphere", self.result["used_by"])
+        # 식 안의 상대 경로는 식을 가진 노드 기준으로 푼다.
+        self.assertEqual(self.result["relative_used_by"], ["/obj/rel_user"])
 
     def test_delete_unused_keeps_referenced(self) -> None:
         dry = self.result["delete_unused_dry"]
@@ -208,6 +218,8 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["referenced_kept"])
         self.assertTrue(self.result["junk_listed"])
         self.assertTrue(self.result["leftover_removed"])
+        self.assertTrue(self.result["relative_kept"])
+        self.assertTrue(self.result["relative_survived"])
         self.assertIn("플래그", self.result["delete_unused_flagless"])
         self.assertNotIn("scan_truncated", dry)
         self.assertTrue(self.result["delete_unused_capped_flag"])
@@ -249,6 +261,11 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_write_cache(self) -> None:
         self.assertEqual(self.result["write_cache"], 2)
+        # file_path 를 생략하면 실제로 쓰는 sopoutput 경로를 본다.
+        self.assertEqual(self.result["write_cache_default"], 1)
+        self.assertIn(self.result["cache_status_default"], ("최신", "있음"))
+        self.assertEqual(self.result["clear_cache_default"], 1)
+        self.assertEqual(self.result["filecache_fragments_listed"], [])
 
     def test_filename_input_parms_are_not_outputs(self) -> None:
         # filename 은 ROP 이 아닌 노드(File COP, heightfield_file)에서는 입력이다.

@@ -58,13 +58,31 @@ def _is_node_reference(parm: hou.Parm) -> bool:
         return False
 
 
-def _resolve(candidate: str) -> str | None:
-    """경로 문자열을 노드 경로로 푼다. 파라미터 경로면 그 노드를 돌려준다."""
-    parm = hou.parm(candidate)
+def _resolve(owner: hou.Node, candidate: str) -> str | None:
+    """경로 문자열을 노드 경로로 푼다. 파라미터 경로면 그 노드를 돌려준다.
+
+    식 안의 상대 경로(`ch("../ctrl/scale")`, link_parms 의 기본값)는 식을 가진
+    노드 기준이다. hou.parm/hou.node 는 hou.pwd() 기준이라 상대 경로를 놓치므로
+    owner.parm/owner.node 로 푼다. 둘 다 절대 경로도 받는다.
+    """
+    try:
+        parm = owner.parm(candidate)
+    except hou.OperationFailed:
+        parm = None
     if parm is not None:
         return parm.node().path()
-    node = hou.node(candidate)
-    return node.path() if node is not None else None
+    # 노드 경로이거나, 지금은 없는 파라미터를 가리키는 'node/parm' 이다. 뒤쪽은
+    # 끊어진 채널 참조지만 노드는 여전히 식이 기대는 대상이라 지우면 안 된다.
+    for path in (candidate, candidate.rsplit("/", 1)[0]):
+        if not path:
+            continue
+        try:
+            node = owner.node(path)
+        except hou.OperationFailed:
+            node = None
+        if node is not None:
+            return node.path()
+    return None
 
 
 def _references(node: hou.Node) -> Iterator[dict[str, Any]]:
@@ -108,7 +126,7 @@ def _references(node: hou.Node) -> Iterator[dict[str, Any]]:
             continue
         seen: set[str] = set()
         for candidate in _PATH_IN_EXPRESSION.findall(expression):
-            resolved = _resolve(candidate)
+            resolved = _resolve(node, candidate)
             if resolved is None or resolved in seen:
                 continue
             seen.add(resolved)

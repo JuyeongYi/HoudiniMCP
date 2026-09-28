@@ -1231,7 +1231,7 @@ make_video(output: str, source: str | None = None, start: float | None = None, e
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `output` | `str` | 필수 | 쓸 영상 경로. .mp4 / .mov / .mkv / .webm. $HIP 같은 변수를 써도 된다. |
-| `source` | `str \| None` | `None` | 생략하면 뷰포트 캡처. 이미지 시퀀스는 `$HIP/render/beauty.$F4.exr` 나 `.../frame.%04d.png` 처럼 프레임 토큰이 든 경로. 영상 파일(.mp4 등)을 주면 라벨만 입혀 다시 굽는다. |
+| `source` | `str \| None` | `None` | 생략하면 camera 로 OpenGL ROP(`/out/<이름>_flipbook`) 렌더를 굽는다. 이미지 시퀀스는 `$HIP/render/beauty.$F4.exr` 나 `.../frame.%04d.png` 처럼 프레임 토큰이 든 경로. 영상 파일(.mp4 등)을 주면 라벨만 입혀 다시 굽는다. |
 | `start` | `float \| None` | `None` | 시작 프레임. OpenGL 렌더에서 생략하면 플레이바 시작. 시퀀스에서 start/end 를 둘 다 생략하면 있는 파일을 전부 쓴다. |
 | `end` | `float \| None` | `None` | 끝 프레임(포함). |
 | `fps` | `float` | `24.0` | 초당 프레임. |
