@@ -18,7 +18,7 @@ import hou
 
 from houdini_mcp import tool
 
-from houdini_mcp_base import paths
+from . import paths
 
 from .common import (
     MTLX_RENDER_MASK,
@@ -382,8 +382,12 @@ def validate_material(path: str) -> dict[str, Any]:
     missing_textures = []
     for entry in _texture_parms(material):
         resolved = Path(entry["resolved"])
-        # 시퀀스·UDIM 토큰이 든 경로는 그 자체로는 존재하지 않는다. texture_info 가 센다.
+        # 시퀀스·UDIM 토큰이 든 경로는 그 자체로는 존재하지 않는다. 글롭으로
+        # 타일이 한 장이라도 있는지만 본다(타일별 정보는 render 팩의 image_info).
         if paths.has_sequence_token(entry["raw"]):
+            tiles, _ = paths.resolve_files(entry["raw"], limit=1)
+            if not tiles:
+                missing_textures.append({**entry, "exists": False, "sequence": True})
             continue
         if not resolved.is_file():
             missing_textures.append({**entry, "exists": False})

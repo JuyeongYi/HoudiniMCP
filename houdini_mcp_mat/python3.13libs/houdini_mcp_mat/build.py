@@ -2,7 +2,9 @@
 
 노드를 만들고 잇는 것으로 끝내지 않는다. 셰이더 입력은 이름이 42개씩 되고
 타입이 맞아야 하므로, 인덱스가 아니라 **이름으로 잇고 타입을 검사한다.**
-연결이 걸린 입력에 파라미터를 걸면 값이 무시된다는 것도 알려 준다.
+
+셰이더 파라미터 값(색·벡터 포함)은 이 팩에 전용 툴을 두지 않는다. base 의
+`set_parms` 가 리스트 값을 parmTuple 로 받는다(툴 중복 불허).
 
 Houdini 22 의 머티리얼 계열은 넷이다 (실측으로 정리).
 
@@ -19,7 +21,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
@@ -54,7 +56,10 @@ RENDERERS = {
 @tool()
 @undoable("Create material")
 def create_material(
-    parent: str, name: str, comment: str, kind: str = "materialx"
+    parent: str,
+    name: str,
+    comment: str,
+    kind: Literal["materialx", "karma", "usdpreview", "principled"] = "materialx",
 ) -> dict[str, Any]:
     """머티리얼을 만든다. 셰이더 노드와 출력 배선까지 갖춘 채로 나온다.
 
@@ -74,7 +79,9 @@ def create_material(
         name: 머티리얼 이름. 역할이 드러나게. 예: wall_stone
         comment: 이 머티리얼이 무엇을 위한 것인지. 필수. 영어로.
             예: "Weathered sandstone for the castle wall"
-        kind: materialx / karma / usdpreview / principled 중 하나.
+        kind: 머티리얼 계열. materialx(기본, Karma 표준·.mtlx 저장 가능) /
+            karma(Karma 전용 속성 포함, .mtlx 로 저장 불가) / usdpreview(상호운용·
+            Storm 프리뷰) / principled(Mantra 레거시).
     """
     comment = require_comment(comment, "이 머티리얼")
     if kind not in KINDS:
@@ -229,87 +236,6 @@ def disconnect_shader(target: str, to_input: str) -> dict[str, Any]:
         "disconnected_from": removed,
         "value_now_in_effect": value,
     }
-
-
-def _apply(node: hou.VopNode, name: str, value: Any) -> dict[str, Any]:
-    """파라미터 하나를 건다. 벡터는 리스트로 받는다."""
-    parm_tuple = node.parmTuple(name)
-    parm = node.parm(name)
-
-    if isinstance(value, (list, tuple)):
-        if parm_tuple is None:
-            raise ValueError(
-                f"{node.path()} 의 {name!r} 은 벡터 파라미터가 아닙니다. "
-                f"값 하나를 주세요."
-            )
-        if len(parm_tuple) != len(value):
-            raise ValueError(
-                f"{name!r} 은 성분이 {len(parm_tuple)} 개인데 {len(value)} 개를 줬습니다. "
-                f"성분 이름: {', '.join(p.name() for p in parm_tuple)}"
-            )
-        parm_tuple.set(tuple(value))
-        return {"name": name, "value": list(parm_tuple.eval())}
-
-    if parm is not None:
-        parm.set(value)
-        return {"name": name, "value": parm.eval()}
-
-    if parm_tuple is not None:
-        components = ", ".join(p.name() for p in parm_tuple)
-        raise ValueError(
-            f"{name!r} 은 벡터 파라미터입니다. 리스트로 주거나 "
-            f"성분 이름으로 거세요: {components}"
-        )
-
-    raise ValueError(
-        f"{node.path()} 에 {name!r} 파라미터가 없습니다. "
-        f"material_info 나 list_parms 로 이름을 먼저 확인하세요."
-    )
-
-
-@tool()
-@undoable("Set material parameters")
-def set_material_parms(path: str, parms: dict[str, Any]) -> dict[str, Any]:
-    """셰이더 파라미터를 건다. 색·벡터는 리스트로 한 번에 준다.
-
-    base 의 set_parms 는 성분 이름(base_colorr, base_colorg, ...)으로만 받지만
-    셰이더는 색 입력이 대부분이라 여기서는 [r, g, b] 로 받는다.
-
-    **연결이 걸린 입력에 값을 걸면 그 값은 렌더에 반영되지 않는다.** 텍스처를
-    물려 둔 base_color 에 색을 거는 실수가 흔하므로, 그런 입력이 있으면
-    overridden_by_connection 에 담아 돌려준다.
-
-    Args:
-        path: 셰이더 노드 경로. 예: /mat/wall_stone/mtlxstandard_surface
-        parms: 이름과 값. 예: {"base_color": [0.4, 0.25, 0.1],
-            "specular_roughness": 0.55, "metalness": 0.0}
-    """
-    node = require_vop(path)
-    if not parms:
-        raise ValueError("parms 가 비어 있습니다. 걸 파라미터를 주세요.")
-
-    connected = {
-        connection.outputName() for connection in node.inputConnections()
-    }
-
-    applied = [_apply(node, name, value) for name, value in parms.items()]
-    overridden = [name for name in parms if name in connected]
-
-    result: dict[str, Any] = {
-        "path": node.path(),
-        "type": node.type().name(),
-        "comment": node.comment(),
-        "applied": applied,
-    }
-    if overridden:
-        result["overridden_by_connection"] = overridden
-        result["warning"] = (
-            f"{', '.join(overridden)} 에는 연결이 걸려 있어 이 값이 렌더에 "
-            f"반영되지 않습니다. 값을 쓰려면 disconnect_shader 로 먼저 끊으세요."
-        )
-    if node.errors():
-        result["errors"] = list(node.errors())
-    return result
 
 
 @tool()

@@ -22,7 +22,7 @@ import hou
 
 from houdini_mcp import tool, undoable
 
-from houdini_mcp_base import paths
+from . import paths
 
 from .common import (
     KIND_MATERIALX,
@@ -94,6 +94,9 @@ def save_material(material: str, file: str) -> dict[str, Any]:
     MaterialX 로 내보낼 수 있는 것은 MaterialX 계열 머티리얼뿐이다. Karma
     Material Builder 는 kma_material_properties 때문에 내보낼 수 없다
     (실측 확인). 그 경우 어느 노드가 막고 있는지 알려 준다.
+
+    ROP 규칙의 예외다: .mtlx 를 쓰는 ROP 이 없어 셸프의 "Save MaterialX" 와 같은
+    vop2mtlx.saveShaderNetwork 로 직접 쓴다(2026-09-28 결정).
 
     Args:
         material: 머티리얼 노드 경로. 예: /mat/wall_stone
