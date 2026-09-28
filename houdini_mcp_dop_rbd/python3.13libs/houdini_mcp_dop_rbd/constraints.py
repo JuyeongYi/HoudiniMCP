@@ -40,7 +40,6 @@ from ._common import (
     _geometry,
     _percentiles,
     _require_sop,
-    _sig,
     constraint_counts_per_piece,
     constraint_strength_values,
     constraint_type_values,
