@@ -258,7 +258,7 @@ def list_installed_hdas(
                 continue
             if pattern and not (
                 fnmatch.fnmatch(definition.nodeTypeName(), pattern)
-                or fnmatch.fnmatch(file_path.replace("\\", "/"), pattern)
+                or fnmatch.fnmatch(Path(file_path).as_posix(), pattern)
             ):
                 continue
             entries.append(_brief(definition))

@@ -8,7 +8,8 @@
 | 범위 | 그 노드에만 남는다 | 그 타입의 **모든 인스턴스**가 함께 바뀐다 |
 | 저장 | hip 파일 | .hda 파일 |
 
-파라미터 템플릿을 만드는 일은 base 의 `parmtemplate` 헬퍼를 그대로 쓴다.
+파라미터 템플릿을 만드는 일은 이 팩 안의 `parmtemplate` 모듈이 한다(base 를
+참조하지 않는다 - 팩 독립).
 DialogScript 문자열을 조립하지 않는다 — 기존 구현들이 거기서 깨졌다.
 
 `promote_parm` 은 내부 노드의 템플릿을 **그대로 꺼내 올린다.** 이름·타입·범위·
@@ -35,7 +36,15 @@ from ._common import (
     require_definition,
     top_level_names,
 )
-from .parmtemplate import KINDS, build_parm_template, component_names
+from .parmtemplate import (
+    KINDS,
+    build_parm_template,
+    component_names,
+    folder_children,
+    is_multiparm,
+    is_ramp,
+    menu_index,
+)
 
 
 def _reject_conflict(group: hou.ParmTemplateGroup, name: str) -> None:
@@ -171,6 +180,7 @@ def add_hda_parm(
         label: UI 에 뜨는 이름. 영어로. 예: "Wall Height"
         size: 성분 수. float/int/string 에만 의미가 있다.
         default: 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다.
+            menu 는 토큰("b")이나 0부터 세는 인덱스(1).
         min_value: 슬라이더 최솟값.
         max_value: 슬라이더 최댓값.
         menu_items: menu 종류일 때 고를 값들.
@@ -230,6 +240,7 @@ def promote_parm(
     label: str | None = None,
     folder: list[str] | None = None,
     link: bool = True,
+    relock: bool = True,
 ) -> dict[str, Any]:
     """내부 노드의 파라미터를 HDA 인터페이스로 끌어올리고 식으로 묶는다.
 
@@ -239,6 +250,13 @@ def promote_parm(
 
     내용물이 잠긴 인스턴스면 먼저 편집을 허용한 뒤 식을 걸고, 정의를 그 인스턴스
     내용으로 다시 굽는다. 즉 이 툴은 인터페이스와 내용물을 **함께** 저장한다.
+    저장한 뒤 인스턴스를 잠근다(`relock=True`, `save_hda_contents` 와 같다) -
+    풀린 채 두면 나중의 정의 갱신(`save_hda_contents`, `reload_hda`)이 이
+    인스턴스에 들어오지 않아 조용히 어긋난다. 이 인스턴스의 내용은 방금 정의에
+    구워졌으므로 잠가도 잃는 것이 없다. 계속 안을 고칠 거면 relock=False.
+
+    램프는 `ch()` 식으로 묶이지 않는다 - link=True 로 주면 거절한다.
+    link=False 로 올리기만 하고 안쪽 램프는 손으로 잇는다.
 
     Args:
         path: HDA 인스턴스의 노드 경로. 내부 노드에 닿으려면 인스턴스가 필요하다.
@@ -248,6 +266,8 @@ def promote_parm(
         label: UI 에 뜨는 이름. 영어로. 생략하면 원래 라벨 그대로.
         folder: 넣을 폴더 경로. 예: ["Controls"]. 없으면 만든다.
         link: True 면 내부 파라미터에 식을 걸어 묶는다. False 면 올리기만 한다.
+        relock: True 면 저장 뒤 인스턴스를 잠근다(link=True 일 때만 의미가
+            있다). False 면 계속 편집할 수 있게 풀어 둔다.
     """
     node = hou.node(path)
     if node is None:
@@ -279,6 +299,12 @@ def promote_parm(
         )
 
     template = parm_tuple.parmTemplate()
+    if link and is_ramp(template):
+        raise ValueError(
+            f"{inner_node.path()}/{parm} 은 램프라 ch() 식으로 묶을 수 없습니다. "
+            f"link=False 로 인터페이스에 올리기만 하고, 안쪽 램프는 손으로 이으세요"
+            f"(점마다 ch() 를 거는 방식)."
+        )
     if name:
         template.setName(name)
     if label:
@@ -291,6 +317,8 @@ def promote_parm(
 
     promoted_names = component_names(template)
     links: list[dict[str, str]] = []
+    # 다시 잠그면 안쪽 노드가 정의에서 새로 만들어져 inner_node 참조가 죽는다. 먼저 뽑는다.
+    inner_path = inner_node.path()
     if link:
         # 잠긴 내용물에는 식을 걸 수 없다. 편집을 열고 나면 정의를 이 인스턴스
         # 내용으로 다시 구워야 다른 인스턴스에도 식이 간다.
@@ -304,16 +332,22 @@ def promote_parm(
             links.append({"inner": component.path(), "expression": expression})
 
     saved = persist(definition, template_node=node if link else None)
+    relocked = link and relock
+    if relocked:
+        # 방금 이 인스턴스 내용으로 정의를 구웠으므로 잠가도 잃는 것이 없다 - 식은
+        # 정의에 들어 있다. 풀린 채 두면 이후 정의 갱신이 이 인스턴스에 안 들어온다.
+        node.matchCurrentDefinition()
 
     return _interface_result(
         definition,
         {
             "path": node.path(),
-            "inner": inner_node.path(),
+            "inner": inner_path,
             "promoted": describe_entry(template),
             "component_names": promoted_names,
             "links": links,
             "linked": link,
+            "relocked": relocked,
             "values": list(node.parmTuple(template.name()).eval())
             if node.parmTuple(template.name()) is not None
             else None,
@@ -393,6 +427,11 @@ def reorder_hda_parms(target: str, order: list[str]) -> dict[str, Any]:
     )
 
 
+def _range_cast(template: hou.ParmTemplate):
+    """범위 값을 템플릿 타입에 맞춘다. Int 템플릿에 1.5 를 주면 SWIG TypeError 가 난다(실측)."""
+    return int if isinstance(template, hou.IntParmTemplate) else float
+
+
 def _set_default(template: hou.ParmTemplate, default: Any) -> None:
     """템플릿 종류에 맞춰 기본값을 편다. 종류마다 받는 파이썬 타입이 다르다."""
     size = template.numComponents() if hasattr(template, "numComponents") else 1
@@ -401,7 +440,8 @@ def _set_default(template: hou.ParmTemplate, default: Any) -> None:
     if isinstance(template, hou.ToggleParmTemplate):
         template.setDefaultValue((bool(values[0]),))
     elif isinstance(template, hou.MenuParmTemplate):
-        template.setDefaultValue((int(values[0]),))
+        # 튜플이 아니라 맨 int 를 받는다(실측). 토큰 문자열도 인덱스로 푼다.
+        template.setDefaultValue(menu_index(template.menuItems(), default))
     elif isinstance(template, hou.StringParmTemplate):
         template.setDefaultValue(tuple(str(v) for v in values))
     elif isinstance(template, hou.IntParmTemplate):
@@ -448,9 +488,11 @@ def edit_hda_parm(
         name: 고칠 파라미터의 내부 이름. 벡터는 튜플 이름으로(예: size, t 는 안 됨).
         label: 새 라벨. 영어로. 생략하면 그대로 둔다.
         default: 새 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다.
-            생략하면 그대로 둔다.
-        min_value: 새 슬라이더 최솟값. float/int 만 받는다.
-        max_value: 새 슬라이더 최댓값. float/int 만 받는다.
+            menu 는 토큰("b")이나 0부터 세는 인덱스(1). 생략하면 그대로 둔다.
+        min_value: 새 슬라이더 최솟값. float/int 만 받는다. int 파라미터면
+            정수로 잘린다.
+        max_value: 새 슬라이더 최댓값. float/int 만 받는다. int 파라미터면
+            정수로 잘린다.
         disable_when: 비활성 조건식. 예: `{ usefile == 0 }`
         hide_when: 숨김 조건식. 예: `{ mode != 1 }`
         help_text: 새 툴팁. 영어로.
@@ -466,7 +508,7 @@ def edit_hda_parm(
             f"지금 있는 최상위 항목: {', '.join(top_level_names(group)) or '(없음)'}. "
             f"폴더 안에 있으면 그 폴더 이름이 아니라 파라미터 자체의 내부 이름을 주세요."
         )
-    if getattr(template, "parmTemplates", None) is not None:
+    if is_multiparm(template) or folder_children(template) is not None:
         raise ValueError(
             f"{name!r} 는 폴더입니다. edit_hda_parm 은 파라미터 하나만 고칩니다. "
             f"폴더 구조를 바꾸려면 remove_hda_parm / add_hda_parm 을 쓰세요."
@@ -482,14 +524,14 @@ def edit_hda_parm(
                 f"{type(template).__name__.replace('ParmTemplate', '').lower()} 종류는 "
                 f"min_value 가 없습니다(float/int 만 받습니다)."
             )
-        template.setMinValue(min_value)
+        template.setMinValue(_range_cast(template)(min_value))
     if max_value is not None:
         if not hasattr(template, "setMaxValue"):
             raise ValueError(
                 f"{type(template).__name__.replace('ParmTemplate', '').lower()} 종류는 "
                 f"max_value 가 없습니다(float/int 만 받습니다)."
             )
-        template.setMaxValue(max_value)
+        template.setMaxValue(_range_cast(template)(max_value))
     if disable_when is not None:
         template.setDisableWhen(disable_when)
     if hide_when is not None:

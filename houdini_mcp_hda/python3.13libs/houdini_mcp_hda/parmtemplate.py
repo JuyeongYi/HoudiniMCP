@@ -47,6 +47,78 @@ CALLBACK_LANGUAGES = {
 }
 
 
+MULTIPARM_FOLDER_TYPES = frozenset(
+    {
+        hou.folderType.MultiparmBlock,
+        hou.folderType.ScrollingMultiparmBlock,
+        hou.folderType.TabbedMultiparmBlock,
+    }
+)
+"""멀티파름 블록 폴더. 인스턴스에는 폴더 이름의 개수 파라미터 하나만 생긴다."""
+
+
+def is_ramp(template: hou.ParmTemplate) -> bool:
+    return isinstance(template, hou.RampParmTemplate)
+
+
+def is_multiparm(template: hou.ParmTemplate) -> bool:
+    return (
+        isinstance(template, hou.FolderParmTemplate)
+        and template.folderType() in MULTIPARM_FOLDER_TYPES
+    )
+
+
+def folder_children(template: hou.ParmTemplate) -> tuple | None:
+    """**일반 폴더**면 자식 템플릿들, 아니면 None.
+
+    H22 의 `hou.RampParmTemplate` 도 `parmTemplates` 를 가진다(실측: rp#pos,
+    rp#value, rp#interp). `parmTemplates` 유무로 폴더를 가리면 램프가 폴더로
+    잡혀 `rp#pos` 같은 인스턴스 템플릿 이름이 실제 파라미터로 오인된다. 그래서
+    램프와 멀티파름 블록은 폴더가 아니라 **잎 하나**(개수 파라미터)로 본다.
+    """
+    if is_ramp(template) or is_multiparm(template):
+        return None
+    if isinstance(template, hou.FolderParmTemplate):
+        return template.parmTemplates()
+    return None
+
+
+def menu_index(items: list[str] | tuple[str, ...], value: Any) -> int:
+    """메뉴 기본값을 인덱스로. 토큰 문자열("b")과 인덱스(1)를 모두 받는다.
+
+    `hou.MenuParmTemplate.setDefaultValue` 는 튜플이 아니라 맨 int 를 받는다(실측).
+    """
+    items = list(items)
+    if isinstance(value, (list, tuple)):
+        if len(value) != 1:
+            raise ValueError(
+                f"menu 의 default 는 값 하나입니다: {value!r}. "
+                f"토큰 하나나 인덱스 하나를 주세요. 고를 수 있는 것: {', '.join(items)}"
+            )
+        value = value[0]
+    if isinstance(value, str):
+        if value in items:
+            return items.index(value)
+        if not value.strip().lstrip("-").isdigit():
+            raise ValueError(
+                f"menu 에 {value!r} 토큰이 없습니다. 고를 수 있는 것: "
+                f"{', '.join(items) or '(없음)'} (토큰이나 0부터 세는 인덱스를 주세요)"
+            )
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(
+            f"menu 의 default 는 토큰 문자열이나 인덱스여야 합니다: {value!r}. "
+            f"고를 수 있는 것: {', '.join(items)}"
+        )
+    index = int(value)
+    if items and not 0 <= index < len(items):
+        raise ValueError(
+            f"menu 인덱스 {index} 가 범위 밖입니다(0~{len(items) - 1}). "
+            f"고를 수 있는 것: {', '.join(f'{i}={t}' for i, t in enumerate(items))}"
+        )
+    return index
+
+
 def _kind_error(kind: str) -> ValueError:
     lines = [f"  {name:<12} {desc}" for name, desc in KINDS.items()]
     return ValueError(
@@ -167,7 +239,7 @@ def build_parm_template(
             label,
             tuple(menu_items),
             menu_labels=tuple(menu_labels or menu_items),
-            default_value=int(default) if default is not None else 0,
+            default_value=menu_index(menu_items, default) if default is not None else 0,
             **common,
         )
     elif kind == "string":
@@ -216,6 +288,11 @@ def describe_parm_template(template: hou.ParmTemplate) -> dict[str, Any]:
         "label": template.label(),
         "kind": type(template).__name__.replace("ParmTemplate", "").lower(),
     }
+    if is_ramp(template):
+        # 램프의 defaultValue 는 기본 점 개수다. 값 기본값으로 오해하지 않게 따로 둔다.
+        entry["ramp_type"] = str(template.parmType()).rsplit(".", 1)[-1]
+        entry["default_points"] = template.defaultValue()
+        return _describe_common(template, entry)
     for key, getter in (
         ("size", "numComponents"),
         ("default", "defaultValue"),
@@ -239,7 +316,10 @@ def describe_parm_template(template: hou.ParmTemplate) -> dict[str, Any]:
             values = []
         if values:
             entry["menu"] = values
+    return _describe_common(template, entry)
 
+
+def _describe_common(template: hou.ParmTemplate, entry: dict[str, Any]) -> dict[str, Any]:
     disable_when = template.disableWhen()
     if disable_when:
         entry["disable_when"] = disable_when

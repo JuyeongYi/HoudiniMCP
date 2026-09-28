@@ -146,7 +146,7 @@ HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에
 | `name` | `str` | 필수 | 내부 이름. 식과 set_parms 가 쓴다. 예: wall_height |
 | `label` | `str` | 필수 | UI 에 뜨는 이름. 영어로. 예: "Wall Height" |
 | `size` | `int` | `1` | 성분 수. float/int/string 에만 의미가 있다. |
-| `default` | `Any` | `None` | 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다. |
+| `default` | `Any` | `None` | 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다. menu 는 토큰("b")이나 0부터 세는 인덱스(1). |
 | `min_value` | `float \| None` | `None` | 슬라이더 최솟값. |
 | `max_value` | `float \| None` | `None` | 슬라이더 최댓값. |
 | `menu_items` | `list[str] \| None` | `None` | menu 종류일 때 고를 값들. |
@@ -162,7 +162,7 @@ HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에
 #### promote_parm
 
 ```python
-promote_parm(path: str, inner: str, parm: str, name: str | None = None, label: str | None = None, folder: list[str] | None = None, link: bool = True)
+promote_parm(path: str, inner: str, parm: str, name: str | None = None, label: str | None = None, folder: list[str] | None = None, link: bool = True, relock: bool = True)
 ```
 
 내부 노드의 파라미터를 HDA 인터페이스로 끌어올리고 식으로 묶는다.
@@ -176,6 +176,7 @@ promote_parm(path: str, inner: str, parm: str, name: str | None = None, label: s
 | `label` | `str \| None` | `None` | UI 에 뜨는 이름. 영어로. 생략하면 원래 라벨 그대로. |
 | `folder` | `list[str] \| None` | `None` | 넣을 폴더 경로. 예: ["Controls"]. 없으면 만든다. |
 | `link` | `bool` | `True` | True 면 내부 파라미터에 식을 걸어 묶는다. False 면 올리기만 한다. |
+| `relock` | `bool` | `True` | True 면 저장 뒤 인스턴스를 잠근다(link=True 일 때만 의미가 있다). False 면 계속 편집할 수 있게 풀어 둔다. |
 
 #### remove_hda_parm
 
@@ -216,9 +217,9 @@ edit_hda_parm(target: str, name: str, label: str | None = None, default: Any = N
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
 | `name` | `str` | 필수 | 고칠 파라미터의 내부 이름. 벡터는 튜플 이름으로(예: size, t 는 안 됨). |
 | `label` | `str \| None` | `None` | 새 라벨. 영어로. 생략하면 그대로 둔다. |
-| `default` | `Any` | `None` | 새 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다. 생략하면 그대로 둔다. |
-| `min_value` | `float \| None` | `None` | 새 슬라이더 최솟값. float/int 만 받는다. |
-| `max_value` | `float \| None` | `None` | 새 슬라이더 최댓값. float/int 만 받는다. |
+| `default` | `Any` | `None` | 새 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다. menu 는 토큰("b")이나 0부터 세는 인덱스(1). 생략하면 그대로 둔다. |
+| `min_value` | `float \| None` | `None` | 새 슬라이더 최솟값. float/int 만 받는다. int 파라미터면 정수로 잘린다. |
+| `max_value` | `float \| None` | `None` | 새 슬라이더 최댓값. float/int 만 받는다. int 파라미터면 정수로 잘린다. |
 | `disable_when` | `str \| None` | `None` | 비활성 조건식. 예: `{ usefile == 0 }` |
 | `hide_when` | `str \| None` | `None` | 숨김 조건식. 예: `{ mode != 1 }` |
 | `help_text` | `str \| None` | `None` | 새 툴팁. 영어로. |
@@ -302,7 +303,7 @@ get_hda_section(target: str, name: str)
 #### set_hda_section
 
 ```python
-set_hda_section(target: str, name: str, contents: str, language: Literal['python', 'hscript', 'text'] = 'python')
+set_hda_section(target: str, name: str, contents: str, language: Literal['python', 'hscript', 'text'] | None = None)
 ```
 
 섹션 내용을 쓰고 .hda 파일에 저장한다. 없으면 만든다.
@@ -310,9 +311,9 @@ set_hda_section(target: str, name: str, contents: str, language: Literal['python
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
-| `name` | `str` | 필수 | 섹션 이름. 예: PythonModule, OnCreated, Help. 알려진 이름은 EVENT_SECTIONS 를 보세요. |
+| `name` | `str` | 필수 | 섹션 이름. 예: PythonModule, OnCreated, Help. 알려진 이름은 위 목록. |
 | `contents` | `str` | 필수 | 넣을 내용. 스크립트라면 영어 주석으로 쓴다. |
-| `language` | `Literal['python', 'hscript', 'text']` | `'python'` | python / hscript / text. text 는 스크립트가 아닌 섹션. |
+| `language` | `Literal['python', 'hscript', 'text'] \| None` | `None` | python / hscript / text. text 는 스크립트가 아닌 섹션. 생략하면 Help 는 text, 나머지는 python. |
 
 #### remove_hda_section
 

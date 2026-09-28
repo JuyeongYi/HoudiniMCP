@@ -31,6 +31,7 @@ from ._common import (
     interface_parm_count,
     make_container,
     require_definition,
+    walk_leaves,
 )
 from .parmtemplate import component_names
 
@@ -39,18 +40,15 @@ NO_COOK = frozenset({"Driver"})
 
 
 def _expected_parm_names(definition: hou.HDADefinition) -> list[str]:
-    """정의가 내놓기로 한 실제 파라미터 이름들. 폴더는 빼고 성분까지 편다."""
+    """정의가 내놓기로 한 실제 파라미터 이름들. 폴더는 빼고 성분까지 편다.
+
+    램프와 멀티파름 블록은 개수 파라미터 이름 하나만 기대한다. 그 안의
+    `rp#pos` 같은 `#` 템플릿은 인스턴스가 생길 때 번호가 붙는 틀이라, 그 이름
+    그대로의 파라미터는 없다(실측).
+    """
     names: list[str] = []
-
-    def walk(templates) -> None:
-        for template in templates:
-            children = getattr(template, "parmTemplates", None)
-            if children is not None:
-                walk(children())
-                continue
-            names.extend(component_names(template))
-
-    walk(definition.parmTemplateGroup().parmTemplates())
+    for template in walk_leaves(definition.parmTemplateGroup().parmTemplates()):
+        names.extend(n for n in component_names(template) if "#" not in n)
     return names
 
 
@@ -169,7 +167,8 @@ def validate_hda(
     실패해도 임시 노드는 지워진다. 그래서 이 툴에는 comment 를 받지 않는다 —
     남는 노드가 없다.
 
-    결과의 `cooked` 가 True 이고 `errors` 가 비어 있으면 쓸 수 있는 에셋이다.
+    결과의 `ok` 가 True 면 쓸 수 있는 에셋이다 - 쿡됐고(ROP 는 쿡을 건너뛴다)
+    `errors` 와 `missing_parms` 가 비어 있다는 뜻이다.
     `missing_parms` 가 비어 있지 않으면 정의의 인터페이스가 인스턴스에 온전히
     나타나지 않은 것이다.
 
@@ -302,7 +301,10 @@ def validate_hda(
         if stats is not None:
             result["geometry"] = stats
 
-        result["ok"] = cooked and not result["errors"] and not missing
+        # Driver 는 쿡을 일부러 건너뛰므로 cooked 가 늘 False 다 - 그걸로 떨어뜨리지 않는다.
+        result["ok"] = (
+            (cooked or category in NO_COOK) and not result["errors"] and not missing
+        )
         return result
     finally:
         # 성공하든 실패하든 씬을 원래대로 둔다.

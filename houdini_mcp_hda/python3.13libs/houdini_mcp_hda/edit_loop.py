@@ -1,7 +1,8 @@
 """HDA 인스턴스의 잠금을 풀어 내용물을 고치고, 다시 정의에 굽는 편집 루프.
 
-구운 직후 인스턴스는 잠겨 있다. 잠긴 채로는 안의 노드를 `create_node` 등으로
-고칠 수 없고, `promote_parm`(내부적으로 잠금을 풀고 정의를 다시 굽는다) 말고는
+`create_hda` 로 구운 그 노드는 풀린 채 남지만(createDigitalAsset 이 그렇게
+둔다, 실측), 새로 놓은 인스턴스나 hip 에서 다시 읽은 인스턴스는 잠겨 있다.
+잠긴 채로는 안의 노드를 `create_node` 등으로 고칠 수 없고, `promote_parm`(내부적으로 잠금을 풀고 정의를 다시 굽는다) 말고는
 그 루프를 도는 툴이 없었다 — 잠금만 풀고 저장하지 않은 채 `reload_hda` 를
 부르면 고친 내용이 조용히 사라졌다. 이 모듈이 그 왕복을 메운다.
 
@@ -70,13 +71,25 @@ def collapse_to_subnet(paths: list[str], name: str, comment: str) -> dict[str, A
     # 옮기기 전에 미리 뽑아 둔다.
     collapsed_paths = [n.path() for n in nodes]
 
+    # 이름이 이미 있으면 collapseIntoSubnet 이 조용히 grp1 처럼 바꿔 만든다(실측).
+    # 모델이 요청한 이름으로 계속 부르면 엉뚱한 노드를 건드리므로 미리 막는다.
+    taken = parent.node(name)
+    if taken is not None and taken.path() not in collapsed_paths:
+        raise ValueError(
+            f"{parent.path()} 안에 이미 {name!r} 노드가 있습니다({taken.type().name()}). "
+            f"다른 이름을 주세요. 예: {name}_subnet"
+        )
+
     try:
         subnet = parent.collapseIntoSubnet(nodes, subnet_name=name)
     except hou.OperationFailed as exc:
         raise ValueError(f"{name!r} 으로 묶지 못했습니다: {exc}") from exc
 
     set_comment(subnet, comment)
-    return {
+    result: dict[str, Any] = {}
+    if subnet.name() != name:
+        result["renamed_from"] = name
+    return result | {
         "path": subnet.path(),
         "comment": subnet.comment(),
         "collapsed": collapsed_paths,
@@ -90,9 +103,9 @@ def collapse_to_subnet(paths: list[str], name: str, comment: str) -> dict[str, A
 def set_hda_editable(path: str, editable: bool) -> dict[str, Any]:
     """HDA 인스턴스의 내용물 잠금을 풀거나 되돌린다.
 
-    구운 직후 인스턴스는 잠겨 있다 - 안의 노드를 `create_node` 로 고치려 하면
-    실패한다. `editable=True` 로 풀고 안을 고친 뒤 `save_hda_contents` 로
-    정의에 저장한다(그 툴이 기본으로 다시 잠근다).
+    새로 놓은 인스턴스나 hip 에서 읽은 인스턴스는 잠겨 있다 - 안의 노드를
+    `create_node` 로 고치려 하면 실패한다. `editable=True` 로 풀고 안을 고친 뒤
+    `save_hda_contents` 로 정의에 저장한다(그 툴이 기본으로 다시 잠근다).
 
     `editable=False` 를 직접 주면 저장하지 않고 정의의 마지막 내용으로
     되돌리며 잠근다 - 저장 안 한 편집은 버려진다. 편집을 저장하려면 이걸

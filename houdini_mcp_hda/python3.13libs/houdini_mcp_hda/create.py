@@ -10,6 +10,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import hou
@@ -17,6 +18,7 @@ import hou
 from houdini_mcp import tool, undoable
 
 from ._common import (
+    EMBEDDED,
     compose_type_name,
     definition_summary,
     describe_group,
@@ -179,9 +181,11 @@ def save_as_hda(
     else:
         new_name = definition.nodeTypeName()
 
-    if new_name == definition.nodeTypeName() and dest.as_posix() == source_file.replace(
-        "\\", "/"
-    ):
+    # 문자열 비교(백슬래시 치환)가 아니라 Path 로 푼 뒤 비교한다. Embedded 는 파일이 아니다.
+    same_file = (
+        source_file != EMBEDDED and Path(source_file).resolve() == dest.resolve()
+    )
+    if new_name == definition.nodeTypeName() and same_file:
         raise ValueError(
             f"원본과 같은 파일에 같은 이름으로 복사하려 합니다: {dest}. "
             f"name / namespace / version 중 하나를 바꾸거나 다른 파일을 주세요."

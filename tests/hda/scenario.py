@@ -64,6 +64,16 @@ def main() -> int:
     )
     out["collapsed_children"] = collapsed["children"]
 
+    # 이미 있는 이름으로 묶으면 조용히 wall_builder1 로 바꾸지 말고 거절해야 한다.
+    stray = geo.createNode("null", node_name="stray_null")
+    try:
+        call["collapse_to_subnet"](
+            paths=[stray.path()], name="wall_builder", comment="Name clash probe"
+        )
+        out["collapse_clash_message"] = ""
+    except Exception as exc:
+        out["collapse_clash_message"] = str(exc)
+
     # --- 굽기 -------------------------------------------------------------
     baked = run(
         "create_hda",
@@ -121,6 +131,10 @@ def main() -> int:
     )
     out["promoted_component_names"] = promoted["component_names"]
     out["promoted_links"] = len(promoted["links"])
+    # 잠겨 있던 인스턴스는 승격 뒤 다시 잠겨야 정의 갱신을 계속 따라간다.
+    out["promote_relocked"] = promoted["relocked"]
+    out["promote_instance_editable"] = hou.node(asset_path).isEditable()
+    out["promote_instance_matches"] = hou.node(asset_path).matchesCurrentDefinition()
 
     reordered = run(
         "reorder_hda_parms", target=asset_path, order=["box_size", "wall_height"]
@@ -129,6 +143,36 @@ def main() -> int:
 
     removed_parm = run("remove_hda_parm", target=asset_path, name="wall_height")
     out["removed_parm"] = removed_parm["removed"]["name"]
+
+    # int 범위에 float 를 줘도 SWIG TypeError 로 죽지 않고 정수로 맞춘다.
+    run("add_hda_parm", target=asset_path, kind="int", name="brick_count",
+        label="Brick Count", default=4, min_value=0, max_value=10)
+    int_edit = run("edit_hda_parm", target=asset_path, name="brick_count",
+                   min_value=1.5, max_value=20.5)
+    out["int_range_after_edit"] = [int_edit["edited"]["min"], int_edit["edited"]["max"]]
+
+    # menu 기본값은 토큰 문자열과 인덱스를 모두 받는다.
+    menu_added = run("add_hda_parm", target=asset_path, kind="menu", name="wall_style",
+                     label="Wall Style", menu_items=["plain", "brick", "stone"],
+                     default="brick")
+    out["menu_default_after_add"] = menu_added["added"]["default"]
+    menu_edit = run("edit_hda_parm", target=asset_path, name="wall_style", default="stone")
+    out["menu_default_after_edit"] = menu_edit["edited"]["default"]
+    menu_edit_index = run("edit_hda_parm", target=asset_path, name="wall_style", default=0)
+    out["menu_default_after_index_edit"] = menu_edit_index["edited"]["default"]
+    try:
+        call["edit_hda_parm"](target=asset_path, name="wall_style", default="marble")
+        out["menu_bad_token_message"] = ""
+    except Exception as exc:
+        out["menu_bad_token_message"] = str(exc)
+
+    # 램프는 폴더가 아니라 잎 하나다(H22 RampParmTemplate 에 parmTemplates 가 있다).
+    run("add_hda_parm", target=asset_path, kind="ramp_float", name="profile",
+        label="Profile")
+    ramp_edit = run("edit_hda_parm", target=asset_path, name="profile",
+                    label="Wall Profile")
+    out["ramp_kind"] = ramp_edit["edited"]["kind"]
+    out["ramp_label"] = ramp_edit["edited"]["label"]
 
     interface = run("hda_interface", target=asset_path)
     out["top_level_after_edits"] = interface["top_level"]
@@ -199,6 +243,9 @@ def main() -> int:
     )
     out["validate_test_input_wired"] = validate_test_input["wired_inputs"]
     out["validate_test_input_cooked"] = validate_test_input["cooked"]
+    out["validate_test_input_ok"] = validate_test_input["ok"]
+    out["validate_test_input_missing"] = validate_test_input["missing_parms"]
+    out["validate_expected_parms"] = validate_test_input["expected_parms"]
 
     other_geo = hou.node("/obj").createNode("geo", node_name="other_source")
     other_box = other_geo.createNode("box", node_name="external_box")
@@ -231,6 +278,14 @@ def main() -> int:
         language="python",
     )
     out["typo_section_warning"] = typo_section.get("warning", "")
+
+    # language 를 생략한 Help 는 text 다 - IsPython 플래그를 찍지 않는다.
+    help_section = run("set_hda_section", target=asset_path, name="Help",
+                       contents="= Wall Builder =" + chr(10) + "Builds a wall." + chr(10))
+    out["help_language"] = help_section["language"]
+    out["help_is_python_flag"] = run(
+        "get_hda_section", target=asset_path, name="Help"
+    )["language"]
 
     removed_section = run("remove_hda_section", target=asset_path, name="OnCreate")
     out["removed_section"] = removed_section["removed"]

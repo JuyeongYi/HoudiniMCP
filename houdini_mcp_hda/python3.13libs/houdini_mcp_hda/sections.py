@@ -177,18 +177,29 @@ def set_hda_section(
     target: str,
     name: str,
     contents: str,
-    language: Literal["python", "hscript", "text"] = "python",
+    language: Literal["python", "hscript", "text"] | None = None,
 ) -> dict[str, Any]:
     """섹션 내용을 쓰고 .hda 파일에 저장한다. 없으면 만든다.
 
     `PythonModule` 에 함수를 넣어 두면 인스턴스에서 `hou.phm().함수()` 로 부를
     수 있고, 파라미터 콜백과 다른 섹션도 그걸 쓴다. `OnCreated` 는 인스턴스를
-    만들 때 한 번 돈다. 알려진 이벤트 섹션 이름은 EVENT_SECTIONS 표를 보세요.
+    만들 때 한 번 돈다.
+
+    알려진 섹션 이름:
+        PythonModule    hou.phm() 으로 부르는 에셋 전용 함수들
+        OnCreated       인스턴스를 만들 때
+        OnLoaded        hip 파일에서 읽힐 때
+        OnDeleted       지울 때
+        OnInputChanged  입력 연결이 바뀔 때
+        OnUpdated       정의가 갱신될 때
+        PreFirstCreate  그 타입의 첫 인스턴스를 만들기 직전
+        Help            노드 도움말 (wiki 문법, 스크립트 아님)
     이름을 강제하지는 않는다(사용자 정의 섹션도 있다) - 알려진 이름과 비슷하면
     오타일 수 있다고 경고만 결과에 담는다.
 
-    language 를 주면 `extraFileOptions` 의 IsPython 플래그를 함께 맞춘다.
-    이걸 빠뜨려서 파이썬이 HScript 로 실행되는 것이 흔한 사고다.
+    language 에 따라 `extraFileOptions` 의 IsPython 플래그를 함께 맞춘다.
+    이걸 빠뜨려서 파이썬이 HScript 로 실행되는 것이 흔한 사고다. 생략하면
+    Help 는 text(플래그 없음), 나머지는 python 으로 본다.
 
     Contents/DialogScript 같은 뼈대 섹션은 쓰지 못한다. 파라미터는
     `add_hda_parm`/`edit_hda_parm`, 내용물(내부 노드 그래프)은
@@ -198,10 +209,13 @@ def set_hda_section(
     Args:
         target: HDA 인스턴스의 노드 경로거나 노드 타입 이름.
         name: 섹션 이름. 예: PythonModule, OnCreated, Help. 알려진 이름은
-            EVENT_SECTIONS 를 보세요.
+            위 목록.
         contents: 넣을 내용. 스크립트라면 영어 주석으로 쓴다.
         language: python / hscript / text. text 는 스크립트가 아닌 섹션.
+            생략하면 Help 는 text, 나머지는 python.
     """
+    if language is None:
+        language = "text" if (name or "").strip() == "Help" else "python"
     if language not in LANGUAGES:
         raise ValueError(
             f"language 는 {', '.join(LANGUAGES)} 중 하나여야 합니다: {language!r}"
@@ -212,7 +226,9 @@ def set_hda_section(
     if name in PROTECTED:
         raise ValueError(
             f"{name!r} 은 정의의 뼈대 섹션이라 직접 쓸 수 없습니다. "
-            f"파라미터는 add_hda_parm, 내부 노드는 promote_parm 으로 바꾸세요."
+            f"파라미터는 add_hda_parm/edit_hda_parm 으로, 내부 노드는 "
+            f"set_hda_editable(editable=True) 로 풀고 고친 뒤 save_hda_contents 로 "
+            f"정의에 구우세요."
         )
 
     definition = require_definition(target)

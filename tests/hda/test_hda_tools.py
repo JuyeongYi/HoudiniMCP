@@ -247,6 +247,43 @@ class HdaToolsTest(unittest.TestCase):
             "hdatest::wall_builder::1.0", self.result["roundtrip_type_names"]
         )
 
+    def test_collapse_to_subnet_rejects_taken_name(self) -> None:
+        message = self.result["collapse_clash_message"]
+        self.assertIn("wall_builder", message)
+        self.assertIn("이미", message)
+
+    def test_promote_parm_relocks_instance(self) -> None:
+        self.assertTrue(self.result["promote_relocked"])
+        self.assertFalse(self.result["promote_instance_editable"])
+        self.assertTrue(self.result["promote_instance_matches"])
+
+    def test_edit_hda_parm_casts_int_range(self) -> None:
+        self.assertEqual(self.result["int_range_after_edit"], [1, 20])
+
+    def test_menu_default_accepts_token_and_index(self) -> None:
+        self.assertEqual(self.result["menu_default_after_add"], 1)
+        self.assertEqual(self.result["menu_default_after_edit"], 2)
+        self.assertEqual(self.result["menu_default_after_index_edit"], 0)
+        message = self.result["menu_bad_token_message"]
+        self.assertIn("marble", message)
+        self.assertIn("stone", message)
+
+    def test_ramp_is_a_leaf_not_a_folder(self) -> None:
+        self.assertEqual(self.result["ramp_kind"], "ramp")
+        self.assertEqual(self.result["ramp_label"], "Wall Profile")
+        self.assertIn("profile", self.result["validate_expected_parms"])
+        self.assertFalse(
+            [n for n in self.result["validate_expected_parms"] if "#" in n]
+        )
+
+    def test_validate_hda_ok_with_ramp_and_menu(self) -> None:
+        self.assertEqual(self.result["validate_test_input_missing"], [])
+        self.assertTrue(self.result["validate_test_input_ok"])
+
+    def test_help_section_defaults_to_text(self) -> None:
+        self.assertEqual(self.result["help_language"], "text")
+        self.assertIsNone(self.result["help_is_python_flag"])
+
     def test_edit_hda_parm_failure_says_what_to_do(self) -> None:
         message = self.result["edit_missing_message"]
         self.assertIn("no_such_parm", message)

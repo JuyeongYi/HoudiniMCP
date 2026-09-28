@@ -7,7 +7,8 @@
 2. **저장** — 정의를 고친 뒤 원래 .hda 파일에 다시 쓴다. 안 하면 세션이 끝날 때
    변경이 사라진다.
 3. **인터페이스 요약** — `hou.ParmTemplateGroup` 을 폴더까지 재귀로 편다.
-   템플릿 하나의 요약은 base 의 `parmtemplate` 헬퍼를 그대로 쓴다.
+   템플릿 하나의 요약은 이 팩 안의 `parmtemplate` 모듈이 한다(base 를 참조하지
+   않는다 - 팩 독립).
 4. **검증용 임시 컨테이너** — 카테고리별로 인스턴스를 놓을 수 있는 네트워크를
    만든다. `check` 모듈이 쓴다.
 
@@ -31,7 +32,12 @@ from typing import Any
 import hou
 
 from . import paths
-from .parmtemplate import component_names, describe_parm_template
+from .parmtemplate import (
+    component_names,
+    describe_parm_template,
+    folder_children,
+    is_multiparm,
+)
 
 EMBEDDED = "Embedded"
 """hip 파일 안에 박힌 정의의 라이브러리 경로. 디스크 파일이 아니다."""
@@ -241,19 +247,30 @@ def describe_group(group: hou.ParmTemplateGroup) -> list[dict[str, Any]]:
 
 
 def describe_entry(template: hou.ParmTemplate) -> dict[str, Any]:
-    """템플릿 하나를 요약한다. 폴더면 자식까지 내려간다."""
-    children = getattr(template, "parmTemplates", None)
+    """템플릿 하나를 요약한다. 폴더면 자식까지 내려간다.
+
+    램프는 폴더가 아니라 잎이다(`folder_children` 참고). 멀티파름 블록은
+    `kind="multiparm"` 으로, 인스턴스에 생기는 개수 파라미터 이름이 `name` 이고
+    `#` 이 든 자식은 인스턴스마다 번호가 붙는 틀이다.
+    """
+    if is_multiparm(template):
+        return {
+            "kind": "multiparm",
+            "name": template.name(),
+            "label": template.label(),
+            "folder_type": str(template.folderType()).rsplit(".", 1)[-1],
+            "component_names": [template.name()],
+            "instance_templates": [describe_entry(c) for c in template.parmTemplates()],
+        }
+    children = folder_children(template)
     if children is not None:
-        entry: dict[str, Any] = {
+        return {
             "kind": "folder",
             "name": template.name(),
             "label": template.label(),
-            "children": [describe_entry(child) for child in children()],
+            "folder_type": str(template.folderType()).rsplit(".", 1)[-1],
+            "children": [describe_entry(child) for child in children],
         }
-        folder_type = getattr(template, "folderType", None)
-        if folder_type is not None:
-            entry["folder_type"] = str(folder_type()).rsplit(".", 1)[-1]
-        return entry
 
     entry = describe_parm_template(template)
     entry["component_names"] = component_names(template)
@@ -265,15 +282,16 @@ def top_level_names(group: hou.ParmTemplateGroup) -> list[str]:
 
 
 def interface_parm_count(group: hou.ParmTemplateGroup) -> int:
-    """폴더를 뺀 실제 파라미터 개수."""
-    return sum(1 for _ in _walk(group.parmTemplates()))
+    """폴더를 뺀 실제 파라미터 개수. 램프·멀티파름 블록은 하나로 센다."""
+    return sum(1 for _ in walk_leaves(group.parmTemplates()))
 
 
-def _walk(templates):
+def walk_leaves(templates):
+    """일반 폴더만 펼치고 잎 템플릿을 낸다. 램프·멀티파름 블록은 잎 하나다."""
     for template in templates:
-        children = getattr(template, "parmTemplates", None)
+        children = folder_children(template)
         if children is not None:
-            yield from _walk(children())
+            yield from walk_leaves(children)
         else:
             yield template
 
