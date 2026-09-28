@@ -148,10 +148,12 @@ CHANNEL_TYPES: dict[str, str] = {
     "ch3": "matrix3",
     "ch4": "matrix",
     "chs": "string",
+    "chsop": "string",
     "chdict": "dict",
     "chramp": "float",
 }
-"""`chf("scale")` 같은 호출에서 유도할 스페어 파라미터 타입."""
+"""`chf("scale")` 같은 호출에서 유도할 스페어 파라미터 타입. `chsop` 은 노드
+경로를 받는 문자열이다(create_channel_parms 가 참조 파라미터로 만든다)."""
 
 CHECK_FUNCTION = "houdini_mcp_vex_check"
 """검증용 래퍼 함수 이름. 씬에 남지 않으므로 아무 이름이어도 된다."""

@@ -9,7 +9,8 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Literal
 
 import hou
 
@@ -23,13 +24,22 @@ MODE_SOURCE = "source"
 DEFAULT_CONTEXT = "cvex"
 """wrangle 스니펫은 전부 CVEX 로 돈다. 셰이더 소스를 볼 때만 바꾸면 된다."""
 
-ELEMENT_CLASSES = ("point", "prim", "vertex", "detail")
+ElementClass = Literal["point", "prim", "vertex", "detail"]
+ELEMENT_CLASSES: tuple[ElementClass, ...] = ("point", "prim", "vertex", "detail")
+
+VexType = Literal[
+    "float", "int", "vector", "vector2", "vector4",
+    "matrix2", "matrix3", "matrix", "string", "dict",
+]
 
 RUN_OVER_ALIASES = {"primitive": "prim", "points": "point", "prims": "prim"}
 """부르는 사람마다 다르게 쓰는 이름. 대조할 때만 받아 준다."""
 
 MAX_SOURCE = 400
 """진단에 붙이는 원문 한 줄의 최대 길이."""
+
+_OPINPUT = re.compile(r"^opinput(\d+)_(.+)$")
+"""추가 입력의 어트리뷰트 바인딩. `@opinput1_P` 는 두 번째 입력(인덱스 1)의 P."""
 
 
 def _require(path: str) -> hou.Node:
@@ -90,11 +100,46 @@ def geometry_attribs(node: hou.Node) -> dict[str, dict[str, str]]:
     return out
 
 
+def _check_one(
+    name: str,
+    binding: snippet.Binding,
+    attribs: dict[str, dict[str, str]],
+    order: list[str],
+    *,
+    extra: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """이름 하나를 클래스별 어트리뷰트와 대조한다. ("missing"|"mismatch"|"matched", 항목)."""
+    where = next((c for c in order if name in attribs.get(c, {})), None)
+    if where is None:
+        entry = {
+            "name": name,
+            "type": binding.vex_type,
+            "lines": binding.lines,
+            "creates": binding.write,
+        }
+        if extra:
+            entry.update(extra)
+        return ("missing" if binding.read else "skip"), entry
+
+    found = attribs[where][name]
+    entry = {
+        "name": name,
+        "found_in": where,
+        "geometry_type": found,
+        "snippet_type": binding.vex_type,
+        "lines": binding.lines,
+    }
+    if extra:
+        entry.update(extra)
+    return ("mismatch" if found != binding.vex_type else "matched"), entry
+
+
 def cross_check(
     bindings: list[snippet.Binding],
     attribs: dict[str, dict[str, str]],
     *,
     run_over: str = "point",
+    input_attribs: dict[int, dict[str, dict[str, str]]] | None = None,
 ) -> dict[str, Any]:
     """스니펫이 읽는 어트리뷰트가 입력에 실제로 있는지 대조한다.
 
@@ -104,8 +149,12 @@ def cross_check(
 
     Args:
         bindings: translate 가 뽑은 바인딩.
-        attribs: geometry_attribs 의 결과.
-        run_over: wrangle 이 도는 요소 클래스. 여기서 먼저 찾고 detail 로 떨어진다.
+        attribs: 첫 입력의 geometry_attribs 결과.
+        run_over: wrangle 이 도는 요소 클래스. 여기서 먼저 찾고 다른 클래스로 떨어진다.
+        input_attribs: 2 번째 이후 입력의 어트리뷰트. `{1: geometry_attribs(input1), ...}`
+            처럼 입력 인덱스로 준다. `@opinput1_P` 같은 바인딩을 그 입력과
+            대조하는 데 쓴다. 안 주면(기본) opinput 바인딩은 대조하지 않고
+            건너뛴다 - 예전 동작과 같다.
     """
     if not attribs:
         return {"checked": False}
@@ -114,47 +163,50 @@ def cross_check(
     missing: list[dict[str, Any]] = []
     mismatched: list[dict[str, Any]] = []
     matched: list[dict[str, Any]] = []
+    unchecked_opinputs: list[str] = []
 
     for binding in bindings:
         name = binding.name
         if name in snippet.WRANGLE_GLOBALS or name.startswith(snippet.GROUP_PREFIX):
             continue
-        if name.startswith("opinput"):
+
+        opinput = _OPINPUT.match(name)
+        if opinput is not None:
+            index = int(opinput.group(1))
+            attr_name = opinput.group(2)
+            source = (input_attribs or {}).get(index)
+            if source is None:
+                unchecked_opinputs.append(name)
+                continue
+            kind, entry = _check_one(
+                attr_name, binding, source, order, extra={"binding": name, "input": index}
+            )
+            if kind == "missing":
+                missing.append(entry)
+            elif kind == "mismatch":
+                mismatched.append(entry)
+            elif kind == "matched":
+                matched.append(entry)
             continue
 
-        where = next((c for c in order if name in attribs.get(c, {})), None)
-        if where is None:
-            if binding.read:
-                missing.append(
-                    {
-                        "name": name,
-                        "type": binding.vex_type,
-                        "lines": binding.lines,
-                        "creates": binding.write,
-                    }
-                )
-            continue
-
-        found = attribs[where][name]
-        entry = {
-            "name": name,
-            "found_in": where,
-            "geometry_type": found,
-            "snippet_type": binding.vex_type,
-            "lines": binding.lines,
-        }
-        if found != binding.vex_type:
+        kind, entry = _check_one(name, binding, attribs, order)
+        if kind == "missing":
+            missing.append(entry)
+        elif kind == "mismatch":
             mismatched.append(entry)
-        else:
+        elif kind == "matched":
             matched.append(entry)
 
-    return {
+    result: dict[str, Any] = {
         "checked": True,
         "run_over": run_over,
         "matched": matched,
         "missing": missing,
         "type_mismatch": mismatched,
     }
+    if unchecked_opinputs:
+        result["unchecked_opinputs"] = unchecked_opinputs
+    return result
 
 
 # ---- 검증 -------------------------------------------------------------
@@ -163,7 +215,7 @@ def cross_check(
 def check(
     code: str,
     *,
-    mode: str = MODE_SNIPPET,
+    mode: Literal["snippet", "source"] = MODE_SNIPPET,
     context: str = DEFAULT_CONTEXT,
     attrib_types: dict[str, str] | None = None,
     include_dirs: list[str] | None = None,
@@ -278,10 +330,12 @@ def format_errors(result: dict[str, Any]) -> str:
 @tool()
 def validate_vex(
     code: str,
-    mode: str = MODE_SNIPPET,
+    mode: Literal["snippet", "source"] = MODE_SNIPPET,
     context: str = DEFAULT_CONTEXT,
-    attrib_types: dict[str, str] | None = None,
+    attrib_types: dict[str, VexType] | None = None,
     include_dirs: list[str] | None = None,
+    input_path: str | None = None,
+    run_over: ElementClass = "point",
 ) -> dict[str, Any]:
     """wrangle 코드를 컴파일해서 검증한다. 노드를 만들지 않고 씬도 안 건드린다.
 
@@ -301,6 +355,13 @@ def validate_vex(
     반환값의 bindings 는 코드가 건드리는 어트리뷰트와 읽기/쓰기 여부다.
     channels 는 `chf("scale")` 처럼 스페어 파라미터를 요구하는 호출이다.
 
+    input_path 를 주면 코드가 읽는 어트리뷰트가 그 노드에 실제로 있는지도
+    대조한다(cross_check). 컴파일이 통과해도 wrangle 이 조용히 틀리는 가장
+    흔한 이유가 없는 어트리뷰트를 읽는 것이다 - VEX 는 없는 어트리뷰트를 0 으로
+    읽고 넘어가므로 에러가 나지 않는다. 대조는 정적 분석(translate)만 쓰므로
+    코드가 컴파일에 실패해도 함께 된다 - 문법이 깨진 채로도 무엇을 읽으려
+    했는지는 알 수 있다.
+
     Args:
         code: 검증할 코드. mode 에 따라 VEXpression 이거나 순수 VEX 소스다.
         mode: "snippet" 이면 wrangle 에 넣는 VEXpression(`@P.y += 1;`)으로
@@ -311,8 +372,13 @@ def validate_vex(
             예: {"myvec": "vector"}. 주지 않으면 Houdini 와 같은 규칙으로
             추론하고, 모르는 이름은 float 로 본다.
         include_dirs: `#include "..."` 를 찾을 추가 디렉토리.
+        input_path: 코드가 읽는 어트리뷰트를 대조할 입력 노드 경로. 보통
+            wrangle 의 첫 입력이다. 쿡되지 않았으면 쿡한다. 생략하면 대조 없이
+            정적 분석 결과(bindings, channels)만 돌려준다.
+        run_over: input_path 를 줄 때, 코드가 도는 요소. "point", "prim",
+            "vertex", "detail". 여기서 먼저 찾고 없으면 다른 클래스에서 찾는다.
     """
-    return check(
+    result = check(
         code,
         mode=mode,
         context=context,
@@ -320,31 +386,9 @@ def validate_vex(
         include_dirs=include_dirs,
     )
 
+    if not input_path:
+        return result
 
-@tool()
-def wrangle_attribs(
-    code: str,
-    input_path: str | None = None,
-    run_over: str = "point",
-    attrib_types: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """코드가 읽고 쓰는 어트리뷰트를 뽑고, 입력에 실제로 있는지 대조한다.
-
-    컴파일이 통과해도 wrangle 이 조용히 틀리는 가장 흔한 이유는 없는
-    어트리뷰트를 읽는 것이다. VEX 는 없는 어트리뷰트를 0 으로 읽고 넘어가므로
-    에러가 나지 않는다. input_path 를 주면 그 노드의 지오메트리와 대조해서
-    없는 것을 짚어 준다.
-
-    input_path 를 주지 않으면 정적 분석 결과만 돌려준다.
-
-    Args:
-        code: wrangle 스니펫.
-        input_path: 대조할 입력 노드 경로. 보통 wrangle 의 첫 입력이다.
-            쿡되지 않았으면 쿡한다.
-        run_over: wrangle 이 도는 요소. "point", "prim", "vertex", "detail".
-            여기서 먼저 찾고 없으면 다른 클래스에서 찾는다.
-        attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
-    """
     run_over = RUN_OVER_ALIASES.get(run_over, run_over)
     if run_over not in ELEMENT_CLASSES:
         raise ValueError(
@@ -352,50 +396,28 @@ def wrangle_attribs(
             f"{run_over!r}"
         )
 
-    _body, bindings, conflicts = snippet.translate(code, attrib_types=attrib_types)
-    result: dict[str, Any] = {
-        "reads": [b.to_dict() for b in bindings if b.read],
-        "writes": [b.to_dict() for b in bindings if b.write],
-        "channels": snippet.channels(code),
+    node = _require(input_path)
+    try:
+        node.cook()
+    except hou.OperationFailed as exc:
+        raise ValueError(
+            f"{input_path} 를 쿡하지 못해 어트리뷰트를 읽을 수 없습니다. "
+            f"먼저 그 노드의 에러를 고치세요. ({str(exc).splitlines()[0]})"
+        ) from exc
+    attribs = geometry_attribs(node)
+    if not attribs:
+        result["input"] = {
+            "path": node.path(),
+            "comment": node.comment(),
+            "note": "지오메트리를 내놓는 노드가 아니라 대조하지 못했습니다.",
+        }
+        return result
+
+    _body, bindings, _conflicts = snippet.translate(code, attrib_types=attrib_types)
+    result["input"] = {
+        "path": node.path(),
+        "comment": node.comment(),
+        "attribs": {k: sorted(v) for k, v in attribs.items()},
     }
-    if conflicts:
-        result["type_conflicts"] = conflicts
-
-    if input_path:
-        node = _require(input_path)
-        try:
-            node.cook()
-        except hou.OperationFailed as exc:
-            raise ValueError(
-                f"{input_path} 를 쿡하지 못해 어트리뷰트를 읽을 수 없습니다. "
-                f"먼저 그 노드의 에러를 고치세요. ({str(exc).splitlines()[0]})"
-            ) from exc
-        attribs = geometry_attribs(node)
-        if not attribs:
-            result["input"] = {
-                "path": node.path(),
-                "comment": node.comment(),
-                "note": "지오메트리를 내놓는 노드가 아니라 대조하지 못했습니다.",
-            }
-        else:
-            result["input"] = {
-                "path": node.path(),
-                "comment": node.comment(),
-                "attribs": {k: sorted(v) for k, v in attribs.items()},
-            }
-            result["cross_check"] = cross_check(
-                bindings, attribs, run_over=run_over
-            )
-
-    missing = result.get("cross_check", {}).get("missing") or []
-    if missing:
-        names = ", ".join(entry["name"] for entry in missing)
-        result["summary"] = (
-            f"입력에 없는 어트리뷰트를 읽습니다: {names}. 0 으로 읽히므로 에러는 "
-            f"나지 않습니다. 이름을 확인하거나 앞 노드에서 만드세요."
-        )
-    else:
-        result["summary"] = (
-            f"읽기 {len(result['reads'])}개, 쓰기 {len(result['writes'])}개"
-        )
+    result["cross_check"] = cross_check(bindings, attribs, run_over=run_over)
     return result
