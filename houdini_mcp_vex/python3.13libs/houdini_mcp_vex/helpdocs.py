@@ -136,26 +136,41 @@ def _words(text: str) -> list[str]:
 def _matches(words: list[str], doc: FunctionDoc) -> int:
     """관련도 등급. 0 이 가장 관련 있고, 음수면 안 걸린 것이다.
 
-    여러 낱말 질의는 **전부**(AND) 어딘가에 있어야 걸린다 - 요약이 짧아서
-    구문 전체가 그대로 들어 있는 경우가 드물기 때문이다.
+    낱말이 전부(AND) 걸리는 문서를 최상위로 준다. 인자 이름이 있는
+    `usages`(`vector noise(vector pos)`)도 검색 대상에 넣는다 - 목적어가
+    함수 요약이 아니라 인자 이름과 맞아떨어지는 경우가 있다(예:
+    "point cloud" 가 인자 이름에만 나오는 함수).
+
+    전부는 안 걸려도 일부가 걸리면 낮은 순위로나마 포함한다 - 요약이 짧아
+    질의 낱말이 전부 들어 있는 문서가 드물기 때문에, AND 만 쓰면 관련
+    함수를 통째로 놓친다(예: "random point" 가 인자 이름이 "position" 인
+    `random` 을 놓치는 것). 한 낱말도 안 걸리면 그때만 거른다.
     """
     name = doc.name.lower()
-    haystack = " ".join((doc.name, doc.summary, " ".join(doc.tags), doc.group or "")).lower()
-    if not all(word in haystack for word in words):
-        return -1
+    haystack = " ".join(
+        (doc.name, doc.summary, " ".join(doc.tags), doc.group or "", " ".join(doc.usages))
+    ).lower()
     joined = "".join(words)
     if name == joined or name.replace("_", "") == joined:
         return 0
-    if any(word in name for word in words):
-        return 1
-    return 2
+    if all(word in haystack for word in words):
+        if any(word in name for word in words):
+            return 1
+        return 2
+    matched = sum(1 for word in words if word in haystack)
+    if matched == 0:
+        return -1
+    # 일부만 걸림: 걸린 낱말이 많을수록 앞으로, 그래도 전부 걸린 것(0~2)보다는 뒤로.
+    return 10 - matched
 
 
 def search(index: dict[str, FunctionDoc], query: str) -> list[FunctionDoc]:
-    """이름 -> 요약/태그/그룹 순으로 걸리는 것을 찾는다. 여러 낱말은 전부 걸려야 한다.
+    """이름 -> 요약/태그/그룹/usages 순으로 걸리는 것을 찾는다.
 
-    이름이 걸리는 것을 항상 먼저 준다 - 정확한 이름을 아는 경우가 흔하기
-    때문이다. 그 안에서는 이름 알파벳 순.
+    여러 낱말이 전부 걸리는 문서를 먼저 주고, 일부만 걸리는 문서도 뒤에
+    포함한다(완전히 하나도 안 걸리는 것만 뺀다). 이름이 걸리는 것을 항상
+    먼저 준다 - 정확한 이름을 아는 경우가 흔하기 때문이다. 그 안에서는 이름
+    알파벳 순.
     """
     words = _words(query)
     if not words:

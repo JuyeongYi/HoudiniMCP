@@ -188,9 +188,9 @@ def vex_function_info(name: str, context: str = "cvex") -> dict[str, Any]:
 def search_vex_functions(query: str, context: str | None = None, offset: int = 0) -> dict[str, Any]:
     """무엇을 하고 싶은지로 VEX 함수를 찾는다. 이름을 몰라도 된다.
 
-    설치본 함수 도움말(요약·태그·그룹)을 뒤진다. 이름 자체가 걸리는 것을
-    먼저, 그다음 요약·태그가 걸리는 것을 준다. 여러 낱말을 주면 전부 어딘가에
-    있어야 걸린다(순서·구문은 안 본다). 정확한 시그니처는 이름을 알아낸 뒤
+    설치본 함수 도움말(요약·태그·그룹·인자 이름)을 뒤진다. 이름 자체가
+    걸리는 것을 먼저, 그다음 낱말이 전부 걸리는 것을, 그다음 일부만 걸리는
+    것을 준다(순서·구문은 안 본다). 정확한 시그니처는 이름을 알아낸 뒤
     vex_function_info 로 본다.
 
     Args:

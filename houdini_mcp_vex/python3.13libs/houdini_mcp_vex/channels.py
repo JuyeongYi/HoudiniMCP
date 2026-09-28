@@ -7,11 +7,17 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import hou
 
 from .validate import ELEMENT_CLASSES
+
+_VALID_PARM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+"""스페어 파라미터로 만들 수 있는 이름. Houdini 파라미터 이름 규칙과 같다 -
+문자/밑줄로 시작하고 문자·숫자·밑줄만. `/` 가 든 이름(`../ctrl/amp` 같은
+다른 노드 파라미터 경로)이나 공백이 든 이름은 여기 걸리지 않는다."""
 
 MAX_SUMMARY_ELEMENTS = 2_000_000
 """어트리뷰트 통계를 낼 때 통째로 파이썬으로 끌어올 값 개수 상한. 넘으면 생략한다."""
@@ -126,16 +132,67 @@ def channel_parm_template(entry: dict[str, Any]) -> hou.ParmTemplate:
     return hou.FloatParmTemplate(name, label, size, min=0, max=1)
 
 
-def apply_channel_values(node: hou.Node, values: dict[str, Any]) -> list[str]:
-    """channel_values 로 받은 초기값을 건다. 없는 이름은 건너뛰고 목록으로 돌려준다."""
+def is_local_name(name: str) -> bool:
+    """스페어 파라미터로 만들 수 있는 이름인지. `/` 가 든 경로나 공백 섞인
+    이름(`ch("../ctrl/amp")`, `ch("my amp")`)은 이 노드의 파라미터가 될 수
+    없으므로 False."""
+    return bool(_VALID_PARM_NAME.match(name))
+
+
+def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
+    """`/` 가 든 ch() 인자(다른 노드의 파라미터 경로)가 실제로 있는지 본다.
+
+    `node.parm(path)` 는 절대·상대 경로를 모두 이 노드 기준으로 풀어 주지만,
+    그 결과를 "노드 본래 파라미터" 충돌로 잘못 보고하면 안 되므로(실제로는
+    다른 노드의 파라미터다) 여기서 따로 `hou.parm`(모듈 함수)으로 확인한다.
+    절대 경로(`/` 로 시작)는 그대로, 상대 경로는 이 노드 경로에 이어 붙여
+    `hou.node().parm()` 과 같은 방식으로 푼다.
+    """
+    target_path = name if name.startswith("/") else f"{node.path()}/{name}"
+    target = hou.parm(target_path) or hou.parmTuple(target_path)
+    if target is not None:
+        return {"name": name, "resolved": True, "target": target.path()}
+    return {
+        "name": name,
+        "resolved": False,
+        "reason": (
+            "다른 노드의 파라미터를 가리키는 경로로 보이지만 찾을 수 없습니다. "
+            "노드 경로와 파라미터 이름을 확인하세요. 다른 노드에 스페어 "
+            "파라미터를 대신 만들어 줄 수는 없습니다."
+        ),
+    }
+
+
+def apply_channel_values(
+    node: hou.Node, values: dict[str, Any]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """channel_values 로 받은 초기값을 건다.
+
+    없는 이름은 (skipped, ...) 로, 타입이 안 맞는 값은 (..., invalid) 로 모아
+    돌려준다 - 예외를 그대로 던지면 노드는 이미 만들어지고 연결까지 끝난
+    뒤라서 깨진 채로 씬에 남는다.
+    """
     skipped: list[str] = []
+    invalid: list[dict[str, Any]] = []
     for name, value in values.items():
         parm = node.parm(name) or node.parmTuple(name)
         if parm is None:
             skipped.append(name)
             continue
-        parm.set(value)
-    return skipped
+        template = parm.parmTemplate()
+        try:
+            parm.set(value)
+        except (TypeError, hou.Error) as exc:
+            invalid.append(
+                {
+                    "name": name,
+                    "value": value,
+                    "expected_type": template.type().name(),
+                    "expected_size": template.numComponents(),
+                    "error": str(exc).splitlines()[0],
+                }
+            )
+    return skipped, invalid
 
 
 def add_channel_parms(
@@ -143,18 +200,42 @@ def add_channel_parms(
 ) -> dict[str, Any]:
     """channels() 가 찾은 ch() 호출마다 스페어 파라미터를 만든다.
 
+    유효한 파라미터 이름(문자/숫자/밑줄, `/` 없음)만 스페어 파라미터로
+    만든다. `ch("../ctrl/amp")` 처럼 다른 노드를 가리키는 경로나
+    `ch("my amp")` 처럼 이름 자체가 유효하지 않은 것은 만들지 않고
+    `external_refs` 로 따로 돌려준다 - 이 노드에 만들 수 있는 파라미터가
+    아니기 때문이다.
+
     노드 본래 파라미터나 타입이 다른 기존 스페어 파라미터는 건드리지 않고
     conflicts 로 알린다.
     """
     if not channels:
-        return {"created": [], "conflicts": [], "skipped_values": []}
+        return {"created": [], "conflicts": [], "external_refs": [], "skipped_values": [], "invalid_values": []}
 
     created: list[str] = []
     conflicts: list[dict[str, Any]] = []
+    external_refs: list[dict[str, Any]] = []
     to_add: list[tuple[str, hou.ParmTemplate]] = []
 
     for entry in channels:
         name = entry["name"]
+        if "/" in name:
+            external_refs.append({**resolve_external_ref(node, name), "function": entry["function"]})
+            continue
+        if not is_local_name(name):
+            external_refs.append(
+                {
+                    "name": name,
+                    "resolved": False,
+                    "function": entry["function"],
+                    "reason": (
+                        "유효한 파라미터 이름이 아닙니다(문자/숫자/밑줄만, 숫자로 "
+                        "시작할 수 없습니다). 스페어 파라미터를 만들지 않았습니다."
+                    ),
+                }
+            )
+            continue
+
         template = channel_parm_template(entry)
         existing = node.parm(name) or node.parmTuple(name)
         if existing is None:
@@ -194,5 +275,11 @@ def add_channel_parms(
             created.append(name)
         node.setParmTemplateGroup(ptg)
 
-    skipped_values = apply_channel_values(node, values) if values else []
-    return {"created": created, "conflicts": conflicts, "skipped_values": skipped_values}
+    skipped_values, invalid_values = apply_channel_values(node, values) if values else ([], [])
+    return {
+        "created": created,
+        "conflicts": conflicts,
+        "external_refs": external_refs,
+        "skipped_values": skipped_values,
+        "invalid_values": invalid_values,
+    }

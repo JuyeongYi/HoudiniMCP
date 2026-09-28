@@ -10,9 +10,20 @@ tests/package_order, tests/sop 가 쓰는 방식과 같다.
   - 컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다는 것
   - opinputN 바인딩이 두 번째 이후 입력과 대조된다는 것
   - ch() 계열 호출이 스페어 파라미터로 자동 생성된다는 것(create_channel_parms)
+  - 다른 노드를 가리키는 ch() 경로(`ch("../ctrl/amp")`)나 유효하지 않은
+    이름은 스페어 파라미터로 만들지 않고 external_refs/unresolved_channel_refs
+    로 따로 알린다는 것(2026-09 리뷰 major #1, #6)
+  - channel_values 의 타입이 안 맞아도 예외 없이 invalid_values 로 알리고
+    노드는 그대로 남는다는 것(2026-09 리뷰 major #2)
   - 설치본 도움말(vex.zip/expressions.zip)에서 요약·인자 이름을 뽑는다는 것
   - OpenCL SOP 의 두 함정(빈 Bindings 항목, kernelname 불일치)을 정확히
     진단한다는 것
+  - OpenCL 컴파일러 진단(`<kernel>:line:col: error: ...`)이 실제 에러
+    텍스트와 매칭되고, 생성된 프로그램의 줄 번호가 아니라 사용자 kernelcode
+    의 줄 번호로 되짚힌다는 것(2026-09 리뷰 minor #3)
+  - unresolved_binds 가 바인딩의 클래스 안에서만 어트리뷰트를 찾고,
+    'Invalid attribute' 에러가 나면 요약이 그 힌트를 우선한다는 것
+    (2026-09 리뷰 minor #4)
 
 **등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
 보고되고 테스트가 실패한다.
@@ -35,6 +46,39 @@ kernel void k(int nelem, __global float3* P)
     P[idx] = P[idx] + (float3)(0, 1, 0);
 }
 """
+
+SYNTAX_ERROR_KERNEL = """#bind point P float3
+kernel void k(int nelem, __global float3* P)
+{
+    int idx = get_global_id(0);
+    if (idx >= nelem) return;
+    P[idx].x = P[idx].x +
+}
+"""
+"""6번째 줄이 연산자만 있고 피연산자가 없다(실측: clang 이 다음 줄의 `}` 에서
+'expected expression' 을 낸다 - 그래서 못 박는 줄 번호는 7이다)."""
+
+WRITE_MISSING_ATTRIB_KERNEL = """#bind point &missing float3
+kernel void k(int nelem, __global float3* missing)
+{
+    int idx = get_global_id(0);
+    if (idx >= nelem) return;
+    missing[idx].x = missing[idx].x + 1.0f;
+}
+"""
+"""`missing` 은 입력에 없는 점 어트리뷰트다. 쓰기(&) 바인딩이라 실측대로
+`Invalid attribute 'missing'` 쿡 에러가 난다(읽기였다면 경고만 남고 에러는
+안 난다)."""
+
+CLASS_MISMATCH_KERNEL = """#bind prim P float3
+kernel void k(int nelem, __global float3* P)
+{
+    int idx = get_global_id(0);
+    if (idx >= nelem) return;
+}
+"""
+"""`P` 는 점 어트리뷰트지 프리미티브 어트리뷰트가 아니다 - class 를 무시하고
+아무 클래스에서나 찾으면 이 바인딩이 (잘못) 풀린 것으로 나온다."""
 
 
 def main() -> int:
@@ -70,6 +114,7 @@ def main() -> int:
     out["noise_info"] = run("vex_function_info", name="noise", context="sop")
     out["noise_fuzzy"] = run("vex_function_info", name="nois", context="sop")
     out["search_noise"] = run("search_vex_functions", query="curl noise", context="sop")
+    out["search_random_point"] = run("search_vex_functions", query="random point")
     out["expr_ch"] = run("expression_function_info", name="ch")
     out["expr_search"] = run("expression_function_info", query="clamp value")
 
@@ -119,6 +164,42 @@ def main() -> int:
         "previous_line_count": updated["previous_line_count"],
     }
 
+    # --- create_wrangle: ch() 가 다른 노드를 가리키는 경로/유효하지 않은
+    # 이름이면 스페어 파라미터를 만들지 않고 external_refs 로 알린다는 것
+    # (2026-09 리뷰 major #1, #6) -------------------------------------------
+    ctrl = hou.node(parent).createNode("null", node_name="ctrl_amp")
+    ctrl.addSpareParmTuple(hou.FloatParmTemplate("amp", "Amp", 1))
+    ext_wrangle = run(
+        "create_wrangle",
+        parent=parent,
+        code=(
+            '@P.y += ch("../ctrl_amp/amp") + ch("/obj/nothere/amp") '
+            '+ ch("my amp");'
+        ),
+        comment="External ch() references, resolved and unresolved (regression)",
+        name="external_channel_refs",
+    )
+    out["wrangle_external_refs"] = {
+        "channel_parms": ext_wrangle["channel_parms"],
+        "unresolved_channel_refs": ext_wrangle.get("unresolved_channel_refs"),
+    }
+
+    # --- create_wrangle: channel_values 타입이 안 맞아도 노드가 깨진 채로
+    # 남지 않는다는 것(2026-09 리뷰 major #2) --------------------------------
+    bad_values_wrangle = run(
+        "create_wrangle",
+        parent=parent,
+        code='@Cd = chv("tint");',
+        comment="channel_values type mismatch must not leave a broken node (regression)",
+        name="bad_channel_values",
+        channel_values={"tint": "not-a-vector"},
+    )
+    out["wrangle_bad_channel_values"] = {
+        "path": bad_values_wrangle["path"],
+        "channel_parms": bad_values_wrangle["channel_parms"],
+        "node_present": hou.node(bad_values_wrangle["path"]) is not None,
+    }
+
     # --- list_wrangles / diagnose_wrangle -------------------------------
     listed = run("list_wrangles", root=parent)
     out["list_wrangles_count"] = listed["count"]
@@ -164,6 +245,44 @@ def main() -> int:
     working_diag = call["diagnose_opencl"](path=ocl_working.path(), input_path=box.path())
     called.add("diagnose_opencl")
     out["opencl_working"] = working_diag
+
+    # 실제 컴파일 에러 텍스트가 kernel_diagnostics 로 파싱되고, 생성된 프로그램
+    # 줄 번호(수천 줄)가 아니라 사용자 kernelcode 의 줄 번호로 되짚힌다는 것
+    # (2026-09 리뷰 minor #3).
+    ocl_syntax_error = hou.node(parent).createNode("opencl", node_name="ocl_syntax_error")
+    ocl_syntax_error.setInput(0, box)
+    ocl_syntax_error.parm("usecode").set(1)
+    ocl_syntax_error.parm("atbinding").set(1)
+    ocl_syntax_error.parm("bindings").set(0)
+    ocl_syntax_error.parm("kernelname").set("k")
+    ocl_syntax_error.parm("kernelcode").set(SYNTAX_ERROR_KERNEL)
+    out["opencl_syntax_error"] = call["diagnose_opencl"](path=ocl_syntax_error.path())
+
+    # unresolved_binds 가 'Invalid attribute' 쿡 에러보다 먼저 요약에 뜬다는 것
+    # (2026-09 리뷰 minor #4).
+    ocl_invalid_attr = hou.node(parent).createNode("opencl", node_name="ocl_invalid_attr")
+    ocl_invalid_attr.setInput(0, box)
+    ocl_invalid_attr.parm("usecode").set(1)
+    ocl_invalid_attr.parm("atbinding").set(1)
+    ocl_invalid_attr.parm("bindings").set(0)
+    ocl_invalid_attr.parm("kernelname").set("k")
+    ocl_invalid_attr.parm("kernelcode").set(WRITE_MISSING_ATTRIB_KERNEL)
+    out["opencl_invalid_attribute"] = call["diagnose_opencl"](
+        path=ocl_invalid_attr.path(), input_path=box.path()
+    )
+
+    # unresolved_binds 가 바인딩의 클래스 안에서만 어트리뷰트를 찾는다는 것
+    # (2026-09 리뷰 minor #4).
+    ocl_class_mismatch = hou.node(parent).createNode("opencl", node_name="ocl_class_mismatch")
+    ocl_class_mismatch.setInput(0, box)
+    ocl_class_mismatch.parm("usecode").set(1)
+    ocl_class_mismatch.parm("atbinding").set(1)
+    ocl_class_mismatch.parm("bindings").set(0)
+    ocl_class_mismatch.parm("kernelname").set("k")
+    ocl_class_mismatch.parm("kernelcode").set(CLASS_MISMATCH_KERNEL)
+    out["opencl_class_mismatch"] = call["diagnose_opencl"](
+        path=ocl_class_mismatch.path(), input_path=box.path()
+    )
 
     out["called"] = sorted(called)
     out["uncalled"] = sorted(registered - called)

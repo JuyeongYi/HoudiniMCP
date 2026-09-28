@@ -178,12 +178,38 @@ def _reject_on_error(result: dict[str, Any], what: str) -> None:
 
 
 def _missing_channels(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
-    """ch() 가 가리키는데 노드에 없는 파라미터. 0 으로 읽히므로 조용히 틀린다."""
+    """ch() 가 가리키는데 이 노드에 없는 **로컬** 스페어 파라미터.
+
+    다른 노드를 가리키는 경로(`ch("../ctrl/amp")`)는 여기서 뺀다 -
+    create_channel_parms 로 이 노드에 만들어 봐야 그 참조가 풀리지 않는다.
+    그런 것은 _unresolved_external_refs 가 따로 본다.
+    """
     missing = []
     for channel in ch_calls:
-        if node.parm(channel["name"]) is None and node.parmTuple(channel["name"]) is None:
+        name = channel["name"]
+        if not channels.is_local_name(name):
+            continue
+        if node.parm(name) is None and node.parmTuple(name) is None:
             missing.append(channel)
     return missing
+
+
+def _unresolved_external_refs(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
+    """ch() 가 가리키는 것 중 이 노드의 스페어 파라미터가 될 수 없는 것
+    (다른 노드 경로, 또는 유효하지 않은 이름)이면서 실제로도 찾을 수 없는 것.
+    """
+    unresolved = []
+    for channel in ch_calls:
+        name = channel["name"]
+        if channels.is_local_name(name):
+            continue
+        if "/" not in name:
+            unresolved.append({**channel, "resolved": False})
+            continue
+        ref = channels.resolve_external_ref(node, name)
+        if not ref["resolved"]:
+            unresolved.append({**channel, "resolved": False})
+    return unresolved
 
 
 # ---- 툴 ---------------------------------------------------------------
@@ -238,9 +264,12 @@ def create_wrangle(
         create_channel_parms: 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/
             `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본
             켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다.
+            `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서
+            만들지 않는다 - channel_parms.external_refs 로 따로 알린다.
         channel_values: 만든(또는 이미 있는) 채널 파라미터의 초기값.
-            예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로
-            알린다.
+            예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로,
+            타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이
+            invalid_values 로 알린다.
     """
     if not comment or not comment.strip():
         raise ValueError(
@@ -314,8 +343,14 @@ def create_wrangle(
     if create_channel_parms and result["channels"]:
         channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
     elif channel_values:
-        skipped = channels.apply_channel_values(node, channel_values)
-        channel_report = {"created": [], "conflicts": [], "skipped_values": skipped}
+        skipped, invalid = channels.apply_channel_values(node, channel_values)
+        channel_report = {
+            "created": [],
+            "conflicts": [],
+            "external_refs": [],
+            "skipped_values": skipped,
+            "invalid_values": invalid,
+        }
 
     report = _report(node, parm, result, run_over=_run_over_of(node, run_over))
     if channel_report is not None:
@@ -346,7 +381,8 @@ def update_wrangle(
         attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
         create_channel_parms: 새 코드의 ch() 계열 호출마다 스페어 파라미터를
             만든다. 기본 켜짐. create_wrangle 의 같은 인자와 같다.
-        channel_values: 채널 파라미터에 걸 값. 예: {"scale": 0.5}.
+        channel_values: 채널 파라미터에 걸 값. 예: {"scale": 0.5}. 타입이
+            안 맞으면 예외 없이 invalid_values 로 알린다.
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
@@ -366,8 +402,14 @@ def update_wrangle(
     if create_channel_parms and result["channels"]:
         channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
     elif channel_values:
-        skipped = channels.apply_channel_values(node, channel_values)
-        channel_report = {"created": [], "conflicts": [], "skipped_values": skipped}
+        skipped, invalid = channels.apply_channel_values(node, channel_values)
+        channel_report = {
+            "created": [],
+            "conflicts": [],
+            "external_refs": [],
+            "skipped_values": skipped,
+            "invalid_values": invalid,
+        }
 
     report = _report(node, parm, result, run_over=_run_over_of(node))
     report["previous_line_count"] = len(previous.splitlines())
@@ -411,6 +453,15 @@ def _report(
                 "에러는 나지 않습니다. create_channel_parms=True 로 다시 부르거나 "
                 "(충돌 때문에 안 만들어졌다면 channel_parms.conflicts 를 보세요), "
                 "값을 코드에 직접 쓰세요."
+            )
+        external = _unresolved_external_refs(node, ch_calls)
+        if external:
+            report["unresolved_channel_refs"] = external
+            report["external_ref_hint"] = (
+                "ch() 가 다른 노드의 파라미터를 가리키는데 찾을 수 없거나 "
+                "이름이 유효하지 않습니다. create_channel_parms 로는 고칠 수 "
+                "없습니다 - 이 노드에 파라미터를 만들어도 다른 노드를 가리키는 "
+                "참조는 풀리지 않습니다. 경로와 파라미터 이름을 확인하세요."
             )
 
     code = parm.evalAsString()
@@ -524,6 +575,9 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
         missing = _missing_channels(node, ch_calls)
         if missing:
             report["missing_channel_parms"] = missing
+        external = _unresolved_external_refs(node, ch_calls)
+        if external:
+            report["unresolved_channel_refs"] = external
 
     _body, bindings, _conflicts = snippet.translate(code)
 
@@ -567,6 +621,14 @@ def _diagnosis(report: dict[str, Any]) -> str:
             f"ch() 가 가리키는 파라미터가 노드에 없습니다: {names}. 0 으로 "
             f"읽힙니다. create_wrangle/update_wrangle 을 create_channel_parms=True 로 "
             f"다시 부르세요."
+        )
+    if report.get("unresolved_channel_refs"):
+        names = ", ".join(entry["name"] for entry in report["unresolved_channel_refs"])
+        return (
+            f"ch() 가 가리키는 다른 노드의 파라미터를 찾을 수 없습니다: {names}. "
+            f"0 으로 읽힙니다. create_channel_parms 로는 고칠 수 없습니다(다른 "
+            f"노드에 파라미터를 만들어 줄 수 없습니다) - 경로와 파라미터 이름을 "
+            f"확인하세요."
         )
     mismatched = report.get("cross_check", {}).get("type_mismatch") or []
     if mismatched:

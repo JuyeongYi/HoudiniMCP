@@ -22,6 +22,12 @@ Houdini 22.0.368 실측:
 맞아도 `Binding named '' has invalid name.` 로 쿡이 막힌다. 이 두 함정이
 hair.md 가 실측한 것과 같다.
 
+`#bind` 가 가리키는 어트리뷰트가 입력에 없으면 읽기(`name`)는 조용히 0 을
+주지만(경고 `No output attribute/volume/vdb specified.` 만 남는다), 쓰기
+(`&name`)는 쿡 에러 `Invalid attribute '<name>'` 로 막힌다(실측) - OpenCL SOP
+는 쓰기 바인딩도 이미 있는 어트리뷰트에만 쓸 수 있고, `input=` 을 음수로
+줘도 새 어트리뷰트를 만들어 주지 않는다.
+
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
@@ -40,10 +46,17 @@ from .validate import geometry_attribs
 NODE_TYPE = "opencl"
 
 _KERNEL_DIAGNOSTIC = re.compile(
-    r"^<kernel>:(?P<line>\d+):(?P<column>\d+):\s*(?P<severity>error|warning|note):\s*(?P<message>.*)$",
-    re.M,
+    r"<kernel>:(?P<line>\d+):(?P<column>\d+):\s*(?P<severity>error|warning|note):\s*(?P<message>[^\n]*)"
 )
-"""OpenCL 컴파일러(clang) 진단 한 줄(실측). vcc 와 형식이 달라 별도 정규식을 쓴다."""
+"""OpenCL 컴파일러(clang) 진단(실측). vcc 와 형식이 달라 별도 정규식을 쓴다.
+
+실측: `node.errors()` 가 주는 줄은 `OpenCL Exception: <kernel>:2714:1: error:
+...` 처럼 `<kernel>:` 앞에 접두사가 붙는다 - `^` 로 줄 시작에 앵커하면 걸리지
+않는다. 그리고 `line`(2714)은 OpenCL SOP 가 헤더를 잔뜩 붙인 뒤의 생성된
+프로그램 줄 번호라서 사용자 kernelcode 의 줄 번호와 다르다(실측: 수천 줄
+차이). 대신 진단 바로 다음 줄에 clang 이 문제가 된 소스 줄을 그대로
+에코한다 - `_parse_kernel_diagnostics`/`_attach_source` 가 그 텍스트를 원본
+kernelcode 에서 찾아 진짜 줄 번호로 되짚는다."""
 
 _BIND = re.compile(
     r"^\s*#\s*bind\s+(?P<cls>point|prim|primitive|vertex|detail|parm)\s+"
@@ -74,23 +87,50 @@ def _require_opencl(path: str) -> hou.Node:
 
 
 def _parse_kernel_diagnostics(text: str) -> list[dict[str, Any]]:
-    return [
-        {
-            "severity": m.group("severity"),
-            "line": int(m.group("line")),
-            "column": int(m.group("column")),
-            "message": m.group("message"),
-        }
-        for m in _KERNEL_DIAGNOSTIC.finditer(text)
-    ]
+    """`node.errors()`/`node.warnings()` 텍스트에서 `<kernel>:` 진단을 뽑는다.
+
+    `generated_line` 은 OpenCL SOP 가 헤더를 붙인 뒤의 줄 번호라 그대로는
+    쓸모가 없다 - 진단 바로 다음 줄에 clang 이 에코하는 소스 텍스트를
+    `_echoed_source` 에 남겨 `_attach_source` 가 사용자 kernelcode 에서 되짚게
+    한다.
+    """
+    lines = text.splitlines()
+    diagnostics = []
+    for m in _KERNEL_DIAGNOSTIC.finditer(text):
+        line_index = text.count("\n", 0, m.start())
+        echoed = lines[line_index + 1] if line_index + 1 < len(lines) else ""
+        diagnostics.append(
+            {
+                "severity": m.group("severity"),
+                "generated_line": int(m.group("line")),
+                "column": int(m.group("column")),
+                "message": m.group("message").strip(),
+                "_echoed_source": echoed,
+            }
+        )
+    return diagnostics
 
 
 def _attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
+    """`_echoed_source` 를 사용자 kernelcode 에서 찾아 진짜 줄 번호를 붙인다.
+
+    한 줄이 코드 안에서 유일하게 걸릴 때만 `line` 을 확정한다 - 같은 줄이
+    여러 번 나오면 어느 쪽인지 알 수 없으므로 에코된 텍스트만 `source` 로
+    남기고 `line` 은 비워 둔다(생성된 프로그램의 `generated_line` 은 항상
+    남아 있다).
+    """
     lines = code.splitlines()
     for diagnostic in diagnostics:
-        index = diagnostic["line"] - 1
-        if 0 <= index < len(lines):
-            diagnostic["source"] = lines[index]
+        echoed = diagnostic.pop("_echoed_source", "")
+        stripped = echoed.strip()
+        if not stripped:
+            continue
+        matches = [i for i, line in enumerate(lines) if line.strip() == stripped]
+        if len(matches) == 1:
+            diagnostic["line"] = matches[0] + 1
+            diagnostic["source"] = lines[matches[0]]
+        else:
+            diagnostic["source"] = stripped
 
 
 def _parse_binds(code: str) -> list[dict[str, Any]]:
@@ -206,11 +246,22 @@ def diagnose_opencl(path: str, input_path: str | None = None) -> dict[str, Any]:
             for bind in binds:
                 if bind["class"] == "parm" or bind["input"] != 0:
                     continue
-                cls = "primitive" if bind["class"] == "prim" else bind["class"]
+                # attribs 는 validate.ELEMENT_CLASSES 키("point"/"prim"/"vertex"/
+                # "detail")를 쓴다. #bind pragma 는 "primitive" 도 받아 주므로
+                # (실측) 조회용으로만 "prim" 에 맞춘다 - 보고용 class 라벨은
+                # pragma 가 실제로 쓴 이름을 그대로 남긴다.
+                lookup_cls = "prim" if bind["class"] == "primitive" else bind["class"]
                 attrib_name = bind["attribute"] or bind["name"]
-                found = any(attrib_name in attribs.get(c, {}) for c in attribs)
+                found = attrib_name in attribs.get(lookup_cls, {})
                 if not found:
-                    unresolved.append({"bind": bind["name"], "attribute": attrib_name, "class": cls})
+                    unresolved.append(
+                        {
+                            "bind": bind["name"],
+                            "attribute": attrib_name,
+                            "class": bind["class"],
+                            "write": bind["write"],
+                        }
+                    )
             if unresolved:
                 report["unresolved_binds"] = unresolved
 
@@ -263,6 +314,16 @@ def _diagnosis(
                 f"kernelname 을 코드의 함수 이름으로 맞추세요."
             )
         return "OpenCL 이 커널을 찾지 못했습니다(CL_INVALID_KERNEL_NAME). kernelname 과 커널 함수 이름을 맞추세요."
+    # "Invalid attribute" 에러(실측: bindings=0 인데 #bind 가 입력에 없는
+    # 어트리뷰트를 가리킬 때)는 unresolved_binds 가 이미 어떤 바인딩·
+    # 어트리뷰트인지 정확히 짚고 있으므로, 아래 일반 에러 폴백보다 먼저 이
+    # 설명을 준다.
+    if report.get("unresolved_binds") and any("invalid attribute" in e.lower() for e in errors):
+        names = ", ".join(b["attribute"] for b in report["unresolved_binds"])
+        return (
+            f"바인딩한 어트리뷰트가 입력에 없습니다: {names}. OpenCL 은 없는 "
+            f"어트리뷰트를 바인딩하지 못합니다 - 앞 wrangle 로 만들어 두세요."
+        )
     if errors:
         return f"에러 {len(errors)}개. 첫 에러: {errors[0]}"
     if report.get("unresolved_binds"):
