@@ -70,7 +70,6 @@ houdini_mcp_<도메인>/python3.13libs/pythonrc.py             등록 진입점
 houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/__init__.py   TOOL_MODULES 선언
 houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/<모듈>.py      @tool 함수들
 houdini_mcp_<도메인>/README.md, README.en.md                툴 목록 (scripts/gen_pack_readmes.py 생성)
-houdini_mcp_<도메인>/.claude-plugin/plugin.json, skills/, agents/   Claude Code 플러그인 (docs/claude-plugins.md)
 docs/i18n/en/houdini_mcp_<도메인>.json                      README.en.md 용 영어 번역 카탈로그
 ```
 

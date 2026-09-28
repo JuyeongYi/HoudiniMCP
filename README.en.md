@@ -89,20 +89,16 @@ When running two Houdini instances, give the second one a different port (`HOUDI
 
 ## Claude Code plugins
 
-Skills and subagents that teach when and how to use each pack's tools are bundled as plugins and
-served from this repository as a marketplace (inside each pack folder). The common `houdini-mcp` plugin
-also provides the MCP server connection.
-
-Add **the same clone Houdini uses** as a local marketplace. Adding the GitHub URL would clone the
-repository a second time.
+Skills and subagents that teach when and how to use each pack's tools live in a separate marketplace
+repository, [houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace). The common
+`houdini-mcp` plugin also provides the MCP server connection.
 
 ```text
-/plugin marketplace add /path/to/HoudiniMCP
+/plugin marketplace add JuyeongYi/houdini_mcp_marketplace
 /plugin install houdini-mcp@houdini-mcp
 ```
 
 If a project `.mcp.json` also connects the same server, the tools appear twice; use only one.
-Details and updating: [docs/claude-plugins.md](docs/claude-plugins.md).
 
 ## Tool packs
 

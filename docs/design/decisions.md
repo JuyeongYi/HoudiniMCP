@@ -410,6 +410,27 @@ legacy 알고리즘(RC4, MD5 기반 등)을 쓰지 않으므로 잃는 것이 �
 
 ---
 
+## 15. Claude Code 플러그인은 별도 저장소에 둔다
+
+**결정**: 스킬·서브에이전트·마켓플레이스 카탈로그는 이 저장소가 아니라
+[houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace) 에 둔다
+(`plugins/houdini-mcp-<도메인>/`). 이 저장소는 MCP 서버와 Houdini 패키지만 담는다.
+
+한 저장소에 두었을 때(2026-09-21 ~ 09-28) 드러난 불편:
+
+- `/plugin install` 은 플러그인 폴더 = 팩 폴더를 통째로 복사해 `python3.13libs` 가 플러그인 수만큼
+  따라갔고, Houdini 는 `HOUDINI_PATH` 로 팩 폴더를 스캔하며 `skills/`·`agents/` 를 같이 봤다.
+- 청중이 둘이다. Houdini 쪽은 `packages/` 만, Claude Code 쪽은 스킬만 필요한데 GitHub URL 로
+  마켓플레이스를 추가하면 테스트·조사 자료까지 전부 클론됐다.
+- 버전 카운터가 셋(서버·플러그인·마켓플레이스)이고 스킬 한 줄 고치는 커밋이 툴 코드 히스토리에 섞였다.
+
+**대가**: 툴을 개명해도 스킬이 깨지지 않는다. 그래서 마켓플레이스 저장소의
+`scripts/check_tools.py` 가 이 저장소의 `scripts/gen_pack_readmes.py`(AST 스캔)로 툴·인자 이름을
+읽어 스킬이 언급한 이름이 전부 존재하는지 검사한다. 툴이나 인자를 바꾸면 그쪽도 함께 고친다
+(CLAUDE.md 규칙). 이 저장소의 `scripts/tool_stats.py` 미호출·거부 통계가 반대 방향의 신호다.
+
+---
+
 ## 부록: 실측하다 걸린 환경 함정
 
 **`HOUDINI_USER_PREF_DIR` 은 `__HVER__` 없으면 무시된다**
