@@ -6,12 +6,19 @@
 툴 패키지는 pythonrc.py 에서 여기에 등록만 하고, 서버 패키지는 uiready.py 에서
 등록된 것을 읽어 MCP 툴로 노출한다. 두 단계 사이의 경계는 Houdini 가 보장하므로
 (tests/package_order 참고) 패키지들의 로드 순서를 신경 쓸 필요가 없다.
+
+조회 API: `pack_status()` 는 팩별 모듈·툴·로드 실패를, `tool_schema(name)` 은 툴 하나의
+전체 description 과 inputSchema 를 준다. base 의 list_packs / describe_tool 툴이 이것을
+읽는다(코어는 툴을 갖지 않는다). tool_schema 만 입력 스키마를 만들려고 pydantic/SDK 를
+함수 안에서 읽는다(schema.py).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
+
+from . import docstrings
 
 Affinity = str
 """툴이 어느 스레드에서 실행돼야 하는지.
@@ -40,6 +47,15 @@ class ToolSpec:
 
     데코레이터가 함수의 __module__ 최상위 이름으로 자동으로 채운다.
     """
+
+    summary: str = ""
+    """docstring 첫 문단. README 와 팩 목록 같은 짧은 표시용이다."""
+
+    arg_docs: dict[str, str] = field(default_factory=dict)
+    """인자 이름 -> docstring Args 절의 설명. adapter 가 inputSchema 에 싣는다."""
+
+    undoable: bool = False
+    """`@undoable` 로 감싼 툴인지(씬을 바꾸고, 호출 하나가 Undo 하나다)."""
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -147,36 +163,57 @@ def tool(
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """함수를 툴로 등록하는 데코레이터.
 
-    이름은 기본적으로 함수 이름을, 설명은 docstring 첫 문단을 쓴다.
+    이름은 기본적으로 함수 이름이다. docstring 은 docstrings.parse 로 나눠서
+    **Args 절을 뺀 전체**가 MCP 툴 description 이 되고, Args 절의 인자별 설명은
+    inputSchema 의 각 인자 description 이 된다(adapter 가 싣는다). 첫 문단은
+    한 줄 요약으로 README 와 팩 목록에 쓰이므로 짧게 유지한다.
 
         from houdini_mcp.registry import tool
 
-        @tool(description="현재 씬 경로를 돌려준다.")
+        @tool()
         def scene_path() -> str:
+            "현재 씬 경로를 돌려준다."
             import hou
             return hou.hipFile.path()
 
     `hou` 를 건드리는 툴은 affinity 를 건드리지 마라 - 기본값이 "main" 이라
     서버가 알아서 메인 스레드로 넘긴다.
+
+    Args:
+        name: 툴 이름. 생략하면 함수 이름.
+        description: docstring 대신 쓸 설명. 거의 쓸 일이 없다 - docstring 을 고친다.
+        affinity: "main"(기본) 또는 "any".
+        title: 사람이 읽는 제목. 생략 가능.
+        replace: 같은 이름이 이미 있으면 교체한다(핫 리로드용).
     """
 
     def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
-        doc = (fn.__doc__ or "").strip()
-        summary = doc.split("\n\n", 1)[0].strip() if doc else ""
+        parsed = docstrings.parse(fn.__doc__)
         get_registry().register(
             ToolSpec(
                 name=name or fn.__name__,
                 fn=fn,
-                description=description if description is not None else summary,
+                description=description if description is not None else parsed.description,
                 affinity=affinity,
                 title=title,
                 package=infer_package(fn),
+                summary=parsed.summary,
+                arg_docs=dict(parsed.args),
+                undoable=is_undoable(fn),
             ),
             replace=replace,
         )
         return fn
 
     return decorate
+
+
+UNDO_MARKER = "__houdini_mcp_undo__"
+"""`undo.undoable` 이 감싼 함수에 남기는 표식(값은 Undo 레이블)."""
+
+
+def is_undoable(fn: Callable[..., Any]) -> bool:
+    return getattr(fn, UNDO_MARKER, None) is not None
 
 
 def infer_package(fn: Callable[..., Any]) -> str:
@@ -187,3 +224,90 @@ def infer_package(fn: Callable[..., Any]) -> str:
     """
     module = getattr(fn, "__module__", "") or ""
     return module.split(".", 1)[0] if module else "unknown"
+
+
+# ---- 팩 상태 조회 (base 의 list_packs / describe_tool 이 읽는다) ---------------
+
+
+@dataclass
+class PackRecord:
+    """register_pack 이 남기는 팩 하나의 등록 결과."""
+
+    pack: str
+    modules: list[str] = field(default_factory=list)
+    failed: list[dict[str, str]] = field(default_factory=list)
+    """[{"module": 짧은 모듈 이름, "error": "예외클래스: 메시지"}]"""
+
+    enabled: bool = True
+    """HOUDINI_MCP_PACKS 로 걸러져 등록하지 않았으면 False."""
+
+    doc: str = ""
+    """팩 __init__.py 의 docstring 첫 문단."""
+
+
+_PACKS: dict[str, PackRecord] = {}
+
+
+def record_pack(record: PackRecord) -> None:
+    """register_pack 이 부른다. 같은 팩을 다시 등록하면(핫 리로드) 덮어쓴다."""
+    _PACKS[record.pack] = record
+
+
+def pack_status() -> list[dict[str, Any]]:
+    """팩별 등록 상태. 이름 순.
+
+    register_pack 을 거친 팩과, 거치지 않았어도 툴이 등록된 패키지를 모두 낸다.
+    `tools` 는 지금 레지스트리에 있는 것을 읽으므로 핫 리로드 뒤에도 맞다.
+
+    Returns:
+        [{"pack", "modules", "tools", "failed", "enabled", "summary"}]
+        앞의 넷은 base 와 맞춘 계약이다. 뒤의 둘은 덧붙인 정보다.
+    """
+    tools: dict[str, list[str]] = {}
+    for spec in get_registry().all():
+        tools.setdefault(spec.package, []).append(spec.name)
+    names = sorted(set(_PACKS) | set(tools))
+    out = []
+    for pack in names:
+        record = _PACKS.get(pack) or PackRecord(pack)
+        out.append(
+            {
+                "pack": pack,
+                "modules": list(record.modules),
+                "tools": sorted(tools.get(pack, [])),
+                "failed": [dict(item) for item in record.failed],
+                "enabled": record.enabled,
+                "summary": record.doc,
+            }
+        )
+    return out
+
+
+def tool_schema(name: str) -> dict[str, Any]:
+    """툴 하나의 전체 설명과 입력 스키마. MCP tools/list 가 주는 것과 같다.
+
+    Raises:
+        KeyError: 등록되지 않은 이름. 메시지에 비슷한 이름을 싣는다.
+    """
+    spec = get_registry().get(name)
+    if spec is None:
+        import difflib
+
+        close = difflib.get_close_matches(name, get_registry().names(), n=5)
+        hint = f" 비슷한 이름: {', '.join(close)}" if close else ""
+        raise KeyError(
+            f"등록되지 않은 툴입니다: {name!r}.{hint} "
+            f"팩이 로드되지 않았을 수 있으니 list_packs 로 확인하세요."
+        )
+    # schema 는 pydantic/mcp 를 쓰므로 여기서만 읽는다. 이 모듈은 순수 파이썬으로 남긴다.
+    from .schema import input_schema
+
+    return {
+        "name": spec.name,
+        "description": spec.description,
+        "input_schema": input_schema(spec),
+        "pack": spec.package,
+        "summary": spec.summary,
+        "undoable": spec.undoable,
+        "affinity": spec.affinity,
+    }

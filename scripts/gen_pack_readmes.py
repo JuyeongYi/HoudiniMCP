@@ -15,6 +15,12 @@ stale 을 지우면 최신 번역으로 본다. 해시가 원문과 다르거나
 그대로 싣고 표시한다.
 
 Houdini 없이 돈다. 코드를 import 하지 않고 AST 로만 읽는다(hou 가 없어도 된다).
+docstring 을 나누는 파서만은 서버와 같은 것을 쓴다(`houdini_mcp/docstrings.py` 를 경로로
+읽는다). 서버는 Args 절을 뺀 docstring 전체를 MCP description 으로, Args 절을 인자별
+스키마 description 으로 싣는다. README 는 그중 첫 문단(요약)과 Args 를 쓴다 - 카탈로그의
+"summary" 도 첫 문단의 번역이다. 모델이 받는 전체 본문은 README 에 싣지 않는다.
+
+`packages/*.json.example` 로 둔 선택 팩(기본으로 로드되지 않는 팩)도 README 를 만든다.
 
     python scripts/gen_pack_readmes.py              # README.md, README.en.md 를 쓴다
     python scripts/gen_pack_readmes.py --sync-i18n  # 카탈로그에 새 항목을 넣고 낡은 항목을 표시
@@ -26,6 +32,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import sys
 from dataclasses import dataclass, field
@@ -35,6 +42,25 @@ REPO = Path(__file__).resolve().parents[1]
 SERVER_PACKAGE = "houdini_mcp"
 PACKAGES_DIR = REPO / "packages"
 I18N_DIR = REPO / "docs" / "i18n" / "en"
+OPTIONAL_SUFFIX = ".json.example"
+
+
+def _load_docstrings():
+    """서버의 docstring 파서를 경로로 읽는다. houdini_mcp 패키지 전체를 import 하지 않는다."""
+    libs = sorted((REPO / SERVER_PACKAGE).glob("python3.*libs"))
+    if not libs:
+        raise SystemExit(f"{SERVER_PACKAGE}: python3.*libs 디렉토리가 없습니다.")
+    path = libs[-1] / SERVER_PACKAGE / "docstrings.py"
+    spec = importlib.util.spec_from_file_location("houdini_mcp_docstrings", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # dataclass 가 문자열 애너테이션을 풀 때 sys.modules[cls.__module__] 를 찾는다.
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+docstrings = _load_docstrings()
 
 
 @dataclass
@@ -71,6 +97,8 @@ class PackInfo:
     requires: list[str]
     doc: str
     modules: list[ModuleInfo]
+    json_name: str = ""
+    """packages/ 안의 파일 이름. 선택 팩은 `.json.example` 로 끝난다."""
 
     @property
     def tool_count(self) -> int:
@@ -107,24 +135,8 @@ def _tool_name(node: ast.FunctionDef) -> str:
 
 
 def _arg_docs(doc: str) -> dict[str, str]:
-    """Google 스타일 Args: 절에서 인자별 설명을 뽑는다."""
-    if "Args:" not in doc:
-        return {}
-    docs: dict[str, str] = {}
-    current = None
-    for line in doc.split("Args:", 1)[1].splitlines():
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip())
-        if indent == 0:
-            break
-        head, sep, rest = line.strip().partition(":")
-        if sep and head.isidentifier() and indent <= 4:
-            current = head
-            docs[current] = rest.strip()
-        elif current is not None:
-            docs[current] = f"{docs[current]} {line.strip()}".strip()
-    return docs
+    """Google 스타일 Args: 절에서 인자별 설명을 뽑는다. 서버와 같은 파서다."""
+    return docstrings.parse_args(doc)
 
 
 def _tools_in(tree: ast.Module) -> list[ToolInfo]:
@@ -149,13 +161,13 @@ def _tools_in(tree: ast.Module) -> list[ToolInfo]:
             )
             for arg, default in pairs
         ]
-        summary = doc.split("\n\n", 1)[0].strip().replace("\n", " ")
+        summary = docstrings.summary(doc)
         tools.append(ToolInfo(_tool_name(node), summary, args, "undoable" in decorators))
     return tools
 
 
 def load_pack(pack_json: Path) -> PackInfo:
-    name = pack_json.stem
+    name = pack_json.name.removesuffix(OPTIONAL_SUFFIX).removesuffix(".json")
     libs = sorted((REPO / name).glob("python3.*libs"))
     if not libs:
         raise SystemExit(f"{name}: python3.*libs 디렉토리가 없습니다.")
@@ -175,16 +187,22 @@ def load_pack(pack_json: Path) -> PackInfo:
     for module in declared:
         tree = ast.parse((package_dir / f"{module}.py").read_text(encoding="utf-8"))
         doc = ast.get_docstring(tree) or ""
-        modules.append(ModuleInfo(module, doc.split("\n\n", 1)[0].strip().replace("\n", " "), _tools_in(tree)))
+        modules.append(ModuleInfo(module, docstrings.summary(doc), _tools_in(tree)))
     requires = json.loads(pack_json.read_text(encoding="utf-8")).get("requires", [])
-    return PackInfo(name, requires, ast.get_docstring(init_tree) or "", modules)
+    return PackInfo(name, requires, ast.get_docstring(init_tree) or "", modules, pack_json.name)
 
 
 def load_packs() -> list[PackInfo]:
-    # 예시 파일은 `.json.example` 로 끝난다 - Houdini 가 읽지 않도록 확장자를 비켜 둔 것이다.
-    # glob 이 이미 걸러 내지만, 점이 든 stem 도 팩이 아니므로 함께 뺀다.
-    found = [p for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json")) if "." not in p.stem]
-    return [load_pack(p) for p in found]
+    # 선택 팩은 `.json.example` 로 끝난다 - Houdini 가 읽지 않도록 확장자를 비켜 둔 것이다.
+    # 기본으로 로드되지 않을 뿐 팩이므로 README 는 만든다. 점이 든 이름은 팩이 아니므로 뺀다.
+    found = sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json"))
+    found += sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*{OPTIONAL_SUFFIX}"))
+    packs = []
+    for path in found:
+        name = path.name.removesuffix(OPTIONAL_SUFFIX).removesuffix(".json")
+        if "." not in name and (REPO / name).is_dir():
+            packs.append(load_pack(path))
+    return sorted(packs, key=lambda pack: pack.name)
 
 
 # --------------------------------------------------------------------------
@@ -389,7 +407,7 @@ def render(pack: PackInfo, lang: str = "ko", catalog: dict | None = None) -> str
         "",
         f"| {label['item']} | {label['value']} |",
         "|---|---|",
-        f"| {label['json']} | `packages/{pack.name}.json` |",
+        f"| {label['json']} | `packages/{pack.json_name or pack.name + '.json'}` |",
         f"| requires | {', '.join(f'`{r}`' for r in pack.requires) or '-'} |",
         f"| {label['tools_count']} | {count} |",
         f"| {label['modules']} | {', '.join(f'`{m.name}`' for m in pack.modules)} |",

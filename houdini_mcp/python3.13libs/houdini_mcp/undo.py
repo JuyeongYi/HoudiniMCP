@@ -20,6 +20,8 @@ from __future__ import annotations
 import functools
 from typing import Any, Callable, TypeVar
 
+from .registry import UNDO_MARKER
+
 F = TypeVar("F", bound=Callable[..., Any])
 
 LABEL_PREFIX = "MCP: "
@@ -47,6 +49,8 @@ def undoable(label: str | None = None) -> Callable[[F], F]:
             with hou.undos.group(f"{LABEL_PREFIX}{name}"):
                 return fn(*args, **kwargs)
 
+        # 레지스트리가 이 표식으로 "씬을 바꾸는 툴" 을 안다(describe_tool 의 undoable).
+        setattr(wrapper, UNDO_MARKER, name)
         return wrapper  # type: ignore[return-value]
 
     return decorate

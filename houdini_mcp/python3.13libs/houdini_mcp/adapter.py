@@ -13,6 +13,7 @@ from typing import Any, Callable
 from .logs import ENABLED, fields, get_logger, get_tool_logger
 from .mainthread import run_in_main_thread
 from .registry import AFFINITY_MAIN, ToolRegistry, ToolSpec
+from .schema import attach as attach_arg_docs
 
 _log = get_logger("adapter")
 
@@ -22,6 +23,7 @@ def bind(spec: ToolSpec) -> Callable[..., Any]:
     `hou` 를 만지는 툴(affinity "main")은 메인 스레드로 넘기고, 로깅이 켜져 있으면
     호출을 기록하고, 예외는 ToolError 로 바꿔 메시지가 모델에 닿게 한다.
     functools.wraps 로 원래 시그니처를 보존한다 - MCPServer 가 그것으로 입력 스키마를 만든다.
+    그 위에 docstring Args 절의 인자 설명을 실은 `__signature__` 를 건다(schema.py).
     """
     fn = spec.fn
     if spec.affinity == AFFINITY_MAIN:
@@ -35,7 +37,7 @@ def bind(spec: ToolSpec) -> Callable[..., Any]:
         except Exception as exc:
             raise _as_tool_error(exc) from exc
 
-    return wrapper
+    return attach_arg_docs(wrapper, spec)
 
 
 def _logged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
