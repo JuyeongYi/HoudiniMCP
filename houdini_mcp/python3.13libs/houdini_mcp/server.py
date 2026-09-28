@@ -17,7 +17,8 @@ import threading
 from typing import Any
 
 from .adapter import ToolSync
-from .logs import get_logger, quiet_third_party
+from .observe import ToolCallObserver
+from .logs import ENABLED as LOGGING_ENABLED, get_logger, quiet_third_party
 from .registry import get_registry
 
 _log = get_logger("server")
@@ -152,6 +153,14 @@ class HoudiniMCPServer:
                 "실행되며, 씬을 바꾸는 툴은 되돌리기 어려우니 신중히 쓴다."
             ),
         )
+
+        # 로깅이 켜져 있으면 스키마 검증에서 거부된 호출도 통계에 잡히게 한다(observe.py).
+        # middleware 는 SDK 가 provisional 로 표시한 API 라, 없으면 그 관측만 포기하고 계속 간다.
+        if LOGGING_ENABLED:
+            try:
+                self._server.middleware.append(ToolCallObserver(get_registry()))
+            except Exception:  # noqa: BLE001 - SDK 마이너 버전이 시그니처를 바꿀 수 있다
+                _log.warning("MCPServer.middleware 를 쓸 수 없어 거부된 툴 호출은 기록하지 않습니다.")
 
         self._sync = ToolSync(self._server, get_registry())
         self._sync.start()

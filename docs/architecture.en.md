@@ -102,12 +102,13 @@ another directory breaks the relative path, so to leave a pack out, delete its J
 | `__init__.py` | Exports only the public API used by packs. **Does not import the server** | registry, undo, media |
 | `registry.py` | `ToolSpec`, `ToolRegistry`, the `@tool` decorator, change subscription | **pure Python** (knows neither `hou` nor `mcp`) |
 | `pack.py` | `register_pack()` — imports a pack's `TOOL_MODULES`, isolating each module | registry, logs |
-| `adapter.py` | `ToolSpec` → MCP tool: main-thread dispatch, call logging, exception → `ToolError`. `ToolSync` subscribes to the registry | registry, mainthread, logs |
+| `adapter.py` | `ToolSpec` → MCP tool: main-thread dispatch, call log (call/done/failed with elapsed time and argument names)ging, exception → `ToolError`. `ToolSync` subscribes to the registry | registry, mainthread, logs |
+| `observe.py` | MCP middleware. Records calls that schema validation rejected before they reached the adapter as `rejected` | registry, logs |
 | `server.py` | Runs `MCPServer` + uvicorn on a standard asyncio loop in a worker thread; first-wins on the port | adapter, registry, logs, `mcp`, `uvicorn` |
 | `mainthread.py` | `run_in_main_thread()` — `hdefereval.executeDeferred` plus a bounded wait (120 s by default) | `hdefereval` |
 | `undo.py` | `@undoable(label)` — one tool call becomes one undo group | `hou` (at call time) |
 | `media.py` | `image_result()` — wraps bytes as MCP image content | `mcp` (at call time) |
-| `logs.py` | One JSONL log file (`houdini_mcp.jsonl`); category = logger hierarchy | standard logging |
+| `logs.py` | One JSONL log file (`houdini_mcp.jsonl`); category = logger hierarchy, structured fields; gated by `ENABLE_HOUDINI_MCP_LOG` | standard logging |
 | `uiready.py` | Startup entry point of the server package: configure logging → check the SDK → `server.start()` | logs, server |
 
 Dependencies flow one way: tool pack → `houdini_mcp` public API → registry. `server` and
@@ -253,12 +254,14 @@ The full rules are in the repository's `CLAUDE.md` (Korean).
 | `HOUDINI_MCP_HOST` | `127.0.0.1` | Bind address. Loopback by default, not exposed externally |
 | `HOUDINI_MCP_PORT` | `22926` | `int("HOU", 36)`. Give a second instance a different port |
 | `HOUDINI_MCP_PATH` | `/mcp` | streamable-http path |
-| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | `off` disables the file log |
+| `ENABLE_HOUDINI_MCP_LOG` | `1` (server JSON `env`) | Turns logging on. Read once at import; when off, the adapter adds no logging layer, so tool calls pay nothing |
+| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | Log directory |
 | `HOUDINI_MCP_LOG_LEVEL` | `INFO` | |
 | `HOUDINI_MCP_LOG_CONSOLE` | `0` | `1` also prints to the Houdini console |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | `1` (server JSON `env`) | removes the cause of the OpenSSL legacy warning on `import mcp` |
 | `FFMPEG_BIN_PATH` | unset | bin directory containing ffmpeg and ffprobe. Used only by the video tools (base `video`); without it, only those tools fail before doing anything. A build with drawtext and libx264 is recommended |
 | `ENABLE_TYPESAFE_API` · `TYPESAFE_API_KEY` | unset | Used only by the judgement pack (`houdini_mcp_jev_judge`). Declared in a package JSON `env`; the file holding the key is not committed |
+| `HOUDINI_MCP_TYPESAFE_VERBOSE` | unset | 1 keeps the per-request log lines from the TypeSafe SDK and httpx. By default they are raised to WARNING so they do not bury the console |
 
 The MCP SDK (`mcp>=2.2,<3`) is installed into Houdini's Python:
 `hython -m pip install -r requirements.txt`. For development, `scripts/run-houdini.ps1`

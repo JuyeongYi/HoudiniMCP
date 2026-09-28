@@ -22,7 +22,7 @@ SideFX Houdini **안에서** 도는 [MCP](https://modelcontextprotocol.io) 서�
 | Python | Houdini 에 들어 있는 3.13 |
 | MCP Python SDK | `mcp>=2.2,<3` (Houdini 의 파이썬에 설치) |
 | ffmpeg (선택) | 영상 툴에만 필요. ffmpeg·ffprobe 가 든 bin 디렉토리를 `FFMPEG_BIN_PATH` 로 지정한다. drawtext·libx264 가 든 빌드를 권한다 |
-| TypeSafe (선택) | 판정 팩에만 필요. `hython -m pip install typesafe-sdk` 후 `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY` 를 패키지 JSON 에 선언한다(`packages/houdini_mcp_jev_judge.example.json` 참고) |
+| TypeSafe (선택) | 판정 팩에만 필요. `hython -m pip install typesafe-sdk` 후 `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY` 를 패키지 JSON 에 선언한다(`packages/houdini_mcp_jev_judge.json.example` 참고) |
 
 개발과 검증은 Houdini 22.0.368 / Windows 11 에서 했다. 코드는 Windows·Linux·macOS 를 모두
 지원하도록 쓴다.
@@ -58,7 +58,9 @@ SideFX Houdini **안에서** 도는 [MCP](https://modelcontextprotocol.io) 서�
    필요 없는 팩은 `packages/` 에서 해당 `houdini_mcp_<도메인>.json` 을 지운다.
    `houdini_mcp.json`(서버)은 반드시 있어야 한다.
 
-4. Houdini UI 가 뜨면 서버가 시작된다. 로그는 `$HOUDINI_USER_PREF_DIR/log/houdini_mcp.jsonl`.
+4. Houdini UI 가 뜨면 서버가 시작된다. 로그는 `$HOUDINI_USER_PREF_DIR/log/houdini_mcp.jsonl`
+   (`ENABLE_HOUDINI_MCP_LOG`, 서버 패키지 JSON 이 켠다). 툴 사용 통계는
+   `python scripts/tool_stats.py` — 호출·실패·스키마 거부와 한 번도 안 불린 툴을 팩별로 낸다.
 
 ## MCP 클라이언트 연결
 

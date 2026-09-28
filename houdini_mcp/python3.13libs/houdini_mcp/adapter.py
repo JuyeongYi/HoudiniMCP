@@ -7,46 +7,72 @@ MCP 서버는 개별 툴을 모른다. 둘을 아는 것은 이 모듈뿐이다.
 from __future__ import annotations
 
 import functools
+import time
 from typing import Any, Callable
 
-from .logs import get_logger, get_tool_logger
+from .logs import ENABLED, fields, get_logger, get_tool_logger
 from .mainthread import run_in_main_thread
 from .registry import AFFINITY_MAIN, ToolRegistry, ToolSpec
 
 _log = get_logger("adapter")
 
-
 def bind(spec: ToolSpec) -> Callable[..., Any]:
     """ToolSpec 을 MCP 가 호출할 함수로 감싼다.
 
-    두 가지를 씌운다.
-
-      - affinity 가 "main" 이면 메인 스레드로 넘긴다.
-      - 호출과 실패를 그 툴 팩의 로거로 남긴다. 어느 팩에서 난 문제인지 로그만
-        보고 알 수 있어야 한다.
-
-    functools.wraps 가 __wrapped__ 를 달아주므로 inspect.signature() 는 원래
-    시그니처를 그대로 본다. MCPServer 가 시그니처로 입력 스키마를 만들기 때문에
-    이게 중요하다.
+    `hou` 를 만지는 툴(affinity "main")은 메인 스레드로 넘기고, 로깅이 켜져 있으면
+    호출을 기록하고, 예외는 ToolError 로 바꿔 메시지가 모델에 닿게 한다.
+    functools.wraps 로 원래 시그니처를 보존한다 - MCPServer 가 그것으로 입력 스키마를 만든다.
     """
-    logger = get_tool_logger(spec.package or "unknown")
-    needs_main_thread = spec.affinity == AFFINITY_MAIN
+    fn = spec.fn
+    if spec.affinity == AFFINITY_MAIN:
+        fn = functools.wraps(spec.fn)(functools.partial(run_in_main_thread, spec.fn))
+    call = logged(spec, fn)
 
     @functools.wraps(spec.fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        logger.info("call %s", spec.name)
         try:
-            if needs_main_thread:
-                result = run_in_main_thread(spec.fn, *args, **kwargs)
-            else:
-                result = spec.fn(*args, **kwargs)
+            return call(*args, **kwargs)
         except Exception as exc:
-            logger.exception("failed %s", spec.name)
             raise _as_tool_error(exc) from exc
-        logger.debug("done %s", spec.name)
+
+    return wrapper
+
+
+def _logged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
+    """call / done / failed 를 그 팩의 로거에 남긴다. scripts/tool_stats.py 가 이 필드를 집계한다.
+
+    `call` 을 실행 전에 따로 남기는 이유: Houdini 가 잠기면 `done` 없는 마지막 `call` 이 범인이다.
+    스키마 검증에서 거부된 호출은 여기까지 오지 않는다 - observe.py 가 잡는다.
+    """
+    logger = get_tool_logger(spec.package or "unknown")
+    name = spec.name
+
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        sent = sorted(kwargs)   # 인자 이름만. 값은 씬 경로·코드 조각이라 로그에 둘 것이 아니다
+        logger.info("call %s", name, extra=fields(event="call", tool=name, args=sent))
+        started = time.perf_counter()
+        try:
+            result = fn(*args, **kwargs)
+        except Exception as exc:
+            logger.exception("failed %s", name, extra=fields(
+                event="failed", tool=name, args=sent, elapsed_ms=_ms(started), error=type(exc).__name__))
+            raise
+        logger.info("done %s", name, extra=fields(event="done", tool=name, args=sent, elapsed_ms=_ms(started)))
         return result
 
     return wrapper
+
+
+def _unlogged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
+    return fn
+
+
+logged = _logged if ENABLED else _unlogged
+"""import 때 한 번 고른다. 꺼져 있으면 툴 호출에 로깅 비용이 없다."""
+
+
+def _ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
 
 
 def _as_tool_error(exc: Exception) -> Exception:
@@ -56,7 +82,8 @@ def _as_tool_error(exc: Exception) -> Exception:
     크래시로 보고 `Error executing tool <name>` 만 돌려주므로, 모델이 무엇이
     잘못됐는지 알 수 없어 스스로 고칠 기회를 잃는다.
 
-    원본 예외와 스택은 이미 로그에 ERROR 로 남아 있으므로 진단 정보는 잃지 않는다.
+    원본 예외와 스택은 (로깅이 켜져 있으면) 이미 로그에 ERROR 로 남아 있으므로
+    진단 정보는 잃지 않는다.
     """
     try:
         from mcp.server.mcpserver.exceptions import ToolError

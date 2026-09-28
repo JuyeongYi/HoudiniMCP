@@ -97,12 +97,13 @@ JSON 은 자기 위치(`$HOUDINI_PACKAGE_PATH`)에서 한 단계 올라가 팩�
 | `__init__.py` | 툴 팩이 쓰는 공개 API 만 내보낸다. **서버를 import 하지 않는다** | registry, undo, media |
 | `registry.py` | `ToolSpec`, `ToolRegistry`, `@tool` 데코레이터. 변경 구독 | **순수 파이썬** (`hou`, `mcp` 모두 모름) |
 | `pack.py` | `register_pack()` — 팩의 `TOOL_MODULES` 를 모듈 단위로 격리해 import | registry, logs |
-| `adapter.py` | `ToolSpec` → MCP 툴. 메인 스레드 위임, 호출 로그, 예외 → `ToolError`. `ToolSync` 가 레지스트리를 구독 | registry, mainthread, logs |
+| `adapter.py` | `ToolSpec` → MCP 툴. 메인 스레드 위임, 호출 로그(call/done/failed + 소요 시간·인자 이름), 예외 → `ToolError`. `ToolSync` 가 레지스트리를 구독 | registry, mainthread, logs |
+| `observe.py` | MCP 미들웨어. 스키마 검증에서 거부돼 어댑터에 닿지 못한 호출을 `rejected` 로 남긴다 | registry, logs |
 | `server.py` | `MCPServer` + uvicorn 을 워커 스레드의 표준 asyncio 루프에서 띄운다. 포트 first-wins | adapter, registry, logs, `mcp`, `uvicorn` |
 | `mainthread.py` | `run_in_main_thread()` — `hdefereval.executeDeferred` + 대기(기본 120초) | `hdefereval` |
 | `undo.py` | `@undoable(label)` — 툴 호출 하나를 Undo 그룹 하나로 | `hou` (호출 시점) |
 | `media.py` | `image_result()` — 바이트를 MCP 이미지 콘텐츠로 | `mcp` (호출 시점) |
-| `logs.py` | JSONL 파일 로그 하나(`houdini_mcp.jsonl`), category = 로거 계층 | 표준 logging |
+| `logs.py` | JSONL 파일 로그 하나(`houdini_mcp.jsonl`), category = 로거 계층, 구조화 필드. `ENABLE_HOUDINI_MCP_LOG` 게이트 | 표준 logging |
 | `uiready.py` | 서버 패키지의 기동 진입점. 로깅 설정 → SDK 확인 → `server.start()` | logs, server |
 
 의존 방향은 한쪽으로만 흐른다. 툴 팩 → `houdini_mcp`(공개 API) → registry. 서버 쪽의
@@ -243,12 +244,14 @@ MCP 로 노출된다(핫 리로드).
 | `HOUDINI_MCP_HOST` | `127.0.0.1` | 바인딩 주소. 기본은 루프백이라 외부에 열리지 않는다 |
 | `HOUDINI_MCP_PORT` | `22926` | `int("HOU", 36)`. 두 번째 인스턴스는 다른 포트로 |
 | `HOUDINI_MCP_PATH` | `/mcp` | streamable-http 경로 |
-| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | `off` 면 파일 로그 끔 |
+| `ENABLE_HOUDINI_MCP_LOG` | `1` (서버 JSON 의 `env`) | 로깅 전체를 켠다. import 시점에 한 번 읽으며, 꺼져 있으면 어댑터가 로깅 층을 씌우지 않아 툴 호출에 비용이 없다 |
+| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | 로그 디렉토리 |
 | `HOUDINI_MCP_LOG_LEVEL` | `INFO` | |
 | `HOUDINI_MCP_LOG_CONSOLE` | `0` | `1` 이면 Houdini 콘솔에도 출력 |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | `1` (서버 JSON 의 `env`) | `import mcp` 의 OpenSSL legacy 경고 원인을 끈다 |
 | `FFMPEG_BIN_PATH` | 없음 | ffmpeg·ffprobe 가 든 bin 디렉토리. 영상 툴(base `video`)만 쓰고, 없으면 그 툴만 시작 전에 에러를 낸다. drawtext·libx264 가 든 빌드를 권한다 |
 | `ENABLE_TYPESAFE_API` · `TYPESAFE_API_KEY` | 없음 | 판정 팩(`houdini_mcp_jev_judge`)만 쓴다. 패키지 JSON 의 `env` 로 선언한다. 키가 든 파일은 커밋하지 않는다 |
+| `HOUDINI_MCP_TYPESAFE_VERBOSE` | 없음 | 1 이면 TypeSafe SDK·httpx 의 요청 로그를 그대로 둔다. 기본은 콘솔이 덮이지 않게 WARNING 으로 올린다 |
 
 MCP SDK(`mcp>=2.2,<3`)는 Houdini 의 파이썬에 설치한다: `hython -m pip install -r requirements.txt`.
 개발용 실행은 `scripts/run-houdini.ps1` — `packages/` 를 `HOUDINI_PACKAGE_DIR` 앞에 붙여 모든

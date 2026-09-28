@@ -282,16 +282,43 @@ URL 과 어긋난다. dcc-mcp-houdini 는 고정 포트 게이트웨이 + first-
 이름을 `ToolSpec.package` 에 채운다(`registry.infer_package`). 툴 작성자가 따로
 선언할 것이 없다.
 
-`adapter.bind()` 가 모든 툴 호출을 감싸며 호출·실패를 그 팩 로거로 남긴다.
+`adapter.bind()` 가 모든 툴 호출을 감싸며 호출·완료·실패를 그 팩 로거로 남긴다.
 그래서 툴이 던진 예외는 어느 팩에서 났는지와 함께 자동으로 기록된다.
+
+**켜고 끄는 것은 `ENABLE_HOUDINI_MCP_LOG` 하나다.** 서버 패키지 JSON 의 `env` 가 1 로
+선언한다. `logs.ENABLED` 가 import 시점에 한 번 읽고, 어댑터는 그 값으로 로깅 층을
+씌울지(`_logged`) 함수를 그대로 둘지(`_unlogged`) **import 때 한 번** 고른다.
+호출마다 켜졌는지 묻지 않으므로 꺼져 있으면 비용이 0 이다. 런타임 토글은 없다.
+
+**툴 호출은 통계를 낼 수 있게 구조화 필드로 남긴다** (`logs.fields()` → JSONL 에 그대로).
+
+| event | 누가 | 필드 |
+|---|---|---|
+| `call` | adapter, 실행 전 | `tool`, `args`(인자 이름만, SDK 가 기본값을 채운 뒤) — Houdini 가 잠기면 `done` 없는 마지막 `call` 이 범인 |
+| `done` | adapter | + `elapsed_ms`(메인 스레드 대기 포함) |
+| `failed` | adapter | + `elapsed_ms`, `error`(원래 예외 클래스), 스택 |
+| `rejected` | observe 미들웨어 | `reason`(schema / unknown), `args`(모델이 실제로 보낸 이름 — 검증 전이라 기본값이 안 섞임), `missing`(스키마가 요구한 이름) |
+
+`rejected` 가 따로 있는 이유: 모델이 인자 이름을 틀리면 SDK 가 pydantic 검증에서
+거부해 어댑터까지 오지 않는다. 그 호출이 안 보이면 "쓰려 했지만 스키마를 못 맞춘 툴"
+— 인자 이름·설명을 고칠 가장 직접적인 근거 — 를 잃는다. `MCPServer.middleware` 는 검증
+바깥에서 모든 인바운드 메시지를 감싸므로 거기서 잡는다(2026-09-22 하루에 여섯 번 있었다).
+거부 판별은 SDK 가 돌려주는 오류 텍스트 형식에 기대므로 `tests/logging` 이 그 형식을 고정한다.
+
+인자 **값**은 남기지 않는다. 씬 경로·코드 조각·파일 경로라 로그에 둘 것이 아니다.
+
+집계는 `scripts/tool_stats.py`. 소스의 `@tool` 전체(gen_pack_readmes 의 AST 스캔)와
+대조해 **한 번도 호출되지 않은 툴**까지 낸다 — 로그만 보면 호출된 것만 보인다.
 
 | 환경변수 | 기본 | 뜻 |
 |---|---|---|
-| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | `off` 로 파일 로깅 해제 |
+| `ENABLE_HOUDINI_MCP_LOG` | `1` (서버 JSON) | 로깅 전체. import 시점에 한 번 읽는다 |
+| `HOUDINI_MCP_LOG_DIR` | `$HOUDINI_USER_PREF_DIR/log` | 로그 디렉토리 |
 | `HOUDINI_MCP_LOG_LEVEL` | `INFO` | |
 | `HOUDINI_MCP_LOG_CONSOLE` | `0` | `1` 이면 Houdini 콘솔에도 출력 |
 
-파일은 5MB 단위로 3개까지 로테이션한다.
+파일은 10MB 단위로 5개까지 로테이션한다 — 호출마다 두 줄이 남으므로 하루 1,000회면
+석 달 남짓 보관된다.
 
 ---
 

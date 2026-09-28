@@ -5,6 +5,9 @@
         },
         {
             "CRYPTOGRAPHY_OPENSSL_NO_LEGACY": "1"
+        },
+        {
+            "ENABLE_HOUDINI_MCP_LOG": "1"
         }
     ],
     "hpath": "$HOUDINI_MCP",

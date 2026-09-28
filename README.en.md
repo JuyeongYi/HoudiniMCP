@@ -24,7 +24,7 @@ check the results as images.
 | Python | 3.13 as shipped with Houdini |
 | MCP Python SDK | `mcp>=2.2,<3` (installed into Houdini's Python) |
 | ffmpeg (optional) | Needed only by the video tools. Set `FFMPEG_BIN_PATH` to the bin directory containing ffmpeg and ffprobe. A build with drawtext and libx264 is recommended |
-| TypeSafe (optional) | Needed only by the judgement pack. `hython -m pip install typesafe-sdk`, then declare `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY` in a package JSON (see `packages/houdini_mcp_jev_judge.example.json`) |
+| TypeSafe (optional) | Needed only by the judgement pack. `hython -m pip install typesafe-sdk`, then declare `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY` in a package JSON (see `packages/houdini_mcp_jev_judge.json.example`) |
 
 Development and verification were done on Houdini 22.0.368 / Windows 11. The code is written to
 support Windows, Linux and macOS.
@@ -62,7 +62,9 @@ support Windows, Linux and macOS.
    `houdini_mcp.json` (the server) is required.
 
 4. The server starts once the Houdini UI is up. Logs go to
-   `$HOUDINI_USER_PREF_DIR/log/houdini_mcp.jsonl`.
+   `$HOUDINI_USER_PREF_DIR/log/houdini_mcp.jsonl` (`ENABLE_HOUDINI_MCP_LOG`, set by the server
+   package JSON). `python scripts/tool_stats.py` reports calls, failures, schema rejections and
+   never-called tools per pack.
 
 ## Connecting an MCP client
 
