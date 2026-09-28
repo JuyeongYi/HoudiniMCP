@@ -40,19 +40,17 @@ def _issue(severity: str, kind: str, message: str, fix: str, paths: list[str]):
 def validate_stage(
     lop: str = DEFAULT_LOP,
     check_materials: bool = True,
-    check_render: bool = True,
 ) -> dict[str, Any]:
     """스테이지를 훑어 흔한 문제를 찾는다 - 깨진 에셋 경로, 빈 프림, 바인딩 누락.
 
     렌더를 걸기 전이나 결과가 비어 나올 때 여기서 시작한다. 각 항목에 고치는
-    방법이 붙어 있다.
+    방법이 붙어 있다. 카메라·렌더 설정·실제 렌더 점검은 여기서 하지 않는다 -
+    이 결과의 `next` 가 가리키는 houdini_mcp_render 의 validate_render 가 그 일이다.
 
     Args:
         lop: LOP 노드 또는 LOP 네트워크 경로.
         check_materials: 머티리얼 바인딩이 없는 지오메트리를 찾는다.
             머티리얼 자체를 만들고 고치는 것은 houdini_mcp_mat 의 일이다.
-        check_render: 렌더 설정과 카메라가 있는지 본다. 렌더 설정을 쓰고 렌더를
-            실제로 거는 것은 houdini_mcp_render 의 일이다.
     """
     from pxr import Usd, UsdGeom, UsdLux, UsdRender, UsdShade
 
@@ -198,7 +196,7 @@ def validate_stage(
     if not lights:
         issues.append(
             _issue(
-                "error" if check_render else "warning",
+                "warning",
                 "no_lights",
                 "라이트가 하나도 없습니다. 대부분의 렌더러에서 검은 화면이 나옵니다.",
                 "검증용이면 create_light_rig(target=..., camera=...) 로 대상·카메라 "
@@ -207,30 +205,6 @@ def validate_stage(
                 [],
             )
         )
-
-    if check_render:
-        if not cameras:
-            issues.append(
-                _issue(
-                    "warning",
-                    "no_camera",
-                    "카메라 프림이 없습니다.",
-                    "create_camera(lop, primpath, comment, frame_prims=...) 로 "
-                    "만들고 대상 프림에 맞춰 프레이밍하세요.",
-                    [],
-                )
-            )
-        if not render_settings:
-            issues.append(
-                _issue(
-                    "info",
-                    "no_render_settings",
-                    "UsdRender.Settings 프림이 없습니다. 렌더러 기본값으로 갑니다.",
-                    "렌더 설정(해상도·AOV·카메라 연결)은 houdini_mcp_render 의 "
-                    "일입니다. 그 팩의 렌더 설정 툴로 만드세요.",
-                    [],
-                )
-            )
 
     if invisible:
         issues.append(
@@ -270,4 +244,8 @@ def validate_stage(
         "issues": issues,
         "errors": list(node.errors()),
         "warnings": list(node.warnings()),
+        "next": (
+            "카메라·렌더 설정·실제 렌더 가능 여부는 houdini_mcp_render 의 "
+            f"validate_render('{node.path()}') 로 확인하세요."
+        ),
     }

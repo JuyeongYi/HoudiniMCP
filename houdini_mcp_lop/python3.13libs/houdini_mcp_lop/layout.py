@@ -104,6 +104,11 @@ def set_prim_transform(
 ) -> dict[str, Any]:
     """프림을 이 위치·회전·크기로 놓는다(절대값). `pythonscript` LOP 을 끼워 넣는다.
 
+    이것은 스테이지 위 **USD 프림**의 xformOp 을 건다. OBJ 네트워크의 노드
+    변환은 houdini_mcp_base 의 `set_transform`, SOP 지오메트리의 점 좌표는
+    houdini_mcp_sop 의 `transform_geometry` 를 쓴다 - 셋은 서로 다른 계층(USD
+    프림 / OBJ 노드 / SOP 지오메트리)을 건드리므로 겹치지 않는다.
+
     주지 않은 성분은 지금 값을 그대로 둔다. `XformCommonAPI`(translate,
     rotateXYZ, scale)로 쓰며, 기존 변환이 그 형식과 맞지 않으면(행렬 하나 등)
     변환 스택을 새로 짠다 - 그래도 결과 위치는 준 값과 지금 값으로 정해진다.
@@ -271,7 +276,11 @@ def import_sop(
     comment: str,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """SOP 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을 끼워 넣는다.
+    """살아있는 **SOP 노드**의 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을
+    끼워 넣는다. 인자로 받는 것은 디스크의 파일이 아니라 SOP 노드 경로다 - 디스크의
+    지오메트리 파일(.abc/.usd/.gltf/...)을 먼저 SOP 으로 읽으려면
+    houdini_mcp_io 의 `import_geometry` 를 쓰고, 그 결과 SOP 경로를 여기 `sop_path`
+    로 넘기세요.
 
     지오메트리는 `primpath` 아래로 온다(예: /world/rock -> /world/rock/mesh_0).
     `path` / `name` 프림 어트리뷰트가 있으면 그 계층을 따른다. 들여온 뒤 그
