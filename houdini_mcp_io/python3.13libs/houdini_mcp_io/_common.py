@@ -1,12 +1,12 @@
 """팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
 
-경로 전개·시퀀스 글롭·`$HFS/bin` 실행은 houdini_mcp_base.paths 가 맡는다. 처음
-이 팩에서 만든 것이 그쪽으로 올라갔다. 여기에는 세 가지가 남았다.
+경로 전개·시퀀스 글롭·`$HFS/bin` 실행은 `_paths`, ROP 만들기·실행은 `_rop` 이
+맡는다(팩 독립 - base 에서 복사했다). 여기에는 세 가지가 남았다.
 
 1. **포맷 표** — 어느 확장자를 어느 경로로 써야 하는지. `saveToFile` 이
    조용히 거짓말하는 확장자를 여기서 막는다.
 2. **검증** — 지오메트리 요약과 대조. 내보낸 파일을 다시 읽어 비교한다.
-3. **노드 공통** — 노드 해석, 코멘트, 임시 노드, 프레임 목록.
+3. **노드 공통** — 노드 해석, 코멘트, 프레임 목록.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -14,11 +14,11 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable
 
 import hou
 
-from houdini_mcp_base.paths import MAX_SEQUENCE_FILES
+from ._paths import MAX_SEQUENCE_FILES
 
 # --------------------------------------------------------------------------
 # 포맷 표
@@ -51,6 +51,8 @@ DELEGATED_FORMATS = {
     ".usdz": "export_usd",
     ".abc": "export_alembic",
     ".fbx": "export_fbx",
+    ".gltf": "export_gltf",
+    ".glb": "export_gltf",
 }
 """확장자마다 전용 툴이 따로 있는 것. write_geometry 가 여기로 안내한다."""
 
@@ -259,35 +261,14 @@ def set_comment(node: hou.Node, comment: str) -> None:
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
-def temp_node(parent: hou.Node, node_type: str, purpose: str) -> hou.Node:
-    """검증·내보내기용 임시 노드. 부른 쪽이 반드시 destroy 한다."""
-    try:
-        return parent.createNode(node_type)
-    except hou.OperationFailed as exc:
-        raise ValueError(
-            f"{parent.path()} 안에 {node_type!r} 노드를 만들지 못해 {purpose} 를 "
-            f"할 수 없습니다. ({exc})"
-        ) from exc
+def frame_list(window: tuple[float, float, float] | None) -> list[float] | None:
+    """(start, end, step) 을 프레임 목록으로. 검증할 프레임을 셀 때 쓴다.
 
-
-def frame_list(frame_range: Sequence[float] | None) -> list[float] | None:
-    """[start, end] 또는 [start, end, step] 을 프레임 목록으로."""
-    if frame_range is None:
+    범위 검사는 `_rop.parse_range` 가 이미 했다.
+    """
+    if window is None:
         return None
-    values = [float(v) for v in frame_range]
-    if len(values) == 2:
-        values.append(1.0)
-    if len(values) != 3:
-        raise ValueError(
-            f"frame_range 는 [start, end] 또는 [start, end, step] 이어야 합니다: "
-            f"{list(frame_range)}"
-        )
-    start, end, step = values
-    if step <= 0:
-        raise ValueError(f"step 은 0 보다 커야 합니다: {step}")
-    if end < start:
-        raise ValueError(f"end 가 start 보다 작습니다: {start} ~ {end}")
-
+    start, end, step = window
     frames: list[float] = []
     current = start
     while current <= end + 1e-6 and len(frames) <= MAX_SEQUENCE_FILES:
