@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 import hou
 
@@ -20,6 +20,7 @@ from ._common import (
     report,
     require_comment,
     require_sop,
+    rollback_on_error,
     same_network,
     set_comment,
     set_menu,
@@ -96,17 +97,23 @@ def _finish(node: hou.SopNode, comment: str) -> dict[str, Any]:
 
 @tool()
 @undoable("Create primitive")
+@rollback_on_error("parent")
 def create_primitive(
     parent: str,
-    shape: str,
+    shape: Literal["box", "sphere", "tube", "grid", "torus", "circle", "platonic"],
     comment: str,
     name: str | None = None,
     size: Sequence[float] | None = None,
     center: Sequence[float] | None = None,
     rotate: Sequence[float] | None = None,
     divisions: Sequence[int] | None = None,
-    prim_type: str = "poly",
-    platonic_solid: str = "cube",
+    prim_type: Literal[
+        "poly", "polysoup", "polymesh", "mesh", "nurbs", "bezier", "prim", "points"
+    ] = "poly",
+    platonic_solid: Literal[
+        "tetrahedron", "cube", "octahedron", "icosahedron", "dodecahedron",
+        "soccerball", "teapot",
+    ] = "cube",
 ) -> dict[str, Any]:
     """기본 도형 SOP 을 만들고 쿡해서 결과 통계를 돌려준다.
 
@@ -128,8 +135,8 @@ def create_primitive(
         center: 중심 위치 (x,y,z). 생략하면 원점.
         rotate: 회전 (rx,ry,rz) 도 단위. 생략하면 회전 없음.
         divisions: 분할 수. box=(x,y,z), 나머지=(rows,cols), circle=(divs,).
-        prim_type: poly / polysoup / mesh / nurbs / bezier / prim / points.
-            셰이프가 지원하지 않는 값이면 쓸 수 있는 값을 알려 준다.
+        prim_type: poly / polysoup / polymesh / mesh / nurbs / bezier / prim /
+            points. 셰이프가 지원하지 않는 값이면 쓸 수 있는 값을 알려 준다.
         platonic_solid: shape="platonic" 일 때만. tetrahedron / cube /
             octahedron / icosahedron / dodecahedron / soccerball / teapot.
     """
@@ -138,44 +145,39 @@ def create_primitive(
         raise ValueError(
             f"shape {shape!r} 는 모릅니다. 쓸 수 있는 값: {', '.join(_SHAPES)}"
         )
-
     spec = _SHAPES[shape]
+    # 노드를 만들기 전에 인자를 검사한다. 만든 뒤에 틀리면 반쯤 된 노드가 남는다.
+    if shape == "platonic" and platonic_solid not in _PLATONIC:
+        raise ValueError(
+            f"platonic_solid {platonic_solid!r} 는 모릅니다. "
+            f"쓸 수 있는 값: {', '.join(_PLATONIC)}"
+        )
+    if size is not None and len(size) != len(spec["size"]):
+        raise ValueError(
+            f"{shape} 의 size 는 값 {len(spec['size'])}개가 필요합니다 "
+            f"({', '.join(spec['size'])}). 받은 것: {list(size)}"
+        )
+    if divisions is not None:
+        if not spec["divs"]:
+            raise ValueError(f"{shape} 는 divisions 를 받지 않습니다.")
+        if len(divisions) != len(spec["divs"]):
+            raise ValueError(
+                f"{shape} 의 divisions 는 값 {len(spec['divs'])}개가 필요합니다 "
+                f"({', '.join(spec['divs'])}). 받은 것: {list(divisions)}"
+            )
+
     network = _require_network(parent)
     node = network.createNode(spec["type"], node_name=name)
 
     if shape == "platonic":
-        if platonic_solid not in _PLATONIC:
-            node.destroy()
-            raise ValueError(
-                f"platonic_solid {platonic_solid!r} 는 모릅니다. "
-                f"쓸 수 있는 값: {', '.join(_PLATONIC)}"
-            )
         node.parm("type").set(_PLATONIC[platonic_solid])
     elif node.parm("type") is not None:
         set_menu(node, "type", prim_type)
 
     if size is not None:
-        names = spec["size"]
-        if len(size) != len(names):
-            node.destroy()
-            raise ValueError(
-                f"{shape} 의 size 는 값 {len(names)}개가 필요합니다 "
-                f"({', '.join(names)}). 받은 것: {list(size)}"
-            )
-        set_parms(node, dict(zip(names, (float(v) for v in size))))
-
+        set_parms(node, dict(zip(spec["size"], (float(v) for v in size))))
     if divisions is not None:
-        names = spec["divs"]
-        if not names:
-            node.destroy()
-            raise ValueError(f"{shape} 는 divisions 를 받지 않습니다.")
-        if len(divisions) != len(names):
-            node.destroy()
-            raise ValueError(
-                f"{shape} 의 divisions 는 값 {len(names)}개가 필요합니다 "
-                f"({', '.join(names)}). 받은 것: {list(divisions)}"
-            )
-        set_parms(node, dict(zip(names, (int(v) for v in divisions))))
+        set_parms(node, dict(zip(spec["divs"], (int(v) for v in divisions))))
 
     if center is not None:
         tx, ty, tz = vec3(center, (0.0, 0.0, 0.0))
@@ -191,13 +193,14 @@ def create_primitive(
 
 @tool()
 @undoable("Create curve")
+@rollback_on_error("parent")
 def create_curve(
     parent: str,
     points: Sequence[Sequence[float]],
     comment: str,
     name: str | None = None,
     closed: bool = False,
-    curve_type: str = "poly",
+    curve_type: Literal["poly", "nurbs", "bezier"] = "poly",
 ) -> dict[str, Any]:
     """점 목록으로 곡선을 만든다.
 
@@ -254,6 +257,7 @@ def create_curve(
 
 @tool()
 @undoable("Copy to points")
+@rollback_on_error("source")
 def copy_to_points(
     source: str,
     target: str,
@@ -261,7 +265,7 @@ def copy_to_points(
     name: str | None = None,
     target_group: str = "",
     pack: bool = False,
-    pivot: str = "centroid",
+    pivot: Literal["origin", "centroid"] = "centroid",
     use_target_orientation: bool = True,
 ) -> dict[str, Any]:
     """소스 지오메트리를 타깃의 각 점에 복사한다.
@@ -274,11 +278,12 @@ def copy_to_points(
         source: 복사할 지오메트리 SOP 경로.
         target: 복사 위치가 될 점을 가진 SOP 경로.
         comment: 무엇을 왜 복사하는지. 필수. 영어로.
-        name: 노드 이름. 예: copy_merlons
+        name: 노드 이름. 역할이 드러나게. 예: copy_merlons
         target_group: 타깃 점 중 일부만 쓸 때 그룹/패턴. 예: "@type==1"
         pack: True 면 복사본을 패킹한다. 개수가 많으면 메모리가 크게 준다.
         pivot: origin / centroid. 소스의 어디를 점에 맞출지.
         use_target_orientation: 타깃 점의 N/up/orient 어트리뷰트로 회전할지.
+            orient 는 create_attribute(attrib_type="vector4") 로 심는다.
     """
     source_node, source_geo = _geometry_pair(source, "source")
     target_node, target_geo = _geometry_pair(target, "target")

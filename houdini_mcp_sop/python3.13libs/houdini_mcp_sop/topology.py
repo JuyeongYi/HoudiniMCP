@@ -2,15 +2,44 @@
 
 polyedit 와 같은 규약이다. 전후 통계를 비교해 돌려준다. 감면처럼 "얼마나
 줄었나"가 곧 결과인 작업은 비교가 없으면 툴이 무의미하다.
+
+triangulate / transform_geometry / delete_geometry 는 얇아 보이지만 남겼다.
+triangulate 는 usemaxsides 를 켜야 삼각화가 된다는 실측을, 나머지 둘은
+그룹 타입 토큰 변환(단수형 -> 노드 토큰)과 벡터 인자 매핑을 갖고 있다.
+base create_node(report=True) 로 만들면 그 지식을 모델이 다시 외워야 한다.
 """
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 from houdini_mcp import tool, undoable
 
-from ._common import build, geometry_at, report, set_menu, snapshot, vec3
+from ._common import (
+    build,
+    geometry_at,
+    report,
+    rollback_on_error,
+    set_group_type,
+    set_menu,
+    snapshot,
+    vec3,
+)
+
+ConvertTo = Literal[
+    "poly", "polySoup", "mesh", "nurbCurve", "nurbSurf", "bezCurve", "bezSurf",
+    "pasteSurf", "circle", "trimBezSurf", "trimNurbSurf", "tribez", "volume", "vdb",
+]
+"""Convert SOP totype 토큰(22.0 메뉴 그대로)."""
+
+ConvertFrom = Literal[
+    "all", "sphere", "tube", "part", "metaball", "poly", "mesh", "bezCurve",
+    "bezSurf", "nurbCurve", "nurbSurf", "pasteSurf", "circle", "tristrip",
+    "trifan", "tribez", "volume", "polySoup", "vdb",
+]
+"""Convert SOP fromtype 토큰(22.0 메뉴 그대로)."""
+
+XformGroup = Literal["guess", "point", "prim", "edge", "breakpoint"]
 
 _REDUCE_TARGETS = {
     "poly_percent": "percentage",
@@ -22,11 +51,12 @@ _REDUCE_TARGETS = {
 
 @tool()
 @undoable("Convert geometry")
+@rollback_on_error("path")
 def convert_geometry(
     path: str,
     comment: str,
-    to_type: str,
-    from_type: str = "all",
+    to_type: ConvertTo,
+    from_type: ConvertFrom = "all",
     group: str = "",
     name: str | None = None,
 ) -> dict[str, Any]:
@@ -38,11 +68,11 @@ def convert_geometry(
     Args:
         path: 입력 SOP 경로.
         comment: 무엇을 왜 바꾸는지. 필수. 영어로.
-        to_type: poly / polySoup / mesh / nurbCurve / nurbSurf / bezCurve /
-            bezSurf / volume / vdb 등. 잘못 주면 쓸 수 있는 값을 알려 준다.
-        from_type: 바꿀 대상 타입. all 이면 전부.
+        to_type: 바꿀 타입. poly / polySoup / mesh / nurbCurve / nurbSurf /
+            bezCurve / bezSurf / volume / vdb 등(Convert SOP 토큰).
+        from_type: 바꿀 대상 타입. all 이면 전부. sphere / tube 는 Primitive 구·튜브.
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: convert_sphere_to_poly
+        name: 노드 이름. 역할이 드러나게. 예: convert_sphere_to_poly
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -63,6 +93,7 @@ def convert_geometry(
 
 @tool()
 @undoable("Triangulate")
+@rollback_on_error("path")
 def triangulate(
     path: str,
     comment: str,
@@ -79,7 +110,7 @@ def triangulate(
         max_sides: 폴리곤 한 개의 최대 변 수. 3 이면 완전 삼각화.
         avoid_slivers: 가늘고 긴 삼각형이 나오지 않게 할지.
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: triangulate_for_export
+        name: 노드 이름. 역할이 드러나게. 예: triangulate_for_export
     """
     if max_sides < 3:
         raise ValueError(f"max_sides 는 3 이상이어야 합니다: {max_sides}")
@@ -107,6 +138,7 @@ def triangulate(
 
 @tool()
 @undoable("Remesh")
+@rollback_on_error("path")
 def remesh_geometry(
     path: str,
     comment: str,
@@ -128,7 +160,7 @@ def remesh_geometry(
         iterations: 반복 횟수. 클수록 고르지만 느리다.
         smoothing: 스무딩 정도 0~1. 크면 형태가 뭉개진다.
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: remesh_rock_surface
+        name: 노드 이름. 역할이 드러나게. 예: remesh_rock_surface
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -159,11 +191,12 @@ def remesh_geometry(
 
 @tool()
 @undoable("Reduce polygons")
+@rollback_on_error("path")
 def reduce_polygons(
     path: str,
     comment: str,
     target: float,
-    mode: str = "poly_percent",
+    mode: Literal["poly_percent", "pt_percent", "poly_count", "pt_count"] = "poly_percent",
     group: str = "",
     name: str | None = None,
 ) -> dict[str, Any]:
@@ -178,7 +211,7 @@ def reduce_polygons(
         target: mode 가 percent 계열이면 퍼센트(0~100), count 계열이면 개수.
         mode: poly_percent / pt_percent / poly_count / pt_count.
         group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 예: reduce_rock_lod1
+        name: 노드 이름. 역할이 드러나게. 예: reduce_rock_lod1
     """
     if mode not in _REDUCE_TARGETS:
         raise ValueError(
@@ -210,6 +243,7 @@ def reduce_polygons(
 
 @tool()
 @undoable("Transform geometry")
+@rollback_on_error("path")
 def transform_geometry(
     path: str,
     comment: str,
@@ -218,7 +252,7 @@ def transform_geometry(
     scale: Sequence[float] | None = None,
     pivot: Sequence[float] | None = None,
     group: str = "",
-    group_type: str = "guess",
+    group_type: XformGroup = "guess",
     name: str | None = None,
 ) -> dict[str, Any]:
     """지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP).
@@ -234,8 +268,8 @@ def transform_geometry(
         scale: 배율 (sx,sy,sz).
         pivot: 회전·배율의 기준점 (x,y,z).
         group: 대상 패턴. 비우면 전부.
-        group_type: guess / points / prims / edges / breakpoints.
-        name: 노드 이름. 예: place_tower_northwest
+        group_type: guess / point / prim / edge / breakpoint.
+        name: 노드 이름. 역할이 드러나게. 예: place_tower_northwest
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -258,17 +292,18 @@ def transform_geometry(
             "px": px, "py": py, "pz": pz,
         },
     )
-    set_menu(node, "grouptype", group_type)
+    set_group_type(node, "grouptype", group_type)
     return report(node, before)
 
 
 @tool()
 @undoable("Delete geometry")
+@rollback_on_error("path")
 def delete_geometry(
     path: str,
     comment: str,
     group: str,
-    group_type: str = "guess",
+    group_type: XformGroup = "guess",
     keep_selected: bool = False,
     delete_unused_points: bool = True,
     name: str | None = None,
@@ -282,10 +317,10 @@ def delete_geometry(
         path: 입력 SOP 경로.
         comment: 무엇을 왜 지우는지. 필수. 영어로.
         group: 지울 대상 그룹 이름 또는 패턴. 예: "@name=debris*", "0-5"
-        group_type: guess / points / prims / edges / breakpoints.
+        group_type: guess / point / prim / edge / breakpoint.
         keep_selected: True 면 걸린 것만 남기고 나머지를 지운다.
         delete_unused_points: 프림을 지운 뒤 남은 외톨이 점도 지울지.
-        name: 노드 이름. 예: remove_inner_faces
+        name: 노드 이름. 역할이 드러나게. 예: remove_inner_faces
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -301,5 +336,5 @@ def delete_geometry(
             "removegrp": int(bool(delete_unused_points)),
         },
     )
-    set_menu(node, "grouptype", group_type)
+    set_group_type(node, "grouptype", group_type)
     return report(node, before)

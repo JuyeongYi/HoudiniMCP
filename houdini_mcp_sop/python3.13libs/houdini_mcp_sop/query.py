@@ -1,4 +1,7 @@
-"""지오메트리에 질문하는 툴 — 근접·레이·인트린식·볼륨·파일 내보내기.
+"""지오메트리에 질문하는 툴 — 근접·레이·볼륨.
+
+프림 인트린식 조회(`prim_intrinsics`)는 base 의 geometry 모듈로 옮겼다 —
+컨텍스트를 가리지 않는 조회이기 때문이다.
 
 근접 질의를 파이썬 전탐색으로 하지 않는다. `scipy` 는 번들에 없지만
 `hou.Geometry` 가 `nearestPoint` / `nearestPoints` / `nearestPrim` / `intersect`
@@ -21,11 +24,6 @@ from ._common import bbox_dict, geometry_at, vec3
 MAX_NEAREST = 100
 """한 번에 돌려줄 근접 포인트 수 상한."""
 
-MAX_INTRINSICS = 60
-"""한 번에 돌려줄 인트린식 개수 상한. 볼륨은 30개가 넘는다."""
-
-# saveToFile 이 확장자로 포맷을 정한다. 여기 없는 확장자도 Houdini 가 받을 수
-# 있지만, 모델이 무엇을 쓸 수 있는지 알려면 목록이 필요하다.
 
 def _point_entry(point: hou.Point, origin: Sequence[float]) -> dict[str, Any]:
     position = point.position()
@@ -175,64 +173,6 @@ def ray_intersect(
 
 
 @tool()
-def prim_intrinsics(
-    path: str, prim_number: int = 0, names: Sequence[str] | None = None
-) -> dict[str, Any]:
-    """프리미티브의 인트린식을 읽는다.
-
-    인트린식은 어트리뷰트가 아니라 프림 자체가 들고 있는 값이다. 면적
-    (measuredarea), 부피(measuredvolume), 패킹된 지오메트리의 트랜스폼 같은 것이
-    여기 있다. 어트리뷰트 목록만 봐서는 보이지 않는다.
-
-    Args:
-        path: SOP 노드 경로.
-        prim_number: 볼 프리미티브 번호.
-        names: 읽을 인트린식 이름들. 생략하면 전부(최대 60개).
-    """
-    _, geo = geometry_at(path)
-    if not 0 <= prim_number < geo.primCount():
-        raise ValueError(
-            f"prim_number {prim_number} 가 범위를 벗어났습니다. "
-            f"{path} 의 프리미티브는 {geo.primCount()}개입니다 (0 ~ {geo.primCount() - 1})."
-        )
-
-    prim = geo.prim(prim_number)
-    available = list(prim.intrinsicNames())
-    wanted = list(names) if names else available[:MAX_INTRINSICS]
-
-    values: dict[str, Any] = {}
-    unknown: list[str] = []
-    for key in wanted:
-        if key not in available:
-            unknown.append(key)
-            continue
-        try:
-            values[key] = _jsonable(prim.intrinsicValue(key))
-        except hou.Error as exc:
-            values[key] = f"<읽지 못함: {exc}>"
-
-    result: dict[str, Any] = {
-        "path": path,
-        "prim": prim_number,
-        "type": prim.type().name(),
-        "intrinsics": values,
-        "available": available,
-    }
-    if unknown:
-        result["unknown"] = unknown
-    return result
-
-
-def _jsonable(value: Any) -> Any:
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    try:
-        return [_jsonable(item) for item in value]
-    except TypeError:
-        return str(value)
-
-
-@tool()
 def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
     """볼륨/VDB 프리미티브의 해상도·복셀 크기·값 범위를 돌려준다.
 
@@ -244,6 +184,13 @@ def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
         prim_number: 볼 프리미티브 번호. 생략하면 볼륨 프림 전부를 돌려준다.
     """
     _, geo = geometry_at(path)
+    if prim_number is not None and not 0 <= prim_number < geo.primCount():
+        raise ValueError(
+            f"prim_number {prim_number} 가 범위를 벗어났습니다. "
+            f"{path} 의 프리미티브는 {geo.primCount()}개입니다"
+            f"{f' (0 ~ {geo.primCount() - 1})' if geo.primCount() else ''}. "
+            f"prim_number 를 생략하면 볼륨 프림을 전부 돌려줍니다."
+        )
     candidates = (
         [geo.prim(prim_number)]
         if prim_number is not None
