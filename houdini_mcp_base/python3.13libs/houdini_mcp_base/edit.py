@@ -16,6 +16,7 @@ import hou
 
 from houdini_mcp import tool, undoable
 
+from . import _ports
 from ._common import geo_summary, messages, require, require_comment, suggest
 from ._common import set_comment as _set_comment
 from .parmset import ParmValue, apply_parms
@@ -52,8 +53,64 @@ def _first_geometry(node: hou.Node) -> dict[str, Any] | None:
     return geo_summary(geo) if geo is not None else None
 
 
+MAX_REPORT_CHANNELS = 32
+"""CHOP 리포트에 실을 채널 수 상한. 나머지는 houdini_mcp_chop 의 list_channels 로 본다."""
+
+
+def _chop_report(node: hou.Node) -> dict[str, Any]:
+    """CHOP 을 쿡해서 채널 요약(이름·샘플 수·처음/끝·최소/최대·표준편차)을 낸다.
+
+    CHOP 에는 지오메트리가 없어 점 수 비교가 비어 버린다. houdini_mcp_chop 의
+    list_channels 와 같은 모양으로 채널 한 줄씩을 준다(팩 독립 - 코드를 복사했다).
+    """
+    import numpy
+
+    report: dict[str, Any] = {}
+    try:
+        tracks = tuple(node.tracks())
+    except hou.Error as exc:
+        report["cook_failed"] = " ".join(node.errors()) or str(exc).splitlines()[0][:300]
+        report.update(messages(node))
+        return report
+    count = tracks[0].numSamples() if tracks else 0
+    start = float(node.samplesToFrame(0))
+    step = float(node.samplesToFrame(1)) - start if count > 1 else 1.0
+    channels = []
+    for track in tracks[:MAX_REPORT_CHANNELS]:
+        values = numpy.asarray(track.allSamples(), dtype=numpy.float64)
+        brief: dict[str, Any] = {"name": track.name(), "samples": int(values.size)}
+        if values.size:
+            finite = values[numpy.isfinite(values)]
+            brief.update({
+                "first": float(values[0]),
+                "last": float(values[-1]),
+                "min": float(finite.min()) if finite.size else None,
+                "max": float(finite.max()) if finite.size else None,
+                "std": float(finite.std()) if finite.size else None,
+            })
+            if finite.size != values.size:
+                brief["non_finite"] = int(values.size - finite.size)
+        channels.append(brief)
+    report.update({
+        "sample_rate": float(node.sampleRate()),
+        "samples": int(count),
+        "frame_range": [start, round(start + max(count - 1, 0) * step, 6)],
+        "channel_count": len(tracks),
+        "channels": channels,
+    })
+    if len(tracks) > MAX_REPORT_CHANNELS:
+        report["channels_truncated"] = (
+            f"채널 {len(tracks)}개 중 {MAX_REPORT_CHANNELS}개만 실었습니다. "
+            f"전체는 houdini_mcp_chop 의 list_channels 로 보세요."
+        )
+    report.update(messages(node))
+    return report
+
+
 def _report(node: hou.Node) -> dict[str, Any]:
-    """쿡한 뒤 입력(전)과 결과(후)를 비교한 요약. 에러도 함께."""
+    """쿡한 뒤 입력(전)과 결과(후)를 비교한 요약. 에러도 함께. CHOP 이면 채널 요약."""
+    if isinstance(node, hou.ChopNode):
+        return _chop_report(node)
     inputs = [n for n in node.inputs() if n is not None]
     before = _first_geometry(inputs[0]) if inputs else None
     cook_failed = None
@@ -101,6 +158,11 @@ def create_node(
     explain)이 한 번이 된다. 타입 이름을 모르면 `list_node_types(query=...)`,
     파라미터 이름을 모르면 `node_type_info` 를 먼저 본다.
 
+    네트워크 종류를 가리지 않는다 - CHOP 네트워크도 `node_type="chopnet"` 으로 만들고
+    (샘플레이트·프레임 범위는 scene_info), 그 안에 CHOP 을 `report=True` 로 놓으면
+    쿡한 채널 요약이 온다. 포트에 타입이 있는 VOP/COP 을 이름으로 잇는 것은
+    `connect_nodes` 가 한다.
+
     Args:
         parent: 부모 네트워크 경로. 예: /obj, /obj/geo1
         node_type: 노드 타입 이름. 예: geo, box, merge, copytopoints
@@ -112,6 +174,7 @@ def create_node(
         inputs: 입력에 꽂을 노드 경로들. 번호 순서대로, 비울 자리는 null.
             예: ["/obj/geo1/wall_body", null, "/obj/geo1/points"]
         report: True 면 쿡해서 입력(전)과 결과(후)의 점·프림 수, 바운딩 박스, 에러를 준다.
+            CHOP 노드면 대신 채널 요약(이름·샘플 수·처음/끝·최소/최대·std)을 준다.
         display: True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 등 플래그가 있는 노드).
     """
     comment = require_comment(comment)
@@ -263,42 +326,89 @@ def set_parms(path: str, parms: dict[str, ParmValue]) -> dict[str, Any]:
     return out
 
 
+Port = int | str
+"""포트 번호(0부터) 또는 이름. 이름은 node_info 의 ports 에 있는 name(또는 label)."""
+
+
 @tool()
 @undoable("Connect nodes")
 def connect_nodes(
-    source: str, target: str, input_index: int = 0, output_index: int = 0
+    source: str, target: str, input_index: Port = 0, output_index: Port = 0
 ) -> dict[str, Any]:
-    """source 의 출력을 target 의 입력에 잇는다.
+    """source 의 출력을 target 의 입력에 잇는다. 포트는 번호나 **이름**으로 준다.
+
+    네트워크 종류를 가리지 않는다. 셰이더(VOP)나 Copernicus COP 처럼 입력이 많고
+    포트에 데이터 타입이 있는 노드는 이름으로 거는 편이 안전하다(`base_color`,
+    `specular_roughness`, `source`). 이런 노드는 잇기 전에 Houdini 자체의 호환 판정
+    (`isInputCompatible`)으로 타입을 검사한다.
+
+    - Houdini 가 변환하지 못하는 조합(surface 출력 -> float 입력, COP ID -> Mono)은
+      **잇지 않고** 거절하며 무엇을 끼워야 하는지 알려 준다.
+    - Houdini 가 알아서 변환하거나 시그니처를 바꾸는 조합(float -> color, mtlxadd 등)은
+      잇고 `type_check.converted=True` 로 알린다.
 
     새로 만드는 노드라면 `create_node(inputs=[...])` 로 만들면서 잇는 편이 호출이 적다.
+    포트 이름·타입·지금 이어진 것은 `node_info` 의 `ports`, 만들기 전이면
+    `node_type_info` 의 `ports` 로 본다.
 
     Args:
         source: 출력 쪽 노드 경로.
         target: 입력 쪽 노드 경로.
-        input_index: target 의 몇 번째 입력에 꽂을지. 라벨은 node_info 의 input_labels.
-        output_index: source 의 몇 번째 출력에서 뽑을지.
+        input_index: target 의 입력. 0부터 센 번호 또는 입력 이름(라벨도 받는다).
+            예: 1, "base_color", "input2"
+        output_index: source 의 출력. 번호 또는 이름. MaterialX 노드는 대개 "out".
     """
     source_node = require(source)
     target_node = require(target)
+    to_index = _ports.resolve_input(target_node, input_index)
+    from_index = _ports.resolve_output(source_node, output_index)
+    to_name = _ports.port_name(_ports.port_list(target_node, "inputNames"), to_index)
+    from_name = _ports.port_name(_ports.port_list(source_node, "outputNames"), from_index)
+
+    check = _ports.type_check(target_node, to_index, source_node, from_index)
+    if check is not None and not check["compatible"]:
+        raise ValueError(_ports.mismatch_message(
+            target_node, to_name or str(to_index), source_node, from_name or str(from_index), check
+        ))
     try:
-        target_node.setInput(input_index, source_node, output_index)
+        target_node.setInput(to_index, source_node, from_index)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{source} 를 {target} 의 입력 {input_index} 에 잇지 못했습니다({exc}). "
-            f"node_info 로 입력 라벨과 개수를 확인하세요."
+            f"{source} 를 {target} 의 입력 {input_index!r} 에 잇지 못했습니다({exc}). "
+            f"node_info 의 ports 로 입력 이름과 개수를 확인하세요."
         ) from exc
-    return {
+    result: dict[str, Any] = {
         "source": source_node.path(),
         "target": target_node.path(),
-        "input_index": input_index,
-        "output_index": output_index,
+        "input_index": to_index,
+        "input_name": to_name,
+        "output_index": from_index,
+        "output_name": from_name,
     }
+    if check is not None:
+        # 시그니처가 따라 바뀌는 노드(mtlxadd)는 이은 뒤의 타입이 실제 타입이다.
+        after = _ports.port_list(target_node, "inputDataTypes")
+        if to_index < len(after):
+            check["to_type"] = after[to_index]
+        result["type_check"] = check
+        if check["converted"]:
+            result["note"] = (
+                f"타입이 다릅니다({check['from_type']} -> {check['to_type']}). Houdini 가 변환하거나 "
+                f"노드 시그니처를 바꿔 받는 조합입니다. 의도한 것이 아니면 변환 노드를 사이에 넣으세요."
+            )
+    errors = [e.strip()[:400] for e in target_node.errors() if e.strip()][:5]
+    if errors:
+        result["errors"] = errors
+    return result
 
 
 @tool()
 @undoable("Disconnect input")
-def disconnect_input(path: str, input_index: int = 0) -> dict[str, Any]:
-    """노드의 입력 하나를 끊는다.
+def disconnect_input(path: str, input_index: Port = 0) -> dict[str, Any]:
+    """노드의 입력 하나를 끊는다. 번호나 이름으로 준다.
+
+    셰이더(VOP)처럼 입력과 같은 이름의 파라미터가 있는 노드는 끊고 나면 그 파라미터 값이
+    쓰인다. 그 값을 `value_now_in_effect` 로 돌려준다.
 
     주의: merge 처럼 입력 개수가 가변인 노드는 하나를 끊으면 **뒤 입력이 앞으로
     당겨진다.** 여러 개를 끊을 때 작은 번호부터 끊으면 엉뚱한 입력이 사라진다.
@@ -306,11 +416,30 @@ def disconnect_input(path: str, input_index: int = 0) -> dict[str, Any]:
 
     Args:
         path: 노드 경로.
-        input_index: 끊을 입력 번호.
+        input_index: 끊을 입력. 0부터 센 번호 또는 입력 이름. 예: 1, "base_color"
     """
     node = require(path)
-    node.setInput(input_index, None)
-    return {"path": node.path(), "input_index": input_index}
+    index = _ports.resolve_input(node, input_index)
+    name = _ports.port_name(_ports.port_list(node, "inputNames"), index)
+    removed = None
+    for connection in node.inputConnections():
+        if connection.inputIndex() == index:
+            source = connection.inputNode()
+            removed = source.path() if source is not None else "(subnet input)"
+            break
+    node.setInput(index, None)
+    result: dict[str, Any] = {
+        "path": node.path(),
+        "input_index": index,
+        "input_name": name,
+        "disconnected_from": removed,
+    }
+    if name and _ports.is_typed(node):
+        parm_tuple = node.parmTuple(name)
+        if parm_tuple is not None:
+            values = list(parm_tuple.eval())
+            result["value_now_in_effect"] = values[0] if len(values) == 1 else values
+    return result
 
 
 @tool()
@@ -367,7 +496,7 @@ def set_flags(
 def set_node_lock(
     path: str, hard: bool | None = None, soft: bool | None = None
 ) -> dict[str, Any]:
-    """노드의 쿡 결과를 굳힌다. 하드 락과 소프트 락은 다르다.
+    """노드의 쿡 결과를 굳힌다(하드/소프트 락). 파라미터 잠금은 lock_parm, HDA 잠금은 set_hda_editable.
 
     **하드 락**은 지금 쿡 결과를 노드 안에 통째로 저장한다. 입력을 바꿔도
     결과가 변하지 않고, 씬 파일에도 그 지오메트리가 들어가 파일이 커진다.
@@ -377,7 +506,8 @@ def set_node_lock(
     커지지 않는 대신, 씬을 다시 열면 결과가 없다.
 
     둘 다 파라미터 잠금(`lock_parm`)과는 다르다. 그쪽은 값이 바뀌는 것을
-    막고, 이쪽은 결과가 다시 계산되는 것을 막는다.
+    막고, 이쪽은 결과가 다시 계산되는 것을 막는다. HDA 내용물의 잠금(정의와
+    맞춰 두기 / 편집 가능하게 풀기)은 houdini_mcp_hda 의 `set_hda_editable` 이다.
 
     Args:
         path: 노드 경로. 락을 지원하는 것은 대개 SOP 이다.
@@ -567,63 +697,52 @@ def get_selection() -> dict[str, Any]:
 
 
 @tool()
-@undoable("Select by pattern")
-def select_by_pattern(
-    pattern: str = "*",
+@undoable("Set selection")
+def set_selection(
+    paths: list[str] | None = None,
+    pattern: str | None = None,
     root: str = "/obj",
     node_type: str | None = None,
     clear_existing: bool = True,
 ) -> dict[str, Any]:
-    """패턴이나 타입으로 골라서 한꺼번에 선택한다.
+    """네트워크 뷰의 선택을 바꾼다 - 경로 목록으로, 또는 패턴·타입으로 골라서.
 
-    `set_selection` 은 경로를 하나씩 받는다. 그 앞에 `find_nodes` 를 부르는 일이
-    반복되므로 둘을 합쳤다. 작업 대상을 사용자에게 짚어 보여줄 때 쓴다.
+    작업한 노드를 사용자에게 짚어 보여줄 때 쓴다. `paths` 와 `pattern` 중 하나를 준다
+    (둘 다 주면 합친다). 무엇이 골라질지 미리 보고 싶으면 `find_nodes` 를 먼저
+    부른다 - 이 툴은 바로 선택까지 바꾼다. `paths=[]` 에 clear_existing=True 면
+    선택을 모두 비운다.
 
-    무엇이 골라질지 미리 보고 싶으면 `find_nodes` 를 먼저 부른다 - 이 툴은 바로
-    선택까지 바꾼다.
-
-    Args:
-        pattern: 노드 이름 패턴. `*` 는 한 단계, `**` 는 재귀.
-            예: "*wall*", "**/*merlon*"
-        root: 검색을 시작할 네트워크 경로.
-        node_type: 타입으로 한 번 더 거른다. 버전 접미사는 무시한다. 예: box, copytopoints
-        clear_existing: 기존 선택을 지우고 새로 고른다.
-    """
-    matched = require(root).glob(pattern)
-    if node_type:
-        # 버전 접미사(box::2.0)가 붙은 타입도 같은 것으로 본다.
-        matched = [n for n in matched if n.type().name().split("::", 1)[0] == node_type]
-
-    if clear_existing:
-        hou.clearAllSelected()
-    for node in matched:
-        node.setSelected(True)
-
-    return {
-        "pattern": pattern,
-        "root": root,
-        "node_type": node_type,
-        "count": len(matched),
-        "selected": [_brief(n) for n in matched],
-    }
-
-
-@tool()
-@undoable("Set selection")
-def set_selection(paths: list[str], clear_existing: bool = True) -> dict[str, Any]:
-    """네트워크 뷰의 선택을 바꾼다.
-
-    작업한 노드를 사용자에게 짚어 보여줄 때 쓴다.
+    결과의 `selected` 는 경로 문자열이 아니라 노드 요약(path/type/comment)
+    딕셔너리 목록이다.
 
     Args:
-        paths: 고를 노드 경로들.
+        paths: 고를 노드 경로들. 빈 목록이면 아무것도 새로 고르지 않는다(선택 지우기).
+        pattern: 노드 이름 패턴. `*` 는 한 단계, `**` 는 재귀. 예: "*wall*", "**/*merlon*"
+        root: pattern 검색을 시작할 네트워크 경로.
+        node_type: pattern 결과를 타입으로 한 번 더 거른다. 버전 접미사는 무시한다.
+            예: box, copytopoints
         clear_existing: 기존 선택을 지우고 새로 고른다.
     """
-    nodes = [require(path) for path in paths]
+    if paths is None and not pattern:
+        raise ValueError(
+            "paths 나 pattern 중 하나는 줘야 합니다. 예: set_selection(paths=['/obj/geo1/box1']) "
+            "또는 set_selection(pattern='*wall*', root='/obj/geo1'). "
+            "선택을 비우려면 set_selection(paths=[])."
+        )
+    nodes = [require(path) for path in (paths or [])]
+    if pattern:
+        matched = list(require(root).glob(pattern))
+        if node_type:
+            # 버전 접미사(box::2.0)가 붙은 타입도 같은 것으로 본다.
+            matched = [n for n in matched if n.type().name().split("::", 1)[0] == node_type]
+        seen = {n.path() for n in nodes}
+        nodes += [n for n in matched if n.path() not in seen]
+
     if clear_existing:
         hou.clearAllSelected()
     for node in nodes:
         node.setSelected(True)
-    return {"selected": [n.path() for n in nodes], "count": len(nodes)}
-
-
+    result: dict[str, Any] = {"count": len(nodes), "selected": [_brief(n) for n in nodes]}
+    if pattern:
+        result.update({"pattern": pattern, "root": root, "node_type": node_type})
+    return result

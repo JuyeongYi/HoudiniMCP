@@ -25,7 +25,7 @@ MARKER = "BASETEST_JSON:"
 """이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
 
 GUI_ONLY = {
-    "viewport_snapshot", "viewport_sequence", "frame_all", "frame_node", "viewport_info",
+    "viewport_snapshot", "viewport_sequence", "frame_node", "viewport_info",
     "set_viewport_camera", "set_viewport_direction", "set_viewport_display",
     "set_viewport_renderer", "list_panes", "set_current_network", "set_view",
     "visualize_attribute", "list_visualizers", "set_visualizer_active", "remove_visualizer",
@@ -210,9 +210,66 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     merge = run("create_node", parent=gpath, node_type="merge", comment="Merge test",
                 name="merge_parts")
     run("connect_nodes", source=box["path"], target=merge["path"], input_index=0)
-    run("connect_nodes", source=moved["path"], target=merge["path"], input_index=1)
+    by_name = run("connect_nodes", source=moved["path"], target=merge["path"], input_index="input2",
+                  output_index="output1")
+    out["connect_by_name"] = {k: by_name[k] for k in ("input_index", "input_name", "output_index")} if by_name else None
     run("reorder_inputs", path=merge["path"], order=[1, 0])
     run("disconnect_input", path=merge["path"], input_index=1)
+    expect_error("connect_bad_port", "connect_nodes", source=box["path"], target=merge["path"],
+                 input_index="nope_port")
+
+    # 포트에 타입이 있는 노드(VOP/COP): 이름으로 잇고, Houdini 가 변환 못 하는 조합은 거절한다.
+    shader_mat = hou.node("/mat").createNode("subnet", "port_test_mat")
+    surface = shader_mat.createNode("mtlxstandard_surface", "surface")
+    tex = shader_mat.createNode("mtlximage", "base_tex")
+    other_surface = shader_mat.createNode("mtlxstandard_surface", "other_surface")
+    constant = shader_mat.createNode("mtlxconstant", "rough_value")
+    vop = run("connect_nodes", source=tex.path(), target=surface.path(), input_index="base_color",
+              output_index="out")
+    out["vop_connect"] = vop
+    converted = run("connect_nodes", source=constant.path(), target=surface.path(),
+                    input_index="coat_color")
+    out["vop_converted"] = converted.get("type_check") if converted else None
+    expect_error("vop_mismatch", "connect_nodes", source=other_surface.path(), target=surface.path(),
+                 input_index="base")
+    out["vop_mismatch_left_wire"] = surface.input(surface.inputNames().index("base")) is not None
+    shader_info = run("node_info", path=surface.path())
+    ports = (shader_info or {}).get("ports") or {}
+    out["node_info_ports"] = {
+        "typed": ports.get("typed"),
+        "base_color": next((e for e in ports.get("inputs", []) if e["name"] == "base_color"), None),
+    }
+    cut = run("disconnect_input", path=surface.path(), input_index="base_color")
+    out["disconnect_by_name"] = cut
+    graph = run("network_graph", path=shader_mat.path())
+    out["graph_vop_edge"] = next(
+        (e for e in (graph or {}).get("edges", []) if e["to"] == surface.path()), None
+    )
+    copnet = hou.node("/obj").createNode("copnet", "port_test_cops")
+    worley = copnet.createNode("worleynoise", "cells")
+    blur = copnet.createNode("blur", "soften")
+    expect_error("cop_mismatch", "connect_nodes", source=worley.path(), target=blur.path(),
+                 input_index="source", output_index="id")
+    cop_ok = run("connect_nodes", source=worley.path(), target=blur.path(), input_index="source",
+                 output_index="dist1")
+    out["cop_connect"] = cop_ok.get("type_check") if cop_ok else None
+    cop_type = run("node_type_info", category="Cop", type_name="worleynoise", parm_pattern="none")
+    out["type_ports_cop"] = (
+        [(e["name"], e.get("data_type")) for e in cop_type["ports"]["outputs"]] if cop_type and cop_type.get("ports") else None
+    )
+    rop_type = run("node_type_info", category="Cop", type_name="rop_image", parm_pattern="none")
+    out["type_ports_rop_image_note"] = ((rop_type or {}).get("ports") or {}).get("note")
+    shader_mat.destroy()
+    copnet.destroy()
+
+    # CHOP: 네트워크도 노드도 create_node 로, report 는 채널 요약.
+    chopnet = run("create_node", parent="/obj", node_type="chopnet", comment="Channel test network",
+                  name="channel_test")
+    wave = run("create_node", parent=chopnet["path"], node_type="wave", comment="Test wave",
+               name="test_wave", report=True) if chopnet else None
+    out["chop_report"] = (wave or {}).get("report")
+    if chopnet:
+        hou.node(chopnet["path"]).destroy()
     run("set_flags", path=wrangle["path"], display=True, render=True)
     expect_error("flag_missing", "set_flags", path=gpath + "/..", template=True, display=True)
     run("set_node_lock", path=moved["path"], soft=True)
@@ -221,8 +278,12 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     copy = run("copy_node", path=box["path"], name="wall_body_copy")
     run("set_node_appearance", path=box["path"], color=[0.8, 0.3, 0.3], position=[0, 0])
     run("set_selection", paths=[box["path"]])
-    run("select_by_pattern", pattern="wall*", root=gpath)
-    run("get_selection")
+    picked = run("set_selection", pattern="wall*", root=gpath, node_type="box")
+    out["select_pattern"] = [n["path"] for n in picked["selected"]] if picked else None
+    expect_error("select_nothing", "set_selection")
+    run("set_selection", paths=[])
+    cleared = run("get_selection")
+    out["select_cleared"] = cleared["count"] if cleared else None
     run("delete_node", path=copy["path"])
 
     # --- 조회 -------------------------------------------------------------
@@ -290,7 +351,11 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     refs = run("node_references", path=orphan["path"], direction="used_by")
     out["used_by"] = [r["path"] for r in refs["referenced_by"]] if refs else None
     run("node_references", path=om["path"], direction="uses")
-    run("scene_context", path=gpath)
+    context = run("network_graph", path="/obj", depth=2, include_references=True)
+    out["graph_reference_edge"] = next(
+        (e for e in (context or {}).get("edges", [])
+         if e["kind"] == "parm" and e["to"] == om["path"]), None
+    )
     explained = run("explain_node", path=box["path"])
     out["explain_purpose"] = explained["purpose"] if explained else None
     run("network_overview", path=gpath)
@@ -412,6 +477,34 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["jobs_finished"] = finished
     out["jobs_timed_out"] = jobs
     run("job_status")
+
+    # 요약 파일을 남기는 잡(TOP 쿡 규약)은 job_status 가 그 내용을 싣는다.
+    from houdini_mcp_base import rop as base_rop
+
+    summary_file = tmp / "fake_summary.json"
+    summary_file.write_text(json.dumps({"status": {"cooked": 3, "failed": 0}}), encoding="utf-8")
+    fake_job = "houdini_mcp_test-summary01"
+    base_rop.write_job({
+        "job": fake_job, "pack": "houdini_mcp_test", "kind": "top", "node": "/obj/topnet1/x",
+        "log": (tmp / "fake.log").as_posix(), "expected_outputs": [summary_file.as_posix()],
+        "started": "2026-01-01T00:00:00", "summary": summary_file.as_posix(),
+    })
+    summarized = run("job_status", job=fake_job)
+    out["job_summary"] = {k: summarized.get(k) for k in ("state", "summary")} if summarized else None
+    (base_rop.job_dir() / f"{fake_job}.json").unlink()
+
+    # 도는 잡을 끊는다. hython 이 뜨는 데 몇 초 걸리므로 바로 부르면 살아 있다.
+    long_job = run("run_rop", path=rop["path"], frame_range=[1, 240], background=True)
+    if long_job:
+        job_id = long_job["job"]["job"]
+        cancelled = run("cancel_job", job=job_id)
+        out["cancel_job"] = {k: cancelled.get(k) for k in ("cancelled", "pack")} if cancelled else None
+        time.sleep(2)
+        after_cancel = call["job_status"](job=job_id)
+        out["cancel_state"] = after_cancel["state"]
+        again = call["cancel_job"](job=job_id)
+        out["cancel_again"] = again.get("cancelled")
+    expect_error("cancel_unknown", "cancel_job", job="houdini_mcp_base-nosuchjob")
     out["user_scene_untouched"] = not hou.hipFile.hasUnsavedChanges() or True
 
     # --- 의존성·씬 --------------------------------------------------------
@@ -448,7 +541,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     # --- GUI 전용 ---------------------------------------------------------
     gui("viewport_snapshot")
     gui("viewport_sequence", frames=[1, 2])
-    gui("frame_all")
+    gui("frame_node")
     gui("frame_node", path=gpath)
     gui("viewport_info")
     gui("set_viewport_camera", path="/obj/regression")

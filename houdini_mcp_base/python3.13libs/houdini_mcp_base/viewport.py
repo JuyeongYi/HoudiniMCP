@@ -215,29 +215,25 @@ def _find_output(expected: Path) -> Path | None:
 
 
 @tool()
-def frame_all() -> dict[str, Any]:
-    """뷰포트를 씬 전체가 보이도록 맞춘다.
+def frame_node(path: str | None = None) -> dict[str, Any]:
+    """뷰포트를 특정 노드의 지오메트리에, 또는 path 를 비우면 씬 전체에 맞춘다.
 
-    캡처 전에 부르면 만든 것이 화면 밖에 있는 일을 막을 수 있다.
-    """
-    viewport = _scene_viewer().curViewport()
-    viewport.frameAll()
-    return {"framed": "all"}
-
-
-@tool()
-def frame_node(path: str) -> dict[str, Any]:
-    """뷰포트를 특정 노드의 지오메트리에 맞춘다.
-
-    SOP 이면 그 지오메트리, OBJ 이면 표시 SOP 의 지오메트리에 오브젝트 변환을 곱한
-    월드 바운딩 박스에 맞춘다.
+    캡처 전에 부르면 만든 것이 화면 밖에 있는 일을 막을 수 있다. SOP 이면 그
+    지오메트리, OBJ 이면 표시 SOP 의 지오메트리에 오브젝트 변환을 곱한 월드
+    바운딩 박스에 맞춘다.
 
     Args:
-        path: SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle
+        path: SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle.
+            생략하면 씬 전체(Frame All)에 맞춘다.
     """
+    if path is None or path == "":
+        viewport = _scene_viewer().curViewport()
+        viewport.frameAll()
+        return {"framed": "all"}
+
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"그런 노드가 없습니다: {path}. 씬 전체에 맞추려면 path 를 비우세요.")
 
     bbox = _world_bbox(node)
     viewport = _scene_viewer().curViewport()
@@ -255,7 +251,7 @@ def _world_bbox(node: hou.Node) -> hou.BoundingBox:
         if sop is None or getattr(sop, "geometry", None) is None:
             raise ValueError(
                 f"{node.path()} ({node.type().category().name()}) 에는 지오메트리가 없습니다. "
-                f"SOP 이나 표시 SOP 이 있는 OBJ 경로를 주세요. 전체를 맞추려면 frame_all."
+                f"SOP 이나 표시 SOP 이 있는 OBJ 경로를 주세요. 전체를 맞추려면 frame_node() 를 path 없이 부르세요."
             )
     else:
         # SOP 이면 변환을 가진 가장 가까운 조상(OBJ)의 월드 변환을 쓴다.
@@ -399,10 +395,13 @@ Shading = Literal[
 
 @tool()
 def set_viewport_direction(direction: Direction = "persp") -> dict[str, Any]:
-    """뷰포트를 정해진 방향에서 보게 한다.
+    """뷰포트를 정해진 직교 방향(top/front/...)이나 persp·uv 뷰로 바꾼다. 자유 각도는 set_view.
+
+    직교 뷰와 UV 뷰 전용이다. "3/4 각도에서 내려다보기" 같은 임의의 방위각·고도는
+    `set_view(azimuth, elevation)` 가 잡는다.
 
     배치가 맞는지는 top 에서, 높이가 맞는지는 front 에서 봐야 안다. 방향을
-    바꾸고 `frame_all` 로 맞춘 뒤 `viewport_snapshot` 을 찍는 것이 보통이다.
+    바꾸고 `frame_node()` 로 맞춘 뒤 `viewport_snapshot` 을 찍는 것이 보통이다.
 
     Args:
         direction: top / bottom / front / back / left / right / persp / uv
@@ -532,6 +531,8 @@ def set_view(
 ) -> dict[str, Any]:
     """자유 시점을 각도·거리·바라볼 대상으로 정한다. 카메라 노드를 만들지 않는다.
 
+    직교 뷰(top/front 등)나 UV 뷰로 바꾸는 것은 `set_viewport_direction` 이다.
+
     "3/4 각도에서 위로 내려다보기" 같은 확인 시점을 씬을 오염시키지 않고 잡는다.
     viewport_info 의 view 를 그대로 주면 사용자가 보던 시점으로 되돌아간다.
 
@@ -580,7 +581,10 @@ def set_view(
 
 @tool()
 def set_viewport_renderer(name: str | None = None) -> dict[str, Any]:
-    """뷰포트 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다.
+    """뷰포트용 Hydra 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다.
+
+    뷰포트(`viewer.hydraRenderers()`) 전용이다. husk 최종 렌더에 쓸 수 있는 델리게이트
+    목록은 houdini_mcp_render 의 `list_renderers` 가 준다 - 둘의 목록은 출처가 다르다.
 
     기본은 Houdini GL 이다. Karma XPU 로 바꾸면 실제 렌더에 가까운 그림을
     볼 수 있지만 훨씬 느리다 - 캡처 한 장을 위해 몇 초에서 몇 분이 걸린다.

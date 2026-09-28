@@ -25,7 +25,7 @@ import hou
 
 from houdini_mcp import tool
 
-from . import helpdocs, paths
+from . import _ports, helpdocs, paths
 from ._common import require, suggest
 
 MAX_TYPES = 200
@@ -248,17 +248,17 @@ def _port_labels(node_type: Any) -> dict[str, Any]:
     return _placed_labels(node_type)
 
 
-def _placed_labels(node_type: Any) -> dict[str, Any]:
-    """Undo 를 끈 채 임시 노드를 놓아 라벨을 읽고 지운다."""
-
+def _with_placed(node_type: Any, read: Any) -> Any:
+    """Undo 를 끈 채 임시 노드를 놓아 read(node) 를 부르고 지운다. 놓을 수 없으면 None."""
     host = _LABEL_HOSTS.get(node_type.category().name())
     if host is None:
-        return {"input_labels": None, "output_labels": None}
+        return None
     root_path, wrapper = host
     root = hou.node(root_path)
     if root is None:
-        return {"input_labels": None, "output_labels": None}
+        return None
     container = None
+    node = None
     try:
         with hou.undos.disabler():
             if wrapper is not None:
@@ -267,19 +267,47 @@ def _placed_labels(node_type: Any) -> dict[str, Any]:
             else:
                 parent = root
             node = parent.createNode(node_type.name(), "hmcp_labels_tmp_node")
-            labels = {
-                "input_labels": list(node.inputLabels())[: max(node_type.maxNumInputs(), 0)][:16],
-                "output_labels": list(node.outputLabels())[:16],
-            }
-            if container is None:
-                node.destroy()
-        return labels
+            return read(node)
     except hou.Error:
-        return {"input_labels": None, "output_labels": None}
+        return None
     finally:
-        if container is not None:
-            with hou.undos.disabler():
+        with hou.undos.disabler():
+            if container is not None:
                 container.destroy()
+            elif node is not None:
+                try:
+                    node.destroy()
+                except hou.Error:
+                    pass
+
+
+def _placed_labels(node_type: Any) -> dict[str, Any]:
+    """Undo 를 끈 채 임시 노드를 놓아 라벨을 읽고 지운다."""
+    labels = _with_placed(node_type, lambda node: {
+        "input_labels": list(node.inputLabels())[: max(node_type.maxNumInputs(), 0)][:16],
+        "output_labels": list(node.outputLabels())[:16],
+    })
+    return labels or {"input_labels": None, "output_labels": None}
+
+
+TYPED_PORT_CATEGORIES = ("Vop", "Cop")
+"""포트에 데이터 타입이 있는 카테고리. 이 둘만 node_type_info 가 ports 를 준다."""
+
+
+def _typed_ports(node_type: Any) -> dict[str, Any]:
+    """VOP·COP 타입의 입출력 포트 이름과 데이터 타입. 임시 노드를 놓아 읽는다.
+
+    타입 정의에는 포트 데이터 타입을 주는 API 가 없다. 쿡하지 않아도 이름·타입은
+    읽힌다(file COP 처럼 경로 없이는 쿡이 실패하는 것도 있다).
+    """
+    placed = _with_placed(node_type, lambda node: _ports.ports(node, connections=False))
+    if placed is None:
+        return {"ports": None, "ports_note": (
+            f"{node_type.category().name()}/{node_type.name()} 를 임시로 놓지 못해 포트를 읽지 "
+            f"못했습니다(특정 네트워크 안에서만 만들어지는 타입). 실제 네트워크에 만든 뒤 "
+            f"node_info 의 ports 로 보세요."
+        )}
+    return {"ports": placed}
 
 
 def _dialog_labels(text: str, keyword: str, count: int) -> list[str]:
@@ -461,12 +489,18 @@ def node_type_info(
     입출력 포트 라벨도 준다. RBD Bullet Solver 처럼 입력이 여럿인 노드는 몇 번이
     제약이고 몇 번이 충돌체인지 모르고 이으면 조용히 틀린다.
 
+    셰이더(Vop)와 Copernicus(Cop) 타입은 `ports` 로 입출력 포트의 이름과 데이터 타입
+    (Mono/RGB/UV/ID, float/color/surface ...)까지 준다. 이름만으로는 몇 번 출력이
+    무엇인지 알 수 없고(worleynoise 의 출력은 dist1/dist2/border(Mono), center(UV),
+    id(ID)), 타입이 안 맞으면 connect_nodes 가 거절한다. 임시 노드를 Undo 없이 놓아
+    읽고 바로 지운다. Cop 카테고리의 ROP(rop_image)은 타입이 없어 `ports.note` 로 알린다.
+
     도움말은 설치본의 nodes.zip 에서 읽는다(빌트인은 내장 도움말이 비어 있다).
     `include_help="parms"` 면 파라미터마다 설명(`help`)을 붙인다.
 
     Args:
-        category: Sop / Object / Dop 등.
-        type_name: 노드 타입 이름. 예: tube, copytopoints::2.0
+        category: Sop / Object / Dop / Vop / Cop 등.
+        type_name: 노드 타입 이름. 예: tube, copytopoints::2.0, mtlxstandard_surface, worleynoise
         parm_pattern: 파라미터 이름 와일드카드. 공백으로 여러 개를 줄 수 있다.
             예: "rad* height cols". 기본은 전부.
         detailed: True 면 메뉴 항목·범위·툴팁·조건부 활성식(DisableWhen)까지 준다.
@@ -508,6 +542,7 @@ def node_type_info(
         "inputs": {"min": node_type.minNumInputs(), "max": node_type.maxNumInputs()},
         "outputs": node_type.maxNumOutputs(),
         **_port_labels(node_type),
+        **(_typed_ports(node_type) if node_type.category().name() in TYPED_PORT_CATEGORIES else {}),
         "deprecated": bool(node_type.deprecated()),
         "hidden": bool(node_type.hidden()),
         "parm_count": len(parms),

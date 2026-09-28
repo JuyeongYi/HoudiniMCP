@@ -1,7 +1,6 @@
 """노드 트리와 의존 관계를 한 번에 읽어 컨텍스트로 만드는 툴들.
 
-`network_graph`(info 모듈)는 직접 연결(wire)만 본다. 하지만 Houdini 씬의 의존
-관계는 그것만이 아니다. 실측해 보면 이렇다.
+직접 연결(wire)만으로는 Houdini 씬의 의존 관계를 다 알 수 없다. 실측해 보면 이렇다.
 
 | 참조 방식 | inputConnections | inputAncestors(ref=True) | 이 모듈 |
 |---|---|---|---|
@@ -17,6 +16,9 @@
 
 역방향(누가 나를 참조하나)을 알려 주는 API 는 없다(`dependents`, `references`,
 `parmsReferencingThis` 모두 없음). 씬을 훑는 수밖에 없어서 범위를 받는다.
+
+네트워크 전체의 그래프(간접 참조 포함)는 info 모듈의 `network_graph(include_references=True)`
+가 이 모듈의 `_references` 로 낸다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -231,63 +233,4 @@ def node_references(
         result["scanned"] = scanned
         if scanned >= MAX_SCAN:
             result["truncated"] = f"{MAX_SCAN}개 노드까지만 훑었습니다. root 를 좁혀 다시 부르세요."
-    return result
-
-
-@tool()
-def scene_context(path: str = "/obj", depth: int = 2) -> dict[str, Any]:
-    """네트워크를 노드와 의존 관계까지 한 번에 훑어 컨텍스트로 만든다.
-
-    씬이 어떻게 짜여 있는지 파악할 때 쓴다. network_graph 와 달리 간접 참조(Object
-    Merge, 파라미터 식)도 포함한다. 요약(타입 분포, 고아, 문제 노드)만 필요하면
-    network_overview 가 가볍다.
-
-    Args:
-        path: 시작 네트워크 경로.
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
-    """
-    root = _require(path)
-
-    nodes: list[dict[str, Any]] = []
-    edges: list[dict[str, Any]] = []
-    truncated = False
-
-    for node, level in _walk(root, depth):
-        entry: dict[str, Any] = {
-            "path": node.path(),
-            "name": node.name(),
-            "type": node.type().name(),
-            "comment": node.comment(),
-            "depth": level,
-            "children": len(node.children()),
-        }
-        # 어느 것이 결과인지 알 수 있게 표시 플래그를 함께 준다.
-        for flag, getter in (("display", "isDisplayFlagSet"), ("render", "isRenderFlagSet")):
-            method = getattr(node, getter, None)
-            if method is None:
-                continue
-            try:
-                if method():
-                    entry[flag] = True
-            except hou.OperationFailed:
-                pass
-        nodes.append(entry)
-
-        for ref in _references(node):
-            edges.append({"from": ref.get("target"), "to": node.path(), **ref})
-
-    if len(nodes) >= MAX_NODES:
-        truncated = True
-
-    result: dict[str, Any] = {
-        "root": root.path(),
-        "node_count": len(nodes),
-        "nodes": nodes,
-        "edges": edges,
-    }
-    if truncated:
-        result["truncated"] = (
-            f"노드가 {MAX_NODES}개를 넘어 잘렸습니다. depth 를 줄이거나 하위 경로를 "
-            f"지정해서 다시 부르세요."
-        )
     return result

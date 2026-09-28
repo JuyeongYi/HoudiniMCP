@@ -43,6 +43,9 @@ def list_node_presets(path: str) -> dict[str, Any]:
     프리셋이 있으면 `apply_node_preset` 으로 걸고, 그 위에서 필요한 것만 고친다.
     빈 목록이면 이 타입에는 프리셋이 없다(대부분의 노드가 그렇다).
 
+    노드 타입의 **파라미터** 프리셋이다. 디렉토리의 MaterialX(.mtlx) 머티리얼 문서
+    목록은 houdini_mcp_mat 의 `list_material_presets` 가 준다.
+
     Args:
         path: 노드 경로. 프리셋은 타입에 딸리므로 그 타입의 노드 아무거나.
     """

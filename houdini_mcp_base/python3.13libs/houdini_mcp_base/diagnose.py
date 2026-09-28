@@ -26,10 +26,11 @@ _messages = messages
 
 @tool()
 def node_errors(path: str) -> dict[str, Any]:
-    """노드 하나의 에러와 경고를 읽는다.
+    """노드 하나의 에러와 경고를 읽기만 한다. 쿡하지 않는다 - 가장 가벼운 확인.
 
     쿡하지 않은 노드는 메시지가 비어 있을 수 있다(cook_count 가 0). 그럴 때는
-    cook_node 를 먼저 부른다.
+    cook_node 로 쿡해서 본다. 쿡 시간·시간 의존 여부까지 보려면 cook_node(cook=False)
+    (메시지도 함께 준다), 씬 전체에서 에러 난 노드를 찾으려면 find_error_nodes.
 
     Args:
         path: 노드 경로.
@@ -111,6 +112,8 @@ def _cook_state(node: hou.Node) -> dict[str, Any]:
 @tool()
 def cook_node(path: str, force: bool = False, cook: bool = True) -> dict[str, Any]:
     """노드를 쿡해서 실제로 계산되는지 확인한다. cook=False 면 쿡하지 않고 쿡 상태만 본다.
+
+    에러·경고 메시지만 필요하면 node_errors 가 더 가볍다(쿡하지 않는다).
 
     에러는 쿡해야 드러나는 경우가 많다. 무거운 노드면 오래 걸릴 수 있다. 쿡 횟수·
     마지막 쿡 시간·시간 의존 여부도 함께 준다.

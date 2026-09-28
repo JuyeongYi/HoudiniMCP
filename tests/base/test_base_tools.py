@@ -10,6 +10,11 @@ tests/sop 과 같은 방식이다 - 시스템 python 으로도 돌아간다.
   - create_node 가 실패하면 노드를 남기지 않는다(원자성)
   - run_rop 이 $FSTART/$FEND 식이 걸린 전체 범위를 범위 없이 돌리지 않는다
   - 백그라운드 ROP·캐시가 잡 파일을 남기고 job_status 로 끝까지 따라갈 수 있다
+  - cancel_job 이 도는 잡을 끊고, job_status 가 요약 파일(TOP 규약)을 싣는다
+  - connect_nodes 가 포트 이름을 받고, VOP/COP 에서 Houdini 가 변환 못 하는 타입은 거절한다
+  - node_info / node_type_info 의 ports 가 포트 이름·데이터 타입·연결을 준다
+  - network_graph 가 직접 연결과 간접 참조를 한 edge 스키마로 준다
+  - create_node(report=True) 가 CHOP 이면 채널 요약을 준다
   - delete_unused 가 참조되는 노드를 지키고, 플래그 없는 네트워크는 거절한다
   - 설치본 도움말(nodes.zip)에서 노드 요약과 파라미터 설명을 읽는다
   - make_video 가 OpenGL ROP 으로 프레임을 굽는다
@@ -109,7 +114,7 @@ class BaseToolsTest(unittest.TestCase):
             "geometry_stats", "attrib_stats", "write_cache", "run_rop", "job_status",
             "viewport_snapshot", "make_video", "visualize_attribute", "list_node_types",
             "list_packs", "save_scene", "list_dependencies", "list_takes", "cook_node",
-            "set_keyframes", "run_python",
+            "set_keyframes", "run_python", "cancel_job",
         ):
             self.assertIn(expected, names)
 
@@ -120,6 +125,7 @@ class BaseToolsTest(unittest.TestCase):
             "sample_points", "scene_path", "houdini_version", "node_flags", "spare_parms",
             "get_parms", "find_referencing_nodes", "cook_status", "validate_scene",
             "run_hscript", "take_includes", "node_type_help", "set_keyframe",
+            "scene_context", "select_by_pattern", "frame_all",
         ):
             self.assertNotIn(removed, names)
 
@@ -181,6 +187,59 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["parm_info_menu"]["menu_strict"])
         self.assertIn("wall_height", self.result["spare_only"])
         self.assertIn("lock_parm", self.result["locked_parm"])
+
+    # ---- 포트·연결 -------------------------------------------------------
+
+    def test_connect_by_port_name(self) -> None:
+        self.assertEqual(self.result["connect_by_name"],
+                         {"input_index": 1, "input_name": "input2", "output_index": 0})
+        self.assertIn("input1", self.result["connect_bad_port"])
+        vop = self.result["vop_connect"]
+        self.assertEqual(vop["input_name"], "base_color")
+        self.assertEqual(vop["type_check"]["to_type"], "color")
+        self.assertTrue(vop["type_check"]["compatible"])
+        self.assertTrue(self.result["vop_converted"]["converted"])
+
+    def test_typed_mismatch_is_refused(self) -> None:
+        self.assertIn("잇지 않았습니다", self.result["vop_mismatch"])
+        self.assertIn("mtlxconvert", self.result["vop_mismatch"])
+        self.assertFalse(self.result["vop_mismatch_left_wire"])
+        self.assertIn("ID", self.result["cop_mismatch"])
+        self.assertTrue(self.result["cop_connect"]["compatible"])
+
+    def test_ports(self) -> None:
+        ports = self.result["node_info_ports"]
+        self.assertTrue(ports["typed"])
+        self.assertEqual(ports["base_color"]["data_type"], "color")
+        self.assertTrue(ports["base_color"]["connected_from"].endswith("/base_tex"))
+        self.assertEqual(ports["base_color"]["from_output"], "out")
+        cut = self.result["disconnect_by_name"]
+        self.assertTrue(cut["disconnected_from"].endswith("/base_tex"))
+        self.assertEqual(len(cut["value_now_in_effect"]), 3)
+        self.assertIn(("id", "ID"), [tuple(p) for p in self.result["type_ports_cop"]])
+        self.assertIn("RopNode", self.result["type_ports_rop_image_note"])
+
+    def test_network_graph_one_edge_schema(self) -> None:
+        wire = self.result["graph_vop_edge"]
+        self.assertEqual(wire["kind"], "input")
+        self.assertEqual(wire["to_input_name"], "coat_color")
+        self.assertEqual(wire["from_output_name"], "out")
+        ref = self.result["graph_reference_edge"]
+        self.assertEqual(ref["parm"], "objpath1")
+        self.assertEqual(ref["from"], "/obj/regression/referenced_sphere")
+
+    def test_chop_report(self) -> None:
+        report = self.result["chop_report"]
+        self.assertEqual(report["channel_count"], 1)
+        self.assertEqual(report["channels"][0]["name"], "chan1")
+        self.assertIn("std", report["channels"][0])
+
+    def test_set_selection_by_pattern(self) -> None:
+        self.assertEqual(self.result["select_pattern"], ["/obj/regression/wall_body", "/obj/regression/wall_body_copy"])
+        self.assertIn("pattern", self.result["select_nothing"])
+
+    def test_set_selection_empty_paths_clears(self) -> None:
+        self.assertEqual(self.result["select_cleared"], 0)
 
     # ---- 지오메트리 ------------------------------------------------------
 
@@ -258,6 +317,14 @@ class BaseToolsTest(unittest.TestCase):
         states = {job: data["state"] for job, data in self.result["jobs_finished"].items()}
         self.assertEqual(len(states), 2)
         self.assertTrue(all(state == "finished" for state in states.values()), states)
+
+    def test_cancel_and_summary(self) -> None:
+        self.assertEqual(self.result["job_summary"]["state"], "finished")
+        self.assertEqual(self.result["job_summary"]["summary"]["status"]["cooked"], 3)
+        self.assertEqual(self.result["cancel_job"], {"cancelled": True, "pack": "houdini_mcp_base"})
+        self.assertEqual(self.result["cancel_state"], "cancelled")
+        self.assertFalse(self.result["cancel_again"])
+        self.assertIn("job_status", self.result["cancel_unknown"])
 
     def test_write_cache(self) -> None:
         self.assertEqual(self.result["write_cache"], 2)

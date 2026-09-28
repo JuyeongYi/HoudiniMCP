@@ -145,7 +145,10 @@ def set_transform(
     scale: list[float] | None = None,
     space: Literal["parm", "world"] = "parm",
 ) -> dict[str, Any]:
-    """노드의 변환을 정한다. 준 것만 바뀐다.
+    """OBJ 노드의 변환(t/r/s 파라미터)을 정한다. 준 것만 바뀐다.
+
+    오브젝트 수준 전용이다. 지오메트리의 점 좌표를 옮기는 것은 houdini_mcp_sop 의
+    `transform_geometry`, USD 프림의 xformOp 은 houdini_mcp_lop 의 `set_prim_transform` 이다.
 
     space 가 `parm`(기본)이면 t/r/s 파라미터를 그대로 건다. 부모가 걸려 있으면
     결과 위치는 부모 변환이 곱해진 것이 된다.

@@ -248,6 +248,9 @@ def launch(
             cwd=str(work),
             # Windows 에서 콘솔 창이 뜨지 않게 한다. 다른 플랫폼에는 없는 플래그다.
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            # POSIX 에서는 새 세션(프로세스 그룹 리더)으로 띄워 cancel_job 이 자식까지
+            # killpg 로 끊을 수 있게 한다. Windows 는 taskkill /T 가 트리를 끊는다.
+            start_new_session=sys.platform != "win32",
         )
     except OSError as exc:
         raise ValueError(f"{hython} 을 띄우지 못했습니다: {exc}") from exc
@@ -491,6 +494,11 @@ def run_rop(
     (save_scene 으로 먼저 저장). 진행과 결과는 `job_status(job)` 로 본다.
     ROP 자체의 `Render in Background` 버튼은 쓰지 않는다 - 눌러도 아무 일도
     하지 않는다(22.0.368 실측).
+    끊으려면 `cancel_job(job)`.
+
+    **Karma 렌더**(usdrender ROP, .usd 파일 직접 렌더)는 houdini_mcp_render 의
+    `start_render` 를 쓴다 - 사전 검증(validate_render), samples_percent 로 빠른 시험
+    렌더, husk 진행률을 더 한다. 이 툴은 타입을 가리지 않는 범용 실행기다.
 
     끝나면(포그라운드) 출력 파일이 생겼는지 보고, 이미지는 해상도·채널·픽셀 통계를,
     지오메트리는 점·프림 수를 준다(처음 4개). 까만 이미지는 `blank` 로 드러난다.
