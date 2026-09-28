@@ -123,7 +123,8 @@ class VexToolsTest(unittest.TestCase):
         self.assertGreater(len(matches), 5)
         self.assertTrue(any("summary" in m for m in matches))
 
-    def test_search_vex_functions_finds_by_purpose(self) -> None:
+    def test_vex_function_info_query_finds_by_purpose(self) -> None:
+        """vex_function_info(query=...) 가 흡수한 예전 search_vex_functions."""
         names = [r["name"] for r in self.result["search_noise"]["results"]]
         self.assertIn("curlnoise", names)
 
@@ -231,7 +232,7 @@ class VexToolsTest(unittest.TestCase):
     # ---- diagnose_opencl --------------------------------------------------
 
     def test_diagnose_opencl_catches_default_empty_binding(self) -> None:
-        """OpenCL SOP 의 기본 빈 Bindings 항목을 정확히 짚는다(hair.md 실측과 일치)."""
+        """OpenCL SOP 의 기본 빈 Bindings 항목을 정확히 짚는다(groom.md 실측과 일치)."""
         report = self.result["opencl_empty_bindings"]
         self.assertIn("Binding named ''", report["errors"][0])
         self.assertIn("Bindings", report["summary"])
@@ -273,7 +274,7 @@ class VexToolsTest(unittest.TestCase):
 
     # ---- helpdocs 검색 recall (minor #5) -----------------------------------
 
-    def test_search_vex_functions_partial_match_recall(self) -> None:
+    def test_vex_function_info_query_partial_match_recall(self) -> None:
         """minor #5: AND 만으로는 걸리지 않던 관련 함수도 일부만 걸리면 결과에
         들어온다 - "random point" 가 인자 이름이 "position" 인 random 계열을
         포함해 여러 건을 돌려준다(이전엔 random_fhash 하나뿐이었다)."""

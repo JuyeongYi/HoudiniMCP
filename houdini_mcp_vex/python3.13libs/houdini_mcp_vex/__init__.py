@@ -18,8 +18,9 @@ VEX 코드를 쓰고, **컴파일해 보고**, 진단한다. 핵심은 검증에
     validate   validate_vex - 노드를 만들지 않는 검증(입력을 주면 대조도 한다)
     wrangle    create_wrangle, update_wrangle, list_wrangles, diagnose_wrangle
     channels   ch() 계열 호출의 스페어 파라미터 자동 생성, 어트리뷰트 통계 (툴 없음)
-    reference  list_vex_contexts, vex_function_info, search_vex_functions,
-               expression_function_info - VEX/HScript 식 언어 자체의 레퍼런스
+    reference  list_vex_contexts, vex_function_info(name 또는 query 로 찾는다 -
+               2026-09 에 search_vex_functions 를 흡수), expression_function_info -
+               VEX/HScript 식 언어 자체의 레퍼런스
     opencl     diagnose_opencl - OpenCL SOP 커널 진단
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩

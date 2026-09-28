@@ -103,110 +103,112 @@ def list_vex_contexts(context: str | None = None) -> dict[str, Any]:
 
 
 @tool()
-def vex_function_info(name: str, context: str = "cvex") -> dict[str, Any]:
-    """VEX 함수의 시그니처를 찾는다. 이름이 정확하지 않으면 비슷한 것을 준다.
+def vex_function_info(
+    name: str | None = None,
+    query: str | None = None,
+    context: str | None = None,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """VEX 함수를 찾는다. 이름을 알면 name, 목적만 알면 query 로 찾는다.
 
-    인자를 몇 개 받는지, 어떤 타입으로 오버로드돼 있는지 확인하고 나서 코드를
-    쓴다. 추측해서 쓰고 컴파일 에러를 보는 것보다 빠르다.
+    이름을 알면(정확하지 않아도 된다) 인자를 몇 개 받는지, 어떤 타입으로
+    오버로드돼 있는지 확인하고 나서 코드를 쓴다. 추측해서 쓰고 컴파일 에러를
+    보는 것보다 빠르다. 이름을 정확히 맞히면 vcc 의 타입 시그니처(정확하지만
+    인자 이름이 없다)와 설치본 도움말의 요약·이름 있는 사용례(`named_usages`,
+    vcc 가 안 주는 정보)를 함께 준다.
 
-    이름을 정확히 맞히면 vcc 의 타입 시그니처(정확하지만 인자 이름이 없다)와
-    설치본 도움말의 요약·이름 있는 사용례(`named_usages`, vcc 가 안 주는
-    정보)를 함께 준다. 목적으로 찾을 때는 이름을 짐작하지 말고
-    search_vex_functions 를 먼저 쓴다.
+    이름을 모르고 목적만 안다면 query 를 준다 - 설치본 함수 도움말(요약·태그·
+    그룹·인자 이름)을 뒤진다. 이름 자체가 걸리는 것을 먼저, 그다음 낱말이
+    전부 걸리는 것을, 그다음 일부만 걸리는 것을 준다(순서·구문은 안 본다).
+    정확한 시그니처가 필요하면 찾은 이름으로 다시 name 을 줘서 부른다.
+    (2026-09 정리: 이전엔 이 둘이 `vex_function_info`/`search_vex_functions`
+    로 나뉜 툴이었다. `expression_function_info` 와 같은 모양으로 하나로
+    합쳤다.)
 
     Args:
-        name: 함수 이름. 일부만 줘도 된다. 예: "noise", "pcopen", "prim"
-        context: 어느 컨텍스트에서 쓸 수 있는지 볼지. wrangle 스니펫은 전부
-            "cvex" 다. 셰이더 소스를 볼 때만 "surface" 등으로 바꾼다.
+        name: 함수 이름. 일부만 줘도 된다. query 대신 준다. 예: "noise", "pcopen", "prim"
+        query: 목적으로 찾을 때. name 대신 준다. 영어 낱말이 가장 잘 걸린다 -
+            도움말이 영어다. 예: "point cloud", "ray intersect", "curl noise".
+        context: name 조회에서는 어느 컨텍스트에서 쓸 수 있는지 볼지 - 생략하면
+            "cvex"(wrangle 스니펫은 전부 이것). 셰이더 소스를 볼 때만 "surface"
+            등으로 바꾼다. query 검색에서는 그 컨텍스트에서 실제로 쓸 수 있는
+            함수만 남긴다 - 생략하면 모든 컨텍스트에서 찾는다(wrangle 은 전부
+            cvex 이므로 보통 생략해도 된다).
+        offset: query 로 찾을 때 결과가 많으면 이어서 볼 시작 위치.
     """
-    if not name.strip():
-        raise ValueError("찾을 함수 이름이 비어 있습니다.")
-
-    info = compiler.context_info(context)
-    functions = info.get("functions") or {}
-    needle = name.strip()
-    docs = helpdocs.vex_docs()
-
-    entries = functions.get(needle)
-    if entries is not None:
-        signatures = [_signature(needle, entry) for entry in entries[:MAX_SIGNATURES]]
-        result: dict[str, Any] = {
-            "name": needle,
-            "context": context,
-            "signature_count": len(entries),
-            "signatures": signatures,
-            "truncated": len(entries) > MAX_SIGNATURES,
-            "docs": f"https://www.sidefx.com/docs/houdini/vex/functions/{needle}.html",
-        }
-        doc = docs.get(needle)
-        if doc is not None:
-            if doc.summary:
-                result["summary"] = doc.summary
-            if doc.usages:
-                result["named_usages"] = list(doc.usages)
-            if doc.tags:
-                result["tags"] = list(doc.tags)
-        return result
-
-    lowered = needle.lower()
-    matches = sorted(n for n in functions if lowered in n.lower())
-    if not matches:
-        globals_ = info.get("globals") or {}
-        if needle in globals_:
-            spec = globals_[needle]
-            return {
-                "name": needle,
-                "context": context,
-                "kind": "global",
-                "type": spec.get("type"),
-                "read": spec.get("read", False),
-                "write": spec.get("write", False),
-                "note": (
-                    f"{needle} 은 함수가 아니라 {context} 컨텍스트의 전역 변수입니다. "
-                    f"선언 없이 그대로 씁니다."
-                ),
-            }
+    if not (name and name.strip()) and not (query and query.strip()):
         raise ValueError(
-            f"{context} 컨텍스트에 {needle!r} 이 들어간 VEX 함수가 없습니다. "
-            f"이름을 아는데 철자가 다를 수 있으면 list_vex_contexts 로 컨텍스트를 "
-            f"확인하고, 목적만 안다면 search_vex_functions 로 찾아 보세요."
+            "name 이나 query 중 하나는 주어야 합니다. 정확한(또는 일부) 이름을 알면 "
+            "name, 목적만 안다면 query 를 쓰세요."
         )
-
-    trimmed = matches[:MAX_MATCHES]
-    return {
-        "query": needle,
-        "context": context,
-        "exact_match": False,
-        "match_count": len(matches),
-        "matches": [_doc_brief(docs[n]) if n in docs else {"name": n} for n in trimmed],
-        "truncated": len(matches) > MAX_MATCHES,
-        "hint": "이름을 정확히 주면 시그니처를 돌려줍니다.",
-    }
-
-
-@tool()
-def search_vex_functions(query: str, context: str | None = None, offset: int = 0) -> dict[str, Any]:
-    """무엇을 하고 싶은지로 VEX 함수를 찾는다. 이름을 몰라도 된다.
-
-    설치본 함수 도움말(요약·태그·그룹·인자 이름)을 뒤진다. 이름 자체가
-    걸리는 것을 먼저, 그다음 낱말이 전부 걸리는 것을, 그다음 일부만 걸리는
-    것을 준다(순서·구문은 안 본다). 정확한 시그니처는 이름을 알아낸 뒤
-    vex_function_info 로 본다.
-
-    Args:
-        query: 찾을 말. 영어 낱말이 가장 잘 걸린다 - 도움말이 영어다. 예:
-            "point cloud", "ray intersect", "curl noise".
-        context: 이 컨텍스트에서 실제로 쓸 수 있는 함수만 남긴다. 예: sop,
-            cvex, surface. 생략하면 모든 컨텍스트에서 찾는다 - wrangle 은
-            전부 cvex 이므로 보통 생략해도 된다.
-        offset: 결과가 많을 때 이어서 볼 시작 위치.
-    """
-    if not query.strip():
-        raise ValueError("query 가 비어 있습니다. 찾고 싶은 것을 영어로 짧게 적으세요.")
     if offset < 0:
         raise ValueError(f"offset 은 0 이상이어야 합니다: {offset}")
 
     docs = helpdocs.vex_docs()
+
+    if name and name.strip():
+        vcc_context = context or "cvex"
+        info = compiler.context_info(vcc_context)
+        functions = info.get("functions") or {}
+        needle = name.strip()
+
+        entries = functions.get(needle)
+        if entries is not None:
+            signatures = [_signature(needle, entry) for entry in entries[:MAX_SIGNATURES]]
+            result: dict[str, Any] = {
+                "name": needle,
+                "context": vcc_context,
+                "signature_count": len(entries),
+                "signatures": signatures,
+                "truncated": len(entries) > MAX_SIGNATURES,
+                "docs": f"https://www.sidefx.com/docs/houdini/vex/functions/{needle}.html",
+            }
+            doc = docs.get(needle)
+            if doc is not None:
+                if doc.summary:
+                    result["summary"] = doc.summary
+                if doc.usages:
+                    result["named_usages"] = list(doc.usages)
+                if doc.tags:
+                    result["tags"] = list(doc.tags)
+            return result
+
+        lowered = needle.lower()
+        matches = sorted(n for n in functions if lowered in n.lower())
+        if not matches:
+            globals_ = info.get("globals") or {}
+            if needle in globals_:
+                spec = globals_[needle]
+                return {
+                    "name": needle,
+                    "context": vcc_context,
+                    "kind": "global",
+                    "type": spec.get("type"),
+                    "read": spec.get("read", False),
+                    "write": spec.get("write", False),
+                    "note": (
+                        f"{needle} 은 함수가 아니라 {vcc_context} 컨텍스트의 전역 변수입니다. "
+                        f"선언 없이 그대로 씁니다."
+                    ),
+                }
+            raise ValueError(
+                f"{vcc_context} 컨텍스트에 {needle!r} 이 들어간 VEX 함수가 없습니다. "
+                f"이름을 아는데 철자가 다를 수 있으면 list_vex_contexts 로 컨텍스트를 "
+                f"확인하고, 목적만 안다면 vex_function_info(query=...) 로 찾아 보세요."
+            )
+
+        trimmed = matches[:MAX_MATCHES]
+        return {
+            "query": needle,
+            "context": vcc_context,
+            "exact_match": False,
+            "match_count": len(matches),
+            "matches": [_doc_brief(docs[n]) if n in docs else {"name": n} for n in trimmed],
+            "truncated": len(matches) > MAX_MATCHES,
+            "hint": "이름을 정확히 주면 시그니처를 돌려줍니다.",
+        }
+
+    assert query is not None
     if not docs:
         raise RuntimeError(
             "VEX 함수 도움말을 읽지 못했습니다. $HFS/houdini/help/vex.zip 이 "
@@ -227,7 +229,7 @@ def search_vex_functions(query: str, context: str | None = None, offset: int = 0
         "offset": offset,
         "results": [_doc_brief(doc) for doc in page],
         "has_more": offset + len(page) < total,
-        "hint": "이름을 찾았으면 vex_function_info(name) 로 정확한 시그니처를 보세요.",
+        "hint": "이름을 찾았으면 vex_function_info(name=...) 로 정확한 시그니처를 보세요.",
     }
 
 

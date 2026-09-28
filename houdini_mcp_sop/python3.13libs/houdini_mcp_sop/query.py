@@ -179,6 +179,11 @@ def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
     복셀 값 자체는 돌려주지 않는다. 32^3 만 해도 32768개라 응답으로 낼 것이
     아니다. 값의 범위와 평균만으로 대부분의 판단이 된다.
 
+    SOP 지오메트리 안의 볼륨/VDB 프리미티브(`hou.Volume`/`hou.VDB`)를 읽는다 —
+    DOP Import SOP 로 시뮬에서 꺼내 온 필드도 SOP 쪽에 놓인 뒤라면 이 툴로 본다.
+    DOP 네트워크 **안에서 도는** 필드(아직 SOP 로 안 나온 것)는 이 툴이 못 보고
+    `houdini_mcp_dop` 의 `field_stats` 를 쓴다.
+
     Args:
         path: SOP 노드 경로.
         prim_number: 볼 프리미티브 번호. 생략하면 볼륨 프림 전부를 돌려준다.

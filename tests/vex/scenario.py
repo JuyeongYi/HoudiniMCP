@@ -113,8 +113,8 @@ def main() -> int:
     out["contexts_sop"] = run("list_vex_contexts", context="sop")
     out["noise_info"] = run("vex_function_info", name="noise", context="sop")
     out["noise_fuzzy"] = run("vex_function_info", name="nois", context="sop")
-    out["search_noise"] = run("search_vex_functions", query="curl noise", context="sop")
-    out["search_random_point"] = run("search_vex_functions", query="random point")
+    out["search_noise"] = run("vex_function_info", query="curl noise", context="sop")
+    out["search_random_point"] = run("vex_function_info", query="random point")
     out["expr_ch"] = run("expression_function_info", name="ch")
     out["expr_search"] = run("expression_function_info", query="clamp value")
 

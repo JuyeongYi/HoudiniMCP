@@ -1,7 +1,7 @@
 """이 팩이 쓰는 경로 헬퍼. 툴은 없다.
 
-팩은 서로 완전히 독립이어야 한다(CLAUDE.md, docs/design/handoff/_common.md
-결정 1) - `houdini_mcp_base` 를 import 하지 않는다. 원본은
+팩은 서로 완전히 독립이어야 한다(CLAUDE.md 툴 팩
+분리 규칙) - `houdini_mcp_base` 를 import 하지 않는다. 원본은
 `houdini_mcp_base/paths.py` 에 있고 실측 메모도 거기가 더 자세하다. 여기서는
 이 팩이 실제로 쓰는 만큼만 옮겼다 - vcc 의 `-I`(include 디렉토리)와 OpenCL
 `kernelfile` 파라미터를 풀고 확인하는 데 쓴다.

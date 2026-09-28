@@ -257,8 +257,14 @@ def transform_geometry(
 ) -> dict[str, Any]:
     """지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP).
 
-    오브젝트 레벨 트랜스폼과 다르다. 여기서 거는 것은 점 좌표 자체다.
-    바운딩 박스가 전후로 어떻게 변했는지 돌려주므로 방향이 맞는지 바로 보인다.
+    오브젝트 레벨 트랜스폼과 다르다. 여기서 거는 것은 SOP 안 **점 좌표 자체**다
+    (지오메트리를 굽는다). 바운딩 박스가 전후로 어떻게 변했는지 돌려주므로
+    방향이 맞는지 바로 보인다. 헷갈리기 쉬운 이웃 둘:
+
+    - **OBJ 노드**(`/obj/geo1` 같은) 자체를 옮기려면(점은 그대로, 노드의 변환
+      행렬만 바뀐다) `houdini_mcp_base` 의 `set_transform`.
+    - **USD 스테이지의 프림**을 옮기려면(xformOp) `houdini_mcp_lop` 의
+      `set_prim_transform`.
 
     Args:
         path: 입력 SOP 경로.

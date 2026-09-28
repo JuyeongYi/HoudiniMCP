@@ -1,6 +1,6 @@
 """OpenCL SOP 커널의 컴파일·바인딩 문제를 읽는다.
 
-hair 팩의 설계(무거운 계산은 VEX/OpenCL 로)가 이 팩에 두라고 한 자리다. VEX
+groom 팩의 설계(무거운 계산은 VEX/OpenCL 로)가 이 팩에 두라고 한 자리다. VEX
 컴파일러(vcc)와 달리 OpenCL 커널은 노드를 쿡해야만 컴파일된다 - 별도 실행
 파일이 없다(실측: `$HFS/bin` 에 OpenCL 전용 컴파일러가 없다). 그래서
 validate.py 처럼 씬 밖에서 검증할 수 없고, 이 모듈은 노드를 쿡해서 진단한다.
@@ -20,7 +20,7 @@ Houdini 22.0.368 실측:
 멀티파라미터는 기본값이 빈 항목 1개다(실측: `bindings=1`, `bindings1_name=""`)
 - @-바인딩 pragma 만 쓸 때 이걸 지우지 않으면(`bindings=0`) 코드가 완전히
 맞아도 `Binding named '' has invalid name.` 로 쿡이 막힌다. 이 두 함정이
-hair.md 가 실측한 것과 같다.
+groom 팩 설계(groom.md)가 실측한 것과 같다.
 
 `#bind` 가 가리키는 어트리뷰트가 입력에 없으면 읽기(`name`)는 조용히 0 을
 주지만(경고 `No output attribute/volume/vdb specified.` 만 남는다), 쓰기
