@@ -125,8 +125,10 @@ def write_geometry(
         verify: False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다.
         background: True 면 같은 ROP 을 별도 hython 프로세스에서 굽고 바로 돌아온다.
             긴 시퀀스(수백 프레임)는 메인 스레드 120초 제한에 걸리므로 그때 쓴다.
-            씬이 저장돼 있어야 하고(현재 경로로 다시 저장한다), 완료를 기다리지
-            않아 검증도 하지 않는다. job_status 와 probe_file 로 확인한다.
+            씬이 한 번은 저장돼 있어야 한다($HIP 을 정하려고). 저장하지 않은 변경까지
+            담은 현재 세션의 사본을 잡 디렉토리에 떠서 그 사본을 굽는다 — 사용자의
+            .hip 은 저장하지도 덮어쓰지도 않는다. 완료를 기다리지 않아 검증도 하지
+            않는다. job_status 와 probe_file 로 확인한다.
     """
     node = require_sop(path)
     note = rop.require_comment(comment)

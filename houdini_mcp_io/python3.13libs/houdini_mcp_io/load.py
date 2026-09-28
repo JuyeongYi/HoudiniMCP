@@ -344,7 +344,10 @@ def import_geometry(
     comment: str,
     name: str | None = None,
 ) -> dict[str, Any]:
-    """지오메트리 파일을 읽는 SOP 을 만들고, 쿡해서 무엇이 들어왔는지 돌려준다.
+    """디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다.
+
+    방향이 반대인 것과 헷갈리지 않는다: 씬에 있는 SOP 을 USD 스테이지로 올리는 것은
+    houdini_mcp_lop 의 `import_sop` 이다(SOP -> 스테이지). 이 툴은 파일을 읽을 뿐이다.
 
     확장자에 맞는 리더를 고른다 — `.abc` 는 Alembic SOP, `.usd` 는 USD Import
     SOP, `.gltf`/`.glb` 는 glTF SOP(펼친 지오메트리), 나머지는 File SOP. 기존

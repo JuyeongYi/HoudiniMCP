@@ -163,7 +163,8 @@ def export_alembic(
         frame_range: [start, end] 또는 [start, end, step]. 생략하면 현재 프레임만.
             Alembic 한 파일 안에 프레임들이 시간 샘플로 들어간다.
         background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            긴 범위에 쓴다. 씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다.
+            긴 범위에 쓴다. 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
+            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
     """
     require_commercial("Alembic", "write_geometry 로 .bgeo.sc 를 쓰거나 export_usd")
     node = require_sop(path)
@@ -304,7 +305,8 @@ def export_fbx(
         deforms_as_vertex_cache: True 면 Deform SOP 이 있는 오브젝트를 스킨 대신
             버텍스 캐시로 쓴다(`deformsasvcs`). frame_range 가 있어야 의미가 있다.
         background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다.
+            씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
+            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
     """
     require_commercial("FBX", "export_gltf(.glb) 나 export_usd")
     node = require_node(path)
@@ -402,6 +404,15 @@ def read_gltf(target: Path) -> dict[str, Any]:
             return int(accessors[index].get("count", 0))
         return 0
 
+    nodes = doc.get("nodes", [])
+    scene_index = doc.get("scene", 0)
+    scenes = doc.get("scenes", [])
+    scene_roots = (
+        scenes[scene_index].get("nodes", [])
+        if isinstance(scene_index, int) and 0 <= scene_index < len(scenes)
+        else []
+    )
+
     positions = 0
     triangles = 0
     primitives = 0
@@ -425,7 +436,9 @@ def read_gltf(target: Path) -> dict[str, Any]:
         "version": doc.get("asset", {}).get("version"),
         "generator": doc.get("asset", {}).get("generator"),
         "scenes": len(doc.get("scenes", [])),
-        "nodes": len(doc.get("nodes", [])),
+        "nodes": len(nodes),
+        "node_names": [n.get("name") for n in nodes[:40]],
+        "scene_roots": len(scene_roots),
         "meshes": len(doc.get("meshes", [])),
         "mesh_primitives": primitives,
         "position_count": positions,
@@ -447,7 +460,25 @@ def _source_triangles(geo: hou.Geometry) -> int | None:
     return geo.vertexCount() - 2 * polys
 
 
-def _verify_gltf(target: Path, source_triangles: int | None) -> dict[str, Any]:
+def _root_objects(container: hou.Node) -> list[hou.ObjNode]:
+    """컨테이너 바로 아래에서 같은 컨테이너의 다른 오브젝트에 부모로 걸리지 않은 오브젝트.
+
+    glTF 2.0 ROP 이 Root Object 아래에서 "뿌리" 로 보는 것들이다. 표시 플래그는
+    가리지 않는다(꺼진 null 도 뿌리 자리를 차지한다, 22.0.368 실측).
+    """
+    roots = []
+    for child in container.children():
+        if not isinstance(child, hou.ObjNode):
+            continue
+        parents = [n for n in child.inputs() if isinstance(n, hou.ObjNode) and n.parent() == container]
+        if not parents:
+            roots.append(child)
+    return roots
+
+
+def _verify_gltf(
+    target: Path, source_triangles: int | None, expected_node: str | None = None
+) -> dict[str, Any]:
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
         result["error"] = "파일이 생기지 않았습니다. ROP 에러와 출력 경로를 확인하세요."
@@ -463,6 +494,18 @@ def _verify_gltf(target: Path, source_triangles: int | None) -> dict[str, Any]:
         mismatches.append(
             {"field": "triangles", "expected": source_triangles, "actual": summary["triangles"]}
         )
+    if summary["nodes"] and summary["scene_roots"] == 0:
+        # glTF 2.0 ROP 은 뿌리 오브젝트에 메시가 없으면(null 등) scene.nodes 를 비운다
+        # (22.0.368 실측). 뷰어는 scene.nodes 만 그리므로 빈 장면으로 보인다.
+        mismatches.append({
+            "field": "scene_roots", "expected": ">0", "actual": 0,
+            "hint": "뿌리 오브젝트가 메시 없는 null 입니다. 지오메트리 오브젝트를 뿌리로 "
+                    "두거나 그 SOP 을 path 로 주세요.",
+        })
+    if expected_node is not None and expected_node not in summary["node_names"]:
+        mismatches.append({
+            "field": "node_names", "expected": expected_node, "actual": summary["node_names"],
+        })
     if summary["missing_buffers"]:
         mismatches.append({"field": "buffers", "missing": summary["missing_buffers"]})
     result.update({"reread": True, **summary, "mismatches": mismatches})
@@ -485,17 +528,20 @@ def export_gltf(
     """SOP 이나 OBJ 를 glTF ROP 으로 .gltf/.glb 로 내보내고, 파일을 읽어 확인한다.
 
     게임엔진·웹 뷰어로 보내는 기본 경로다. `/out` 에 `<노드>_gltf` glTF ROP(`gltf`)을
-    만들거나 다시 쓴다. SOP 이면 Use SOP Path 로 그 SOP 만, OBJ 면 그 오브젝트
-    (서브넷이면 그 안 전부)를 내보낸다. ROP 은 comment 를 달고 씬에 남는다.
+    만들거나 다시 쓴다. SOP 이면 Use SOP Path 로 그 SOP 만, OBJ 면 그 오브젝트와
+    그 아래 부모로 연결된 오브젝트를 내보낸다. 서브넷이면 그 안 뿌리 오브젝트가
+    하나일 때만 받는다 — Houdini glTF ROP 은 뿌리가 여럿이면 마지막 하나만 쓰기
+    때문이다(여럿이면 거절하고 대안을 알려 준다). ROP 은 comment 를 달고 씬에 남는다.
 
     검증: glTF JSON(glb 는 JSON 청크)을 읽어 메시·POSITION·삼각형 수를 세고, 소스가
     폴리곤뿐이면 삼각형 수를 대조한다(glTF 는 삼각형만 담는다). 버텍스는 UV·노멀
-    이음새에서 쪼개지므로 점 수는 대조하지 않는다. Apprentice 에서도 된다(실측).
+    이음새에서 쪼개지므로 점 수는 대조하지 않는다. OBJ 면 그 이름의 glTF 노드가
+    있는지, scene 에 뿌리 노드가 걸렸는지도 본다. Apprentice 에서도 된다(실측).
 
     KineFX 캐릭터(스켈레톤·스킨·클립)는 houdini_mcp_rig 가 맡는다.
 
     Args:
-        path: 내보낼 SOP 또는 OBJ 노드 경로. 예: /obj/castle/wall_body, /obj/props
+        path: 내보낼 SOP 또는 OBJ 노드 경로. 예: /obj/castle/wall_body, /obj/castle
         file_path: 저장할 경로. .glb(한 파일, 권장) 또는 .gltf(JSON + 옆에 .bin).
         comment: 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로.
             예: "glTF of castle props for the web viewer"
@@ -506,7 +552,8 @@ def export_gltf(
         draco_compression: True 면 Draco 로 메시를 압축한다. 받는 쪽이
             KHR_draco_mesh_compression 을 지원해야 한다.
         background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            씬이 저장돼 있어야 한다. job_status·probe_file 로 확인한다.
+            씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
+            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
     """
     node = require_node(path)
     note = rop.require_comment(comment)
@@ -532,14 +579,27 @@ def export_gltf(
         rop.set_parm_checked(driver, "soppath", node.path())
         source: dict[str, Any] = {"kind": "sop", **{k: geometry_summary(geo)[k] for k in SOURCE_KEYS}}
     else:
+        # Root Object 를 항상 그 노드 자신으로 건다. glTF 2.0 ROP(22.0.368)은
+        # Root Object 바로 아래 뿌리 오브젝트 중 **마지막 하나만** 쓰고 Objects
+        # 패턴은 무시한다(실측). 예전처럼 objpath=/obj, objects=<이름> 으로 걸면
+        # /obj 에 null 하나만 더 있어도 그 null 만 나가 메시가 0 개가 됐다.
+        # 잎 오브젝트면 그 자신이 유일한 뿌리라 안전하다(부모로 걸린 자식도 따라 나간다).
+        if isinstance(node, hou.ObjNode) and any(
+            isinstance(child, hou.ObjNode) for child in node.children()
+        ):
+            roots = _root_objects(node)
+            if len(roots) > 1:
+                names = ", ".join(r.name() for r in roots[:8])
+                raise ValueError(
+                    f"{path} 아래 뿌리 오브젝트가 {len(roots)} 개입니다({names}). "
+                    f"Houdini glTF ROP 은 Root Object 아래 뿌리 오브젝트 중 마지막 하나만 "
+                    f"쓰므로 나머지가 조용히 빠집니다. 오브젝트마다 따로 export_gltf 를 "
+                    f"부르거나, 한 지오메트리 오브젝트에 부모로 연결하거나, Object Merge "
+                    f"SOP 으로 모은 SOP 을 path 로 주세요."
+                )
         rop.set_parm_checked(driver, "usesoppath", 0)
-        has_objects = any(isinstance(child, hou.ObjNode) for child in node.children())
-        if has_objects:
-            rop.set_parm_checked(driver, "objpath", node.path())
-            rop.set_parm_checked(driver, "objects", "*")
-        else:
-            rop.set_parm_checked(driver, "objpath", node.parent().path())
-            rop.set_parm_checked(driver, "objects", node.name())
+        rop.set_parm_checked(driver, "objpath", node.path())
+        rop.set_parm_checked(driver, "objects", "*")
         source = {"kind": "object"}
     rop.set_parm_checked(driver, "exportmaterials", 1 if export_materials else 0)
     rop.set_parm_checked(driver, "usedracocompression", 1 if draco_compression else 0)
@@ -560,7 +620,13 @@ def export_gltf(
 
     rop.render_foreground(driver, f"{node.path()} glTF 내보내기")
     # Draco 로 압축하면 POSITION 접근자는 그대로지만 대조 기준을 믿기 어렵다.
-    verification = _verify_gltf(target, None if draco_compression else source_triangles)
+    # OBJ 를 줬으면 그 이름의 glTF 노드가 있어야 한다(다른 오브젝트가 대신 나가는 ROP 버그 감시).
+    expected_node = (
+        node.name()
+        if isinstance(node, hou.ObjNode) and not any(isinstance(c, hou.ObjNode) for c in node.children())
+        else None
+    )
+    verification = _verify_gltf(target, None if draco_compression else source_triangles, expected_node)
     return {
         **base,
         "file": target.as_posix(),

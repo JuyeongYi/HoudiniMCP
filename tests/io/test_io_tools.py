@@ -170,6 +170,15 @@ class IoToolsTest(unittest.TestCase):
         self.assertEqual(gltf["container"], "glb")
         self.assertTrue(self.result["gltf_obj"]["verified"])
 
+    def test_gltf_object_export_ignores_sibling_null(self) -> None:
+        # 회귀: /obj 에 null 이 있으면 OBJ 내보내기가 메시 0 개였다(ROP 이 마지막 뿌리만 쓴다).
+        obj = self.result["gltf_obj"]
+        self.assertEqual(obj["meshes"], 1)
+        self.assertEqual(obj["node_names"], ["castle"])
+        self.assertEqual(obj["objpath"], "/obj/castle")
+        self.assertIn("뿌리 오브젝트가 2 개", self.result["gltf_multi_root"]["error"])
+        self.assertEqual(self.result["gltf_single_root"], {"verified": True, "meshes": 1})
+
     def test_alembic_fbx_license(self) -> None:
         if self.result["license"].startswith("Apprentice"):
             self.assertTrue(self.result["abc"]["refused"])

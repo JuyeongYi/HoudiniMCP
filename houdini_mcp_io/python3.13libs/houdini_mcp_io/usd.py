@@ -266,7 +266,8 @@ def export_usd(
             `/<SOP 이름>`(set_metadata=True 일 때), LOP 은 ROP 기본 동작을 따른다.
         run_usdchecker: True 면 $HFS/bin/usdchecker 로 규격 검사까지 돌린다.
         background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            씬이 저장돼 있어야 한다. job_status 와 probe_file 로 확인한다.
+            씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
+            굽고 사용자의 .hip 은 저장하지 않는다). job_status 와 probe_file 로 확인한다.
     """
     node = require_node(path)
     note = rop.require_comment(comment)

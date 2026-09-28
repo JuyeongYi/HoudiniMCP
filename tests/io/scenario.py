@@ -157,8 +157,7 @@ def main() -> int:
     out["write_empty"] = {"all_verified": stl["all_verified"] if stl else None}
 
     # 앞선 툴 호출로 세션은 이미 "저장 안 됨" 이다(테스트가 단정한다). 사용자 .hip 은
-    # 그대로여야 하고 그 표시도 남아야 한다. /obj 에 표시용 노드를 더 만들지 않는다 -
-    # OBJ null 하나가 있으면 뒤의 export_gltf(/obj/castle) 가 메시를 못 담는다(실측).
+    # 그대로여야 하고 그 표시도 남아야 한다.
     hip_before = _hip_state()
     # $HIP 으로 건다: 백그라운드가 사본을 읽은 뒤 setName 으로 $HIP 을 되돌려야
     # tmp/bg 에 쓴다(되돌리지 못하면 잡 디렉토리 아래에 쓴다).
@@ -225,9 +224,34 @@ def main() -> int:
         out["gltf"] = {"verified": gltf["verified"],
                        "triangles": gltf["verification"].get("triangles"),
                        "container": gltf["verification"].get("container")}
+    # 회귀: /obj 에 null 이 castle 보다 뒤에 있으면 glTF ROP(objpath=/obj) 은 마지막
+    # 뿌리인 null 만 쓰고 Objects 패턴을 무시해 메시가 0 개가 됐다(22.0.368 실측).
+    marker = hou.node("/obj").createNode("null", "gltf_marker")
     gltf_obj = run("export_gltf", path=castle.path(), file_path=f"{tmp.as_posix()}/gltf/castle.gltf",
                    comment="Regression glTF object export")
-    out["gltf_obj"] = {"verified": gltf_obj["verified"]} if gltf_obj else None
+    out["gltf_obj"] = (
+        {"verified": gltf_obj["verified"],
+         "meshes": gltf_obj["verification"].get("meshes"),
+         "node_names": gltf_obj["verification"].get("node_names"),
+         "objpath": hou.node(gltf_obj["rop"]).parm("objpath").eval()}
+        if gltf_obj else None
+    )
+    # 뿌리 오브젝트가 여럿인 서브넷은 ROP 이 하나만 쓰므로 거절해야 한다.
+    props = hou.node("/obj").createNode("subnet", "gltf_props")
+    for prop_name in ("prop_a", "prop_b"):
+        props.createNode("geo", prop_name).createNode("box", "prop_box")
+    multi = run("export_gltf", expect_error="뿌리 오브젝트", path=props.path(),
+                file_path=f"{tmp.as_posix()}/gltf/props.glb", comment="Regression multi-root subnet")
+    out["gltf_multi_root"] = multi
+    props.node("prop_b").destroy()
+    single_root = run("export_gltf", path=props.path(), file_path=f"{tmp.as_posix()}/gltf/props.glb",
+                      comment="Regression single-root subnet")
+    out["gltf_single_root"] = (
+        {"verified": single_root["verified"], "meshes": single_root["verification"].get("meshes")}
+        if single_root else None
+    )
+    props.destroy()
+    marker.destroy()
 
     # --- Alembic / FBX (Apprentice 면 거절) ----------------------------------
     if apprentice:
