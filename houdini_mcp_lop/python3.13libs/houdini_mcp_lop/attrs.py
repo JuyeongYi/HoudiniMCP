@@ -9,10 +9,12 @@
 
 from __future__ import annotations
 
+import difflib
 from typing import Any
 
 from houdini_mcp import tool, undoable
 
+from ._schemas import api_attribute, close_type_names
 from .usdcommon import (
     attr_spec,
     author_attributes,
@@ -152,9 +154,13 @@ def set_usd_attribute(
 
     편집이 노드로 남으므로 재쿡·Undo·씬 저장이 자연스럽고, 사용자가 무엇이
     쓰였는지 코드로 볼 수 있다. `lop` 의 하류 연결은 새 노드 뒤로 다시 이어진다.
+    호출마다 노드가 하나 생긴다(편집 하나 = 노드 하나 = Undo 하나).
 
-    이미 있는 어트리뷰트면 타입을 따라간다. 새로 만드는 것이면 `type_name` 이
-    필요하다.
+    이미 있는 어트리뷰트면 타입을 따라간다. 없는 것이면 API 스키마 정의에서 타입을
+    찾아 쓰고(예: inputs:shaping:cone:angle -> ShapingAPI 의 float), 그래도
+    없으면 `type_name` 이 필요하다. 속성 이름과 타입은 usd_schema_info 로 찾는다.
+    이 툴은 API 스키마를 적용하지 않는다 - 라이트의 셰이핑·섀도는 set_light 가
+    API 까지 적용한다.
 
     Args:
         lop: 편집의 입력이 될 LOP 노드 경로. 네트워크를 주면 디스플레이 노드.
@@ -163,7 +169,7 @@ def set_usd_attribute(
         value: 넣을 값. 벡터와 배열은 리스트로. 예: 2.5, [1,0,0], [[0,0,0],[1,1,1]]
         comment: 이 편집이 왜 필요한지. 노드 코멘트로 남는다. 영어로 쓴다.
         type_name: 새 어트리뷰트를 만들 때의 USD 타입. 예: double, float3,
-            token, float3[], asset
+            token, float3[], asset, color3f. 이미 있는 어트리뷰트면 무시한다.
         frame: 값을 이 시각의 시간 샘플로 건다. 생략하면 default 값.
         node_name: 만들 노드 이름. 생략하면 어트리뷰트 이름에서 짓는다.
     """
@@ -173,21 +179,36 @@ def set_usd_attribute(
     prim = prim_at(stage_of(node, frame), primpath)
 
     attr = prim.GetAttribute(name)
+    schema_hint = None
     if attr:
         resolved_type = str(attr.GetTypeName())
-    else:
-        if not type_name:
-            raise ValueError(
-                f"{primpath} 에 {name!r} 어트리뷰트가 없습니다. 새로 만들려면 "
-                f"type_name 을 주세요(예: double, float3, token, float3[])."
-            )
+    elif type_name:
         if not Sdf.ValueTypeNames.Find(type_name):
             raise ValueError(
-                f"그런 USD 타입이 없습니다: {type_name!r}. "
-                f"double, float, float3, double3, token, string, bool, int, "
-                f"asset, float3[] 같은 이름을 씁니다."
+                f"그런 USD 타입이 없습니다: {type_name!r}. 가까운 것: "
+                f"{', '.join(close_type_names(type_name)) or '(없음)'}. "
+                f"double, float, float3, double3, color3f, token, string, bool, "
+                f"int, asset, float3[] 같은 이름을 씁니다."
             )
         resolved_type = type_name
+    else:
+        # 적용되지 않은 API 스키마의 속성이면 스키마 정의에서 타입을 얻는다.
+        defined = api_attribute(name)
+        if not defined:
+            known = [a.GetName() for a in prim.GetAttributes()]
+            close = difflib.get_close_matches(name, known, n=5, cutoff=0.5)
+            raise ValueError(
+                f"{primpath} 에 {name!r} 어트리뷰트가 없습니다. "
+                f"비슷한 이름: {', '.join(close) or '(없음)'}. 새로 만들려면 "
+                f"type_name 을 주세요(예: double, float3, token, float3[]). "
+                f"스키마 속성 이름과 타입은 usd_schema_info 로 찾습니다."
+            )
+        resolved_type = defined[0]["type"]
+        schema_hint = {
+            "defined_by": [d["api"] for d in defined],
+            "note": "프림에 적용되지 않은 API 스키마의 속성입니다. API 가 붙기 "
+            "전에는 렌더러가 무시할 수 있습니다.",
+        }
 
     spec = [attr_spec(str(prim.GetPath()), name, resolved_type, value, frame)]
 
@@ -207,5 +228,6 @@ def set_usd_attribute(
             "attribute_type": resolved_type,
             "value": jsonify(result.Get(time)) if result else None,
             "rewired": created["rewired"],
+            "schema": schema_hint,
         },
     )

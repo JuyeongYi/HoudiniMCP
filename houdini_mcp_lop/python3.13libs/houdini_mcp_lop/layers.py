@@ -71,10 +71,12 @@ def layer_stack(lop: str = DEFAULT_LOP, include_session: bool = False) -> dict[s
         brief["prim_specs"] = len(entry.layer.rootPrims)
         layers.append(brief)
 
+    # sublayer 처럼 편집 레이어가 없는 노드는 activeLayer() 가 None 이다(실측).
+    active = node.activeLayer()
     result: dict[str, Any] = {
         "lop": node.path(),
         "root_layer": root.identifier,
-        "active_layer": node.activeLayer().identifier,
+        "active_layer": active.identifier if active else None,
         "count": len(layers),
         "layers": layers,
     }
@@ -104,7 +106,8 @@ def layer_contents(
     Args:
         lop: LOP 노드 또는 LOP 네트워크 경로.
         identifier: 레이어 identifier. layer_stack 이나 prim_origin 이 돌려준
-            것을 그대로 넣는다. 비우면 그 LOP 노드의 active layer.
+            것을 그대로 넣는다. 비우면 그 LOP 노드의 active layer(편집 레이어가
+            없는 노드면 루트 레이어).
         primpath: 이 프림 스펙만 본다. 생략하면 레이어 전체.
         max_chars: 돌려줄 텍스트 길이 상한.
     """
@@ -123,7 +126,8 @@ def layer_contents(
                 f"지금 열린 것: {', '.join(known[:10])}"
             )
     else:
-        layer = node.activeLayer()
+        # sublayer 처럼 편집 레이어가 없는 노드는 activeLayer() 가 None 이다.
+        layer = node.activeLayer() or stage.GetRootLayer()
 
     if primpath:
         spec = layer.GetPrimAtPath(primpath)

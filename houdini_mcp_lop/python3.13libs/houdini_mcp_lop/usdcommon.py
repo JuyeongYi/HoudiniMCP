@@ -1,10 +1,12 @@
 """LOP 툴들이 공유하는 헬퍼. 여기에는 툴이 없다.
 
-핵심은 셋이다.
+핵심은 다섯이다.
 
     resolve_lop / stage_of   어느 LOP 노드의 어느 스테이지를 볼 것인가
     jsonify                  pxr 값(Gf, Vt, Sdf)을 JSON 으로 나갈 수 있게
     author_python            씬을 바꾸는 값 쓰기를 pythonscript LOP 로
+    insert_lop / place_lop   편집 노드를 하류 연결을 살려 끼워 넣기
+    set_usd_parm             USD 속성 이름으로 LOP 파라미터 걸기(_control 포함)
 
 **값을 쓰는 방법에 대하여.** `hou.LopNode.editableStage()` 는 Python LOP 의 쿡
 안에서만 유효하다. 일반 LOP 노드에서 부르면 예외도 없이 `None` 이 온다(실측).
@@ -19,6 +21,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 from typing import Any
 
@@ -264,6 +267,49 @@ def insert_lop(
     return node, rewired
 
 
+def resolve_target(path: str) -> tuple[hou.Node, hou.LopNode | None]:
+    """새 LOP 노드를 둘 곳. (부모 네트워크, 입력이 될 LOP 노드 또는 None).
+
+    LOP 노드를 주면 그 뒤에 끼운다. LOP 네트워크를 주면 디스플레이 노드 뒤에
+    끼우고, 네트워크가 비어 있으면(디스플레이 노드가 없으면) 입력 없이 만든다 -
+    빈 /stage 에 처음 카메라나 SOP 지오메트리를 들여올 때가 그렇다.
+    """
+    node = hou.node(path)
+    if node is None:
+        raise ValueError(
+            f"그런 노드가 없습니다: {path}. "
+            f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+        )
+    if isinstance(node, hou.LopNode):
+        return node.parent(), node
+    if node.childTypeCategory() == hou.lopNodeTypeCategory():
+        return node, node.displayNode()
+    raise ValueError(
+        f"{path} 은 LOP 노드도 LOP 네트워크도 아닙니다(타입 {node.type().name()}). "
+        f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+    )
+
+
+def place_lop(
+    target: str, type_name: str, name: str, comment: str
+) -> tuple[hou.LopNode, list[str]]:
+    """`target` 뒤에 노드를 끼우거나, 빈 네트워크면 입력 없이 만든다.
+
+    insert_lop 과 같은 규칙(코멘트, splice, 디스플레이 플래그)을 따른다. 입력이
+    없는 경우에는 새 노드가 디스플레이 노드가 된다.
+    """
+    parent, source = resolve_target(target)
+    if source is not None:
+        return insert_lop(source, type_name, name, comment)
+
+    node = parent.createNode(type_name, name)
+    node.setComment(comment)
+    node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
+    node.setDisplayFlag(True)
+    node.moveToGoodPosition()
+    return node, []
+
+
 def author_python(
     lop: hou.LopNode,
     name: str,
@@ -281,6 +327,9 @@ for item in spec:
     prim = stage.GetPrimAtPath(item["prim"])
     if not prim:
         raise hou.NodeError("No such prim: " + item["prim"])
+
+    if item.get("apply") and not prim.HasAPI(item["apply"]):
+        prim.ApplyAPI(item["apply"])
 
     attr = prim.GetAttribute(item["name"])
     if not attr:
@@ -304,22 +353,32 @@ for item in spec:
 '''
 """어트리뷰트를 거는 pythonscript 본문.
 
-`spec` 은 {prim, name, type, value, time} 딕셔너리의 리스트다. 라이트 속성도
-결국 어트리뷰트라서 lights 모듈이 이 경로를 그대로 쓴다.
+`spec` 은 {prim, name, type, value, time, apply?} 딕셔너리의 리스트다. 라이트
+속성도 결국 어트리뷰트라서 lights 모듈이 이 경로를 그대로 쓴다. `apply` 가 있으면
+그 API 스키마(예: ShapingAPI)를 먼저 적용한다 - 셰이핑·섀도 속성은 API 가 붙어
+있어야 렌더러가 읽는다. `hou.NodeError` 가 쿡 에러로 노드에 뜬다.
 """
 
 
 def attr_spec(
-    primpath: str, name: str, type_name: str, value: Any, time: float | None = None
+    primpath: str,
+    name: str,
+    type_name: str,
+    value: Any,
+    time: float | None = None,
+    apply: str | None = None,
 ) -> dict[str, Any]:
     """SET_ATTR_BODY 가 먹는 항목 하나."""
-    return {
+    spec = {
         "prim": primpath,
         "name": name,
         "type": type_name,
         "value": value,
         "time": time,
     }
+    if apply:
+        spec["apply"] = apply
+    return spec
 
 
 def author_attributes(
@@ -341,3 +400,178 @@ def node_report(node: hou.LopNode, extra: dict[str, Any] | None = None) -> dict[
     if extra:
         report.update(extra)
     return report
+
+
+# ---- USD 이름으로 LOP 파라미터 걸기 ------------------------------------
+
+CONTROL_SUFFIX = "_control"
+"""LOP 파라미터마다 붙는 짝 메뉴의 접미사. set / setnotauthored / block / none 등.
+
+`none` 이면 값을 아무리 넣어도 스테이지에 쓰이지 않는다. 섀도 속성
+(`inputs:shadow:*`)과 Karma 전용 속성은 기본값이 `none` 이다(22.0.368 실측).
+짝 이름은 USD 이름에 접미사를 붙여 **인코딩한 것**이다:
+`hou.text.encode("inputs:intensity_control")` -> `xn__inputsintensity_control_jeb`.
+"""
+
+
+def usd_parm_names(node: hou.Node) -> dict[str, str]:
+    """노드의 파라미터 이름 -> 디코딩한 USD 이름. `_control` 짝은 뺀다."""
+    names: dict[str, str] = {}
+    for parm_tuple in node.parmTuples():
+        name = parm_tuple.name()
+        decoded = hou.text.decode(name) if name.startswith("xn__") else name
+        if decoded.endswith(CONTROL_SUFFIX):
+            continue
+        names[name] = decoded
+    return names
+
+
+def _parm_hint(node: hou.Node, usd_name: str) -> str:
+    """없는 USD 이름을 받았을 때 가까운 이름을 인코딩 규칙과 함께 알려 준다."""
+    decoded = sorted(set(usd_parm_names(node).values()))
+    close = difflib.get_close_matches(usd_name, decoded, n=5, cutoff=0.5)
+    listed = ", ".join(
+        f"{name} (parm {hou.text.encode(name)})" for name in close
+    ) or "(비슷한 것 없음)"
+    return (
+        f"{node.type().name()} 에 USD 속성 {usd_name!r} 에 해당하는 파라미터가 "
+        f"없습니다. LOP 파라미터 이름은 USD 이름을 punycode 로 인코딩한 것입니다"
+        f"(hou.text.encode: {usd_name!r} -> {hou.text.encode(usd_name)!r}). "
+        f"가까운 것: {listed}. 이 노드 종류에 없는 속성이면 set_usd_attribute 로 "
+        f"스테이지에 직접 거세요."
+    )
+
+
+def set_usd_parm(node: hou.Node, usd_name: str, value: Any) -> dict[str, Any]:
+    """USD 속성 이름으로 LOP 파라미터를 걸고, 짝 `_control` 을 set 으로 올린다.
+
+    인코딩된 이름(`xn__inputsintensity_i0a`)을 하드코딩하지 않고
+    `hou.text.encode` 로 만든다. 벡터는 `parmTuple` 로 건다. 무엇을 걸었는지
+    (인코딩된 이름, control 전후) 돌려준다.
+    """
+    encoded = hou.text.encode(usd_name)
+    if isinstance(value, (list, tuple)):
+        target = node.parmTuple(encoded)
+        if target is None:
+            raise ValueError(_parm_hint(node, usd_name))
+        if len(target) != len(value):
+            raise ValueError(
+                f"{usd_name!r} 는 값이 {len(target)} 개인 파라미터입니다. "
+                f"받은 값: {list(value)!r}"
+            )
+        target.set(tuple(value))
+    else:
+        target = node.parm(encoded)
+        if target is None:
+            tuple_parm = node.parmTuple(encoded)
+            if tuple_parm is not None:
+                raise ValueError(
+                    f"{usd_name!r} 는 벡터 파라미터입니다. 리스트로 주세요 "
+                    f"(성분 {len(tuple_parm)} 개)."
+                )
+            raise ValueError(_parm_hint(node, usd_name))
+        target.set(value)
+
+    report: dict[str, Any] = {"usd": usd_name, "parm": encoded, "control": None}
+    control = node.parm(hou.text.encode(usd_name + CONTROL_SUFFIX))
+    if control is not None:
+        before = control.evalAsString()
+        if before != "set":
+            control.set("set")
+        report["control"] = {"parm": control.name(), "was": before, "now": "set"}
+    return report
+
+
+# ---- 프림 선택과 바운드 --------------------------------------------------
+
+
+def expand_pattern(
+    node: hou.LopNode, pattern: str, include_inactive: bool = True
+) -> list[str]:
+    """Houdini 프림 패턴을 실제 프림 경로 목록으로. 비면 무엇을 할지 알려 준다."""
+    rule = hou.LopSelectionRule()
+    rule.setPathPattern(pattern)
+    rule.setTraversalDemands(
+        hou.lopTraversalDemands.NoDemands
+        if include_inactive
+        else hou.lopTraversalDemands.Default
+    )
+    try:
+        paths = [str(p) for p in rule.expandedPaths(node)]
+    except hou.Error as exc:
+        raise ValueError(
+            f"패턴을 풀지 못했습니다: {pattern!r} ({exc}). "
+            f"'/world/ball' 이나 '/world/**' 이나 '%type:Mesh' 같은 형태로 주세요."
+        ) from exc
+    if not paths:
+        raise ValueError(
+            f"{node.path()} 스테이지에서 {pattern!r} 에 맞는 프림이 없습니다. "
+            f"find_prims 나 list_prims 로 실제 경로를 먼저 확인하세요."
+        )
+    return paths
+
+
+def world_bound(stage, paths: list[str], frame: float | None = None):
+    """프림들의 월드 바운드 합. [min, max, center, radius] 또는 비었으면 None.
+
+    radius 는 바운드 대각선의 절반 - 이 구 하나가 대상을 전부 담는다.
+    """
+    from pxr import Gf, Usd, UsdGeom
+
+    time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
+    cache = UsdGeom.BBoxCache(time, [UsdGeom.Tokens.default_, UsdGeom.Tokens.render])
+    total = Gf.Range3d()
+    for path in paths:
+        prim = (
+            stage.GetPseudoRoot() if path in ("", "/") else stage.GetPrimAtPath(path)
+        )
+        if not prim:
+            continue
+        rng = cache.ComputeWorldBound(prim).ComputeAlignedRange()
+        if not rng.IsEmpty():
+            total.UnionWith(rng)
+    if total.IsEmpty():
+        return None
+    lo, hi = total.GetMin(), total.GetMax()
+    center = (lo + hi) * 0.5
+    radius = max((hi - lo).GetLength() * 0.5, 1e-6)
+    return [list(lo), list(hi), list(center), radius]
+
+
+def up_vector(stage) -> tuple[float, float, float]:
+    """스테이지 up axis 의 단위 벡터. Houdini 기본은 Y 다."""
+    from pxr import UsdGeom
+
+    if UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z:
+        return (0.0, 0.0, 1.0)
+    return (0.0, 1.0, 0.0)
+
+
+def look_at_rotation(eye, target, up) -> list[float]:
+    """-Z 축이 eye 에서 target 을 보게 하는 회전 [rx, ry, rz] (도, xyz 순서).
+
+    카메라와 라이트 모두 로컬 -Z 로 본다. LOP 의 기본 변환 순서(srt, xyz)와 같은
+    순서로 뽑는다(22.0.368 실측: +Z 에서 원점을 보면 [0, 0, 0]).
+    """
+    matrix = hou.hmath.buildRotateLookAt(
+        hou.Vector3(eye), hou.Vector3(target), hou.Vector3(up)
+    )
+    return list(matrix.extractRotates(transform_order="srt", rotate_order="xyz"))
+
+
+def set_xform_parms(
+    node: hou.Node, translate: list[float] | None, rotate: list[float] | None
+) -> None:
+    """LOP 의 변환 파라미터(tx..rz)를 건다. 벡터는 성분 이름으로 건다."""
+    for values, parms in (
+        (translate, ("tx", "ty", "tz")),
+        (rotate, ("rx", "ry", "rz")),
+    ):
+        if values is None:
+            continue
+        if len(values) != 3:
+            raise ValueError(
+                f"translate 와 rotate 는 값이 셋이어야 합니다: {values!r}"
+            )
+        for value, parm in zip(values, parms):
+            node.parm(parm).set(float(value))

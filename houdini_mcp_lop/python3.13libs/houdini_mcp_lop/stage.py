@@ -10,7 +10,7 @@ LOP 노드의 파라미터는 보지 않는다 - 파라미터는 컴포지션 �
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
@@ -27,6 +27,12 @@ from .usdcommon import (
 
 DEFAULT_LOP = "/stage"
 """LOP 네트워크 기본 경로. 네트워크를 주면 디스플레이 노드의 스테이지를 본다."""
+
+Traversal = Literal["default", "all", "defined", "active", "loaded"]
+"""find_prims 의 순회 조건. hou.lopTraversalDemands 에 대응한다."""
+
+MAX_PROTOTYPES = 20
+"""prim_info 가 PointInstancer 의 프로토타입 경로를 돌려줄 상한."""
 
 
 def _predicate(include_inactive: bool, include_unloaded: bool):
@@ -146,7 +152,7 @@ def find_prims(
     lop: str = DEFAULT_LOP,
     pattern: str = "/**",
     limit: int = 200,
-    traversal: str = "default",
+    traversal: Traversal = "default",
 ) -> dict[str, Any]:
     """Houdini 의 프림 패턴으로 프림을 찾는다.
 
@@ -161,9 +167,9 @@ def find_prims(
 
     Args:
         lop: LOP 노드 또는 LOP 네트워크 경로.
-        pattern: 프림 패턴.
+        pattern: 프림 패턴. 예: "/world/**", "%type:Mesh", "/world/** & %kind:component"
         limit: 돌려줄 프림 수 상한.
-        traversal: 순회 조건. "default"(활성·정의·로드됨), "all"(전부),
+        traversal: 순회 조건. "default"(활성·정의·로드됨), "all"(비활성 포함 전부),
             "defined", "active", "loaded" 중 하나.
     """
     node = resolve_lop(lop)
@@ -218,13 +224,15 @@ def prim_info(
     """프림 하나의 전부 - 타입, 스키마, 가시성, 바운드, 머티리얼 바인딩, 배리언트.
 
     컴포지션이 끝난 뒤의 상태다. 값이 어디서 왔는지 알고 싶으면 prim_origin 을
-    쓴다.
+    쓴다. 배리언트 셋은 `variant_sets` 에 선택지와 현재 선택이 함께 나온다 -
+    바꾸려면 set_variant. PointInstancer 면 `instancer` 에 프로토타입과 인스턴스
+    수가 붙는다. 타입·API 스키마가 정의하는 속성 전체는 usd_schema_info 로 본다.
 
     Args:
         lop: LOP 노드 또는 LOP 네트워크 경로.
         primpath: 프림 경로. 예: /world/ball
         include_attributes: True 면 어트리뷰트 이름과 값이 있는지 여부를 함께
-            준다. 값 자체는 get_attribute 로 읽는다.
+            준다. 값 자체는 get_usd_attribute 로 읽는다.
         frame: 이 프레임에서 쿡한 스테이지를 본다.
     """
     from pxr import Usd, UsdGeom, UsdShade
@@ -266,6 +274,17 @@ def prim_info(
     xformable = UsdGeom.Xformable(prim)
     if xformable:
         info["xform_ops"] = [op.GetOpName() for op in xformable.GetOrderedXformOps()]
+
+    if prim.IsA(UsdGeom.PointInstancer):
+        instancer = UsdGeom.PointInstancer(prim)
+        time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
+        prototypes = [str(p) for p in instancer.GetPrototypesRel().GetTargets()]
+        indices = instancer.GetProtoIndicesAttr().Get(time)
+        info["instancer"] = {
+            "prototype_count": len(prototypes),
+            "prototypes": prototypes[:MAX_PROTOTYPES],
+            "instance_count": len(indices) if indices is not None else 0,
+        }
 
     binding = UsdShade.MaterialBindingAPI(prim)
     if binding:

@@ -7,11 +7,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, get_args
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base import paths
 
+from . import _paths as paths
 from .usdcommon import (
     arc_brief,
     insert_lop,
@@ -23,15 +23,22 @@ from .usdcommon import (
 
 DEFAULT_LOP = "/stage"
 
-REF_TYPES = ("file", "payload", "prim", "inherit", "specialize")
+ReferenceType = Literal["file", "payload", "prim", "inherit", "specialize"]
 """`reference` LOP 의 reftype 토큰. 실측으로 확인한 것 그대로다."""
+
+REF_TYPES = get_args(ReferenceType)
+
+ArcType = Literal[
+    "reference", "payload", "variant", "inherit", "specialize", "relocate", "root"
+]
+"""`Pcp.ArcType*.displayName` 값(22.0.368 실측)."""
 
 
 @tool()
 def composition_arcs(
     lop: str = DEFAULT_LOP,
     primpath: str = "/",
-    arc_types: list[str] | None = None,
+    arc_types: list[ArcType] | None = None,
     include_ancestral: bool = True,
 ) -> dict[str, Any]:
     """이 프림에 걸린 컴포지션 아크 전부 - 무엇이 어디서 끌려왔는가.
@@ -43,7 +50,8 @@ def composition_arcs(
     Args:
         lop: LOP 노드 또는 LOP 네트워크 경로.
         primpath: 프림 경로.
-        arc_types: 이 종류만 본다. 예: ["reference", "payload", "variant"]
+        arc_types: 이 종류만 본다. reference, payload, variant, inherit,
+            specialize, relocate, root 중에서. 예: ["reference", "variant"].
             생략하면 전부.
         include_ancestral: False 면 상위에서 상속된 아크를 뺀다. 이 프림에
             직접 걸린 것만 보고 싶을 때.
@@ -76,37 +84,6 @@ def composition_arcs(
 
 
 @tool()
-def list_variants(lop: str = DEFAULT_LOP, primpath: str = "/") -> dict[str, Any]:
-    """프림의 배리언트 셋과 각각의 선택지, 현재 선택.
-
-    배리언트는 USD 에서 값이 통째로 갈리는 지점이다. 값이 이상하면 어느 배리언트가
-    골라져 있는지부터 본다.
-
-    Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로.
-    """
-    node = resolve_lop(lop)
-    prim = prim_at(stage_of(node), primpath)
-
-    variant_sets = prim.GetVariantSets()
-    sets = {}
-    for name in variant_sets.GetNames():
-        vset = variant_sets.GetVariantSet(name)
-        sets[name] = {
-            "variants": list(vset.GetVariantNames()),
-            "selection": vset.GetVariantSelection() or None,
-        }
-
-    return {
-        "lop": node.path(),
-        "path": str(prim.GetPath()),
-        "count": len(sets),
-        "variant_sets": sets,
-    }
-
-
-@tool()
 @undoable("Set variant")
 def set_variant(
     lop: str,
@@ -118,6 +95,7 @@ def set_variant(
 ) -> dict[str, Any]:
     """배리언트를 고른다. `setvariant` LOP 을 끼워 넣는다.
 
+    어떤 배리언트 셋과 선택지가 있는지는 prim_info 의 `variant_sets` 로 본다.
     고른 뒤 스테이지를 다시 읽어 실제 선택과 프림 수 변화를 함께 돌려준다.
 
     Args:
@@ -173,7 +151,7 @@ def add_reference(
     primpath: str,
     comment: str,
     file_path: str | None = None,
-    reference_type: str = "file",
+    reference_type: ReferenceType = "file",
     source_prim: str | None = None,
     create_prims: bool = True,
     node_name: str | None = None,
