@@ -232,15 +232,18 @@ def export_cop_layers(
         type_info = _type_info(node, index)
         raw, reason = _raw_flag(color, type_info)
         rop.parm("raw1").set(1 if raw else 0)
-        if not raw:
-            rop.parm("colorconversion").set("ocio")
-
+        # ROP 을 재사용할 때마다 매번 명시적으로 건다 - 이전 호출에서 켠 값이
+        # 이번 호출(예: resolution 생략)에 남아 있으면 안 된다(감사 지적).
+        rop.parm("colorconversion").set("raw" if raw else "ocio")
+        rop.parm("setres").set(1 if resolution else 0)
         if resolution:
-            rop.parm("setres").set(1)
             rop.parm("res1").set(int(resolution[0]))
             rop.parm("res2").set(int(resolution[1]))
 
-        target = file_pattern.format(output=out_name) if per_output else file_pattern
+        # str.format 은 file_pattern 안의 다른 중괄호(Houdini 토큰이 아니라
+        # 사용자 패턴에 우연히 섞인 것)에도 반응해 알 수 없는 KeyError 를 낸다.
+        # "{output}" 하나만 노려 바꾼다.
+        target = file_pattern.replace("{output}", out_name) if per_output else file_pattern
         rop.parm("copoutput").set(_to_parm(target))
         rop.parm("mkpath").set(1)
 

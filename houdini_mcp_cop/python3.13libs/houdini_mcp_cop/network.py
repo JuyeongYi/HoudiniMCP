@@ -135,7 +135,9 @@ def _require_cop_network(path: str) -> hou.Node:
 
 @tool()
 def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
-    """copnet 하나를 훑어 연결 실수를 모아 알린다.
+    """copnet 하나를 훑어 연결 실수를 모아 알린다. subnet/block 안에 중첩된 COP
+    노드도 재귀적으로 본다(직속 자식만 보면 한 단계 아래가 깨져 있어도 ok=True 가
+    나올 수 있다).
 
     본다:
     - 각 노드의 쿡 에러·경고 (`cook=True` 면 먼저 쿡해서 최신 상태로 만든다)
@@ -154,7 +156,23 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
             마지막으로 쿡된 상태(캐시)만 본다 - 빠르지만 오래된 에러일 수 있다.
     """
     net = _require_cop_network(path)
-    nodes = [child for child in net.children() if child.type().category().name() == "Cop"]
+    # 직속 자식만이 아니라 subnet/block 처럼 사용자가 실제로 만든 중첩 네트워크
+    # 안의 COP 노드도 본다(감사 지적: 조용히 건너뛰면 ok=True 가 거짓 안전을 준다).
+    # recurse_in_locked_nodes=False 가 중요하다 - worleynoise 같은 원자적 COP
+    # 노드도 내부적으로 opencl/input/output 서브네트워크를 갖지만(잠겨 있다,
+    # isEditable()==False), 그건 구현 디테일이지 사용자가 이은 노드가 아니다.
+    # 실측(Houdini 22.0.368): recurse_in_locked_nodes=True 로 두면 worleynoise
+    # 하나가 3개 노드로 부풀어 node_count 가 틀어진다.
+    # subnet 마다 자동으로 생기는 인터페이스 프록시 노드(타입 이름 "input"/"output")도
+    # 뺀다 - 사용자가 이은 노드가 아니라 subnet 경계 그 자체이고, 실측(Houdini
+    # 22.0.368)으로 subnet 외부 입력이 안 이어진 채로도 "outputs" 가 "inputs" 를
+    # 기본 통과 연결로 물고 있는데, 이 기본 연결에서조차 isInputCompatible 이
+    # 같은 타입(RGBA -> RGBA)을 False 로 돌려준다 - 거짓 type_mismatch 가 난다.
+    nodes = [
+        child for child in net.allSubChildren(recurse_in_locked_nodes=False)
+        if child.type().category().name() == "Cop"
+        and child.type().name() not in ("input", "output")
+    ]
     if not nodes:
         raise ValueError(f"{path} 안에 COP 노드가 없습니다.")
 

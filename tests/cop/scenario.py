@@ -74,6 +74,13 @@ def main() -> int:
     mismatched = net.createNode("blur", "mismatched_input")
     mismatched.setInput(0, sopimport, 0)  # Geometry -> Mono, 안 맞는 연결
 
+    # subnet 안에 중첩된, 타입이 안 맞는 연결 - validate_cop_network 가 직속
+    # 자식만 보면 이 노드를 건너뛴다(감사 지적).
+    nested_subnet = net.createNode("subnet", "nested_group")
+    nested_sopimport = nested_subnet.createNode("sopimport", "nested_bad_geo_source")
+    nested_mismatched = nested_subnet.createNode("blur", "nested_mismatched_input")
+    nested_mismatched.setInput(0, nested_sopimport, 0)  # Geometry -> Mono, 중첩
+
     # --- preview (기존 구현) ------------------------------------------------
     preview = run("cop_preview", nodes=[noise.path() + ":dist1", noise.path() + ":id"])
     out["preview"] = {"has_data": preview is not None}
@@ -208,6 +215,45 @@ def main() -> int:
         resolution=[256, 128],
     )
     out["export_resolution"] = resized["outputs"][0]["files"][0].get("resolution")
+
+    # resolution 오버라이드 뒤 같은 (노드, 출력) 을 resolution 없이 다시 내보낸다 -
+    # ROP 이 재사용되므로 이전 호출의 setres/res1/res2 가 남아 있으면 안 된다.
+    override_then_default_1 = run(
+        "export_cop_layers",
+        cop_path=noise.path(),
+        outputs=["dist1"],
+        file_pattern=f"{tmp}/override_then_default_1.exr",
+        frame_range=None,
+        comment="Regression: resolution override then default",
+        resolution=[64, 32],
+    )
+    override_then_default_2 = run(
+        "export_cop_layers",
+        cop_path=noise.path(),
+        outputs=["dist1"],
+        file_pattern=f"{tmp}/override_then_default_2.exr",
+        frame_range=None,
+        comment="Regression: resolution override then default",
+    )
+    out["export_override_then_default"] = {
+        "first_resolution": override_then_default_1["outputs"][0]["files"][0].get("resolution"),
+        "second_resolution": override_then_default_2["outputs"][0]["files"][0].get("resolution"),
+    }
+
+    # 중괄호가 있는 프레임 토큰(${F4}) + 여러 출력 - str.format 을 썼으면
+    # "{output}" 을 채우다가 "${F4}" 도 필드로 오인해 KeyError 가 났다.
+    brace_frame = run(
+        "export_cop_layers",
+        cop_path=noise.path(),
+        outputs=["dist1", "id"],
+        file_pattern=f"{tmp}/{{output}}_brace.${{F4}}.exr",
+        frame_range=[1, 2],
+        comment="Regression: brace frame token with multiple outputs",
+    )
+    out["export_brace_frame_token"] = {
+        "output_count": len(brace_frame["outputs"]),
+        "all_exist": all(f["exists"] for entry in brace_frame["outputs"] for f in entry["files"]),
+    }
 
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는가 ------------------------
     try:

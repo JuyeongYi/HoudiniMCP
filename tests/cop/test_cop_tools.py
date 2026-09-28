@@ -162,11 +162,20 @@ class CopToolsTest(unittest.TestCase):
     def test_validate_catches_real_type_mismatch_only(self) -> None:
         validate = self.result["validate"]
         self.assertFalse(validate["ok"])
-        self.assertEqual(validate["node_count"], 4)
+        # 4(직속) + subnet 자신 + subnet 안 노드 2개 = 7. subnet 의 자동 input/output
+        # 인터페이스 프록시는 세지 않는다(사용자가 이은 노드가 아니다).
+        self.assertEqual(validate["node_count"], 7)
         self.assertIn("type_mismatch", validate["issue_kinds"])
         self.assertIn("error", validate["issue_kinds"])
-        # Mono -> Mono 로 이은 smooth_noise 는 안 걸려야 한다(오검출 없음).
-        self.assertEqual(validate["mismatch_nodes"], ["/img/regression_cop/mismatched_input"])
+        # Mono -> Mono 로 이은 smooth_noise 는 안 걸려야 한다(오검출 없음). subnet
+        # 안에 중첩된 안 맞는 연결은 재귀적으로 잡혀야 한다(감사 지적).
+        self.assertEqual(
+            validate["mismatch_nodes"],
+            [
+                "/img/regression_cop/mismatched_input",
+                "/img/regression_cop/nested_group/nested_mismatched_input",
+            ],
+        )
         self.assertGreater(validate["disconnected_count"], 0)
 
     def test_not_a_network_message_explains_scope(self) -> None:
@@ -208,6 +217,18 @@ class CopToolsTest(unittest.TestCase):
 
     def test_resolution_override_changes_the_written_file(self) -> None:
         self.assertEqual(self.result["export_resolution"], [256, 128])
+
+    def test_resolution_override_does_not_stick_after_default_call(self) -> None:
+        """ROP 재사용 시 이전 호출의 resolution 오버라이드가 남지 않아야 한다."""
+        data = self.result["export_override_then_default"]
+        self.assertEqual(data["first_resolution"], [64, 32])
+        self.assertEqual(data["second_resolution"], [1024, 1024])
+
+    def test_brace_frame_token_with_multiple_outputs(self) -> None:
+        """${F4} 처럼 중괄호가 있는 프레임 토큰은 .format 기반 치환이면 KeyError 가 났다."""
+        data = self.result["export_brace_frame_token"]
+        self.assertEqual(data["output_count"], 2)
+        self.assertTrue(data["all_exist"])
 
     # ---- 실패가 다음에 무엇을 할지 알려 주는가 ------------------------------
 
