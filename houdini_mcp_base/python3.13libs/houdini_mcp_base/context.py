@@ -125,15 +125,28 @@ def _walk(root: hou.Node, depth: int, limit: int = MAX_NODES) -> Iterator[tuple[
     yield from _common_walk(root, depth, limit)
 
 
-def collect_referenced(network: hou.Node) -> set[str]:
-    """씬 어디선가 입력 연결이 아닌 방식(노드 경로 파라미터, 식)으로 가리키는
-    network 의 직속 자식 경로들. delete_unused 가 참조되는 노드를 지키는 데 쓴다.
+REFERENCE_SCAN_LIMIT = 10000
+"""collect_referenced 가 훑는 노드 수 상한. 결과를 목록으로 내지 않으므로 MAX_SCAN 보다 크다."""
 
-    역방향 API 가 없어 씬을 훑는다(MAX_SCAN 까지).
+
+def collect_referenced(network: hou.Node) -> tuple[set[str], bool]:
+    """씬 어디선가 입력 연결이 아닌 방식(노드 경로 파라미터, 식)으로 가리키는
+    network 의 직속 자식 경로들과, 상한에 걸려 씬을 다 못 훑었는지 여부.
+    delete_unused 가 참조되는 노드를 지키는 데 쓴다.
+
+    역방향 API 가 없어 씬을 훑는다(REFERENCE_SCAN_LIMIT 까지). 잠긴 HDA 의 내부로는
+    내려가지 않는다 - 바깥을 가리키는 값은 HDA 노드 자신의 (승격된) 파라미터에 있고,
+    내부까지 훑으면 File Cache 같은 HDA 하나하나가 상한을 태운다.
     """
     prefix = network.path().rstrip("/") + "/"
     hits: set[str] = set()
-    for node, _level in _walk(hou.node("/"), 12, MAX_SCAN):
+    queue: list[tuple[hou.Node, int]] = [(child, 1) for child in hou.node("/").children()]
+    scanned = 0
+    while queue:
+        if scanned >= REFERENCE_SCAN_LIMIT:
+            return hits, True
+        node, level = queue.pop(0)
+        scanned += 1
         for ref in _references(node):
             if ref["kind"] == "input":
                 continue
@@ -142,7 +155,10 @@ def collect_referenced(network: hou.Node) -> set[str]:
                 continue
             child = target[len(prefix):].split("/", 1)[0]
             hits.add(prefix + child)
-    return hits
+        if level >= 12 or node.isLockedHDA() or node.isInsideLockedHDA():
+            continue
+        queue.extend((child, level + 1) for child in node.children())
+    return hits, False
 
 
 Direction = Literal["uses", "used_by", "both"]

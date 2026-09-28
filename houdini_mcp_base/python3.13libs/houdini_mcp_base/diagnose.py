@@ -171,6 +171,7 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
     - display·render 플래그가 걸린 노드와 그 입력 조상
     - 씬 어디서든 참조하는 노드와 그 조상 - Object Merge(objpath), ch() 식, 노드 경로
       파라미터로 가리키는 것. 입력 연결만 보면 이것들을 지운다.
+      씬이 커서 이 검사가 상한에 걸리면 결과에 scan_truncated 가 붙고 dry_run=False 는 거절된다.
     - keep 에 준 이름
 
     플래그 개념이 없는 네트워크(matnet/VOP, /out 의 ROP, 대부분의 LOP·DOP)는 거절한다 -
@@ -201,7 +202,14 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
         )
 
     # 씬 전체에서 이 네트워크의 노드를 가리키는 참조(objpath, ch(), 노드 경로 파라미터).
-    referenced = collect_referenced(network)
+    referenced, scan_truncated = collect_referenced(network)
+    if scan_truncated and not dry_run:
+        raise ValueError(
+            "씬이 커서 역참조 검사가 상한에서 멈췄습니다. 이 네트워크의 노드를 가리키는 참조를 "
+            "다 확인하지 못했으므로 지우지 않습니다. dry_run=True 로 목록을 보고 "
+            "node_references(direction='used_by') 로 확인한 뒤 delete_node 로 하나씩 지우거나, "
+            "남길 노드를 keep 에 넣으세요."
+        )
     seeds = anchors + [child for child in children if child.path() in referenced or child.name() in protected]
 
     alive: set[str] = set()
@@ -229,6 +237,12 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
     }
     if unknown_keep:
         result["unknown_keep"] = unknown_keep
+    if scan_truncated:
+        result["scan_truncated"] = True
+        result["warning"] = (
+            "씬이 커서 역참조 검사를 끝까지 하지 못했습니다. 목록의 노드 중 다른 곳에서 "
+            "참조하는 것이 있을 수 있습니다. dry_run=False 는 거절됩니다."
+        )
     if dry_run:
         result["note"] = "지우지 않았습니다. 목록이 맞으면 dry_run=False 로 다시 부르세요. Undo 로도 되돌릴 수 있습니다."
         return result

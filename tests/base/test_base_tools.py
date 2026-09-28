@@ -209,6 +209,9 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["junk_listed"])
         self.assertTrue(self.result["leftover_removed"])
         self.assertIn("플래그", self.result["delete_unused_flagless"])
+        self.assertNotIn("scan_truncated", dry)
+        self.assertTrue(self.result["delete_unused_capped_flag"])
+        self.assertIn("상한", self.result["delete_unused_capped"])
 
     # ---- 발견 ------------------------------------------------------------
 
@@ -246,6 +249,19 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_write_cache(self) -> None:
         self.assertEqual(self.result["write_cache"], 2)
+
+    def test_filename_input_parms_are_not_outputs(self) -> None:
+        # filename 은 ROP 이 아닌 노드(File COP, heightfield_file)에서는 입력이다.
+        self.assertEqual(
+            self.result["filename_inputs_listed"], {"heightfield_file": "input", "cop_file": "input"}
+        )
+
+    def test_make_video_rejects_non_camera(self) -> None:
+        message = self.result.get("make_video_not_camera")
+        if message is None:
+            self.skipTest("ffmpeg 이 없어 make_video 를 돌리지 않았습니다.")
+        self.assertIn("카메라가 아닙니다", message)
+        self.assertIn("video_cam", message)
 
     def test_make_video_uses_opengl_rop(self) -> None:
         video = self.result["make_video"]

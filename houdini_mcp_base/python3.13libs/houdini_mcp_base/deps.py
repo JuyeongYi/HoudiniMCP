@@ -51,6 +51,33 @@ OUTPUT_PARMS = frozenset(rop.OUTPUT_PARMS) | {"rendergallerysource"}
 "없는 파일"이라고 보고하면 거짓 경보가 되므로 role 로 갈라 둔다.
 """
 
+ROP_ONLY_OUTPUT_PARMS = frozenset({"filename"})
+"""이름만으로는 출력이라고 못 하는 파라미터. ROP 노드에 달렸을 때만 출력이다.
+
+22.0.368 실측: `filename` 은 Driver/alembic, Sop/rop_alembic, Top/ropalembic 에서는
+출력이지만 Cop/file, Cop2/file, Sop/heightfield_file, Sop/gltf, Sop/lidarimport,
+Sop/attribfrommap, Vop/agent* 등 60여 타입에서는 **읽는** 파일이다. 이름만 보고
+출력으로 치면 이 노드들의 없는 입력 파일이 감사에서 조용히 빠진다.
+"""
+
+
+def is_output_parm(parm: hou.Parm | None) -> bool:
+    """씬이 쓰는 경로 파라미터인가. 애매한 이름은 노드가 ROP 일 때만 출력으로 본다."""
+    if parm is None or parm.name() not in OUTPUT_PARMS:
+        return False
+    if parm.name() not in ROP_ONLY_OUTPUT_PARMS:
+        return True
+    return is_rop_node(parm.node())
+
+
+def is_rop_node(node: hou.Node) -> bool:
+    """Driver 네트워크의 ROP, 또는 다른 컨텍스트에 놓인 ROP 노드(rop_alembic, ropalembic)."""
+    if isinstance(node, hou.RopNode) or node.type().category().name() == "Driver":
+        return True
+    # 네임스페이스와 버전을 떼고 본다: labs::rop_zibravdb_compress::1.0 -> rop_zibravdb_compress
+    base = node.type().nameComponents()[2]
+    return base.startswith("rop")
+
 MAX_LISTED = 200
 """응답에 담을 참조 수 상한. 씬이 크면 목록만으로 컨텍스트가 탄다."""
 
@@ -94,7 +121,7 @@ def reference_entry(parm: hou.Parm | None, raw: str) -> dict[str, Any]:
         "raw": raw,
         "resolved": resolved,
         "kind": parm_file_kind(parm),
-        "role": "output" if (parm is not None and parm.name() in OUTPUT_PARMS) else "input",
+        "role": "output" if is_output_parm(parm) else "input",
         "sequence": is_sequence,
     }
     if is_sequence:

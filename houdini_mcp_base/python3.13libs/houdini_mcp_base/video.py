@@ -173,16 +173,17 @@ def _prepare_opengl_rop(
 ) -> dict[str, Any]:
     """OpenGL ROP 을 만들거나 다시 쓰고 카메라·해상도·출력·범위를 건다."""
     camera = camera or _viewport_camera()
-    if not camera:
-        cams = [n.path() for n in hou.node("/obj").allSubChildren() if n.type().name().startswith("cam")][:10]
-        raise ValueError(
-            "결과물 영상은 카메라로 렌더합니다. camera 에 카메라 경로를 주거나 "
-            "set_viewport_camera 로 뷰포트를 카메라에 맞춘 뒤 부르세요. 씬의 카메라: "
-            f"{', '.join(cams) or '(없음 - create_node 로 cam 을 만드세요)'}"
-        )
-    cam = hou.node(camera)
-    if cam is None:
-        raise ValueError(f"그런 카메라가 없습니다: {camera}")
+    cam = hou.node(camera) if camera else None
+    # set_viewport_camera 와 같은 판정: 타입 이름이 cam 으로 시작해야 카메라다.
+    if cam is None or not cam.type().name().startswith("cam"):
+        cams = ", ".join(viewport._scene_cameras()) or "(없음 - create_node 로 cam 을 만드세요)"
+        if not camera:
+            what = "결과물 영상은 카메라로 렌더합니다. camera 에 카메라 경로를 주거나 set_viewport_camera 로 뷰포트를 카메라에 맞춘 뒤 부르세요."
+        elif cam is None:
+            what = f"{camera}: 그런 노드가 없습니다."
+        else:
+            what = f"{camera}: 카메라가 아닙니다({cam.type().name()}). camera 에 카메라 노드 경로를 주세요."
+        raise ValueError(f"{what} 씬의 카메라: {cams}")
     first, last = hou.playbar.frameRange()
     first = float(first) if start is None else float(start)
     last = float(last) if end is None else float(end)

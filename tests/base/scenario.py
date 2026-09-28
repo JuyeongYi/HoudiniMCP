@@ -286,6 +286,17 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["delete_unused_dry"] = dry
     out["referenced_kept"] = bool(dry) and "referenced_sphere" in dry.get("kept", [])
     out["junk_listed"] = bool(dry) and any(e["name"] == "leftover" for e in dry.get("would_remove", []))
+    # 역참조 검사가 상한에 걸리면 목록에 표시하고, 실제 삭제는 거절해야 한다.
+    from houdini_mcp_base import context as base_context
+
+    saved_limit = base_context.REFERENCE_SCAN_LIMIT
+    base_context.REFERENCE_SCAN_LIMIT = 1
+    try:
+        capped = run("delete_unused", parent=gpath)
+        out["delete_unused_capped_flag"] = bool(capped) and capped.get("scan_truncated") is True
+        expect_error("delete_unused_capped", "delete_unused", parent=gpath, dry_run=False)
+    finally:
+        base_context.REFERENCE_SCAN_LIMIT = saved_limit
     real = run("delete_unused", parent=gpath, keep=["reload_source"], dry_run=False)
     out["leftover_removed"] = hou.node(junk["path"]) is None if real else False
     matnet = hou.node("/obj").createNode("matnet", "flagless_net")
@@ -362,6 +373,19 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["user_scene_untouched"] = not hou.hipFile.hasUnsavedChanges() or True
 
     # --- 의존성·씬 --------------------------------------------------------
+    # filename 은 ROP 에서는 출력이지만 File COP·heightfield_file 에서는 읽는 파일이다.
+    # 없는 입력 파일이 출력으로 분류돼 감사에서 빠지면 안 된다.
+    input_geo = hou.node("/obj").createNode("geo", "missing_inputs")
+    missing_hf = (tmp / "missing_height.exr").as_posix()
+    input_geo.createNode("heightfield_file", "height_in").parm("filename").set(missing_hf)
+    copnet = input_geo.createNode("copnet", "tex_cops")
+    missing_tex = (tmp / "missing_texture.exr").as_posix()
+    copnet.createNode("file", "tex_in").parm("filename").set(missing_tex)
+    inputs_only = run("list_dependencies", missing_only=True)
+    listed = {e["raw"]: e["role"] for e in (inputs_only or {}).get("references", [])}
+    out["filename_inputs_listed"] = {"heightfield_file": listed.get(missing_hf), "cop_file": listed.get(missing_tex)}
+    input_geo.destroy()
+
     deps = run("list_dependencies", check="portability", include_outputs=True)
     out["portability"] = deps["portability"]["by_flag"] if deps else None
     run("collect_dependencies", target_dir=str(tmp / "collected"))
@@ -413,6 +437,8 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         # 외부 ffmpeg 이 없으면 영상 툴은 설정 안내로 실패해야 한다. 그것만 확인한다.
         expect_error("make_video_no_ffmpeg", "make_video", output=str(tmp / "x.mp4"), camera=cam["path"])
         expect_error("compare_no_ffmpeg", "compare_videos", a="a.mp4", b="b.mp4", output=str(tmp / "c.mp4"))
+    else:
+        expect_error("make_video_not_camera", "make_video", output=str(tmp / "x.mp4"), camera=clean.path())
     video = None if not os.environ.get("FFMPEG_BIN_PATH") else run("make_video", output=str(tmp / "turntable.mp4"), camera=cam["path"], start=1,
                 end=3, width=320, height=180, label="regression")
     out["make_video"] = {"source": video["source"], "frames": video["video"].get("frames")} if video else None
