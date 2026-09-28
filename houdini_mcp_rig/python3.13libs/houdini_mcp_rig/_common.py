@@ -1,24 +1,27 @@
 """팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
 
-네 가지를 모아 뒀다.
+다섯 가지를 모아 뒀다. 이 팩은 다른 툴 팩을 import 하지 않으므로(팩 독립) 필요한
+헬퍼는 전부 여기와 `_output.py` 에 있다.
 
 1. **노드 해석과 조립** — SOP 경로를 받아 지오메트리를 꺼내고, 입력 옆에 노드를
-   만들어 잇는다. `houdini_mcp_sop/_common.py` 와 같은 `build`/`report` 패턴이다.
+   만들어 잇는다(`build`).
 2. **스켈레톤 읽기** — KineFX 스켈레톤은 특수 자료구조가 아니라 **점과
    폴리라인**이다. `read_skeleton` 이 이름·부모·월드 위치·회전행렬을 numpy 배열로
    한 번에 꺼낸다.
 3. **캡처 웨이트 읽기** — `boneCapture` 는 인덱스 페어 어트리뷰트다. 레이아웃은
    실측으로 확인했다(아래 `read_capture` 주석). 점 10만 개를 numpy 로 한 번에
-   받는다.
-4. **부모 인덱스 유도** — `parent_idx` 가 없는 스켈레톤은 폴리라인에서 부모를
-   찾아야 한다. 파이썬으로 프림을 돌지 않고 attribwrangle **verb** 로 VEX 를
-   독립 지오메트리에 돌린다. 사용자의 네트워크는 건드리지 않는다.
+   받는다. `weight_summary` 가 합·영향 수 분포를 낸다.
+4. **부모 인덱스 유도** — `parent_idx` 가 없는 스켈레톤(FBX 로 들여온 것 등)은
+   폴리라인에서 부모를 찾는다. 조인트 수만큼만 도는 작은 파이썬 루프다
+   (`_derive_parents` 주석 참고).
+5. **클립 정보** — `clipinfo` detail 딕셔너리를 씬 프레임으로 푼다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
 
+import difflib
 from dataclasses import dataclass
 from typing import Any, Sequence
 
@@ -40,6 +43,9 @@ PARENT_ATTRIB = "parent_idx"
 
 NAME_ATTRIB = "name"
 """조인트 이름. 이것이 없으면 스켈레톤으로 볼 수 없다."""
+
+WEIGHT_TOLERANCE = 1e-4
+"""웨이트 합이 1 에서 이만큼 벗어나면 문제로 본다. float32 누적 오차보다는 크게."""
 
 
 # --------------------------------------------------------------------------
@@ -116,9 +122,18 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
         if tuple_parm is None:
             raise ValueError(
                 f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다. "
-                f"list_parms 로 이 노드의 파라미터 이름을 확인하세요."
+                f"{_parm_hint(node, name)}"
             )
         tuple_parm.set(tuple(value))
+
+
+def _parm_hint(node: hou.Node, name: str) -> str:
+    """틀린 파라미터 이름에 붙일 후보. 한 번 더 조회하지 않아도 고칠 수 있게 한다."""
+    names = sorted({p.name() for p in node.parms()} | {t.name() for t in node.parmTuples()})
+    close = difflib.get_close_matches(name, names, n=5, cutoff=0.5)
+    if close:
+        return f"비슷한 이름: {', '.join(close)}."
+    return f"있는 것 일부: {', '.join(names[:12])}. 전체는 list_parms 로 보세요."
 
 
 def build(
@@ -127,12 +142,17 @@ def build(
     comment: str,
     name: str | None = None,
     parms: dict[str, Any] | None = None,
-    extra_inputs: Sequence[hou.SopNode | None] = (),
+    extra_inputs: Sequence[hou.SopNode | None | tuple[hou.SopNode, int]] = (),
+    source_output: int = 0,
+    display: bool = True,
 ) -> hou.SopNode:
     """입력 SOP 옆에 노드를 만들어 잇는다.
 
     코멘트를 달고 네트워크 뷰에 보이게 하며, 디스플레이/렌더 플래그를 새 노드로
     옮긴다. 새 노드가 체인의 끝이 되기 때문이다.
+
+    출력이 여럿인 노드(fbxcharacterimport, rigmatchpose 등)는 `source_output` 과
+    `extra_inputs` 의 `(노드, 출력 번호)` 로 어느 출력을 이을지 고른다.
     """
     require_comment(comment)
 
@@ -145,9 +165,13 @@ def build(
             f"node_type_info 로 그 네트워크에서 쓸 수 있는 타입인지 확인하세요. ({exc})"
         ) from exc
 
-    node.setFirstInput(source)
+    node.setInput(0, source, source_output)
     for index, extra in enumerate(extra_inputs, start=1):
-        if extra is not None:
+        if extra is None:
+            continue
+        if isinstance(extra, tuple):
+            node.setInput(index, extra[0], extra[1])
+        else:
             node.setInput(index, extra)
 
     set_comment(node, comment)
@@ -159,8 +183,9 @@ def build(
     except hou.Error:
         # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
         pass
-    node.setDisplayFlag(True)
-    node.setRenderFlag(True)
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
     return node
 
 
@@ -506,3 +531,96 @@ def sample_indices(count: int, limit: int) -> list[int]:
     if count <= limit:
         return list(range(count))
     return [int(i) for i in numpy.linspace(0, count - 1, limit).round().astype(int)]
+
+
+def weight_summary(capture: Capture) -> dict[str, Any]:
+    """합·영향 수 분포. capture_skin·weight_stats·fix_weights·import_character 가 같이 쓴다."""
+    weights = effective_weights(capture)
+    if not capture.point_count:
+        return {"points": 0}
+
+    totals = weights.sum(axis=1)
+    influences = (weights > 0).sum(axis=1)
+    off = numpy.abs(totals - 1.0) > WEIGHT_TOLERANCE
+    counts = numpy.bincount(influences, minlength=capture.max_influences + 1)
+
+    return {
+        "points": capture.point_count,
+        "sum": {
+            "min": float(totals.min()),
+            "max": float(totals.max()),
+            "mean": float(totals.mean()),
+            "not_one": int(off.sum()),
+            "tolerance": WEIGHT_TOLERANCE,
+        },
+        "influences_per_point": {
+            "min": int(influences.min()),
+            "max": int(influences.max()),
+            "mean": float(influences.mean()),
+            "histogram": {str(i): int(c) for i, c in enumerate(counts) if c},
+        },
+        "unweighted_points": int((totals <= 0).sum()),
+        "negative_weights": int((weights < 0).sum()),
+    }
+
+
+# --------------------------------------------------------------------------
+# 클립 정보
+# --------------------------------------------------------------------------
+
+CLIPINFO_ATTRIB = "clipinfo"
+"""KineFX 가 애니메이션 범위를 적어 두는 detail 딕셔너리 어트리뷰트.
+
+실측(22.0.368): `{'name': ..., 'range': Vector2(시작초, 끝초), 'rate': 24.0,
+'source_range': ..., 'source_rate': 30.0}`. range 는 **초 단위 씬 시간**이다.
+FBX 캐릭터 임포트의 Animated Pose 와 MotionClip 이 이것을 단다.
+"""
+
+
+def clip_info(geo: hou.Geometry | None) -> dict[str, Any] | None:
+    """clipinfo 를 씬 프레임으로 풀어 준다. 없으면 None.
+
+    프레임은 `시간 * 씬 fps + 1` 이다(Houdini 의 시간-프레임 규약).
+    """
+    if geo is None or geo.findGlobalAttrib(CLIPINFO_ATTRIB) is None:
+        return None
+    raw = geo.attribValue(CLIPINFO_ATTRIB)
+    if not isinstance(raw, dict):
+        return None
+    fps = hou.fps()
+    out: dict[str, Any] = {
+        "name": str(raw.get("name", "")),
+        "rate": float(raw.get("rate", fps)),
+    }
+    span = raw.get("range")
+    if span is not None and len(span) >= 2:
+        start_time, end_time = float(span[0]), float(span[1])
+        out["time_range"] = [start_time, end_time]
+        out["frame_range"] = [
+            round(start_time * fps + 1.0, 4),
+            round(end_time * fps + 1.0, 4),
+        ]
+        out["animated"] = end_time > start_time
+    source_rate = raw.get("source_rate")
+    if source_rate is not None:
+        out["source_rate"] = float(source_rate)
+    return out
+
+
+def orthonormal(matrices: numpy.ndarray) -> numpy.ndarray:
+    """(n, 3, 3) 회전행렬에서 스케일을 걷어 낸다. 행마다 길이를 1로 맞춘다.
+
+    KineFX `transform` 은 회전에 스케일이 섞여 있을 수 있다(FBX 단위 변환 등).
+    각도를 잴 때는 순수 회전만 본다.
+    """
+    matrices = matrices.astype(numpy.float64)
+    lengths = numpy.linalg.norm(matrices, axis=2, keepdims=True)
+    lengths[lengths < 1e-12] = 1.0
+    return matrices / lengths
+
+
+def rotation_angles(first: numpy.ndarray, second: numpy.ndarray) -> numpy.ndarray:
+    """두 (n, 3, 3) 회전 묶음 사이의 각도(도). R1 * R2^T 의 트레이스로 낸다."""
+    delta = first @ numpy.transpose(second, (0, 2, 1))
+    trace = numpy.clip((numpy.trace(delta, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
+    return numpy.degrees(numpy.arccos(trace))

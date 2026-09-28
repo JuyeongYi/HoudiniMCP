@@ -7,11 +7,19 @@
 돌려주는 것도 마찬가지다. 웨이트 원본을 그대로 보내지 않고 합·분포·조인트별
 요약으로 줄인다. 특정 점이 궁금하면 find_unweighted_points 나 joint_influence 로
 좁혀서 본다.
+
+웨이트를 고치는 것(`fix_weights`)은 Houdini 표준 노드 체인으로 한다(실측 확인):
+
+    captureattribunpack   boneCapture -> boneCapture_index / boneCapture_data 배열
+    block_begin/end       스무딩 반복 (itermethod=count, method=feedback)
+      attribwrangle       이웃 점 웨이트 평균 — VEX. 파이썬으로 점을 돌지 않는다
+    captureattribpack     배열 -> boneCapture
+    capturecorrect        작은 웨이트 버리기 · 영향 수 제한 · 합 1 로 정규화
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 import numpy
 
@@ -31,7 +39,9 @@ from ._common import (
     read_skeleton,
     require_comment,
     require_sop,
+    WEIGHT_TOLERANCE,
     same_parent_hint,
+    weight_summary,
 )
 
 CAPTURE_METHODS = {
@@ -40,9 +50,6 @@ CAPTURE_METHODS = {
 }
 """쓸 수 있는 캡처 방식. proximity 는 거리 기반이라 빠르고, biharmonic 은
 메시 내부를 풀어서 매끄럽지만 느리다."""
-
-WEIGHT_TOLERANCE = 1e-4
-"""웨이트 합이 1 에서 이만큼 벗어나면 문제로 본다. float32 누적 오차보다는 크게."""
 
 MAX_LISTED = 100
 """한 번에 돌려줄 점·조인트 수 상한."""
@@ -55,7 +62,7 @@ def capture_skin(
     skeleton: str,
     comment: str,
     name: str | None = None,
-    method: str = "proximity",
+    method: Literal["proximity", "biharmonic"] = "proximity",
     max_influences: int = 4,
     dropoff: float | None = None,
     normalize: bool = True,
@@ -71,7 +78,7 @@ def capture_skin(
         skeleton: 스켈레톤 SOP 경로. 바인드 포즈여야 한다.
         comment: 무엇을 캡처하는지 영어로. 예: Capture body mesh to spine joints
         name: 노드 이름. 생략하면 Houdini 가 정한다.
-        method: proximity 또는 biharmonic.
+        method: proximity(거리 기반, 빠름) 또는 biharmonic(메시 내부를 풀어 매끄럽지만 느림).
         max_influences: 점 하나에 붙일 조인트 수 상한.
         dropoff: 거리 감쇠. 생략하면 노드 기본값.
         normalize: 웨이트 합을 1로 맞출지.
@@ -116,7 +123,7 @@ def capture_skin(
         "skeleton_joints": skeleton_data.count,
         "captured_joints": len(capture.joints),
         "max_influences": capture.max_influences,
-        "weights": _weight_summary(capture),
+        "weights": weight_summary(capture),
         "unused_joints": _unused_joints(capture),
     }
 
@@ -155,7 +162,7 @@ def weight_stats(path: str, top: int = 12) -> dict[str, Any]:
         "points": capture.point_count,
         "joints": len(capture.joints),
         "max_influences": capture.max_influences,
-        "weights": _weight_summary(capture),
+        "weights": weight_summary(capture),
         "bbox": bbox_dict(geo.boundingBox()),
         "top_joints": [
             {
@@ -167,37 +174,6 @@ def weight_stats(path: str, top: int = 12) -> dict[str, Any]:
             for i in order
         ],
         "unused_joints": _unused_joints(capture),
-    }
-
-
-def _weight_summary(capture: Capture) -> dict[str, Any]:
-    """합·영향 수 분포. validate_rig 와 capture_skin 이 같이 쓴다."""
-    weights = effective_weights(capture)
-    if not capture.point_count:
-        return {"points": 0}
-
-    totals = weights.sum(axis=1)
-    influences = (weights > 0).sum(axis=1)
-    off = numpy.abs(totals - 1.0) > WEIGHT_TOLERANCE
-    counts = numpy.bincount(influences, minlength=capture.max_influences + 1)
-
-    return {
-        "points": capture.point_count,
-        "sum": {
-            "min": float(totals.min()),
-            "max": float(totals.max()),
-            "mean": float(totals.mean()),
-            "not_one": int(off.sum()),
-            "tolerance": WEIGHT_TOLERANCE,
-        },
-        "influences_per_point": {
-            "min": int(influences.min()),
-            "max": int(influences.max()),
-            "mean": float(influences.mean()),
-            "histogram": {str(i): int(c) for i, c in enumerate(counts) if c},
-        },
-        "unweighted_points": int((totals <= 0).sum()),
-        "negative_weights": int((weights < 0).sum()),
     }
 
 
@@ -419,3 +395,174 @@ def deform_skin(
         "bbox_before": bbox_dict(rest_geo.boundingBox()),
         "bbox_after": bbox_dict(geo.boundingBox()),
     }
+
+
+# --------------------------------------------------------------------------
+# 웨이트 고치기
+# --------------------------------------------------------------------------
+
+_SMOOTH_VEX = """\
+// houdini_mcp_rig.fix_weights 가 생성한 VEX. 한 번 돌 때마다 이웃 점 웨이트와 섞는다.
+// boneCapture_index / boneCapture_data 는 captureattribunpack 이 푼 배열이다.
+float strength = {strength};
+int nb[] = neighbours(0, @ptnum);
+int ids[];
+float acc[];
+int own_ids[] = i[]@boneCapture_index;
+float own_w[] = f[]@boneCapture_data;
+float keep = len(nb) ? 1.0 - strength : 1.0;
+for (int k = 0; k < len(own_ids); k++) {{
+    if (own_ids[k] < 0) continue;
+    append(ids, own_ids[k]);
+    append(acc, own_w[k] * keep);
+}}
+float share = len(nb) ? strength / len(nb) : 0.0;
+foreach (int n; nb) {{
+    int ni[] = point(0, "boneCapture_index", n);
+    float nw[] = point(0, "boneCapture_data", n);
+    for (int k = 0; k < len(ni); k++) {{
+        if (ni[k] < 0) continue;
+        int at = find(ids, ni[k]);
+        if (at < 0) {{ append(ids, ni[k]); append(acc, nw[k] * share); }}
+        else acc[at] += nw[k] * share;
+    }}
+}}
+i[]@boneCapture_index = ids;
+f[]@boneCapture_data = acc;
+"""
+
+MAX_SMOOTH_ITERATIONS = 50
+
+
+@tool()
+@undoable("Fix skin weights")
+def fix_weights(
+    path: str,
+    comment: str,
+    normalize: bool = True,
+    prune_below: float | None = None,
+    max_influences: int | None = None,
+    smooth_iterations: int = 0,
+    smooth_strength: float = 0.5,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다.
+
+    다시 캡처하지 않고 지금 웨이트를 손본다. 스무딩은 이웃 점과 웨이트를 섞는
+    VEX 를 반복 블록으로 돌리고, 나머지는 Houdini 의 capturecorrect 로 한다. 순서는
+    스무딩 -> 버리기 -> 영향 수 제한 -> 정규화다. 노드는 씬에 남으므로 사람이 값을
+    바꿔 다시 쿡할 수 있다.
+
+    validate_rig 의 지적과 짝:
+        weight_sum_not_one   normalize=True
+        negative_weights     prune_below=0 (음수를 0 으로)
+        excess_influences    max_influences=4
+        unweighted_points    smooth_iterations=2~5 (이웃 웨이트가 번진다) + normalize
+                             넓게 비었으면 capture_skin 을 다시 부른다
+
+    Args:
+        path: boneCapture 를 가진 스킨 SOP 경로.
+        comment: 무엇을 고치는지 영어로. 예: Clean up weights to 4 influences for game
+        normalize: 점마다 웨이트 합을 1 로 맞출지.
+        prune_below: 이보다 작은 웨이트를 0 으로 버린다. 0 을 주면 음수만 버린다. 예: 0.01
+        max_influences: 점 하나에 남길 조인트 수 상한. 큰 웨이트부터 남긴다.
+        smooth_iterations: 이웃 평균을 몇 번 반복할지. 0 이면 스무딩하지 않는다. 최대 50.
+        smooth_strength: 한 번에 이웃 쪽으로 섞는 비율. 0~1. 기본 0.5.
+        name: 노드 이름 앞머리. 생략하면 fix_weights. 역할이 드러나게 짓는다.
+    """
+    require_comment(comment)
+    node, _, before = capture_at(path)
+    if prune_below is not None and not 0.0 <= prune_below < 1.0:
+        raise ValueError(f"prune_below 는 0 이상 1 미만이어야 합니다: {prune_below}")
+    if max_influences is not None and max_influences < 1:
+        raise ValueError(f"max_influences 는 1 이상이어야 합니다: {max_influences}")
+    if not 0 <= smooth_iterations <= MAX_SMOOTH_ITERATIONS:
+        raise ValueError(
+            f"smooth_iterations 는 0~{MAX_SMOOTH_ITERATIONS} 입니다: {smooth_iterations}"
+        )
+    if not 0.0 < smooth_strength <= 1.0:
+        raise ValueError(f"smooth_strength 는 0 보다 크고 1 이하입니다: {smooth_strength}")
+    if not (normalize or prune_below is not None or max_influences or smooth_iterations):
+        raise ValueError(
+            "고칠 것이 없습니다. normalize, prune_below, max_influences, smooth_iterations "
+            "중 하나 이상을 주세요."
+        )
+
+    base = name or "fix_weights"
+    text = comment.strip()
+    current = node
+    if smooth_iterations:
+        current = _smoothing_chain(current, base, text, smooth_iterations, smooth_strength)
+
+    correct = build(
+        current,
+        "capturecorrect",
+        text,
+        name=base,
+        parms={
+            # 오브젝트 본 캡처용 옵션이다. KineFX 캡처에서는 끈다.
+            "updateregions": False,
+            "delstaleregions": False,
+            "clampnegative": prune_below is not None,
+            "negativethreshold": prune_below if prune_below is not None else 0.0,
+            "limitregions": max_influences is not None,
+            "maxregions": int(max_influences) if max_influences else None,
+            "renormalize": bool(normalize),
+        },
+    )
+    after = read_capture(geometry_of(correct), correct.path())
+    chain = _chain_between(node, correct)
+    return {
+        **node_brief(correct),
+        "source": node.path(),
+        "chain": chain,
+        "before": weight_summary(before),
+        "after": weight_summary(after),
+        "captured_joints": len(after.joints),
+        "unused_joints_after": _unused_joints(after),
+    }
+
+
+def _smoothing_chain(
+    source: Any, base: str, text: str, iterations: int, strength: float
+) -> Any:
+    """unpack -> block_begin -> attribwrangle -> block_end -> pack 를 잇는다."""
+    unpack = build(
+        source, "captureattribunpack", f"{text} (unpack weights)",
+        name=f"{base}_unpack", display=False,
+    )
+    begin = build(
+        unpack, "block_begin", f"{text} (smoothing loop)",
+        name=f"{base}_smooth_begin", display=False,
+    )
+    wrangle = build(
+        begin, "attribwrangle", f"{text} (blend weights with neighbours)",
+        name=f"{base}_smooth", display=False,
+        parms={"snippet": _SMOOTH_VEX.format(strength=float(strength))},
+    )
+    end = build(
+        wrangle, "block_end", f"{text} (smoothing loop, {iterations} iterations)",
+        name=f"{base}_smooth_end", display=False,
+    )
+    # 블록 두 끝이 서로를 가리켜야 루프가 된다. itermethod=count(2), method=feedback(0).
+    begin.parm("blockpath").set(f"../{end.name()}")
+    end.parm("blockpath").set(f"../{begin.name()}")
+    end.parm("templatepath").set(f"../{begin.name()}")
+    end.parm("itermethod").set(2)
+    end.parm("method").set(0)
+    end.parm("iterations").set(int(iterations))
+    return build(
+        end, "captureattribpack", f"{text} (pack weights)",
+        name=f"{base}_pack", display=False,
+    )
+
+
+def _chain_between(start: Any, end: Any) -> list[str]:
+    """end 에서 첫 입력을 따라 start 까지 거슬러 올라간 경로들(start 제외)."""
+    out: list[str] = []
+    current = end
+    while current is not None and current.path() != start.path():
+        out.append(current.path())
+        inputs = current.inputs()
+        current = inputs[0] if inputs else None
+    return list(reversed(out))

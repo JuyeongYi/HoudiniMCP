@@ -5,15 +5,22 @@ KineFX 스켈레톤은 특수 자료구조가 아니라 **점과 폴리라인**�
 (matrix3), 계층은 폴리라인이 잇는 순서다. 그래서 여기 툴들은 전부 numpy 벌크
 경로로 읽는다 — 조인트 200개짜리 캐릭터에서 파이썬 점 루프를 돌 이유가 없다.
 
-포즈는 `kinefx::rigattribwrangle` 로 건다. 조인트를 돌리면 그 자손이 함께
-움직여야 하는데, 자손 목록을 계층에서 뽑아 VEX 에 넘긴다. 회전축(피벗)은 VEX 가
-입력 지오메트리에서 직접 읽으므로, 위쪽이 바뀌어도 노드가 계속 맞는다.
+포즈는 KineFX 표준 노드 `kinefx::rigpose` 하나로 건다(실측 확인, 22.0.368).
+
+- 멀티파라미터 `transformations` 는 0 부터 센다: `group0`, `t0`, `r0`, `mode0` ...
+- 조인트는 이름으로 고른다(`group# = @name=<조인트>`). 위쪽에서 점 순서가 바뀌어도
+  같은 조인트를 잡는다.
+- `mode` 기본값 pre(Pre-Multiply)는 조인트 **자기 축**으로 돌린다. 자손은 FK 로
+  따라온다. `worldspace` 를 켜면 자손이 따라오지 않으므로 쓰지 않는다.
+- 월드 축으로 돌리고 싶으면(space="world") 툴을 부를 때의 포즈로 월드 회전을
+  로컬 회전으로 바꿔 넣는다: D = W · Rw · Wᵀ (행벡터 규약). 이 값은 노드에 굳으므로
+  위쪽 포즈가 바뀌면 다시 불러야 한다. local 은 그런 제약이 없다.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 import hou
 import numpy
@@ -29,8 +36,10 @@ from ._common import (
     build,
     geometry_of,
     node_brief,
+    orthonormal,
     read_skeleton,
     require_comment,
+    rotation_angles,
     sample_indices,
     skeleton_at,
 )
@@ -65,30 +74,6 @@ for index, spec in enumerate(JOINTS):
     line.addVertex(points[parent])
     line.addVertex(points[index])
 '''
-
-_POSE_VEX = '''\
-// houdini_mcp_rig.pose_joints 가 생성한 VEX.
-// {joint} 와 그 자손을 함께 움직인다. 자손만 움직이면 리그가 찢어진다.
-int affected[] = array({affected});
-if (find(affected, @ptnum) < 0) return;
-
-// 피벗을 입력에서 직접 읽는다. 위쪽에서 이미 포즈가 걸렸어도 맞는 값이 온다.
-vector pivot = point(0, "P", {index});
-
-matrix3 rot = ident();
-rotate(rot, radians({rx}), {{1, 0, 0}});
-rotate(rot, radians({ry}), {{0, 1, 0}});
-rotate(rot, radians({rz}), {{0, 0, 1}});
-
-matrix xform = ident();
-translate(xform, -pivot);
-xform *= matrix(rot);
-translate(xform, pivot + set({tx}, {ty}, {tz}));
-
-@P = @P * xform;
-3@transform = 3@transform * rot;
-'''
-
 
 @tool()
 @undoable("Create skeleton")
@@ -216,20 +201,27 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @tool()
-def skeleton_info(path: str) -> dict[str, Any]:
+def skeleton_info(path: str, attributes: bool = False, limit: int = 12) -> dict[str, Any]:
     """스켈레톤 전체를 한눈에 — 조인트 수, 루트, 깊이, 본 길이, 어트리뷰트.
 
     조인트를 하나씩 나열하지 않고 구조만 준다. 목록이 필요하면 list_joints 를,
     리그가 맞는지 알고 싶으면 validate_rig 를 쓰세요.
 
+    attributes=True 면 점 어트리뷰트마다 타입·크기·KineFX 역할과 조인트 이름을 붙인
+    값 예시(attribute_details)를 준다. KineFX 스켈레톤에 무엇이 붙어 있는지는 어느
+    노드를 거쳤느냐에 따라 다르다 — `transform` 이 있는지, `parent_idx` 가 켜져
+    있는지, 캡처 관련 어트리뷰트가 붙었는지를 값까지 보고 다음 단계를 정한다.
+
     Args:
         path: 스켈레톤을 내보내는 SOP 노드 경로.
+        attributes: 점 어트리뷰트의 역할과 값 예시까지 줄지.
+        limit: attributes=True 일 때 어트리뷰트마다 보여줄 조인트 수. 최대 40.
     """
     node, geo, skeleton = skeleton_at(path)
     depths = skeleton.depths()
     lengths = _bone_lengths(skeleton)
 
-    return {
+    result: dict[str, Any] = {
         "path": node.path(),
         "type": node.type().name(),
         "comment": node.comment(),
@@ -249,6 +241,49 @@ def skeleton_info(path: str) -> dict[str, Any]:
         "point_attribs": sorted(a.name() for a in geo.pointAttribs()),
         "detail_attribs": sorted(a.name() for a in geo.globalAttribs()),
     }
+    if attributes:
+        picks = sample_indices(skeleton.count, max(1, min(int(limit), 40)))
+        result["sampled"] = [skeleton.names[i] for i in picks]
+        result["attribute_details"] = _attribute_details(geo, skeleton, picks)
+    return result
+
+
+KNOWN_ATTRIBS = {
+    NAME_ATTRIB: "조인트 이름",
+    TRANSFORM_ATTRIB: "월드 회전/스케일 matrix3",
+    PARENT_ATTRIB: "부모 점 번호 (kinefx::rigdoctor 가 켠다)",
+    "localtransform": "부모 기준 로컬 4x4",
+    "rest_transform": "레스트 포즈 로컬 변환 (리타깃·rigpose 가 쓴다)",
+    "mapping": "리타깃 매핑 (kinefx::mappoints 가 단다)",
+    "P": "조인트의 월드 위치",
+}
+"""KineFX 스켈레톤에서 뜻이 정해진 점 어트리뷰트."""
+
+
+def _attribute_details(
+    geo: hou.Geometry, skeleton: Skeleton, picks: list[int]
+) -> list[dict[str, Any]]:
+    """점 어트리뷰트마다 타입·역할·조인트 이름을 붙인 값 예시."""
+    attribs = []
+    for attrib in geo.pointAttribs():
+        entry: dict[str, Any] = {
+            "name": attrib.name(),
+            "type": str(attrib.dataType()).rsplit(".", 1)[-1],
+            "size": attrib.size(),
+            "qualifier": attrib.qualifier() or None,
+            "array": attrib.isArrayType(),
+            "role": KNOWN_ATTRIBS.get(attrib.name()),
+        }
+        if not attrib.isArrayType() and attrib.size() <= 9:
+            entry["samples"] = [
+                {
+                    "joint": skeleton.names[i],
+                    "value": _readable(geo.point(i).attribValue(attrib.name())),
+                }
+                for i in picks
+            ]
+        attribs.append(entry)
+    return sorted(attribs, key=lambda a: a["name"])
 
 
 def _bone_lengths(skeleton: Skeleton) -> numpy.ndarray:
@@ -365,78 +400,88 @@ def joint_info(path: str, joint: str) -> dict[str, Any]:
 @tool()
 @undoable("Pose joints")
 def pose_joints(
-    path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None
+    path: str,
+    poses: Sequence[dict[str, Any]],
+    comment: str,
+    name: str | None = None,
+    space: Literal["local", "world"] = "local",
 ) -> dict[str, Any]:
-    """조인트를 돌리거나 옮긴다. 자손이 함께 따라온다.
+    """조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다.
 
-    조인트마다 `kinefx::rigattribwrangle` 을 하나씩 만들어 얕은 것부터 잇는다.
-    부모를 먼저 돌려야 자식의 피벗이 맞기 때문이다. 만들어진 VEX 는 사람이 읽고
-    고칠 수 있다.
+    KineFX 표준 노드 `kinefx::rigpose` 하나에 조인트마다 한 줄씩 채운다. 조인트는
+    이름(`@name=<조인트>`)으로 고르므로 위쪽에서 점 순서가 바뀌어도 같은 조인트를
+    잡는다. 회전은 조인트 위치를 피벗으로 돈다. 만들어진 노드는 사람이 뷰포트
+    핸들로 이어서 고칠 수 있다.
 
-    회전은 각 조인트의 **현재 월드 위치를 중심으로** X, Y, Z 순서로 돈다.
+    space:
+        local  조인트 자기 축으로 돌리고 옮긴다(rigpose 의 기본 동작). 권장.
+        world  월드 X, Y, Z 축으로 돌리고 월드 방향으로 옮긴다. 툴을 부를 때의
+               포즈로 로컬 값을 계산해 넣으므로, 위쪽 포즈가 바뀌면 다시 불러야 한다.
 
     Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로.
+        path: 스켈레톤을 내보내는 SOP 노드 경로. transform 어트리뷰트가 있어야 한다.
         poses: 포즈 목록. 각각 다음 키를 갖는다.
             joint     - 조인트 이름.
-            rotate    - [rx, ry, rz] 도 단위. 생략하면 0.
+            rotate    - [rx, ry, rz] 도 단위, XYZ 순서. 생략하면 0.
             translate - [tx, ty, tz]. 생략하면 0.
         comment: 이 포즈가 무엇인지 영어로. 예: Bend elbow 45 degrees
-        name: 노드 이름 앞머리. 생략하면 Houdini 가 정한다.
+        name: 노드 이름. 생략하면 pose. 역할이 드러나게 짓는다.
+        space: local 또는 world. 위 설명 참고.
     """
     require_comment(comment)
+    if space not in ("local", "world"):
+        raise ValueError(f"space 는 local 또는 world 입니다: {space!r}")
     node, _, skeleton = skeleton_at(path)
     if not poses:
         raise ValueError(
             "poses 가 비어 있습니다. 최소한 조인트 하나는 지정하세요. "
             '예: [{"joint": "mid", "rotate": [0, 0, 45]}]'
         )
+    if skeleton.transforms is None:
+        raise ValueError(
+            f"{path} 에 transform 어트리뷰트가 없어 조인트 축을 알 수 없습니다. "
+            f"kinefx::rigdoctor 의 Initialize Transforms 를 켠 노드를 주세요."
+        )
 
     depths = skeleton.depths()
     entries = [_normalize_pose(skeleton, spec) for spec in poses]
     entries.sort(key=lambda entry: int(depths[entry["index"]]))
+    if space == "world":
+        _to_local(skeleton, entries)
 
     before = skeleton.positions.copy()
-    current = node
-    created: list[dict[str, Any]] = []
-    for entry in entries:
-        affected = skeleton.descendants(entry["index"])
-        wrangle = build(
-            current,
-            "kinefx::rigattribwrangle",
-            f"{comment.strip()} ({entry['joint']})",
-            name=f"{name}_{entry['joint']}" if name else f"pose_{entry['joint']}",
-            parms={
-                "class": 2,  # points
-                "snippet": _POSE_VEX.format(
-                    joint=entry["joint"],
-                    index=entry["index"],
-                    affected=", ".join(str(i) for i in affected),
-                    rx=entry["rotate"][0],
-                    ry=entry["rotate"][1],
-                    rz=entry["rotate"][2],
-                    tx=entry["translate"][0],
-                    ty=entry["translate"][1],
-                    tz=entry["translate"][2],
-                ),
-            },
-        )
-        created.append(
+    before_rot = orthonormal(skeleton.transforms)
+    rigpose = build(node, "kinefx::rigpose", comment, name=name or "pose")
+    rigpose.parm("transformations").set(len(entries))
+    applied: list[dict[str, Any]] = []
+    for slot, entry in enumerate(entries):
+        rigpose.parm(f"group{slot}").set(f"@name={entry['joint']}")
+        rigpose.parmTuple(f"r{slot}").set(entry["local_rotate"])
+        rigpose.parmTuple(f"t{slot}").set(entry["local_translate"])
+        applied.append(
             {
                 "joint": entry["joint"],
-                "path": wrangle.path(),
-                "affected_joints": len(affected),
+                "slot": slot,
+                "rotate": list(entry["local_rotate"]),
+                "translate": list(entry["local_translate"]),
+                "affected_joints": len(skeleton.descendants(entry["index"])),
             }
         )
-        current = wrangle
 
-    posed = read_skeleton(geometry_of(current), current.path())
+    posed = read_skeleton(geometry_of(rigpose), rigpose.path())
     moved = numpy.linalg.norm(posed.positions - before, axis=1)
+    turned = (
+        rotation_angles(orthonormal(posed.transforms), before_rot)
+        if posed.transforms is not None and posed.count == skeleton.count
+        else numpy.zeros(posed.count)
+    )
     return {
-        **node_brief(current),
+        **node_brief(rigpose),
         "source": node.path(),
-        "applied": created,
+        "space": space,
+        "applied": applied,
         "moved_joints": int((moved > 1e-6).sum()),
+        "rotated_joints": int((turned > 1e-4).sum()),
         "max_joint_move": float(moved.max()) if moved.size else 0.0,
         "joints_moved_most": [
             {"name": posed.names[i], "distance": float(moved[i])}
@@ -444,6 +489,36 @@ def pose_joints(
             if moved[i] > 1e-6
         ],
     }
+
+
+def _to_local(skeleton: Skeleton, entries: list[dict[str, Any]]) -> None:
+    """월드 축 회전·이동을 rigpose(pre-multiply)의 로컬 값으로 바꾼다.
+
+    행벡터 규약에서 조인트 월드 회전 W 에 월드 회전 Rw 를 더하면 W' = W·Rw 이고,
+    pre-multiply 는 W' = D·W 이므로 D = W·Rw·Wᵀ 다. 이동은 조인트 자기 회전 전의
+    축으로 들어가므로 t_local = t_world·Wᵀ 다(실측으로 확인). 얕은 조인트부터 적용하며
+    자손의 월드 회전을 갱신해 둔다: W_d' = W_d·W_jᵀ·D·W_j.
+    """
+    world = orthonormal(skeleton.transforms)
+    for entry in entries:
+        index = entry["index"]
+        joint_rot = world[index]
+        rx, ry, rz = entry["rotate"]
+        spin = numpy.array(hou.hmath.buildRotate((rx, ry, rz), "xyz").asTuple()).reshape(4, 4)[:3, :3]
+        delta = joint_rot @ spin @ joint_rot.T
+        entry["local_translate"] = tuple(
+            float(v) for v in numpy.asarray(entry["translate"]) @ joint_rot.T
+        )
+        matrix = hou.Matrix4(
+            [
+                [float(delta[r][c]) if r < 3 and c < 3 else float(r == c) for c in range(4)]
+                for r in range(4)
+            ]
+        )
+        entry["local_rotate"] = tuple(float(v) for v in matrix.extractRotates(rotate_order="xyz"))
+        change = joint_rot.T @ delta @ joint_rot
+        for child in skeleton.descendants(index):
+            world[child] = world[child] @ change
 
 
 def _normalize_pose(skeleton: Skeleton, spec: dict[str, Any]) -> dict[str, Any]:
@@ -454,11 +529,15 @@ def _normalize_pose(skeleton: Skeleton, spec: dict[str, Any]) -> dict[str, Any]:
             '"rotate": [0, 0, 45]}'
         )
     index = skeleton.index_of(joint)
+    rotate = _triple(spec.get("rotate"), joint, "rotate")
+    translate = _triple(spec.get("translate"), joint, "translate")
     return {
         "joint": joint,
         "index": index,
-        "rotate": _triple(spec.get("rotate"), joint, "rotate"),
-        "translate": _triple(spec.get("translate"), joint, "translate"),
+        "rotate": rotate,
+        "translate": translate,
+        "local_rotate": rotate,
+        "local_translate": translate,
     }
 
 
@@ -474,27 +553,37 @@ def _triple(value: Any, joint: str, field: str) -> tuple[float, float, float]:
 
 
 @tool()
-def compare_poses(path: str, reference: str, limit: int = 20) -> dict[str, Any]:
-    """두 스켈레톤의 같은 이름 조인트가 얼마나 벌어졌는지 비교한다.
+def compare_poses(
+    path: str, reference: str, limit: int = 20, mapping: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """두 스켈레톤의 짝지은 조인트가 얼마나 벌어졌는지 한 프레임에서 비교한다.
 
-    포즈를 걸고 나서 무엇이 얼마나 움직였는지, 리타깃한 결과가 원본과 얼마나
-    다른지 확인할 때 쓴다. 이름으로 짝을 짓기 때문에 조인트 수가 달라도 된다.
+    포즈를 걸고 나서 무엇이 얼마나 움직였는지 확인할 때 쓴다. 기본은 같은 이름으로
+    짝을 짓기 때문에 조인트 수가 달라도 된다. 이름 체계가 다르면 mapping 을 준다.
+    비율이 다른 리그 사이의 리타깃 결과를 프레임별로 재려면 retarget_report 를 쓴다.
 
     Args:
         path: 비교할 스켈레톤 SOP 경로.
         reference: 기준이 되는 스켈레톤 SOP 경로. 보통 바인드 포즈.
         limit: 많이 움직인 조인트를 몇 개까지 보여줄지. 최대 100.
+        mapping: {path 쪽 조인트: reference 쪽 조인트}. 생략하면 같은 이름끼리.
     """
     node, _, current = skeleton_at(path)
     ref_node, _, ref = skeleton_at(reference)
     limit = max(1, min(int(limit), 100))
 
     ref_index = {name: i for i, name in enumerate(ref.names)}
-    shared = [(i, ref_index[name]) for i, name in enumerate(current.names) if name in ref_index]
+    if mapping:
+        shared = [(current.index_of(mine), ref.index_of(theirs)) for mine, theirs in mapping.items()]
+    else:
+        shared = [
+            (i, ref_index[name]) for i, name in enumerate(current.names) if name in ref_index
+        ]
     if not shared:
         raise ValueError(
             f"{path} 와 {reference} 에 같은 이름의 조인트가 하나도 없습니다. "
-            f"list_joints 로 양쪽 이름을 비교하세요."
+            f"mapping 에 {{이쪽 조인트: 기준 조인트}} 를 주거나 list_joints 로 양쪽 이름을 "
+            f"비교하세요."
         )
 
     mine = numpy.array([i for i, _ in shared])
@@ -504,18 +593,17 @@ def compare_poses(path: str, reference: str, limit: int = 20) -> dict[str, Any]:
 
     rotation = None
     if current.transforms is not None and ref.transforms is not None:
-        # 회전 차이는 R_cur * R_ref^T 의 트레이스로 각도를 낸다.
-        delta = current.transforms[mine].astype(numpy.float64) @ numpy.transpose(
-            ref.transforms[theirs].astype(numpy.float64), (0, 2, 1)
+        # 회전 차이는 R_cur * R_ref^T 의 트레이스로 각도를 낸다. 스케일은 걷는다.
+        rotation = rotation_angles(
+            orthonormal(current.transforms[mine]), orthonormal(ref.transforms[theirs])
         )
-        trace = numpy.clip((numpy.trace(delta, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
-        rotation = numpy.degrees(numpy.arccos(trace))
 
     order = numpy.argsort(-distance)[:limit]
     return {
         "path": node.path(),
         "reference": ref_node.path(),
         "shared_joints": len(shared),
+        "paired_by": "mapping" if mapping else "name",
         "only_here": [n for n in current.names if n not in ref_index][:limit],
         "only_in_reference": [
             n for n in ref.names if n not in set(current.names)
@@ -536,60 +624,6 @@ def compare_poses(path: str, reference: str, limit: int = 20) -> dict[str, Any]:
             for i in order
             if distance[i] > 1e-6 or (rotation is not None and rotation[i] > 1e-4)
         ],
-    }
-
-
-@tool()
-def joint_attributes(path: str, limit: int = 12) -> dict[str, Any]:
-    """스켈레톤이 실제로 들고 있는 조인트 어트리뷰트를 값 예시와 함께 보여준다.
-
-    KineFX 스켈레톤에 무엇이 붙어 있는지는 어느 노드를 거쳤느냐에 따라 다르다.
-    `transform` 이 있는지, `parent_idx` 가 켜져 있는지, 캡처 관련 어트리뷰트가
-    붙었는지를 값까지 확인해야 다음 단계를 정할 수 있다.
-
-    Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로.
-        limit: 어트리뷰트마다 보여줄 조인트 수. 최대 40.
-    """
-    node, geo, skeleton = skeleton_at(path)
-    limit = max(1, min(int(limit), 40))
-    picks = sample_indices(skeleton.count, limit)
-
-    known = {
-        NAME_ATTRIB: "조인트 이름",
-        TRANSFORM_ATTRIB: "월드 회전/스케일 matrix3",
-        PARENT_ATTRIB: "부모 점 번호 (kinefx::rigdoctor 가 켠다)",
-        "localtransform": "부모 기준 로컬 4x4",
-        "P": "조인트의 월드 위치",
-    }
-
-    attribs = []
-    for attrib in geo.pointAttribs():
-        entry: dict[str, Any] = {
-            "name": attrib.name(),
-            "type": str(attrib.dataType()).rsplit(".", 1)[-1],
-            "size": attrib.size(),
-            "qualifier": attrib.qualifier() or None,
-            "array": attrib.isArrayType(),
-            "role": known.get(attrib.name()),
-        }
-        if not attrib.isArrayType() and attrib.size() <= 9:
-            entry["samples"] = [
-                {
-                    "joint": skeleton.names[i],
-                    "value": _readable(geo.point(i).attribValue(attrib.name())),
-                }
-                for i in picks
-            ]
-        attribs.append(entry)
-
-    return {
-        "path": node.path(),
-        "comment": node.comment(),
-        "joints": skeleton.count,
-        "sampled": [skeleton.names[i] for i in picks],
-        "point_attribs": sorted(attribs, key=lambda a: a["name"]),
-        "detail_attribs": sorted(a.name() for a in geo.globalAttribs()),
     }
 
 

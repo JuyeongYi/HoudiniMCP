@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import traceback
+from pathlib import Path
 
 MARKER = "RIGTEST_JSON:"
 """이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
@@ -45,6 +47,45 @@ geo.setPointFloatAttribValues("boneCapture", values)
 '''
 
 
+# 리타깃 테스트용 매핑. 원본은 SideFX 테스트 모캡(biped_kicks), 대상은 electra.
+KICKS_TO_ELECTRA = {
+    "C_pelvis": "Hips",
+    "L_thigh": "LeftUpLeg",
+    "L_calf": "LeftLeg",
+    "L_foot": "LeftFoot",
+    "R_thigh": "RightUpLeg",
+    "R_calf": "RightLeg",
+    "R_foot": "RightFoot",
+    "C_spine_01": "Spine",
+    "C_head": "Head",
+    "L_upperarm": "LeftArm",
+    "L_lowerarm": "LeftForeArm",
+    "L_hand": "LeftHand",
+    "R_upperarm": "RightArm",
+    "R_lowerarm": "RightForeArm",
+    "R_hand": "RightHand",
+}
+
+
+def find_sample(*parts: str) -> str | None:
+    """SideFX 가 함께 설치하는 샘플 FBX 를 찾는다. 없으면 None (그 단계는 건너뛴다).
+
+    22.0 은 샘플 지오메트리를 $HFS 옆 shfs 폴더에 둔다(실측).
+    """
+    import hou
+
+    try:
+        return hou.findFile("/".join(parts))
+    except hou.OperationFailed:
+        pass
+    hfs = Path(hou.text.expandString("$HFS"))
+    for root in (hfs / "houdini", hfs.parent / "shfs" / "houdini"):
+        candidate = root.joinpath(*parts)
+        if candidate.is_file():
+            return candidate.as_posix()
+    return None
+
+
 def main() -> int:
     import hou
 
@@ -67,6 +108,16 @@ def main() -> int:
             return None
         called.add(tool_name)
         return result
+
+    def expect_error(tool_name: str, **kwargs) -> str:
+        """실패해야 맞는 호출. 에러 문구를 돌려주고 호출한 것으로 친다."""
+        try:
+            call[tool_name](**kwargs)
+        except Exception as exc:
+            called.add(tool_name)
+            return str(exc)
+        called.add(tool_name)
+        return ""
 
     out: dict[str, object] = {"registered": sorted(registered)}
     parent = hou.node("/obj").createNode("geo", node_name="regression").path()
@@ -114,9 +165,10 @@ def main() -> int:
         "determinant": spine.get("determinant"),
     }
 
-    attribs = run("joint_attributes", path=skeleton_path)
+    attribs = run("skeleton_info", path=skeleton_path, attributes=True)
     out["joint_attributes"] = {
-        "names": [a["name"] for a in attribs["point_attribs"]],
+        "names": [a["name"] for a in attribs["attribute_details"]],
+        "roles": {a["name"]: a["role"] for a in attribs["attribute_details"]},
         "sampled": attribs["sampled"],
     }
 
@@ -178,12 +230,31 @@ def main() -> int:
         poses=[{"joint": "spine", "rotate": [0, 0, 45]}],
     )
     out["pose_joints"] = {
+        "type": posed["type"],
         "applied": posed["applied"],
         "moved_joints": posed["moved_joints"],
+        "rotated_joints": posed["rotated_joints"],
         "max_joint_move": posed["max_joint_move"],
         "joints_moved_most": posed["joints_moved_most"],
     }
     posed_path = posed["path"]
+
+    # 월드 축 포즈: spine 을 월드 Z 로 45도, chest 를 월드 +X 로 0.5 옮긴다.
+    world = run(
+        "pose_joints",
+        path=skeleton_path,
+        comment="World space pose regression",
+        name="bend_world",
+        space="world",
+        poses=[
+            {"joint": "spine", "rotate": [0, 0, 45]},
+            {"joint": "chest", "translate": [0.5, 0, 0]},
+        ],
+    )
+    world_joints = run("list_joints", path=world["path"])
+    out["pose_world"] = {
+        j["name"]: j["position"] for j in world_joints["joints"]
+    }
 
     diff = run("compare_poses", path=posed_path, reference=skeleton_path)
     out["compare_poses"] = {
@@ -232,11 +303,11 @@ def main() -> int:
             "errors": graph["errors"],
         }
 
-        nodes = run("apex_graph_nodes", path=graph_path, pattern="*")
+        nodes = run("apex_graph_info", path=graph_path, nodes=True, pattern="*")
         out["apex_graph_nodes"] = {
             "matched": nodes["matched"],
-            "names": [n["name"] for n in nodes["nodes"]],
-            "first_parms": nodes["nodes"][0]["parms"] if nodes["nodes"] else None,
+            "names": [n["name"] for n in nodes["node_list"]],
+            "first_parms": nodes["node_list"][0]["parms"] if nodes["node_list"] else None,
         }
 
         script = run("apex_rig_script", path=graph_path)
@@ -249,9 +320,47 @@ def main() -> int:
     callbacks = run("apex_callbacks", pattern="*ik*", limit=30)
     out["apex_callbacks"] = {
         "total_registered": callbacks["total_registered"],
-        "subgraphs": callbacks["subgraphs"],
+        "subgraphs": callbacks["total_subgraphs"],
         "matched": callbacks["matched"],
         "names": [c["name"] for c in callbacks["callbacks"]],
+    }
+
+    components = run("apex_callbacks", pattern="component::*", limit=200, kind="subgraph")
+    out["apex_subgraphs"] = {
+        "matched": components["matched"],
+        "names": [c["name"] for c in components["callbacks"]],
+    }
+    fkik = run("apex_callback_info", name="component::FKIK")
+    out["apex_subgraph_info"] = fkik and {
+        "kind": fkik["kind"],
+        "inputs": len(fkik["inputs"]),
+        "outputs": len(fkik["outputs"]),
+    }
+
+    # --- APEX 스크립트 쓰기: 에러를 돌려받고, 고쳐서 다시 컴파일한다 --------
+    broken_script = run(
+        "apex_script_apply",
+        path=parent,
+        code="a = Value_Float(1.0)\nb = a +\n",
+        comment="APEX script regression, deliberately broken",
+        name="apex_script_test",
+    )
+    out["apex_script_broken"] = broken_script and {
+        "ok": broken_script["ok"],
+        "created": broken_script["created"],
+        "error_lines": broken_script["error_lines"],
+        "has_errors": bool(broken_script["errors"]),
+    }
+    fixed_script = run(
+        "apex_script_apply",
+        path=broken_script["path"],
+        code="a = Value_Float(1.0)\nb = a + 2.0\n",
+        comment="APEX script regression, fixed",
+    )
+    out["apex_script_fixed"] = fixed_script and {
+        "ok": fixed_script["ok"],
+        "created": fixed_script["created"],
+        "graph": fixed_script.get("graph"),
     }
 
     callback = run("apex_callback_info", name="fbik::SolveFABRIK")
@@ -314,12 +423,183 @@ def main() -> int:
     broken_stats = call["weight_stats"](path=breaker.path())
     out["broken_weight_stats"] = broken_stats["weights"]
 
+    # --- 웨이트 고치기: 망가뜨린 웨이트를 스무딩·정규화로 되살린다 ------------
+    fixed = run(
+        "fix_weights",
+        path=breaker.path(),
+        comment="Repair broken weights for regression",
+        name="repair_weights",
+        smooth_iterations=3,
+        max_influences=2,
+        normalize=True,
+    )
+    out["fix_weights"] = fixed and {
+        "before": fixed["before"],
+        "after": fixed["after"],
+        "chain": fixed["chain"],
+        "captured_joints": fixed["captured_joints"],
+    }
+    if fixed:
+        repaired = run("validate_rig", skeleton=skeleton_path, skin=fixed["path"], max_influences=2)
+        out["validate_repaired"] = {
+            "checks": [i["check"] for i in repaired["issues"]],
+            "counts": repaired["counts"],
+        }
+
     # --- 검증: 바인드 포즈가 어긋난 스켈레톤 ------------------------------
     drifted = run("validate_rig", skeleton=posed_path, skin=capture_path)
     out["validate_bind_drift"] = {
         "ok": drifted["ok"],
         "checks": [i["check"] for i in drifted["issues"]],
     }
+
+    # --- MotionClip 과 리타깃 (합성 애니메이션) ----------------------------
+    # spine 을 프레임마다 5도씩 돌리는 애니메이션 스켈레톤. 테스트 입력이라 툴이 아니라
+    # 직접 만든다.
+    anim = network.createNode("kinefx::rigpose", "spine_swing")
+    anim.setFirstInput(hou.node(skeleton_path))
+    anim.parm("transformations").set(1)
+    anim.parm("group0").set("@name=spine")
+    anim.parm("r0z").setExpression("($F-1)*5")
+    anim.setComment("Animated spine swing for motion regression")
+
+    clip = run(
+        "skeleton_to_motionclip",
+        path=anim.path(),
+        comment="Spine swing clip for regression",
+        name="spine_swing_clip",
+        frame_range=[1, 10],
+    )
+    out["skeleton_to_motionclip"] = clip and {
+        "samples": clip["samples"],
+        "frame_range": clip["frame_range"],
+        "moving_joints": clip["moving_joints"],
+        "most_moving": clip["most_moving"],
+    }
+    clip_info = run("motionclip_info", path=clip["path"])
+    out["motionclip_info"] = clip_info and {
+        "samples": clip_info["samples"],
+        "joints": clip_info["joints"],
+        "static_joints": clip_info["static_joints"],
+    }
+    out["no_clip_message"] = expect_error(
+        "skeleton_to_motionclip", path=skeleton_path, comment="Should refuse without range"
+    )
+
+    retarget = run(
+        "retarget_skeleton",
+        source=anim.path(),
+        target=skeleton_path,
+        comment="Retarget spine swing onto same skeleton",
+        name="self_retarget",
+    )
+    out["retarget_skeleton"] = retarget and {
+        "mapped_joints": retarget["mapped_joints"],
+        "mapping_source": retarget["mapping_source"],
+        "chain": retarget["chain"],
+    }
+    report = run(
+        "retarget_report", source=anim.path(), target=retarget["path"], frame_range=[1, 10]
+    )
+    out["retarget_report"] = report and {
+        "mapping_source": report["mapping_source"],
+        "mapped_joints": report["mapped_joints"],
+        "rotation_error": report["rotation_error_degrees"],
+        "root": report["root"],
+        "frames": report["frames"],
+    }
+
+    # --- FBX 캐릭터: 임포트 -> 리타깃 -> 내보내기 -----------------------------
+    electra_file = find_sample("geo", "testgeometry", "electra", "electra.fbx")
+    kicks_file = find_sample("geo", "testanimation", "biped_kicks.fbx")
+    out["fbx_samples"] = bool(electra_file and kicks_file)
+    if electra_file and kicks_file:
+        electra = run(
+            "import_character",
+            fbx_file=electra_file,
+            comment="Electra test character",
+            name="electra",
+        )
+        out["import_electra"] = electra and {
+            "outputs": electra["outputs"],
+            "missing": electra["missing_outputs"],
+            "rest_skinned": electra["rest_geometry"]["skinned"],
+            "captured_joints": electra["rest_geometry"].get("captured_joints"),
+            "capture_joints": electra["capture_pose"]["joints"],
+            "issues": electra["issues"],
+        }
+        container = hou.node(electra["outputs"]["capture_pose"]).parent().path()
+        kicks = run(
+            "import_character",
+            fbx_file=kicks_file,
+            comment="Mocap kicks for retarget",
+            parent=container,
+            name="kicks",
+        )
+        out["import_kicks"] = kicks and {
+            "outputs": kicks["outputs"],
+            "missing": kicks["missing_outputs"],
+            "clip": kicks["animated_pose"]["clip"],
+            "animated_joints": kicks["animated_pose"]["animated_joints"],
+        }
+        fbx_retarget = run(
+            "retarget_skeleton",
+            source=kicks["outputs"]["animated_pose"],
+            target=electra["outputs"]["capture_pose"],
+            comment="Retarget kicks onto electra",
+            name="kicks_to_electra",
+            mapping=KICKS_TO_ELECTRA,
+        )
+        out["fbx_retarget"] = fbx_retarget and {
+            "mapped_joints": fbx_retarget["mapped_joints"],
+            "node_errors": fbx_retarget["node_errors"],
+        }
+        fbx_report = run(
+            "retarget_report",
+            source=kicks["outputs"]["animated_pose"],
+            target=fbx_retarget["path"],
+            frame_range=[1, 60, 2],
+        )
+        out["fbx_report"] = fbx_report and {
+            "mapping_source": fbx_report["mapping_source"],
+            "mapped_joints": fbx_report["mapped_joints"],
+            "rotation_error": {
+                k: v for k, v in fbx_report["rotation_error_degrees"].items() if k != "worst_joints"
+            },
+            "root": fbx_report["root"],
+            "feet": fbx_report["feet"],
+            "height": fbx_report["height"],
+        }
+        export_target = (Path(tempfile.gettempdir()) / "houdini_mcp_rig_test.fbx").as_posix()
+        out["export_needs_range"] = expect_error(
+            "export_character_fbx",
+            path=electra["outputs"]["rest_geometry"],
+            capture_pose=electra["outputs"]["capture_pose"],
+            animated_pose=fbx_retarget["path"],
+            file=export_target,
+            comment="Export retargeted kicks",
+        )
+        out["export_message"] = expect_error(
+            "export_character_fbx",
+            path=electra["outputs"]["rest_geometry"],
+            capture_pose=electra["outputs"]["capture_pose"],
+            animated_pose=fbx_retarget["path"],
+            file=export_target,
+            comment="Export retargeted kicks",
+            frame_range=[1, 2],
+        )
+        out["export_file_exists"] = Path(export_target).is_file()
+    else:
+        out["import_missing_message"] = expect_error(
+            "import_character", fbx_file="$HIP/no_such_character.fbx", comment="Missing"
+        )
+        out["export_message"] = expect_error(
+            "export_character_fbx",
+            path=capture_path,
+            capture_pose=skeleton_path,
+            file=(Path(tempfile.gettempdir()) / "houdini_mcp_rig_test.fbx").as_posix(),
+            comment="Static export",
+        )
 
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ----------------------
     try:
