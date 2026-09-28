@@ -198,6 +198,25 @@ def main() -> int:
     cancel = run("cook_top", path=topnet.path(), mode="cancel")
     out["cancel_idle"] = {"was_cooking": cancel["was_cooking"], "note": bool(cancel.get("note"))}
 
+    # --- 잠긴 ROP TOP HDA 를 두 번 세지 않는다 --------------------------------
+    # ropgeometry 는 안에 ropfetch1 을 품는다. 네트워크를 allSubChildren 으로 펼치면
+    # 같은 워크아이템이 두 줄로 잡혀 네트워크 total 이 노드 total 의 두 배가 된다.
+    geo = hou.node("/obj").createNode("geo", "rop_source")
+    box = geo.createNode("box", "source_box")
+    rop_net = hou.node("/obj").createNode("topnet", "rop_regression")
+    write_box = rop_net.createNode("ropgeometry", "write_box")
+    write_box.parm("soppath").set(box.path())
+    write_box.parm("sopoutput").set((tmp / "box.$F4.bgeo.sc").as_posix())
+    write_box.setDisplayFlag(True)
+    run("cook_top", path=write_box.path(), mode="cook")
+    rop_node = run("top_status", path=write_box.path())
+    rop_network = run("top_status", path=rop_net.path())
+    out["rop_hda"] = {
+        "node_total": rop_node["total"] if rop_node else None,
+        "network_total": rop_network["total"] if rop_network else None,
+        "network_rows": sorted(row["path"].rsplit("/", 1)[-1] for row in rop_network["nodes"]) if rop_network else None,
+    }
+
     # --- 세션 비동기 ---------------------------------------------------------
     started = run("cook_top", path=summarize.path(), mode="cook", wait=False)
     out["async_how"] = started["how"]

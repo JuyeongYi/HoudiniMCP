@@ -64,7 +64,7 @@ TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel.
 |---|---|---|---|
 | `path` | `str \| None` | `None` | TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames. mode=cancel 에 job 을 줄 때만 생략한다. |
 | `mode` | `CookMode` | `'cook'` | generate=워크아이템만 만들고 쿡하지 않는다(개수·어트리뷰트 확인용), cook=생성하고 쿡한다, dirty=워크아이템을 지운다(네트워크면 전체, 노드면 그 노드), cancel=도는 쿡을 멈춘다(job 을 주면 그 백그라운드 프로세스를 끝낸다). |
-| `background` | `bool` | `False` | True 면 씬을 저장하고 별도 hython 프로세스에서 쿡한다. 완료를 기다리지 않고 job 을 돌려준다. mode 가 generate / cook 일 때만 쓴다. 한 번도 저장하지 않은 씬은 거절한다(save_scene 먼저). |
+| `background` | `bool` | `False` | True 면 지금 세션의 사본(saveAsBackup)을 잡 디렉토리에 떠 별도 hython 프로세스에서 쿡한다. 사용자 .hip 은 저장하지도 덮어쓰지도 않고 $HIP 은 원래 씬 디렉토리를 가리킨다. 완료를 기다리지 않고 job 을 돌려준다. mode 가 generate / cook 일 때만 쓴다. 한 번도 저장하지 않은 씬은 거절한다(save_scene 먼저). |
 | `wait` | `bool` | `True` | False 면 이 세션에서 비동기로 쿡을 걸고 바로 돌아온다. top_status 로 폴링한다. background=False 인 cook / generate 에만 해당한다. |
 | `remove_outputs` | `bool` | `False` | mode=dirty 일 때 워크아이템이 디스크에 쓴 출력 파일도 지운다. |
 | `job` | `str \| None` | `None` | mode=cancel 에서 끝낼 백그라운드 잡 id(cook_top(background=True) 가 준 것). |

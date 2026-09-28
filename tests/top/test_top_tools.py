@@ -151,6 +151,13 @@ class TopToolsTest(unittest.TestCase):
         self.assertEqual(status["nodes"], ["broken_script", "run_jobs", "seed_items", "summarize"])
         self.assertTrue(status["comment_key"])
 
+    def test_locked_rop_hda_counted_once(self) -> None:
+        # ropgeometry 는 안에 ropfetch1 을 품는다 - 네트워크가 그것까지 세면 두 배가 된다.
+        rop = self.result["rop_hda"]
+        self.assertEqual(rop["node_total"], 1)
+        self.assertEqual(rop["network_total"], rop["node_total"])
+        self.assertEqual(rop["network_rows"], ["write_box"])
+
     def test_in_process_exception_is_node_error(self) -> None:
         broken = self.result["broken"]
         self.assertEqual(broken["failed_count"], 0)

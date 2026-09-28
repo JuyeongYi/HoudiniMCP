@@ -90,16 +90,37 @@ def is_network(node: hou.TopNode) -> bool:
 
 
 def work_nodes(node: hou.TopNode) -> list[hou.TopNode]:
-    """상태를 셀 노드들. 네트워크면 안의 TOP 노드 전부(스케줄러 제외), 아니면 자신."""
+    """상태를 셀 노드들. 네트워크면 안의 TOP 노드 전부(스케줄러 제외), 아니면 자신.
+
+    `allSubChildren()` 으로 펼치지 않는다. ROP Geometry Output(ropgeometry) 같은 잠긴
+    TOP HDA 는 네트워크가 아니지만(`getPDGNode()` 가 안의 ropfetch1 의 pdg 노드를
+    준다) 안에 `ropfetch1` 을 품고 있어, 펼치면 같은 워크아이템을 두 줄로 센다
+    (실측 22.0.368: 1프레임 ropgeometry 하나에 네트워크 total=2). 그래서 네트워크
+    (topnet, TOP subnet)일 때만 내려가고, 같은 pdg 노드는 한 번만 센다.
+    """
     if not is_network(node):
         return [node]
-    found = []
-    for child in node.allSubChildren():
-        if not isinstance(child, hou.TopNode) or child.isScheduler():
-            continue
-        if is_network(child):
-            continue
-        found.append(child)
+    found: list[hou.TopNode] = []
+    seen: set[str] = set()
+
+    def walk(network: hou.TopNode) -> None:
+        for child in network.children():
+            if not isinstance(child, hou.TopNode) or child.isScheduler():
+                continue
+            if is_network(child):
+                walk(child)
+                continue
+            try:
+                pdg_node = child.getPDGNode()
+            except hou.OperationFailed:
+                pdg_node = None
+            key = pdg_node.name if pdg_node is not None else child.path()
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(child)
+
+    walk(node)
     return found
 
 
