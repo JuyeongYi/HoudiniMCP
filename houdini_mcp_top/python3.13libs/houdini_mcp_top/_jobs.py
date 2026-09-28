@@ -50,10 +50,6 @@ import traceback
 hip, node_path, mode, summary_path, libdir = sys.argv[1:6]
 sys.path.insert(0, libdir)
 
-import hou
-
-from houdini_mcp_top import _pdg
-
 
 def write(payload):
     with open(summary_path, "w", encoding="utf-8") as handle:
@@ -61,6 +57,11 @@ def write(payload):
 
 
 try:
+    # import 도 try 안에 둔다. 여기서 깨져도 요약에 에러가 남아야 폴링이 끝난다.
+    import hou
+
+    from houdini_mcp_top import _pdg
+
     hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
     node = hou.node(node_path)
     if node is None:
@@ -191,8 +192,85 @@ def read_job(job_id: str) -> dict[str, Any]:
     return record
 
 
+PID_REUSE_SLACK = 5.0
+"""잡을 띄운 시각보다 이만큼(초) 늦게 생긴 프로세스는 같은 pid 를 다시 받은 남이다."""
+
+
+def _started_epoch(record: dict[str, Any]) -> float | None:
+    try:
+        return datetime.fromisoformat(record["started"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _win_process_alive(pid: int, started: float | None) -> bool:
+    """OpenProcess + GetExitCodeProcess. 생성 시각이 잡보다 늦으면 pid 재사용으로 본다."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    process_query_limited_information = 0x1000
+    still_active = 259
+    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    if not handle:
+        # 접근 거부(5)면 프로세스는 있지만 남의 것이다. 우리가 띄운 것이면 열린다.
+        return False
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != still_active:
+            return False
+        if started is None:
+            return True
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not kernel32.GetProcessTimes(
+            handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
+        ):
+            return True
+        # FILETIME 은 1601-01-01 부터 100ns 단위다.
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        created_epoch = ticks / 1e7 - 11644473600.0
+        return created_epoch <= started + PID_REUSE_SLACK
+    finally:
+        kernel32.CloseHandle(handle)
+
+
+def process_alive(record: dict[str, Any]) -> bool:
+    """잡의 hython 이 아직 살아 있는가. pid 가 다른 프로세스에 재사용됐으면 False."""
+    pid = int(record["pid"])
+    if sys.platform == "win32":
+        # Windows 에는 os.kill(pid, 0) 이 없다(0 이 CTRL_C_EVENT 로 해석된다).
+        return _win_process_alive(pid, _started_epoch(record))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # 있지만 남의 프로세스다 - 우리가 띄운 hython 은 같은 사용자라 이렇게 되지 않는다.
+        return False
+    # 띄운 프로세스가 좀비로 남아 있으면 kill(0) 이 성공한다. 이 세션이 부모면 거둔다.
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:
+        return True
+    return done == 0
+
+
+def _read_summary(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
-    """요약이 있으면 끝난 것. 없으면 로그 꼬리와 마지막 진행률."""
+    """요약이 있으면 끝난 것. 없는데 프로세스도 죽었으면 에러로 끝난 것. 그 밖엔 도는 중."""
     summary_path = Path(record["summary"])
     log_path = Path(record["log"])
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
@@ -208,12 +286,20 @@ def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
         "progress": float(found[-1]) if found else None,
         "log_tail": "\n".join([line for line in log.splitlines() if line.strip()][-tail_lines:]),
     }
-    if summary_path.is_file():
-        try:
-            state["summary"] = json.loads(summary_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            state["summary"] = None
-    state["finished"] = bool(state.get("summary")) or state["cancelled"]
+    summary = _read_summary(summary_path)
+    if summary is None and not state["cancelled"] and not process_alive(record):
+        # 요약을 쓰고 막 끝났을 수 있으니 한 번 더 읽는다.
+        summary = _read_summary(summary_path)
+        if summary is None:
+            state["error"] = (
+                "process exited without summary - hython 이 요약을 남기지 못하고 끝났습니다"
+                "(라이선스 없음, 크래시, 강제 종료 등). log_tail 을 보고 고친 뒤 다시 거세요."
+            )
+    if summary is not None:
+        state["summary"] = summary
+        if "error" in summary:
+            state["error"] = summary["error"]
+    state["finished"] = summary is not None or state["cancelled"] or "error" in state
     return state
 
 
@@ -222,6 +308,13 @@ def cancel(record: dict[str, Any]) -> dict[str, Any]:
     pid = int(record["pid"])
     if Path(record["summary"]).is_file():
         return {"job": record["job"], "cancelled": False, "reason": "이미 끝난 잡입니다."}
+    if not process_alive(record):
+        # pid 가 이미 다른 프로세스에 재사용됐을 수 있다. 남의 트리를 죽이지 않는다.
+        return {
+            "job": record["job"],
+            "cancelled": False,
+            "reason": "프로세스가 이미 끝났습니다(요약 없이). top_status(job=...) 의 log_tail 로 원인을 보세요.",
+        }
     if sys.platform == "win32":
         # Windows 에는 프로세스 그룹 신호가 없다. taskkill /T 가 자식 트리까지 끝낸다.
         proc = subprocess.run(
@@ -240,6 +333,7 @@ def cancel(record: dict[str, Any]) -> dict[str, Any]:
             ok, detail = True, "SIGTERM sent to process group"
         except ProcessLookupError:
             ok, detail = False, "process already gone"
-    record["cancelled"] = True
-    (JOB_DIR / f"{record['job']}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    if ok:
+        record["cancelled"] = True
+        (JOB_DIR / f"{record['job']}.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     return {"job": record["job"], "cancelled": ok, "detail": detail[:400]}

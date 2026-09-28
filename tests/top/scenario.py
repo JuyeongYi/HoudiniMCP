@@ -22,10 +22,13 @@ tests/chop 과 같은 방식이다.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import time
 import traceback
+from datetime import datetime, timezone
 from pathlib import Path
 
 MARKER = "TOPTEST_JSON:"
@@ -240,9 +243,60 @@ def main() -> int:
         "group_count": bg_failures.get("group_count") if bg_failures else None,
     }
 
+    trimmed = run("failed_work_items", job=job, limit=0, tail_lines=2)
+    out["background_trimmed"] = {
+        "groups": len(trimmed.get("groups", [])) if trimmed else None,
+        "groups_omitted": trimmed.get("groups_omitted") if trimmed else None,
+    }
+    trimmed = run("failed_work_items", job=job, limit=5, tail_lines=2)
+    out["background_tail_lines"] = (
+        max(len(group["example"]["log_tail"].splitlines()) for group in trimmed["groups"])
+        if trimmed and trimmed.get("groups") else None
+    )
+
     doomed = call["cook_top"](path=run_jobs.path(), mode="cook", background=True)
-    killed = run("cook_top", path=run_jobs.path(), mode="cancel", job=doomed["job"])
+    killed = run("cook_top", mode="cancel", job=doomed["job"])
     out["background_cancel"] = {"cancelled": killed["cancelled"] if killed else None}
+    again = run("cook_top", mode="cancel", job=doomed["job"])
+    out["background_cancel_again"] = again.get("cancelled") if again else None
+
+    # --- 요약 없이 죽은 잡: 끝난 것으로 보고, 죽은 pid 를 죽이지 않는다 ------
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    ghost_id = "houdini_mcp_top-deadbeef"
+    ghost_dir = Path(tempfile.mkdtemp(prefix="hmcp_toptest_ghost_"))
+    ghost_log = ghost_dir / "cook.log"
+    ghost_log.write_text("License not available\n", encoding="utf-8")
+    ghost = {
+        **record,
+        "job": ghost_id,
+        "pid": dead.pid,
+        "log": ghost_log.as_posix(),
+        "summary": (ghost_dir / "summary.json").as_posix(),
+        "started": datetime.now(timezone.utc).isoformat(),
+    }
+    ghost_file = job_file.parent / f"{ghost_id}.json"
+    ghost_file.write_text(json.dumps(ghost), encoding="utf-8")
+    ghost_state = run("top_status", job=ghost_id) or {}
+    ghost_failures = run("failed_work_items", job=ghost_id) or {}
+    ghost_cancel = run("cook_top", mode="cancel", job=ghost_id) or {}
+    ghost_record = json.loads(ghost_file.read_text(encoding="utf-8"))
+    out["dead_job"] = {
+        "finished": ghost_state.get("finished"),
+        "error": ghost_state.get("error"),
+        "log_tail": ghost_state.get("log_tail"),
+        "failures_error": ghost_failures.get("error"),
+        "cancelled": ghost_cancel.get("cancelled"),
+        "record_cancelled": ghost_record.get("cancelled", False),
+    }
+    # 잡 시작 시각보다 한참 뒤에 생긴 프로세스(이 hython)가 그 pid 를 쥐고 있으면 재사용이다.
+    # 생성 시각 비교는 Windows 경로에만 있다(POSIX 는 os.kill(pid, 0) 뿐).
+    out["reused_pid_finished"] = None
+    if sys.platform == "win32":
+        reused = {**ghost, "pid": os.getpid(), "started": "2000-01-01T00:00:00+00:00"}
+        ghost_file.write_text(json.dumps(reused), encoding="utf-8")
+        out["reused_pid_finished"] = (run("top_status", job=ghost_id) or {}).get("finished")
+    ghost_file.unlink()
 
     # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ------------------------
     out["messages"] = {

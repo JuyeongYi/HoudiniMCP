@@ -189,6 +189,23 @@ class TopToolsTest(unittest.TestCase):
         self.assertEqual(background["progress"], 100.0)
         self.assertEqual(self.result["background_failures"], {"failed_count": 2, "group_count": 1})
         self.assertTrue(self.result["background_cancel"]["cancelled"])
+        # 이미 끝낸 프로세스는 다시 죽이지 않는다(pid 가 남에게 재사용됐을 수 있다).
+        self.assertFalse(self.result["background_cancel_again"])
+
+    def test_background_failures_honour_limit_and_tail(self) -> None:
+        self.assertEqual(self.result["background_trimmed"], {"groups": 0, "groups_omitted": 1})
+        self.assertLessEqual(self.result["background_tail_lines"], 2)
+
+    def test_dead_job_without_summary_is_finished(self) -> None:
+        dead = self.result["dead_job"]
+        self.assertTrue(dead["finished"])
+        self.assertIn("process exited without summary", dead["error"])
+        self.assertIn("License not available", dead["log_tail"])
+        self.assertIn("process exited without summary", dead["failures_error"])
+        self.assertFalse(dead["cancelled"])
+        self.assertFalse(dead["record_cancelled"])
+        if sys.platform == "win32":
+            self.assertTrue(self.result["reused_pid_finished"])
 
     def test_error_messages_say_what_to_do(self) -> None:
         messages = self.result["messages"]

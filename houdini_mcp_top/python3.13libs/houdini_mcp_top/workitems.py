@@ -37,13 +37,17 @@ def failed_work_items(
     Args:
         path: TOP 노드 또는 TOP 네트워크 경로. 네트워크면 안의 모든 노드를 본다.
             job 을 주면 생략한다.
-        limit: 돌려줄 원인 그룹의 최대 수. 많은 순으로 자른다.
-        tail_lines: 대표 항목마다 실을 로그 끝 줄 수(빈 줄 제외).
+        limit: 돌려줄 원인 그룹의 최대 수. 많은 순으로 자른다. job 이면 요약에 담긴
+            20개 안에서만 자를 수 있다.
+        tail_lines: 대표 항목마다 실을 로그 끝 줄 수(빈 줄 제외). job 이면 요약에 담긴
+            20줄 안에서만 줄일 수 있다.
         job: 백그라운드 잡 id. 주면 그 프로세스가 끝나며 남긴 요약에서 읽는다.
     """
     if job:
         state = _jobs.job_state(_jobs.read_job(job))
         summary = state.get("summary")
+        if not summary and "error" in state:
+            return {"job": job, "finished": True, "error": state["error"], "log_tail": state["log_tail"]}
         if not summary:
             return {
                 "job": job,
@@ -54,10 +58,26 @@ def failed_work_items(
             }
         if "error" in summary:
             return {"job": job, "finished": True, "error": summary["error"], "log_tail": state["log_tail"]}
-        return {"job": job, "finished": True, **summary["failures"]}
+        return {"job": job, "finished": True, **_trim(summary["failures"], limit, tail_lines)}
     if not path:
         raise ValueError("path(TOP 노드나 네트워크) 나 job(백그라운드 잡 id) 중 하나를 주세요.")
     return _pdg.failures(_pdg.top_node(path), limit=limit, tail_lines=tail_lines)
+
+
+def _trim(failures: dict[str, Any], limit: int, tail_lines: int) -> dict[str, Any]:
+    """백그라운드 요약(그룹 20개, 꼬리 20줄로 저장됨)을 요청한 limit / tail_lines 로 줄인다."""
+    groups = failures.get("groups") or []
+    kept = groups[: max(limit, 0)]
+    trimmed = []
+    for group in kept:
+        example = dict(group.get("example") or {})
+        example["log_tail"] = _pdg.tail(example.get("log_tail") or "", tail_lines)
+        trimmed.append({**group, "example": example})
+    return {
+        **failures,
+        "groups": trimmed,
+        "groups_omitted": failures.get("groups_omitted", 0) + len(groups) - len(kept),
+    }
 
 
 def _find_item(path: str, index: int | None, item_id: int | None) -> tuple[Any, str]:

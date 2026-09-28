@@ -46,7 +46,7 @@ def _result(node, mode: str, how: str) -> dict[str, Any]:
 
 @tool()
 def cook_top(
-    path: str,
+    path: str | None = None,
     mode: CookMode = "cook",
     background: bool = False,
     wait: bool = True,
@@ -67,7 +67,8 @@ def cook_top(
     실패한 항목이 있으면 결과의 `next` 가 failed_work_items 를 가리킨다.
 
     Args:
-        path: TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames
+        path: TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames.
+            mode=cancel 에 job 을 줄 때만 생략한다.
         mode: generate=워크아이템만 만들고 쿡하지 않는다(개수·어트리뷰트 확인용),
             cook=생성하고 쿡한다, dirty=워크아이템을 지운다(네트워크면 전체, 노드면 그 노드),
             cancel=도는 쿡을 멈춘다(job 을 주면 그 백그라운드 프로세스를 끝낸다).
@@ -85,6 +86,11 @@ def cook_top(
     if mode == "cancel" and job:
         record = _jobs.read_job(job)
         return {"mode": mode, "how": "background", **_jobs.cancel(record)}
+    if not path:
+        raise ValueError(
+            "path(TOP 노드나 네트워크 경로)를 주세요. 예: cook_top(path='/obj/topnet1'). "
+            "백그라운드 잡을 멈출 때만 path 없이 cook_top(mode='cancel', job=...) 로 부릅니다."
+        )
 
     node = _pdg.top_node(path)
     if node.isScheduler():
