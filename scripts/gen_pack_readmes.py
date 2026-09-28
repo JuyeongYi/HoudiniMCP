@@ -8,6 +8,11 @@ README 가 아니라 docstring 을 고친 뒤 다시 생성한다.
 
     docs/i18n/en/<팩>.json   팩 개요, 모듈 요약, 툴 설명, 인자 설명의 영어 번역
 
+docs/ 는 로컬에만 두고 커밋하지 않는다(.gitignore). 그래서 카탈로그가 없는 체크아웃이
+있다. 그때는 README.en.md 를 건드리지 않고(원문으로 덮어써 번역을 잃지 않도록) 그 사실만
+알린다. README.md 와 TOOLS.md 는 카탈로그 없이도 만든다. 다른 worktree 에서 일할 때는
+--i18n-dir 로 카탈로그가 있는 체크아웃의 docs/i18n/en 을 가리킨다.
+
 카탈로그 항목마다 원문(source)과 그 해시(source_hash)를 둔다. docstring 이 바뀌면
 --sync-i18n 이 원문·해시를 새 것으로 바꾸고 `"stale": true` 를 단다. 영어를 고친 뒤
 stale 을 지우면 최신 번역으로 본다. 해시가 원문과 다르거나 stale 이 남아 있으면
@@ -29,6 +34,7 @@ docstring 을 나누는 파서만은 서버와 같은 것을 쓴다(`houdini_mcp
     python scripts/gen_pack_readmes.py              # README.md, README.en.md, TOOLS.md 를 쓴다
     python scripts/gen_pack_readmes.py --sync-i18n  # 카탈로그에 새 항목을 넣고 낡은 항목을 표시
     python scripts/gen_pack_readmes.py --check      # README/TOOLS.md 가 어긋났거나 번역이 비었으면 실패
+    python scripts/gen_pack_readmes.py --i18n-dir ../HoudiniMCP/docs/i18n/en   # 다른 곳의 카탈로그를 쓴다
 """
 
 from __future__ import annotations
@@ -46,6 +52,7 @@ REPO = Path(__file__).resolve().parents[1]
 SERVER_PACKAGE = "houdini_mcp"
 PACKAGES_DIR = REPO / "packages"
 I18N_DIR = REPO / "docs" / "i18n" / "en"
+"""번역 카탈로그 디렉토리. docs/ 는 로컬 전용이라 없을 수 있다. --i18n-dir 로 바꾼다."""
 OPTIONAL_SUFFIX = ".json.example"
 CATALOG_PATH = REPO / "TOOLS.md"
 CORE_PACKS = ("houdini_mcp_base",)
@@ -283,6 +290,27 @@ def _hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
+def i18n_available(i18n_dir: Path | None = None) -> bool:
+    """번역 카탈로그 디렉토리가 있는가. 없으면 README.en.md 는 만들지도 검사하지도 않는다."""
+    return (i18n_dir or I18N_DIR).is_dir()
+
+
+def missing_i18n_message(i18n_dir: Path | None = None) -> str:
+    return (
+        f"번역 카탈로그 디렉토리가 없습니다: {i18n_dir or I18N_DIR}. docs/ 는 로컬 전용이라 이 체크아웃에 "
+        "없을 수 있습니다. README.en.md 는 건너뜁니다(README.md 와 TOOLS.md 는 만든다). "
+        "카탈로그가 있는 체크아웃을 --i18n-dir 로 가리키세요."
+    )
+
+
+def _display(path: Path) -> str:
+    """REPO 안이면 상대 경로로, 밖(--i18n-dir)이면 그대로 보인다."""
+    try:
+        return path.relative_to(REPO).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def catalog_path(pack: PackInfo) -> Path:
     return I18N_DIR / f"{pack.name}.json"
 
@@ -375,8 +403,8 @@ LABELS = {
     "ko": {
         "banner": [
             "> 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고",
-            "> 툴의 docstring 을 고친 뒤 다시 생성한다. 서버와 팩의 구조는",
-            "> [docs/architecture.md](../docs/architecture.md) 를 본다.",
+            "> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는",
+            "> [저장소 README](../README.md) 를 본다.",
         ],
         "other": "English: [README.en.md](README.en.md)",
         "item": "항목", "value": "값", "json": "패키지 JSON", "tools_count": "툴", "count_suffix": "개",
@@ -390,8 +418,8 @@ LABELS = {
     "en": {
         "banner": [
             "> Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change",
-            "> the tool docstrings (Korean) or the translation catalog `docs/i18n/en/` and regenerate.",
-            "> For the server and pack structure see [docs/architecture.en.md](../docs/architecture.en.md).",
+            "> the tool docstrings (Korean) or the English translation catalog and regenerate.",
+            "> For the full pack list and installation see the [repository README](../README.en.md).",
         ],
         "other": "한국어: [README.md](README.md)",
         "item": "Item", "value": "Value", "json": "Package JSON", "tools_count": "Tools", "count_suffix": "",
@@ -606,14 +634,34 @@ def catalog_problems(packs: list[PackInfo]) -> list[str]:
 # --------------------------------------------------------------------------
 
 
+def readme_targets(pack: PackInfo, catalog: dict | None, with_english: bool) -> list[tuple[Path, str]]:
+    """팩의 README 경로와 생성 결과. 카탈로그가 없으면(with_english=False) README.md 만."""
+    langs = [("ko", "README.md")] + ([("en", "README.en.md")] if with_english else [])
+    return [(REPO / pack.name / filename, render(pack, lang, catalog)) for lang, filename in langs]
+
+
 def main() -> int:
+    global I18N_DIR
     parser = argparse.ArgumentParser(description="툴 팩마다 README.md / README.en.md 와 루트 TOOLS.md 를 코드에서 만든다.")
     parser.add_argument(
         "--check", action="store_true",
         help="README/TOOLS.md 가 어긋났거나 툴 이름이 겹치거나 번역이 비었거나 낡았으면 1 로 끝낸다",
     )
     parser.add_argument("--sync-i18n", action="store_true", help="번역 카탈로그에 새 항목을 넣고 낡은 항목을 표시한다")
+    parser.add_argument(
+        "--i18n-dir", type=Path, default=I18N_DIR,
+        help="번역 카탈로그 디렉토리 (기본: docs/i18n/en). 다른 worktree 에서 일할 때 카탈로그가 있는 곳을 가리킨다",
+    )
     options = parser.parse_args()
+    I18N_DIR = options.i18n_dir.resolve()
+    with_english = i18n_available()
+    if not with_english:
+        if options.sync_i18n:
+            # --sync-i18n 은 새 카탈로그를 만들 수도 있지만, 경로를 잘못 준 것일 가능성이 크다.
+            print(missing_i18n_message())
+            print("--sync-i18n 은 카탈로그 디렉토리가 있어야 합니다. 새로 만들려면 먼저 디렉토리를 만드세요.")
+            return 1
+        print(f"주의: {missing_i18n_message()}")
 
     stale_files: list[str] = []
     problems: list[str] = []
@@ -623,13 +671,12 @@ def main() -> int:
             catalog, pack_problems = sync_catalog(pack)
             write_catalog(pack, catalog)
             problems += pack_problems
-            print(f"synced {catalog_path(pack).relative_to(REPO).as_posix()} ({len(pack_problems)} to translate)")
+            print(f"synced {_display(catalog_path(pack))} ({len(pack_problems)} to translate)")
             continue
-        catalog = load_catalog(pack)
-        problems += translation_problems(pack, catalog)
-        for lang, filename in (("ko", "README.md"), ("en", "README.en.md")):
-            target = REPO / pack.name / filename
-            text = render(pack, lang, catalog)
+        catalog = load_catalog(pack) if with_english else None
+        if catalog is not None:
+            problems += translation_problems(pack, catalog)
+        for target, text in readme_targets(pack, catalog, with_english):
             current = target.read_text(encoding="utf-8") if target.exists() else None
             if options.check:
                 if current != text:
@@ -665,7 +712,7 @@ def main() -> int:
                 print(f"  {path}")
         if problems:
             failed = True
-            print(f"번역이 없거나 원문이 바뀐 항목 {len(problems)}개 (docs/i18n/en/). --sync-i18n 후 채우세요:")
+            print(f"번역이 없거나 원문이 바뀐 항목 {len(problems)}개 ({_display(I18N_DIR)}). --sync-i18n 후 채우세요:")
             for problem in problems[:40]:
                 print(f"  {problem}")
         return 1 if failed else 0

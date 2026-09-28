@@ -74,6 +74,7 @@ houdini_mcp                  서버 + 레지스트리 (툴 없음)
 │  ├─ houdini_mcp_dop_pyro   솔버별 전문
 │  ├─ houdini_mcp_dop_flip
 │  └─ houdini_mcp_dop_rbd
+├─ houdini_mcp_groom         헤어·그룸 검사
 ├─ houdini_mcp_example       툴 팩 만드는 법을 보여주는 최소 예시
 └─ ...
 ```
@@ -231,6 +232,10 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 
 전역 규칙(파일 크기 경계, 코드 스멜 감지, 주기적 리팩토링)은 사용자 전역
 `CLAUDE.md` 를 따른다.
+
+`docs/` 는 로컬 전용이다(`.gitignore`). 커밋하지 않고, 추적 파일(README, 코드 주석, 생성
+스크립트)에서 그 안을 링크하지 않는다. 팩 README 생성기는 번역 카탈로그 `docs/i18n/en` 이 없으면
+README.en.md 를 건너뛰고, 다른 worktree 에서는 `--i18n-dir` 로 카탈로그 위치를 준다.
 
 설계 결정과 그 근거는 `docs/design/decisions.md` 에 있다. 구조를 바꾸기 전에
 먼저 읽는다 — 대부분 실측으로 확인한 Houdini 동작에 기대고 있고,
