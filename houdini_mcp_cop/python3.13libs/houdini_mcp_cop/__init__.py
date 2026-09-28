@@ -1,6 +1,8 @@
-"""COP(Copernicus) 전문 팩 - 이미지 네트워크의 결과를 본다.
+"""COP(Copernicus) 전문 팩 - 이미지 네트워크를 짓고, 결과를 보고, 파일로 내보낸다.
 
     preview  cop_preview(노드 출력을 그림으로), cop_layer_info(레이어 수치)
+    network  cop_node_ports(만들기 전 커넥터 타입), validate_cop_network(연결 검증)
+    export   export_cop_layers(`image` ROP 으로 내보내고 다시 읽어 검증)
 
 만든 계기(2026-09-13, 성 파괴 씬): COP 으로 석재·지면 텍스처를 만들었는데 결과를
 볼 방법이 없어 파일로 내보낸 뒤 외부 도구로 PNG 를 만들어 봤다. 단일 채널 맵은
@@ -13,4 +15,4 @@
 격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
 """
 
-TOOL_MODULES = ("preview",)
+TOOL_MODULES = ("preview", "network", "export")
