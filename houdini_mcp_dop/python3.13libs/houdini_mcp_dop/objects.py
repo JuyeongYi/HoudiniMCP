@@ -19,13 +19,14 @@ from houdini_mcp import tool
 
 from ._common import (
     chain_nodes,
-    require_dop_node,
+    input_summary,
     require_dopnet,
     require_sim_object,
     solver_nodes,
 )
 from ._state import (
     field_names,
+    is_field,
     memory_of,
     object_summary,
     record_dict,
@@ -70,17 +71,31 @@ def list_dop_objects(dopnet: str, pattern: str = "*") -> dict[str, Any]:
     return result
 
 
+def _bucket(key: str, data: hou.DopData) -> str:
+    """서브데이터 종류. 파이로 오브젝트는 서브데이터가 30개 가까이 되어 갈라 봐야 읽힌다."""
+    if is_field(data):
+        return "temp_fields" if key.startswith("__tempfield") else "fields"
+    if "Container" in data.dataType() or "Solver" in data.dataType():
+        return "containers"
+    return "other"
+
+
 @tool()
-def dop_object_info(dopnet: str, name: str) -> dict[str, Any]:
-    """시뮬 오브젝트 하나를 깊게. 레코드, 서브데이터, 만든 노드, 솔버.
+def dop_object_info(dopnet: str, name: str, group_subdata: bool = False) -> dict[str, Any]:
+    """시뮬 오브젝트 하나를 깊게. 레코드, 서브데이터, 만든 노드와 그 코멘트.
 
     `records`(Basic / Options / 관계)와 `subData`(Position, Forces, 필드 등)를
-    함께 준다. 서브데이터는 이름과 종류만 준다 — 필드 값은
-    `field_stats` 로 따로 본다.
+    함께 준다. 서브데이터는 이름·종류·메모리만 준다 — 필드 값은 `field_stats` 로
+    따로 본다.
+
+    `group_subdata=True` 면 서브데이터를 필드 / 임시 필드 / 컨테이너·솔버 / 그 밖으로
+    갈라 종류별 개수와 메모리를 함께 준다. "무엇이 필드이고 무엇이 솔버 설정인지"를
+    볼 때 쓴다.
 
     Args:
         dopnet: DOP 네트워크 경로.
         name: 오브젝트 이름. list_dop_objects 로 확인한 이름.
+        group_subdata: 서브데이터를 종류별 버킷으로 갈라 줄지. 기본은 평평한 목록.
     """
     net = require_dopnet(dopnet)
     obj = require_sim_object(net, name)
@@ -92,30 +107,41 @@ def dop_object_info(dopnet: str, name: str) -> dict[str, Any]:
 
     sub_data = []
     for key, data in sorted(obj.subData().items()):
-        sub_data.append(
-            {
-                "name": key,
-                "data_type": data.dataType(),
-                "memory_bytes": memory_of(data),
-            }
-        )
+        entry = {"name": key, "data_type": data.dataType(), "memory_bytes": memory_of(data)}
+        if group_subdata:
+            entry["kind"] = _bucket(key, data)
+        sub_data.append(entry)
 
     creator_path = str(record_dict(obj.record("Basic")).get("creator", ""))
     creator_node = hou.node(creator_path.rsplit("/", 1)[0]) if creator_path else None
 
-    return {
+    result: dict[str, Any] = {
         "dopnet": net.path(),
         "frame": hou.frame(),
         **object_summary(obj),
         "records": records,
-        "sub_data": sub_data,
         "fields": field_names(obj),
         "creator_node": creator_node.path() if creator_node is not None else creator_path,
+        "creator_comment": creator_node.comment() if creator_node is not None else "",
         "next_steps": [
             f"field_stats('{net.path()}', '{name}', '<field>') 로 필드 값을 봅니다",
             f"list_dop_fields('{net.path()}', '{name}') 로 필드 목록과 해상도를 봅니다",
         ],
     }
+    if group_subdata:
+        buckets: dict[str, list[dict[str, Any]]] = {
+            "fields": [], "temp_fields": [], "containers": [], "other": []
+        }
+        for entry in sub_data:
+            buckets[entry.pop("kind")].append(entry)
+        result["sub_data"] = buckets
+        result["sub_data_counts"] = {key: len(value) for key, value in buckets.items()}
+        result["sub_data_memory_bytes"] = {
+            key: sum(e["memory_bytes"] for e in value) for key, value in buckets.items()
+        }
+    else:
+        result["sub_data"] = sub_data
+    return result
 
 
 @tool()
@@ -172,6 +198,10 @@ def simulation_info(dopnet: str) -> dict[str, Any]:
     순서대로 준다(정적 -> 강체 -> 천 -> 파티클 -> 유체). 이 순서가 틀리면
     상호작용이 어긋난다.
 
+    솔버마다 입력 라벨과 연결을 준다 — 소스(Sourcing)와 POP 힘(Particle Forces 등)을
+    어느 입력에 물었는지 여기서 본다. `unconnected_nodes` 는 dopnet 안에 있지만
+    출력으로 이어지지 않아 시뮬에 참여하지 않는 노드다.
+
     Args:
         dopnet: DOP 네트워크 경로.
     """
@@ -184,7 +214,7 @@ def simulation_info(dopnet: str) -> dict[str, Any]:
             "type": node.type().name(),
             "comment": node.comment(),
             "bypassed": node.isBypassed(),
-            "inputs": [n.path() if n else None for n in node.inputs()],
+            "inputs": input_summary(node),
         }
         for node in solver_nodes(net)
     ]
@@ -193,11 +223,11 @@ def simulation_info(dopnet: str) -> dict[str, Any]:
     substeps = int(net.evalParm("substep"))
     fps = hou.fps()
 
+    in_chain = {n.path() for n in chain_nodes(net)}
     unconnected = [
-        node.path()
+        {"path": node.path(), "type": node.type().name(), "comment": node.comment()}
         for node in net.children()
-        if isinstance(node, hou.DopNode)
-        and node.path() not in {n.path() for n in chain_nodes(net)}
+        if isinstance(node, hou.DopNode) and node.path() not in in_chain
     ]
 
     return {
@@ -232,43 +262,3 @@ def simulation_info(dopnet: str) -> dict[str, Any]:
             "관통이 생기면 substeps 를 올립니다 (set_parms 로 dopnet 의 substep)",
         ],
     }
-
-
-@tool()
-def dop_node_info(path: str) -> dict[str, Any]:
-    """dopnet 안의 DOP 노드 하나가 실제로 시뮬에 참여하는지와 그 연결.
-
-    노드를 만들었는데 출력 체인에 안 이어져 있으면 시뮬에 아무 영향이 없다.
-    네트워크 뷰에서는 보이므로 놓치기 쉬운 실패다. base 의 `node_info` 는
-    연결만 알려 주고 "체인에 있는가"는 알려 주지 않는다.
-
-    Args:
-        path: DOP 노드 경로. 예: /obj/castle_collapse_sim/rbd_solver
-    """
-    node = require_dop_node(path)
-    net = node.dopNetNode()
-    in_chain = node.path() in {n.path() for n in chain_nodes(net)}
-
-    result = {
-        "path": node.path(),
-        "name": node.name(),
-        "type": node.type().name(),
-        "comment": node.comment(),
-        "dopnet": net.path(),
-        "in_solve_chain": in_chain,
-        "bypassed": node.isBypassed(),
-        "inputs": [
-            {"index": i, "path": n.path() if n else None, "label": label}
-            for i, (n, label) in enumerate(zip(node.inputs(), node.inputLabels()))
-        ],
-        "outputs": [n.path() for n in node.outputs()],
-        "errors": list(node.errors()),
-        "warnings": list(node.warnings()),
-    }
-    if not in_chain:
-        result["hint"] = (
-            f"{node.path()} 는 {net.displayNode().path() if net.displayNode() else '출력'} "
-            f"으로 이어지지 않아 시뮬에 참여하지 않습니다. "
-            f"connect_nodes 로 체인에 물리세요."
-        )
-    return result
