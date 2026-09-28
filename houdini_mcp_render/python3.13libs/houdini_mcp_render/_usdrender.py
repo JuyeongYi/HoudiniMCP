@@ -13,8 +13,7 @@ from typing import Any
 
 from pxr import Sdf, UsdGeom, UsdLux, UsdRender, UsdShade
 
-from houdini_mcp_base import paths
-
+from . import _paths as paths
 from ._common import writable_dir
 
 MAX_LISTED = 20
@@ -66,8 +65,8 @@ def resolve_settings(stage, prim_path: str | None = None) -> UsdRender.Settings:
         return UsdRender.Settings(stage.GetPrimAtPath(Sdf.Path(found[0])))
     if not found:
         raise ValueError(
-            "스테이지에 RenderSettings 프림이 없습니다. karmarendersettings LOP 을 "
-            "만들어 붙이세요 (create_node 로 /stage 에 karmarendersettings)."
+            "스테이지에 RenderSettings 프림이 없습니다. set_render_settings 로 "
+            "Karma Render Settings LOP 을 만들어 붙이세요."
         )
     raise ValueError(
         f"RenderSettings 가 여럿인데 스테이지 기본값이 없습니다: {', '.join(found)}. "
@@ -81,12 +80,26 @@ def _targets(rel) -> list[str]:
     return [path.pathString for path in rel.GetTargets()]
 
 
-def _get(attr) -> Any:
-    """어트리뷰트 값을 JSON 으로 나갈 수 있는 형태로."""
+def value_now(attr) -> Any:
+    """어트리뷰트의 지금 값. 타임 샘플이 있으면 현재 프레임에서 읽는다.
+
+    실측: Houdini 는 `$F4` 가 든 출력 경로처럼 시간에 따라 바뀌는 파라미터를 타임
+    샘플로 쓴다(productName 에 샘플 240개). 기본 시간으로 `Get()` 하면 빈 문자열이
+    나와 "출력 경로가 없다" 는 잘못된 진단을 낸다. USD 도 특정 시간에서는 타임
+    샘플이 기본값을 이긴다.
+    """
     if not attr:
         return None
-    value = attr.Get()
-    return _plain(value)
+    if attr.GetNumTimeSamples():
+        import hou
+
+        return attr.Get(hou.frame())
+    return attr.Get()
+
+
+def _get(attr) -> Any:
+    """어트리뷰트 값을 JSON 으로 나갈 수 있는 형태로."""
+    return _plain(value_now(attr))
 
 
 def _plain(value: Any) -> Any:
@@ -171,7 +184,7 @@ def _renderer_attrs(prim, limit: int = 40) -> dict[str, Any]:
         name = attr.GetName()
         if name in schema_names or not attr.HasAuthoredValue():
             continue
-        out[name] = _plain(attr.Get())
+        out[name] = _plain(value_now(attr))
         if len(out) >= limit:
             out["…"] = "더 있습니다"
             break
@@ -187,6 +200,36 @@ def stage_frame_range(stage) -> dict[str, Any]:
 
 
 # ---- 렌더 전 점검 ------------------------------------------------------
+
+
+def expected_product_outputs(
+    stage, settings_prim: str | None, frames: list[float] | None = None
+) -> list[str]:
+    """RenderSettings 가 프레임마다 어디에 쓸 것이라고 말하는지(전개판). 모르면 빈 목록.
+
+    productName 은 `$F4` 때문에 프레임마다 다른 타임 샘플로 찍힌다. 프레임별로 읽는다.
+    """
+    try:
+        settings = resolve_settings(stage, settings_prim)
+    except ValueError:
+        return []
+    out: list[str] = []
+    for path in _targets(settings.GetProductsRel()):
+        prim = stage.GetPrimAtPath(Sdf.Path(path))
+        if not prim:
+            continue
+        attr = UsdRender.Product(prim).GetProductNameAttr()
+        if frames and attr.GetNumTimeSamples():
+            names = [attr.Get(frame) for frame in frames]
+        else:
+            names = [value_now(attr)]
+        for name in names:
+            if not name:
+                continue
+            resolved = paths.to_path(str(name)).as_posix()
+            if resolved not in out:
+                out.append(resolved)
+    return out
 
 
 def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
@@ -213,7 +256,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["settings_prim"] = settings.GetPath().pathString
 
     # 2. 해상도
-    resolution = settings.GetResolutionAttr().Get()
+    resolution = value_now(settings.GetResolutionAttr())
     facts["resolution"] = _plain(resolution)
     if not resolution or min(resolution) <= 0:
         errors.append(
@@ -300,7 +343,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
         if not name:
             errors.append(
                 f"RenderProduct {path} 에 출력 경로(productName)가 없습니다. "
-                f"karmarendersettings 의 picture 파라미터를 채우세요."
+                f"set_render_settings(output=...) 로 출력 경로를 거세요."
             )
         else:
             resolved = paths.to_path(str(name))
@@ -320,7 +363,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     if not products:
         errors.append(
             "RenderSettings 에 RenderProduct 가 없습니다. 어디에 쓸지가 정해지지 "
-            "않았습니다. karmarendersettings 의 picture 를 설정하세요."
+            "않았습니다. set_render_settings(output=...) 로 출력 경로를 거세요."
         )
 
     # 8. 프레임 범위

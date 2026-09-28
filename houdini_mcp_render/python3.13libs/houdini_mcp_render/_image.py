@@ -199,13 +199,72 @@ def summarize(path: Path, subimage: int = 0, with_stats: bool = True) -> dict[st
         "subimage": subimage,
     }
     report.update(describe_spec(buf))
-    if buf.nsubimages > 1:
-        report["subimages"] = subimages(path)
+    # 결과 파일에 실제로 들어간 AOV. render_settings(쓰기로 한 것)와 대조한다.
+    report["aovs"] = subimages(path)
     if with_stats:
         stats = channel_stats(buf)
         report["stats"] = stats
         report["diagnosis"] = diagnose(buf, stats)
     return report
+
+
+# ---- 텍스처 용도 판정 (houdini_mcp_mat 의 texture_info 에서 옮겨 왔다) ------
+
+USAGES = ("color", "scalar", "normal")
+
+SRGB_HINTS = ("srgb", "sRGB", "Gamma", "gamma", "g22", "g18", "g24")
+
+LOW_BITDEPTH = ("uint8", "int8", "uchar", "char")
+
+
+def usage_warnings(report: dict[str, Any], usage: str) -> list[str]:
+    """용도와 파일이 맞는지 본다. 렌더를 돌려야 드러나는 문제를 미리 잡는다.
+
+    report 는 summarize 의 결과다(channel_count, format, metadata 를 쓴다).
+    """
+    warnings: list[str] = []
+    channels = int(report.get("channel_count") or 0)
+    fmt = str(report.get("format", ""))
+    declared = str(report.get("metadata", {}).get("oiio:ColorSpace", ""))
+    srgb_like = any(hint in declared for hint in SRGB_HINTS)
+    low_bits = fmt in LOW_BITDEPTH
+
+    if usage == "normal":
+        if channels < 3:
+            warnings.append(
+                f"노멀맵인데 채널이 {channels} 개입니다. XYZ 를 담으려면 3채널이어야 "
+                f"합니다. 채널이 하나라면 노멀맵이 아니라 범프맵일 수 있습니다."
+            )
+        if low_bits:
+            warnings.append(
+                f"노멀맵이 {fmt} 입니다. 8비트 노멀맵은 밴딩이 생깁니다. "
+                f"16비트 이상(exr, 16bit png)을 쓰세요."
+            )
+        if srgb_like:
+            warnings.append(
+                f"노멀맵의 컬러스페이스가 {declared!r} 입니다. 노멀은 색이 아니므로 "
+                f"Raw 또는 linear 로 읽어야 합니다."
+            )
+    elif usage == "scalar":
+        if srgb_like:
+            warnings.append(
+                f"러프니스·메탈니스 같은 스칼라 맵의 컬러스페이스가 {declared!r} 입니다. "
+                f"감마가 먹어 값이 틀어집니다. Raw 로 읽으세요."
+            )
+        if channels > 1:
+            warnings.append(
+                f"스칼라 입력인데 채널이 {channels} 개입니다. 첫 채널만 쓰이거나 "
+                f"평균이 쓰입니다. 의도한 채널이 맞는지 확인하세요."
+            )
+    elif usage == "color":
+        if channels < 3:
+            warnings.append(f"컬러 입력인데 채널이 {channels} 개입니다.")
+        if low_bits and declared and not srgb_like:
+            warnings.append(
+                f"8비트 컬러 텍스처의 컬러스페이스가 {declared!r} 입니다. 8비트 컬러는 "
+                f"보통 sRGB 로 인코딩돼 있습니다."
+            )
+    return warnings
 
 
 def quick_level(path: Path) -> dict[str, Any]:
