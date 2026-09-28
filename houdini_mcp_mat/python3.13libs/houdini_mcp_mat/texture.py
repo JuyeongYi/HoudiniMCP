@@ -1,12 +1,15 @@
 """텍스처를 붙이고, 붙이기 전에 **파일을 실제로 열어 확인하는** 툴.
 
-기존 구현의 assign_texture 는 경로 문자열을 파라미터에 넣고 끝난다. 파일이
-있는지, 노멀맵에 채널이 3개 있는지, 8비트 sRGB 를 러프니스에 물리고 있는지
-모른다. 이런 것은 렌더를 돌려야 드러나고, 그때는 원인을 찾기 어렵다.
+경로 문자열을 파라미터에 넣고 끝내지 않는다. 파일이 있는지, 노멀맵에 채널이
+3개 있는지, 8비트 sRGB 를 러프니스에 물리고 있는지는 렌더를 돌려야 드러나고,
+그때는 원인을 찾기 어렵다.
 
-여기서는 Houdini 에 번들된 OpenImageIO 2.5.18 으로 파일을 열어 해상도, 채널,
-비트뎁스, 컬러스페이스 메타데이터를 읽고 용도와 맞는지 판정한다. UDIM 은
-경로의 토큰을 실제 타일 글롭으로 바꿔 몇 장이 있는지 센다.
+여기서는 Houdini 에 번들된 OpenImageIO 로 파일을 열어 해상도, 채널, 비트뎁스,
+컬러스페이스 메타데이터를 읽고 용도와 맞는지 판정한다(내부 헬퍼 `_inspect`).
+UDIM 은 경로의 토큰을 실제 타일 글롭으로 바꿔 몇 장이 있는지 센다.
+
+파일만 따로 들여다보는 툴은 이 팩에 두지 않는다. 이미지 헤더·통계·용도 판정은
+render 팩의 `image_info(usage=...)` 가 맡는다(툴 중복 불허).
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -14,15 +17,17 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import hou
 
 from houdini_mcp import tool, undoable
 
-from houdini_mcp_base import paths
+from . import paths
 
 from .common import (
+    DISPLACEMENT,
+    SURFACE,
     require_comment,
     require_material,
     set_comment,
@@ -34,6 +39,7 @@ USAGE_COLOR = "color"
 USAGE_SCALAR = "scalar"
 USAGE_NORMAL = "normal"
 USAGES = (USAGE_COLOR, USAGE_SCALAR, USAGE_NORMAL)
+OUTPUTS = (SURFACE, DISPLACEMENT)
 
 SIGNATURE_FOR_TYPE = {
     "float": "default",
@@ -204,45 +210,6 @@ def _inspect(raw: str, usage: str = "", colorspace: str = "") -> dict[str, Any]:
     return info
 
 
-@tool()
-def texture_info(file: str, usage: str = "", stats: bool = False) -> dict[str, Any]:
-    """텍스처 파일을 실제로 열어 해상도·채널·비트뎁스·컬러스페이스를 읽는다.
-
-    파일이 있는지만 보는 것이 아니라 OpenImageIO 로 헤더를 읽는다. UDIM 토큰이
-    든 경로는 실제 타일을 글롭으로 세어 몇 장이 있는지 알려 준다.
-
-    usage 를 주면 그 용도에 맞는 파일인지까지 판정한다. 노멀맵에 채널이 부족한
-    경우, 러프니스에 sRGB 가 걸린 경우처럼 렌더를 돌려야 드러나는 문제를
-    미리 잡는다.
-
-    Args:
-        file: 텍스처 경로. $HIP 같은 Houdini 변수를 써도 된다.
-            UDIM 은 <UDIM> 토큰으로. 예: $HIP/tex/wall_basecolor.<UDIM>.exr
-        usage: color / scalar / normal 중 하나. 비우면 판정하지 않는다.
-        stats: True 면 픽셀 통계(최소·최대·평균)까지 계산한다. 큰 파일은 느리다.
-    """
-    if usage and usage not in USAGES:
-        raise ValueError(
-            f"usage 가 {usage!r} 입니다. 다음 중 하나여야 합니다: {', '.join(USAGES)}"
-        )
-    info = _inspect(file, usage)
-    if stats and info.get("exists"):
-        oiio = _oiio()
-        target = info.get("inspected_tile", info["resolved"])
-        buffer = oiio.ImageBuf(target)
-        pixel_stats = oiio.ImageBufAlgo.computePixelStats(buffer)
-        if pixel_stats is not None:
-            info["stats"] = {
-                "min": list(pixel_stats.min),
-                "max": list(pixel_stats.max),
-                "avg": list(pixel_stats.avg),
-                "stddev": list(pixel_stats.stddev),
-                "nan_count": pixel_stats.nancount,
-                "inf_count": pixel_stats.infcount,
-            }
-    return info
-
-
 def _file_parm(node: hou.VopNode, name: str) -> hou.Parm | None:
     """그 이름이 이미지 파일 파라미터인지."""
     parm = node.parm(name)
@@ -256,6 +223,39 @@ def _file_parm(node: hou.VopNode, name: str) -> hou.Parm | None:
     return parm
 
 
+def _output_shader(material: hou.VopNode, output: str) -> hou.VopNode:
+    """출력(surface/displacement)에 물린 셰이더. displacement 가 비어 있으면 세운다.
+
+    MaterialX 빌더는 mtlxdisplacement 를 이미 물고 나온다. 사용자가 지웠거나
+    끊었으면 mtlxdisplacement 를 새로 만들어 displacement 출력에 잇는다.
+    """
+    shader = terminal_shader(material, output)
+    if shader is not None:
+        return shader
+
+    if output == DISPLACEMENT and material.isSubNetwork():
+        try:
+            connector, _ = material.subnetTerminalChild(DISPLACEMENT)
+        except (hou.OperationFailed, TypeError):
+            connector = None
+        if connector is not None:
+            displacement = material.createNode("mtlxdisplacement", node_name="mtlxdisplacement")
+            set_comment(displacement, "Displacement shader created for a height texture")
+            if connector.type().name() == "subnetconnector":
+                connector.setInput(0, displacement, 0)
+            else:
+                names = list(material.outputNames())
+                connector.setInput(names.index(DISPLACEMENT), displacement, 0)
+            displacement.moveToGoodPosition()
+            return displacement
+
+    raise ValueError(
+        f"{material.path()} 의 {output} 출력에 셰이더가 물려 있지 않고, 세울 "
+        f"출력 커넥터도 없습니다. material_info 로 상태를 먼저 보세요. "
+        f"MaterialX 빌더(create_material kind='materialx')는 두 출력을 모두 갖고 나옵니다."
+    )
+
+
 @tool()
 @undoable("Assign texture")
 def assign_texture(
@@ -263,48 +263,70 @@ def assign_texture(
     to_input: str,
     file: str,
     comment: str,
-    usage: str = "",
+    usage: Literal["color", "scalar", "normal"] | None = None,
     colorspace: str = "",
     name: str = "",
+    output: Literal["surface", "displacement"] = "surface",
 ) -> dict[str, Any]:
     """텍스처를 셰이더 입력에 붙인다. 붙이기 전에 **파일을 열어 확인한다.**
 
     파일이 없으면 노드를 만들지 않고 실패한다. 있으면 해상도·채널·비트뎁스를
-    읽어 함께 돌려주고, usage 와 맞지 않으면 경고한다.
+    읽어 함께 돌려주고, usage 와 맞지 않으면 경고한다. 파일 자체를 더 자세히
+    보려면(픽셀 통계·AOV) render 팩의 image_info 를 쓴다.
 
     to_input 이 셰이더의 파일 파라미터 이름이면(principledshader 의
     basecolor_texture 처럼) 그 파라미터에 바로 건다. MaterialX 머티리얼이면
     mtlximage 노드를 만들어 그 입력에 잇고, 출력 타입을 대상 입력 타입에 맞춰
-    signature 를 정한다.
+    signature 를 정한다. MaterialX 배선 규칙은 알아서 따른다.
+
+        usage="normal"         mtlximage(vector3) -> mtlxnormalmap -> 셰이더 입력.
+                               탄젠트 공간 노멀맵은 normalmap 을 거쳐야 한다.
+        output="displacement"  surface 셰이더가 아니라 mtlxdisplacement 의 입력에
+                               잇는다(to_input 은 보통 "displacement").
+                               높이맵은 usage="scalar" 로 준다.
 
     Args:
         material: 머티리얼 노드 경로. 예: /mat/wall_stone
-        to_input: 붙일 입력 이름. 예: base_color, specular_roughness, normal
-        file: 텍스처 경로. UDIM 은 <UDIM> 토큰으로.
+        to_input: 붙일 입력 이름. surface 면 예: base_color, specular_roughness,
+            normal, coat_normal. displacement 면 보통 "displacement".
+        file: 텍스처 경로. $HIP 같은 변수를 써도 된다. UDIM 은 <UDIM> 토큰으로.
+            예: $HIP/tex/wall_basecolor.<UDIM>.exr
         comment: 만들어지는 텍스처 노드의 코멘트. 필수. 영어로.
             예: "Sandstone base color, 4K sRGB"
-        usage: color / scalar / normal. 주면 파일이 용도에 맞는지 판정한다.
+        usage: 텍스처 용도. color(색) / scalar(러프니스·메탈니스·높이 같은 데이터) /
+            normal(탄젠트 공간 노멀맵 - mtlxnormalmap 을 자동으로 끼운다).
+            주면 파일이 용도에 맞는지(채널 수·비트뎁스·컬러스페이스) 판정한다.
+            비우면 판정하지 않는다.
         colorspace: mtlximage 의 filecolorspace 에 걸 값. 비우면 건드리지 않는다.
-            쓸 수 있는 값은 list_color_spaces 로 본다.
-        name: 만들 텍스처 노드 이름. 비우면 입력 이름에서 만든다.
+            쓸 수 있는 값은 list_color_spaces(node=...) 로 본다. 데이터 맵(scalar,
+            normal)은 Raw 계열이어야 한다.
+        name: 만들 텍스처 노드 이름. 역할이 드러나게, 영어로. 비우면
+            "<to_input>_tex" 로 짓는다.
+        output: 어느 머티리얼 출력에 붙일지. surface(기본) / displacement.
     """
     comment = require_comment(comment, "이 텍스처 노드")
-    if usage and usage not in USAGES:
+    if usage is not None and usage not in USAGES:
         raise ValueError(
-            f"usage 가 {usage!r} 입니다. 다음 중 하나여야 합니다: {', '.join(USAGES)}"
+            f"usage 가 {usage!r} 입니다. 다음 중 하나여야 합니다: {', '.join(USAGES)}. "
+            f"판정이 필요 없으면 비우세요."
+        )
+    if output not in OUTPUTS:
+        raise ValueError(
+            f"output 이 {output!r} 입니다. 다음 중 하나여야 합니다: {', '.join(OUTPUTS)}"
+        )
+    if output == DISPLACEMENT and usage == USAGE_NORMAL:
+        raise ValueError(
+            "노멀맵은 displacement 가 아니라 surface 의 normal 입력에 붙입니다. "
+            "output='surface', to_input='normal' 로 다시 부르세요. 높이맵이면 "
+            "usage='scalar', output='displacement' 입니다."
         )
 
-    inspection = _inspect(file, usage, colorspace)
+    inspection = _inspect(file, usage or "", colorspace)
     if not inspection.get("exists"):
         raise ValueError(inspection.get("error", f"텍스처를 읽지 못했습니다: {file}"))
 
     material_node = require_material(material)
-    shader = terminal_shader(material_node)
-    if shader is None:
-        raise ValueError(
-            f"{material} 의 surface 출력에 셰이더가 물려 있지 않습니다. "
-            f"material_info 로 상태를 먼저 보세요."
-        )
+    shader = _output_shader(material_node, output)
 
     # 1) 셰이더 자신이 파일 파라미터를 가진 경우 (principledshader 등).
     direct = _file_parm(shader, to_input)
@@ -313,6 +335,7 @@ def assign_texture(
         return {
             "material": material_node.path(),
             "shader": shader.path(),
+            "output": output,
             "parm": to_input,
             "file": file,
             "mode": "parameter",
@@ -326,28 +349,51 @@ def assign_texture(
         hint = f" 비슷한 것: {', '.join(close[:8])}" if close else ""
         raise ValueError(
             f"{shader.path()} 에 {to_input!r} 이라는 입력도, 같은 이름의 파일 "
-            f"파라미터도 없습니다.{hint} shader_inputs 로 입력 목록을 보세요."
+            f"파라미터도 없습니다.{hint} 쓸 수 있는 입력: {', '.join(names[:40])}. "
+            f"shader_inputs 로 타입까지 보세요."
         )
 
     input_type = list(shader.inputDataTypes())[names.index(to_input)]
-    signature = SIGNATURE_FOR_TYPE.get(input_type, "default")
+    if usage == USAGE_NORMAL and input_type != "vector":
+        raise ValueError(
+            f"{shader.path()} 의 {to_input!r} 은 {input_type} 입력입니다. 노멀맵은 "
+            f"vector 입력(normal, coat_normal 등)에만 붙입니다. 범프맵(1채널)이면 "
+            f"usage='scalar' 로 붙인 뒤 mtlxbump 를 사이에 넣으세요."
+        )
 
     node_name = name or f"{to_input}_tex"
     image = material_node.createNode("mtlximage", node_name=node_name)
+    # 노멀맵은 normalmap 의 in(vector3) 에 물리므로 대상 입력 타입과 같다.
+    signature = SIGNATURE_FOR_TYPE.get(input_type, "default")
     image.parm("signature").set(signature)
     image.parm("file").set(paths.to_parm(file))
     if colorspace:
         image.parm("filecolorspace").set(colorspace)
     set_comment(image, comment)
-    shader.setNamedInput(to_input, image, "out")
+
+    inserted: list[str] = []
+    source: hou.VopNode = image
+    if usage == USAGE_NORMAL:
+        normalmap = material_node.createNode(
+            "mtlxnormalmap", node_name=f"{to_input}_normalmap"
+        )
+        set_comment(normalmap, "Tangent-space normal map decode")
+        normalmap.setNamedInput("in", image, "out")
+        normalmap.moveToGoodPosition()
+        inserted.append(normalmap.path())
+        source = normalmap
+
+    shader.setNamedInput(to_input, source, "out")
     image.moveToGoodPosition()
 
-    output_type = list(image.outputDataTypes())[0] if image.outputDataTypes() else ""
+    output_type = list(source.outputDataTypes())[0] if source.outputDataTypes() else ""
     result: dict[str, Any] = {
         "material": material_node.path(),
         "shader": shader.path(),
+        "output": output,
         "texture_node": image.path(),
         "comment": image.comment(),
+        "inserted": inserted,
         "to_input": to_input,
         "to_type": input_type,
         "from_type": output_type,
@@ -361,8 +407,9 @@ def assign_texture(
             f"타입이 다릅니다: {output_type} -> {input_type}. "
             f"mtlximage 의 signature 를 바꾸거나 변환 노드를 사이에 넣으세요."
         )
-    if image.errors():
-        result["errors"] = list(image.errors())
+    errors = [*image.errors(), *(source.errors() if source is not image else ())]
+    if errors:
+        result["errors"] = errors
     return result
 
 
@@ -386,12 +433,12 @@ def _image_file_references() -> list[tuple[hou.Parm, str]]:
 
 
 @tool()
-@undoable("Reload textures")
 def reload_textures() -> dict[str, Any]:
     """텍스처 캐시를 비운다. 디스크에서 텍스처를 바꿨을 때 쓴다.
 
     Houdini 는 텍스처를 캐시하므로 파일을 덮어써도 화면이 바뀌지 않는다.
     렌더러용 캐시(texcache)와 뷰포트용 캐시(glcache)를 함께 비운다.
+    씬을 바꾸지 않으므로 Undo 항목을 남기지 않는다.
     """
     texture_result, texture_error = hou.hscript("texcache -c")
     gl_result, gl_error = hou.hscript("glcache -c")

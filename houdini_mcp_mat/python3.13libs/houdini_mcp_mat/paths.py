@@ -1,0 +1,145 @@
+r"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+
+`houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
+다른 툴 팩을 import 하지 않는다(코드 중복은 허용). 실측 규칙은 원본 docstring 과
+같다. 요점만 옮긴다.
+
+    노드 파라미터, hscript 인자      to_parm(raw)    변수 보존, 슬래시
+    파이썬 파일 조작, HOM 호출        to_path(raw)    전개한 Path
+
+- hou.text.expandString 은 **모르는 변수를 조용히 빈 문자열로** 만든다.
+  쓰기 전에 require_resolved 로 막는다.
+- **역슬래시를 이스케이프로 읽는다.** 그래서 전개하기 전에 os.sep 을 슬래시로 바꾼다.
+- `<UDIM>` 은 전개하지 않고 둔다. 글롭으로 바꿔 실제 타일을 센다.
+
+hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+"""
+
+from __future__ import annotations
+
+import glob as globmod
+import os
+import re
+from pathlib import Path
+
+import hou
+
+MAX_SEQUENCE_FILES = 5000
+"""시퀀스 하나에서 셀 파일 수 상한."""
+
+_WORD_END = r"(?![A-Za-z0-9_])"
+
+FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
+"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`."""
+
+UDIM_TOKENS = re.compile(r"<UDIM>|<udim>|%\(UDIM\)d")
+"""네 자리 타일 번호(1001~)로 풀리는 자리표시자."""
+
+TILE_TOKENS = re.compile(r"<UVTILE>|<uvtile>")
+"""`_u1_v1` 모양으로 풀리는 자리표시자."""
+
+PRINTF_TOKENS = re.compile(r"%0?\d*d")
+
+SEQUENCE_TOKENS = re.compile(
+    "|".join(
+        f"(?:{pattern.pattern})"
+        for pattern in (UDIM_TOKENS, TILE_TOKENS, FRAME_TOKENS, PRINTF_TOKENS)
+    )
+)
+"""프레임·타일마다 값이 달라지는 토큰 전부."""
+
+_UDIM_GLOB = "[0-9]" * 4
+
+CONTEXT_VARS = frozenset(
+    {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
+)
+"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이라 모르는 변수와
+구별되지 않는다."""
+
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _normalize(raw: str | Path) -> str:
+    """구분자를 슬래시로. os.sep 이 슬래시인 플랫폼에서는 아무 일도 없다."""
+    text = str(raw).strip()
+    if os.sep != "/":
+        text = text.replace(os.sep, "/")
+    return text
+
+
+def expand(raw: str | Path) -> str:
+    """Houdini 변수·`~` 를 푼다. 모르는 변수는 빈 문자열이 된다."""
+    text = _normalize(raw)
+    if not text:
+        return ""
+    return hou.text.expandString(text)
+
+
+def to_path(raw: str | Path) -> Path:
+    """파일시스템과 HOM 에 넘길 전개판."""
+    return Path(expand(raw))
+
+
+def to_parm(raw: str | Path) -> str:
+    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시."""
+    return _normalize(raw)
+
+
+def unresolved_vars(raw: str | Path) -> list[str]:
+    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    names: list[str] = []
+    for match in _VAR.finditer(_normalize(raw)):
+        name = match.group(1) or match.group(2)
+        if name in names or name in CONTEXT_VARS:
+            continue
+        if FRAME_TOKENS.fullmatch(f"${name}"):
+            continue
+        if hou.text.expandString(f"${name}") == "":
+            names.append(name)
+    return names
+
+
+def require_resolved(raw: str | Path) -> None:
+    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    names = unresolved_vars(raw)
+    if names:
+        listed = ", ".join(f"${name}" for name in names)
+        raise ValueError(
+            f"경로를 풀 수 없습니다: {to_parm(raw)}. {listed} 가 비어 있어 경로에서 "
+            f"사라졌습니다. 변수 이름을 확인하세요."
+        )
+
+
+def has_sequence_token(raw: str | Path) -> bool:
+    return SEQUENCE_TOKENS.search(_normalize(raw)) is not None
+
+
+def sequence_glob(raw: str | Path) -> str:
+    """시퀀스 토큰을 글롭 와일드카드로 바꾼 전개판 패턴. UDIM 은 네 자리 숫자만."""
+    text = _normalize(raw)
+    parts: list[str] = []
+    last = 0
+    for match in SEQUENCE_TOKENS.finditer(text):
+        parts.append(globmod.escape(expand(text[last : match.start()])))
+        parts.append(_UDIM_GLOB if UDIM_TOKENS.fullmatch(match.group()) else "*")
+        last = match.end()
+    parts.append(globmod.escape(expand(text[last:])))
+    return "".join(parts)
+
+
+def resolve_files(
+    raw: str | Path, limit: int = MAX_SEQUENCE_FILES
+) -> tuple[list[Path], bool]:
+    """참조 하나가 실제로 가리키는 파일들과, 시퀀스인지 여부."""
+    if not has_sequence_token(raw):
+        target = to_path(raw)
+        return ([target] if target.is_file() else []), False
+
+    found: list[Path] = []
+    for hit in globmod.iglob(sequence_glob(raw)):
+        path = Path(hit)
+        if path.is_file():
+            found.append(path)
+            if len(found) >= limit:
+                break
+    return sorted(found), True

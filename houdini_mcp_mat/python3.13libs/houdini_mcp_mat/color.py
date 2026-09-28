@@ -50,23 +50,89 @@ def _colorspace_entries(config) -> list[dict[str, Any]]:
     return entries
 
 
+def _find_colorspace_parm(node: hou.VopNode, parm: str) -> hou.Parm:
+    """노드의 컬러스페이스 파라미터. parm 을 비우면 흔한 이름을 차례로 찾는다."""
+    target = node.parm(parm) if parm else None
+    if target is None and not parm:
+        for candidate in COLORSPACE_PARMS:
+            target = node.parm(candidate)
+            if target is not None:
+                break
+    if target is None:
+        looked = parm or ", ".join(COLORSPACE_PARMS)
+        raise ValueError(
+            f"{node.path()} 에 컬러스페이스 파라미터가 없습니다. 찾아본 이름: {looked}. "
+            f"list_parms 로 파라미터 이름을 확인하고 parm 으로 주세요."
+        )
+    return target
+
+
+def _parm_menu(path: str, parm: str) -> dict[str, Any]:
+    """파라미터 메뉴가 실제로 받는 값. path 가 비면 mtlximage 의 기본 메뉴.
+
+    기본 메뉴는 노드 타입의 파라미터 템플릿에서 읽는다. 조회 툴이 임시 노드를
+    만들었다 지우면 Undo 히스토리가 더러워지고 /mat 이 없을 때 실패한다.
+    mtlximage 의 filecolorspace 는 정적 메뉴라 템플릿에 값이 들어 있다(실측).
+    """
+    if path:
+        node = require_vop(path)
+        target = _find_colorspace_parm(node, parm)
+        return {
+            "node": node.path(),
+            "comment": node.comment(),
+            "parm": target.name(),
+            "current": target.eval(),
+            "values": list(target.menuItems()),
+            "labels": list(target.menuLabels()),
+        }
+
+    node_type = hou.nodeType(hou.vopNodeTypeCategory(), "mtlximage")
+    template = (
+        node_type.parmTemplateGroup().find(parm or "filecolorspace")
+        if node_type is not None
+        else None
+    )
+    if template is None or not hasattr(template, "menuItems"):
+        return {
+            "node": None,
+            "values": [],
+            "note": "mtlximage 의 기본 메뉴를 읽지 못했습니다. path 로 텍스처 노드를 주세요.",
+        }
+    return {
+        "node": None,
+        "node_type": "mtlximage",
+        "parm": template.name(),
+        "values": list(template.menuItems()),
+        "labels": list(template.menuLabels()),
+        "note": "mtlximage 의 기본 메뉴입니다. 다른 노드는 path 로 주세요.",
+    }
+
+
 @tool()
-def list_color_spaces(pattern: str = "") -> dict[str, Any]:
-    """쓸 수 있는 컬러스페이스를 OCIO 설정에서 읽어 돌려준다.
+def list_color_spaces(pattern: str = "", path: str = "", parm: str = "") -> dict[str, Any]:
+    """쓸 수 있는 컬러스페이스 - OCIO 설정과, 텍스처 파라미터 메뉴가 받는 값.
 
     하드코딩된 목록이 아니다. 지금 Houdini 가 쓰고 있는 OCIO 설정을 열어
     컬러스페이스, 별칭, 롤(role), 디스플레이를 읽는다.
 
-    셰이더 파라미터에 넣을 값은 texture_parm_menu 쪽을 본다. 그쪽이 파라미터
-    메뉴가 실제로 받는 값이다.
+    셰이더 파라미터에 실제로 넣을 값은 parm_menu 를 본다. filecolorspace 메뉴는
+    OCIO 의 표시 이름이 아니라 **별칭**(srgb_texture 등)을 쓰고, 메뉴에 없는 값은
+    조용히 무시된다. path 를 주면 그 노드의 메뉴를, 비우면 mtlximage 의 기본
+    메뉴를 준다. 값을 거는 것은 set_color_space 다.
 
     Args:
-        pattern: 이름이나 별칭에 이 문자열이 든 것만. 비우면 전부.
+        pattern: OCIO 컬러스페이스 이름이나 별칭에 이 문자열이 든 것만. 비우면 전부.
+            parm_menu 에도 같은 필터를 건다.
+        path: 텍스처 노드 경로. 주면 그 노드의 컬러스페이스 메뉴와 현재 값을 준다.
+            예: /mat/wall_stone/base_color_tex
+        parm: 컬러스페이스 파라미터 이름. 비우면 filecolorspace, colorspace,
+            ocio_colorspace 를 차례로 찾는다.
     """
     ocio = _ocio()
     config = ocio.GetCurrentConfig()
 
     entries = _colorspace_entries(config)
+    menu = _parm_menu(path, parm)
     if pattern:
         lowered = pattern.lower()
         entries = [
@@ -75,6 +141,14 @@ def list_color_spaces(pattern: str = "") -> dict[str, Any]:
             if lowered in entry["name"].lower()
             or any(lowered in alias.lower() for alias in entry["aliases"])
         ]
+        if menu.get("values"):
+            pairs = [
+                (value, label)
+                for value, label in zip(menu["values"], menu.get("labels", menu["values"]))
+                if lowered in value.lower() or lowered in label.lower()
+            ]
+            menu["values"] = [value for value, _ in pairs]
+            menu["labels"] = [label for _, label in pairs]
 
     roles = {role: space for role, space in config.getRoles()}
     displays = list(config.getDisplays())
@@ -86,64 +160,8 @@ def list_color_spaces(pattern: str = "") -> dict[str, Any]:
         "color_spaces": entries,
         "roles": roles,
         "displays": displays,
-        "note": (
-            "셰이더의 filecolorspace 파라미터는 별칭(aliases)을 씁니다. "
-            "texture_parm_colorspaces 로 그 메뉴를 그대로 볼 수 있습니다."
-        ),
+        "parm_menu": menu,
     }
-
-
-@tool()
-def texture_parm_colorspaces(path: str = "", parm: str = "") -> dict[str, Any]:
-    """텍스처 노드의 컬러스페이스 파라미터가 실제로 받는 값 목록.
-
-    OCIO 설정의 표시 이름이 아니라 파라미터 메뉴가 받는 값이다. 여기 없는
-    값을 넣으면 조용히 무시되므로, 값을 걸기 전에 이걸 본다.
-
-    Args:
-        path: 텍스처 노드 경로. 비우면 임시 mtlximage 로 기본 메뉴를 본다.
-        parm: 파라미터 이름. 비우면 filecolorspace 등을 자동으로 찾는다.
-    """
-    if path:
-        node = require_vop(path)
-        target = node.parm(parm) if parm else None
-        if target is None:
-            for candidate in COLORSPACE_PARMS:
-                target = node.parm(candidate)
-                if target is not None:
-                    break
-        if target is None:
-            raise ValueError(
-                f"{path} 에 컬러스페이스 파라미터가 없습니다. "
-                f"찾아본 이름: {', '.join(COLORSPACE_PARMS)}"
-            )
-        return {
-            "node": node.path(),
-            "parm": target.name(),
-            "current": target.eval(),
-            "values": list(target.menuItems()),
-            "labels": list(target.menuLabels()),
-        }
-
-    # 노드를 주지 않으면 mtlximage 의 기본 메뉴를 보여 준다. 임시로 만들고 지운다.
-    container = hou.node("/mat")
-    if container is None:
-        raise ValueError(
-            "/mat 네트워크가 없어 기본 메뉴를 읽을 수 없습니다. "
-            "텍스처 노드 경로를 path 로 주세요."
-        )
-    probe = container.createNode("mtlximage")
-    try:
-        target = probe.parm("filecolorspace")
-        return {
-            "node": None,
-            "parm": "filecolorspace",
-            "values": list(target.menuItems()),
-            "labels": list(target.menuLabels()),
-            "note": "mtlximage 의 기본 메뉴입니다.",
-        }
-    finally:
-        probe.destroy()
 
 
 @tool()
@@ -156,22 +174,12 @@ def set_color_space(path: str, colorspace: str, parm: str = "") -> dict[str, Any
 
     Args:
         path: 텍스처 노드 경로. 예: /mat/wall_stone/base_color_tex
-        colorspace: 걸 값. 예: srgb_texture, lin_rec709, Raw
+        colorspace: 걸 값. 메뉴의 값(별칭)이어야 한다. 예: srgb_texture,
+            lin_rec709, Raw. 쓸 수 있는 값은 list_color_spaces(path=...) 의 parm_menu.
         parm: 파라미터 이름. 비우면 filecolorspace 등을 자동으로 찾는다.
     """
     node = require_vop(path)
-    target = node.parm(parm) if parm else None
-    if target is None:
-        for candidate in COLORSPACE_PARMS:
-            target = node.parm(candidate)
-            if target is not None:
-                break
-    if target is None:
-        raise ValueError(
-            f"{path} 에 컬러스페이스 파라미터가 없습니다. "
-            f"찾아본 이름: {', '.join(COLORSPACE_PARMS)}. "
-            f"list_parms 로 파라미터 이름을 확인하세요."
-        )
+    target = _find_colorspace_parm(node, parm)
 
     values = list(target.menuItems())
     if values and colorspace not in values:
@@ -180,7 +188,7 @@ def set_color_space(path: str, colorspace: str, parm: str = "") -> dict[str, Any
         hint = f" 비슷한 것: {', '.join(close[:8])}" if close else ""
         raise ValueError(
             f"{colorspace!r} 은 {node.path()} 의 {target.name()} 메뉴에 없습니다.{hint} "
-            f"texture_parm_colorspaces 로 쓸 수 있는 값을 보세요."
+            f"list_color_spaces(path={node.path()!r}) 로 쓸 수 있는 값을 보세요."
         )
 
     previous = target.eval()
