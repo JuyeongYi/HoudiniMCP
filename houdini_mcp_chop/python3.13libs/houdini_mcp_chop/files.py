@@ -22,9 +22,9 @@ from typing import Any, Sequence
 import hou
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base import paths
 
 from . import _common as c
+from . import _paths as paths
 
 CLIP_SUFFIXES = (".clip", ".bclip", ".bclip.sc")
 """CHOP 클립 포맷. saveClip 이 확장자로 포맷을 정한다."""
@@ -64,8 +64,19 @@ def _run_hscript(command: str, what: str) -> str:
 
 
 @tool()
-def export_channels(path: str, file_path: str) -> dict[str, Any]:
+@undoable("Export channels to file")
+def export_channels(
+    path: str,
+    file_path: str,
+    start_frame: float | None = None,
+    end_frame: float | None = None,
+    step: float = 1.0,
+) -> dict[str, Any]:
     """CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다.
+
+    `/out` 의 channel ROP(`rop_channel_<노드 이름>`)를 만들거나 재사용해서
+    굽는다 — 디스크로 나가는 결과물은 ROP으로 만든다는 규칙을 따른다. 같은
+    소스를 다시 내보내면 같은 ROP을 다시 쓴다.
 
     확장자가 포맷을 정한다. `.clip` 은 텍스트, `.bclip` 은 바이너리,
     `.bclip.sc` 는 Blosc 압축이다. **`.chan` 은 여기 쓸 수 없다** — 그것은
@@ -73,13 +84,19 @@ def export_channels(path: str, file_path: str) -> dict[str, Any]:
 
     샘플을 모델에게 전부 보내는 대신 파일로 내보내고 경로만 받을 때 쓴다.
 
-    `saveClip` 은 프레임 범위 인자를 받지 않는다(실측). 구간을 잘라 내보내려면
-    apply_chop_filter 로 `shift` 나 trim CHOP 을 앞에 달아 출력 자체를 좁힌 뒤
-    그 노드를 준다.
+    start_frame/end_frame/step 을 주면 ROP의 f1/f2/f3에 걸어 이 ROP이 어떤
+    구간을 의도했는지 씬에 남긴다(나중에 같은 ROP 버튼으로 재현할 수 있다).
+    **실측 주의**: channel ROP은 `saveClip`과 똑같이 이 범위로 내용을 자르지
+    않는다 — CHOP이 평가한 전체 트랙을 그대로 쓴다(Houdini 22.0.368 실측).
+    구간을 실제로 잘라 내보내려면 여전히 apply_chop_filter로 `shift`나 trim
+    CHOP을 앞에 달아 소스 자체를 좁힌 뒤 그 노드를 줘야 한다.
 
     Args:
         path: CHOP 경로.
         file_path: 쓸 파일 경로. .clip / .bclip / .bclip.sc. $HIP 같은 변수를 그대로 쓴다.
+        start_frame: ROP에 기록해 둘 구간 시작 프레임. 생략하면 현재 프레임만 누른다.
+        end_frame: 구간 끝 프레임(포함). 생략하면 start_frame 과 같다.
+        step: 구간을 누를 때의 프레임 간격. 기본 1.
     """
     node = c.require_chop(path)
     paths.require_resolved(file_path)
@@ -96,19 +113,31 @@ def export_channels(path: str, file_path: str) -> dict[str, Any]:
             f"{target.name}.{extra}"
         )
 
+    rop_name = f"rop_channel_{node.name()}"
+    rop = c.ensure_rop(
+        "/out", "channel", rop_name, f"Exports {node.path()} to a CHOP clip file."
+    )
+    rop.parm("choppath").set(node.path())
     paths.ensure_parent(target)
+    rop.parm("chopoutput").set(paths.to_parm(file_path))
+    mkpath = rop.parm("mkpath")
+    if mkpath is not None:
+        mkpath.set(1)
+    window = c.set_range(rop, start_frame, end_frame, step)
+
     try:
-        # saveClip 은 `$HIP` 원문을 받으면 예외 없이 아무것도 쓰지 않는다(실측).
-        node.saveClip(str(target))
-    except hou.Error as exc:
+        rop.render(verbose=False)
+    except hou.OperationFailed as exc:
         raise ValueError(
-            f"{target} 에 클립을 쓰지 못했습니다: {exc} "
+            f"{rop.path()} 실행이 실패했습니다: {exc} "
             f"디렉토리 권한과 CHOP 이 실제로 채널을 내는지 확인하세요."
         ) from exc
 
     tracks = c.cooked_tracks(node)
     return {
         "path": node.path(),
+        "rop": rop.path(),
+        "frames": window,
         "file": paths.describe(file_path),
         "format": suffix,
         "bytes": target.stat().st_size if target.exists() else 0,
@@ -170,6 +199,10 @@ def export_parm_channels(
     Houdini 끼리만 통한다.
 
     컬럼 순서는 준 파라미터 순서 그대로다. 읽을 때 같은 순서로 줘야 한다.
+
+    **ROP 규칙의 예외다.** export_channels 가 쓰는 channel ROP(`chopoutput`
+    파라미터)은 .chan/.bchan 을 못 쓴다(실측) — hscript `chwrite` 로 직접
+    쓴다. `docs/design/decisions.md` 의 ROP 예외 3종 중 하나다.
 
     Args:
         parms: 내보낼 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"]

@@ -52,8 +52,13 @@ SPIKE_FRAME = _scenario.SPIKE_FRAME
 
 REPO = Path(__file__).resolve().parents[2]
 
-PACKAGES = ("houdini_mcp", "houdini_mcp_base", "houdini_mcp_chop")
-"""PYTHONPATH 에 올릴 패키지들. CHOP 팩은 서버 레지스트리가 있어야 돈다."""
+PACKAGES = ("houdini_mcp", "houdini_mcp_chop")
+"""PYTHONPATH 에 올릴 패키지들. CHOP 팩은 서버 레지스트리가 있어야 돈다.
+
+`houdini_mcp_base` 를 일부러 빼 뒀다 — 이 팩은 base 를 import 하지 않는다
+(결정 1). base 가 PYTHONPATH 에 없어도 import 가 되는 것 자체가 팩 독립의
+회귀 시험이다.
+"""
 
 TIMEOUT = 600
 
@@ -111,8 +116,7 @@ class ChopToolsTest(unittest.TestCase):
         # 대표 툴이 하나씩 들어 있는지 본다.
         for expected in (
             "create_chop_network",   # build
-            "channel_stats",         # data
-            "find_spikes",           # check
+            "channel_stats",         # data (check_loop/find_spikes 흡수)
             "export_to_keyframes",   # transfer
             "export_channels",       # files
             "bake_channels",         # bake
@@ -274,6 +278,19 @@ class ChopToolsTest(unittest.TestCase):
         self.assertEqual(reread["channels"], ["cycle"])
         self.assertEqual(reread["samples"], 121)
         self.assertAlmostEqual(reread["first"], 0.0, places=6)
+
+    def test_export_channels_writes_through_a_rop(self) -> None:
+        """A6 — saveClip 직접 호출이 아니라 channel ROP 을 통해 굽는다.
+
+        같은 CHOP 을 두 번 내보내면 같은 ROP 을 다시 쓴다(ensure_rop) — 새
+        내보내기마다 노드가 쌓이지 않는다.
+        """
+        written = self.result["export_channels"]
+        self.assertTrue(written["rop"].startswith("/out/"))
+        self.assertEqual(written["frames"]["mode"], "range")
+        self.assertEqual(written["frames"]["start"], 1.0)
+        self.assertEqual(written["frames"]["end"], 121.0)
+        self.assertTrue(written["rop_reused"])
 
     def test_chan_roundtrip_returns_the_same_values(self) -> None:
         written = self.result["export_parm_channels"]

@@ -12,7 +12,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 import numpy
 
@@ -22,6 +22,13 @@ from . import _common as c
 
 MAX_SAMPLE_POINTS = 200
 """channel_samples 가 한 번에 돌려주는 값의 상한. 넘으면 추려서 준다."""
+
+ChannelSection = Literal["stats", "spikes", "still", "loop", "sparkline"]
+
+CHANNEL_SECTIONS: tuple[ChannelSection, ...] = ("stats", "spikes", "still", "loop", "sparkline")
+"""channel_stats 의 sections 인자가 받는 값. 과거 check_loop 은 ["loop"],
+find_spikes 는 ["spikes"] 와 같다(CHOP-11 — 같은 _common.analyze 를 쓰므로
+두 툴을 따로 두지 않는다)."""
 
 
 @tool()
@@ -58,6 +65,7 @@ def channel_stats(
     path: str,
     channels: Sequence[str] | None = None,
     output_index: int = 0,
+    sections: Sequence[ChannelSection] | None = None,
     spike_threshold: float = c.SPIKE_THRESHOLD,
     still_tolerance: float | None = None,
     loop_tolerance: float = c.LOOP_TOLERANCE,
@@ -65,15 +73,21 @@ def channel_stats(
 ) -> dict[str, Any]:
     """채널의 전체 분석. 이 팩의 핵심 툴이다.
 
-    채널마다 다음을 낸다.
+    채널마다 다음을 낸다(생략하면 전부).
 
       stats        min/max/mean/std/range/분위수와 극값이 난 프레임
-      first/last   처음·끝 값과 전체 변화량, 누적 이동량(path_length)
-      non_finite   NaN/inf 개수와 그 프레임
-      spikes       인접 샘플 차이의 이상치가 난 프레임
+      first/last   처음·끝 값과 전체 변화량, 누적 이동량(path_length) — 항상 실림
+      non_finite   NaN/inf 개수와 그 프레임 — 항상 실림
+      spikes       인접 샘플 차이의 이상치가 난 프레임·값·튄 양·점수
       still        변화가 없는 프레임 구간과 그 비율
       loop         첫·끝 값과 기울기로 본 루프 가능 여부
       sparkline    모양만 남긴 다운샘플 배열
+
+    `sections` 로 필요한 것만 고를 수 있다. `sections=["loop"]` 은 과거의
+    check_loop 와 같고(응답에 `loops`/`failing_channels` 요약이 함께 실린다),
+    `sections=["spikes"]` 는 과거의 find_spikes 와 같다(`total_spikes` 요약).
+    두 툴은 이 함수로 흡수되어 사라졌다 — 같은 `_common.loop_verdict` /
+    `_common.spike_indices` 를 쓴다.
 
     샘플 목록은 돌려주지 않는다. 원본이 필요하면 channel_samples 나
     export_channels 를 쓴다.
@@ -82,11 +96,21 @@ def channel_stats(
         path: CHOP 경로.
         channels: 볼 채널 이름들. 생략하면 전부.
         output_index: 출력이 여러 개인 CHOP 의 출력 번호.
+        sections: 돌려줄 분석 항목. stats/spikes/still/loop/sparkline 중 골라
+            준다. 생략하면 전부 돌려준다(기존 동작 그대로).
         spike_threshold: 튐 판정 문턱. 낮출수록 민감해진다. 기본 6.0
         still_tolerance: 정지로 볼 변화량. 생략하면 값 범위의 0.01%.
         loop_tolerance: 루프 판정 허용치. 값 범위 대비 비율. 기본 0.01
         sparkline_points: 스파크라인 점 수. 기본 48
     """
+    if sections is not None:
+        unknown = sorted(set(sections) - set(CHANNEL_SECTIONS))
+        if unknown:
+            raise ValueError(
+                f"sections 에 모르는 항목이 있습니다: {', '.join(unknown)}. "
+                f"쓸 수 있는 것: {', '.join(CHANNEL_SECTIONS)}"
+            )
+
     node = c.require_chop(path)
     tracks = c.pick_tracks(node, channels, output_index)
     count = tracks[0].numSamples()
@@ -106,15 +130,43 @@ def channel_stats(
         entry["name"] = track.name()
         analyzed.append(entry)
 
-    return {
+    result: dict[str, Any] = {
         "path": node.path(),
         "type": node.type().name(),
         "comment": node.comment(),
         "sample_rate": float(node.sampleRate()),
         "frame_range": [start, c.frame_of(max(count - 1, 0), start, step)],
         "count": len(analyzed),
-        "channels": analyzed,
     }
+
+    if sections is None:
+        result["channels"] = analyzed
+        return result
+
+    wanted = set(sections)
+    kept_keys = {"name", "samples", "non_finite"} | wanted
+    result["sections"] = list(sections)
+    result["channels"] = [
+        {key: value for key, value in entry.items() if key in kept_keys}
+        for entry in analyzed
+    ]
+
+    if "loop" in wanted:
+        failing = [entry["name"] for entry in analyzed if not entry["loop"]["loops"]]
+        result["loops"] = not failing
+        result["failing_channels"] = failing
+        if failing:
+            result["hint"] = (
+                "루프를 맞추려면 cycle CHOP 의 blend 나 shift 로 끝을 첫 값에 붙이세요."
+            )
+    if "spikes" in wanted:
+        total = sum(entry["spikes"]["count"] for entry in analyzed)
+        result["total_spikes"] = total
+        if total:
+            result["hint"] = result.get("hint") or (
+                "튄 구간을 고르려면 apply_chop_filter 로 smooth 나 lag 를 거세요."
+            )
+    return result
 
 
 @tool()
@@ -178,6 +230,7 @@ def channel_samples(
 
     return {
         "path": node.path(),
+        "comment": node.comment(),
         "channel": track.name(),
         "total_samples": int(total),
         "window_samples": int(window.size),

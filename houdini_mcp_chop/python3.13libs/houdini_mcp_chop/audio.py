@@ -20,9 +20,9 @@ import hou
 import numpy
 
 from houdini_mcp import tool, undoable
-from houdini_mcp_base import paths
 
 from . import _common as c
+from . import _paths as paths
 
 ENVELOPE_POINTS = 64
 """포락선 점 수. 구간마다 최대 진폭을 하나씩 낸다."""

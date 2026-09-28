@@ -167,7 +167,9 @@ def main() -> int:
         "comparison": lagged["comparison"],
     }
 
-    out["noise_loop"] = run("check_loop", path=noise["path"])["loops"]
+    out["noise_loop"] = run(
+        "channel_stats", path=noise["path"], sections=["loop"]
+    )["loops"]
 
     # limit 필터는 값을 잘라야 한다. 자른 뒤 범위가 실제로 좁아지는가.
     clamped = run(
@@ -208,10 +210,10 @@ def main() -> int:
         parms={"channelname": "cycle", "wavetype": 1, "period": 5.0, "amp": 1.0},
     )
     out["sine"] = {"samples": sine["samples"], "std": sine["channels"][0]["std"]}
-    sine_loop = run("check_loop", path=sine["path"])
+    sine_loop = run("channel_stats", path=sine["path"], sections=["loop"])
     out["sine_loop"] = {
         "loops": sine_loop["loops"],
-        "channel": sine_loop["channels"][0],
+        "channel": sine_loop["channels"][0]["loop"],
     }
 
     # 톱니파는 첫 값과 끝 값이 둘 다 0 이라 **값만 보면 루프처럼 보인다.**
@@ -226,7 +228,9 @@ def main() -> int:
         name="sawtooth_seam",
         parms={"channelname": "seam", "wavetype": 4, "period": 5.0, "amp": 1.0},
     )
-    out["saw_loop"] = run("check_loop", path=saw["path"])["channels"][0]
+    out["saw_loop"] = run(
+        "channel_stats", path=saw["path"], sections=["loop"]
+    )["channels"][0]["loop"]
 
     # --- 정지 채널: 전 구간이 정지여야 한다 -------------------------------
     still = run(
@@ -286,11 +290,11 @@ def main() -> int:
         "static": grabbed["static_channels"],
     }
 
-    spikes = run("find_spikes", path=grabbed["path"])
+    spikes = run("channel_stats", path=grabbed["path"], sections=["spikes"])
     out["spikes"] = {
         "total": spikes["total_spikes"],
         "channels": [
-            {"name": ch["name"], "frames": [s["frame"] for s in ch["spikes"]]}
+            {"name": ch["name"], "frames": ch["spikes"]["frames"]}
             for ch in spikes["channels"]
         ],
     }
@@ -335,12 +339,27 @@ def main() -> int:
     }
 
     # --- 파일 입출력 ------------------------------------------------------
+    # export_channels 는 channel ROP 을 통해 굽는다(A6). 같은 소스를 두 번
+    # 내보내면 같은 ROP 을 다시 써야 한다(ensure_rop) — rop 경로가 같은지 본다.
     clip_file = tmp / "cycle.bclip"
-    written = run("export_channels", path=sine["path"], file_path=str(clip_file))
+    written = run(
+        "export_channels",
+        path=sine["path"],
+        file_path=str(clip_file),
+        start_frame=FIRST,
+        end_frame=LAST,
+    )
+    clip_file_again = tmp / "cycle_again.bclip"
+    written_again = run(
+        "export_channels", path=sine["path"], file_path=str(clip_file_again)
+    )
     out["export_channels"] = {
         "format": written["format"],
         "bytes": written["bytes"],
         "channels": written["channels"],
+        "rop": written["rop"],
+        "frames": written["frames"],
+        "rop_reused": written["rop"] == written_again["rop"],
     }
 
     reread = run(

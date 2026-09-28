@@ -264,6 +264,7 @@ def set_chop_export(path: str, enable: bool = True) -> dict[str, Any]:
 
     return {
         "path": node.path(),
+        "comment": node.comment(),
         "export": node.isExportFlagSet(),
         "count": len(targets),
         "targets": targets,

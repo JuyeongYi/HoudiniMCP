@@ -17,6 +17,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
+import difflib
 from typing import Any, Sequence
 
 import hou
@@ -220,9 +221,12 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
             continue
         tuple_parm = node.parmTuple(name)
         if tuple_parm is None:
+            names = sorted(p.name() for p in node.parms())
+            close = difflib.get_close_matches(name, names, n=5)
+            hint = f" 비슷한 이름: {', '.join(close)}." if close else ""
             raise ValueError(
-                f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다. "
-                f"list_parms 로 이 노드의 파라미터 이름을 확인하세요."
+                f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다.{hint} "
+                f"list_parms 로 전체 목록을 확인하세요."
             )
         tuple_parm.set(tuple(value))
 
@@ -509,6 +513,8 @@ def analyze(
         "count": int(hits.size),
         "threshold": spike_threshold,
         "frames": frames_of(hits[:20], start_frame, frame_step),
+        "values": [round(float(values[i]), 6) for i in hits[:20]],
+        "jumps": [round(float(values[i] - values[i - 1]), 6) for i in hits[:20]],
         "scores": [round(float(s), 3) for s in scores[:20]],
     }
 
@@ -536,3 +542,74 @@ def analyze(
     result["loop"] = loop_verdict(values, loop_tolerance)
     result["sparkline"] = sparkline(values, sparkline_points)
     return result
+
+
+# --------------------------------------------------------------------------
+# ROP 출력 — export_channels 가 쓴다
+# --------------------------------------------------------------------------
+#
+# `houdini_mcp_base.rop` 의 부분 복사다(결정 1 — 팩은 base 를 import 하지
+# 않는다). 이 팩은 채널 ROP(chopoutput 파라미터) 하나만 포그라운드로 누르면
+# 되므로 백그라운드 hython 실행(`launch`)은 옮기지 않았다.
+
+FRAME_PARMS = ("f1", "f2", "f3")
+"""ROP 의 프레임 범위 파라미터. 기본값이 $FSTART/$FEND 식이라 지우고 써야 한다."""
+
+
+def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopNode:
+    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다.
+
+    같은 작업을 다시 구울 때마다 노드가 쌓이지 않게 한다. 남은 ROP 은 사람이
+    버튼으로 같은 작업을 다시 돌릴 수 있는 기록이기도 하다.
+    """
+    network = hou.node(parent)
+    if network is None:
+        raise ValueError(f"그런 네트워크가 없습니다: {parent}")
+    existing = network.node(name)
+    if existing is not None:
+        if existing.type().name() != node_type:
+            raise ValueError(
+                f"{existing.path()} 는 {existing.type().name()} 입니다. "
+                f"{node_type} 이 아니라서 다시 쓸 수 없습니다. name 을 다른 것으로 주세요."
+            )
+        existing.setComment(comment)
+        existing.setGenericFlag(hou.nodeFlag.DisplayComment, True)
+        return existing
+    rop = network.createNode(node_type, name)
+    rop.setComment(comment)
+    rop.setGenericFlag(hou.nodeFlag.DisplayComment, True)
+    try:
+        rop.moveToGoodPosition()
+    except hou.Error:
+        pass
+    return rop
+
+
+def set_range(
+    rop: hou.RopNode, start: float | None, end: float | None, step: float = 1.0
+) -> dict[str, Any]:
+    """프레임 범위를 건다. start 가 없으면 현재 프레임 하나만(trange 끔).
+
+    `f1`/`f2`/`f3` 의 기본 식($FSTART/$FEND)을 먼저 지운다. 지우지 않으면
+    값을 넣어도 식이 이긴다.
+    """
+    trange = rop.parm("trange")
+    if start is None:
+        if trange is not None:
+            trange.set(0)
+        return {"mode": "current_frame", "frame": hou.frame()}
+    if end is None:
+        end = start
+    if end < start:
+        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+    if step <= 0:
+        raise ValueError(f"step 은 0보다 커야 합니다: {step:g}")
+    if trange is not None:
+        trange.set(1)
+    for parm_name, value in zip(FRAME_PARMS, (start, end, step)):
+        parm = rop.parm(parm_name)
+        if parm is None:
+            continue
+        parm.deleteAllKeyframes()  # 기본 식($FSTART 등)을 지운다. 안 지우면 값이 무시된다.
+        parm.set(float(value))
+    return {"mode": "range", "start": start, "end": end, "step": step}
