@@ -1,0 +1,11 @@
+{
+    "requires": [
+        "houdini_mcp"
+    ],
+    "env": [
+        {
+            "HOUDINI_MCP_GROOM": "$HOUDINI_PACKAGE_PATH/../houdini_mcp_groom"
+        }
+    ],
+    "hpath": "$HOUDINI_MCP_GROOM"
+}

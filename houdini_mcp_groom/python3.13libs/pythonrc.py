@@ -1,4 +1,4 @@
-"""houdini_mcp_hair 진입점. 툴을 레지스트리에 등록한다.
+"""houdini_mcp_groom 진입점. 툴을 레지스트리에 등록한다.
 
 pythonrc.py 는 HOUDINI_PATH 상의 모든 패키지에서 실행되고, 서버 패키지의
 uiready.py 보다 반드시 먼저 실행된다. 그래서 팩끼리의 로드 순서는 신경 쓸
@@ -10,7 +10,7 @@ uiready.py 보다 반드시 먼저 실행된다. 그래서 팩끼리의 로드 �
 
 import traceback
 
-PACKAGE = "houdini_mcp_hair"
+PACKAGE = "houdini_mcp_groom"
 
 try:
     from houdini_mcp.pack import register_pack
