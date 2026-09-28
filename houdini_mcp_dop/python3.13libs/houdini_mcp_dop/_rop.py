@@ -10,9 +10,12 @@
 - `f1`/`f2`/`f3` 에는 기본으로 `$FSTART`/`$FEND` 식이 걸려 있다. 식을 지우지
   않고 값을 넣으면 무시된다.
 - ROP 의 `executebackground` 버튼은 아무 일도 하지 않는다. 그래서 백그라운드는
-  `$HFS/bin/hython` 을 직접 띄운다. 그 프로세스는 **디스크의 씬**을 읽으므로
-  띄우기 전에 현재 경로로 저장한다. 한 번도 저장하지 않은 씬은 저장 위치를 묻는
-  모달이 떠 메인 스레드가 멈추므로 거절한다.
+  `$HFS/bin/hython` 을 직접 띄운다. 그 프로세스는 **디스크의 씬**을 읽지만
+  사용자의 .hip 은 덮어쓰지 않는다 - `hou.hipFile.saveAsBackup()` 으로 사본을 떠
+  잡 디렉토리로 옮기고, 백그라운드 쪽에서 `hou.hipFile.setName(원래 경로)` 로
+  `$HIP`/`$HIPNAME` 을 되돌린다(saveAsBackup 은 세션 이름과 "저장 안 됨" 상태를
+  건드리지 않는다). 한 번도 저장하지 않은 씬은 `$HIP` 이 정해지지 않고 대화상자가
+  뜰 수 있으므로 거절한다.
 - Dynamics ROP(`dop`)은 Output DOP 과 달리 자기 f1/f2 를 지킨다. 서브스텝이 2여도
   **프레임마다 파일 하나**를 쓴다(3~7 → 5개). 다만 `$SF` 는 시뮬 프레임이라
   번호가 5, 7, 9... 로 매겨진다.
@@ -24,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,9 +130,11 @@ SPAWN_SCRIPT = """import sys
 
 import hou
 
-hip, rop_path = sys.argv[1], sys.argv[2]
-frames = [float(value) for value in sys.argv[3:]]
-hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
+snapshot, original, rop_path = sys.argv[1], sys.argv[2], sys.argv[3]
+frames = [float(value) for value in sys.argv[4:]]
+hou.hipFile.load(snapshot, suppress_save_prompt=True, ignore_load_warnings=True)
+# 사본을 읽었으니 $HIP/$HIPNAME 을 원래 씬 기준으로 되돌린다.
+hou.hipFile.setName(original)
 node = hou.node(rop_path)
 if node is None:
     raise SystemExit("no such ROP: " + rop_path)
@@ -141,6 +147,27 @@ print("done", rop_path)
 """백그라운드 hython 이 도는 스크립트. `-c` 대신 파일로 넘겨 따옴표 문제를 피한다."""
 
 
+def _snapshot_scene(work: Path) -> Path:
+    """현재 세션을 사용자 .hip 을 건드리지 않고 사본으로 내린다.
+
+    `hou.hipFile.saveAsBackup()` 은 현재 세션 이름과 "저장 안 됨" 상태를 그대로 두고
+    `$HIP/backup/<이름>_bakN.hip` 에 사본만 쓴다(실측, render/base 팩과 같은 방법).
+    사용자 폴더를 어지럽히지 않도록 잡 디렉토리로 옮기고, 방금 만든 backup
+    디렉토리가 비면 지운다.
+    """
+    backup_dir = Path(hou.text.expandString("$HIP")) / "backup"
+    existed = backup_dir.exists()
+    written = Path(hou.hipFile.saveAsBackup())
+    target = work / f"scene{written.suffix or '.hip'}"
+    shutil.move(str(written), str(target))
+    if not existed and written.parent == backup_dir:
+        try:
+            written.parent.rmdir()
+        except OSError:
+            pass  # 비어 있지 않으면 남긴다.
+    return target
+
+
 def launch(
     rop: hou.RopNode,
     action: str,
@@ -148,19 +175,23 @@ def launch(
     frames: tuple[float, float, float],
     expected_outputs: list[str],
 ) -> dict[str, Any]:
-    """현재 씬을 저장하고 hython 으로 ROP 을 굽는 프로세스를 띄운 뒤 잡 파일을 쓴다.
+    """현재 씬의 사본을 떠서 hython 으로 ROP 을 굽는 프로세스를 띄운 뒤 잡 파일을 쓴다.
+
+    사용자의 .hip 은 덮어쓰지 않는다.
 
     완료를 기다리지 않는다. 상태는 base 의 `job_status(job)` 가 잡 파일을 읽어 준다.
     """
     scene = require_saved_scene(action)
     hython = _paths.require_hfs_bin("hython")
-    if hou.hipFile.hasUnsavedChanges():
-        hou.hipFile.save()
     work = Path(tempfile.mkdtemp(prefix="hmcp_dop_rop_"))
+    snapshot = _snapshot_scene(work)
     script = work / "run_rop.py"
     script.write_text(SPAWN_SCRIPT, encoding="utf-8")
     log = work / "rop.log"
-    command = [str(hython), str(script), scene, rop.path(), *(f"{value:g}" for value in frames)]
+    command = [
+        str(hython), str(script), snapshot.as_posix(), scene, rop.path(),
+        *(f"{value:g}" for value in frames),
+    ]
     handle = log.open("w", encoding="utf-8")
     try:
         process = subprocess.Popen(
@@ -200,9 +231,10 @@ def launch(
         **record,
         "job_file": job_file.as_posix(),
         "scene": scene,
+        "snapshot": snapshot.as_posix(),
         "note": (
             "별도 hython 프로세스에서 굽습니다. 이 호출은 완료를 기다리지 않습니다. "
-            "씬은 백그라운드가 읽을 수 있도록 현재 경로에 저장했습니다. "
+            "현재 씬의 사본을 잡 디렉토리에 떠서 읽힙니다 - 사용자의 .hip 은 저장하지 않았습니다. "
             f"진행은 job_status('{job_id}') 로 봅니다."
         ),
     }

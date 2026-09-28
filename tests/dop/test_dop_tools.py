@@ -163,6 +163,17 @@ class DopToolsTest(unittest.TestCase):
         self.assertEqual(self.result["load_off"], "none")
         self.assertEqual(self.result["status_nodes"], ["dop", "file"])
 
+    def test_background_leaves_user_hip_alone(self) -> None:
+        """백그라운드 실행은 사본을 읽힌다. 사용자 .hip 을 저장하지 않는다."""
+        state = self.result["hip_untouched"]
+        before, after = state["before"], state["after"]
+        self.assertTrue(before["unsaved"], "시나리오가 세션을 더럽히지 못했습니다")
+        self.assertEqual(after["path"], before["path"])
+        self.assertEqual(after["digest"], before["digest"])
+        self.assertEqual(after["mtime_ns"], before["mtime_ns"])
+        self.assertTrue(after["unsaved"], "\"저장 안 됨\" 상태가 사라졌습니다 - 씬이 저장됐습니다")
+        self.assertFalse(after["backup_dir"], "$HIP/backup 사본이 사용자 폴더에 남았습니다")
+
     def test_background_bake_writes_job_file(self) -> None:
         job = self.result["job"]
         for key in ("job", "pack", "kind", "node", "pid", "log", "expected_outputs",

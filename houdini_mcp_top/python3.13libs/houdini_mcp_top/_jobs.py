@@ -16,7 +16,10 @@ PDG 그래프에는 결과가 없다 - top_status(job=...) / failed_work_items(j
   찍을 수 없었다. 그래서 백그라운드 스크립트는 `block=False` 로 걸고 메인 루프에서
   pdg 워크아이템 상태를 세어 진행률 줄을 찍는다(이 방식으로 in-process 항목도 끝까지
   쿡되는 것을 확인했다).
-- ROP 의 `executebackground` 처럼 디스크의 씬을 읽으므로 띄우기 전에 저장한다.
+- 백그라운드는 디스크의 씬을 읽지만 사용자의 .hip 은 덮어쓰지 않는다.
+  `hou.hipFile.saveAsBackup()` 으로 사본을 떠 잡 디렉토리로 옮기고, 백그라운드 쪽에서
+  `hou.hipFile.setName(원래 경로)` 로 `$HIP`/`$HIPNAME` 을 되돌린다(saveAsBackup 은
+  세션 이름과 "저장 안 됨" 상태를 건드리지 않는다 - base/render 팩과 같은 방법).
 """
 
 from __future__ import annotations
@@ -47,7 +50,7 @@ import sys
 import time
 import traceback
 
-hip, node_path, mode, summary_path, libdir = sys.argv[1:6]
+snapshot, original, node_path, mode, summary_path, libdir = sys.argv[1:7]
 sys.path.insert(0, libdir)
 
 
@@ -62,7 +65,9 @@ try:
 
     from houdini_mcp_top import _pdg
 
-    hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
+    hou.hipFile.load(snapshot, suppress_save_prompt=True, ignore_load_warnings=True)
+    # 사본을 읽었으니 $HIP/$HIPNAME 을 원래 씬 기준으로 되돌린다.
+    hou.hipFile.setName(original)
     node = hou.node(node_path)
     if node is None:
         raise SystemExit("no such TOP node: " + node_path)
@@ -118,30 +123,55 @@ def hython() -> Path:
 
 
 def require_saved_scene() -> str:
-    """백그라운드는 디스크의 씬을 읽는다. 한 번도 저장하지 않은 씬은 막는다."""
+    """한 번도 저장하지 않은 씬은 막는다. $HIP 이 정해지지 않고 사본 저장이 대화상자를 띄울 수 있다."""
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
             "씬을 한 번도 저장하지 않아 백그라운드로 쿡할 수 없습니다. 저장 위치를 묻는 "
             "대화상자가 떠 Houdini 가 멈춥니다. save_scene 으로 한 번 저장한 뒤 다시 부르세요."
         )
-    if hou.hipFile.hasUnsavedChanges():
-        # 방금 만든 노드가 백그라운드 프로세스에서 빠지지 않게 현재 경로로 저장한다.
-        hou.hipFile.save()
     return path
 
 
+def _snapshot_scene(work: Path) -> Path:
+    """현재 세션을 사용자 .hip 을 건드리지 않고 사본으로 내린다.
+
+    `hou.hipFile.saveAsBackup()` 은 현재 세션 이름과 "저장 안 됨" 상태를 그대로 두고
+    `$HIP/backup/<이름>_bakN.hip` 에 사본만 쓴다(실측, render/base 팩과 같은 방법).
+    사용자 폴더를 어지럽히지 않도록 잡 디렉토리로 옮기고, 방금 만든 backup
+    디렉토리가 비면 지운다.
+    """
+    backup_dir = Path(hou.text.expandString("$HIP")) / "backup"
+    existed = backup_dir.exists()
+    written = Path(hou.hipFile.saveAsBackup())
+    target = work / f"scene{written.suffix or '.hip'}"
+    shutil.move(str(written), str(target))
+    if not existed and written.parent == backup_dir:
+        try:
+            written.parent.rmdir()
+        except OSError:
+            pass  # 비어 있지 않으면 남긴다.
+    return target
+
+
 def launch(node: hou.TopNode, mode: str) -> dict[str, Any]:
-    """hython 으로 쿡을 띄우고 잡 파일을 쓴다. 완료를 기다리지 않는다."""
+    """현재 씬의 사본을 떠서 hython 으로 쿡을 띄우고 잡 파일을 쓴다. 완료를 기다리지 않는다.
+
+    사용자의 .hip 은 덮어쓰지 않는다.
+    """
     scene = require_saved_scene()
     exe = hython()
     job_id = f"{PACK}-{uuid.uuid4().hex[:8]}"
     work = Path(tempfile.mkdtemp(prefix="hmcp_top_"))
+    # 방금 만든 노드가 백그라운드에서 빠지지 않도록 현재 세션의 사본을 뜬다.
+    snapshot = _snapshot_scene(work)
     script = work / "cook_top.py"
     script.write_text(SPAWN_SCRIPT, encoding="utf-8")
     log = work / "cook.log"
     summary = work / "summary.json"
-    command = [str(exe), str(script), scene, node.path(), mode, str(summary), str(LIBDIR)]
+    command = [
+        str(exe), str(script), snapshot.as_posix(), scene, node.path(), mode, str(summary), str(LIBDIR),
+    ]
     handle = log.open("w", encoding="utf-8")
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
@@ -171,6 +201,7 @@ def launch(node: hou.TopNode, mode: str) -> dict[str, Any]:
         "progress_regex": PROGRESS_REGEX,
         "mode": mode,
         "scene": scene,
+        "snapshot": snapshot.as_posix(),
         "summary": summary.as_posix(),
     }
     JOB_DIR.mkdir(parents=True, exist_ok=True)

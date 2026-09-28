@@ -50,6 +50,22 @@ print("ok", index)
 """워크아이템 하나가 도는 스크립트. 실패 항목은 인덱스만 다른 같은 에러를 낸다."""
 
 
+def _hip_state() -> dict:
+    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    import hashlib
+
+    import hou
+
+    path = Path(hou.hipFile.path())
+    return {
+        "path": hou.hipFile.path(),
+        "digest": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+        "mtime_ns": path.stat().st_mtime_ns if path.is_file() else None,
+        "unsaved": hou.hipFile.hasUnsavedChanges(),
+        "backup_dir": (path.parent / "backup").exists(),
+    }
+
+
 def main() -> int:
     import hou
 
@@ -230,7 +246,11 @@ def main() -> int:
     out["async_totals"] = polled["totals"] if polled else None
 
     # --- 백그라운드 hython ---------------------------------------------------
+    # 세션을 더럽힌 채로 띄운다. 사용자 .hip 은 그대로여야 하고 "저장 안 됨" 도 남아야 한다.
+    hou.node("/obj").createNode("null", "unsaved_marker")
+    hip_before = _hip_state()
     launched = run("cook_top", path=run_jobs.path(), mode="cook", background=True)
+    out["hip_untouched"] = {"before": hip_before, "after": _hip_state()}
     job = launched["job"]
     job_file = Path(tempfile.gettempdir()) / "houdini_mcp_jobs" / f"{job}.json"
     record = json.loads(job_file.read_text(encoding="utf-8")) if job_file.is_file() else {}

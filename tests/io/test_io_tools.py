@@ -125,6 +125,17 @@ class IoToolsTest(unittest.TestCase):
         self.assertTrue(seq["all_verified"])
         self.assertTrue(seq["rop_reused"])
 
+    def test_background_leaves_user_hip_alone(self) -> None:
+        """백그라운드 실행은 사본을 읽힌다. 사용자 .hip 을 저장하지 않는다."""
+        state = self.result["hip_untouched"]
+        before, after = state["before"], state["after"]
+        self.assertTrue(before["unsaved"], "시나리오가 세션을 더럽히지 못했습니다")
+        self.assertEqual(after["path"], before["path"])
+        self.assertEqual(after["digest"], before["digest"])
+        self.assertEqual(after["mtime_ns"], before["mtime_ns"])
+        self.assertTrue(after["unsaved"], "\"저장 안 됨\" 상태가 사라졌습니다 - 씬이 저장됐습니다")
+        self.assertFalse(after["backup_dir"], "$HIP/backup 사본이 사용자 폴더에 남았습니다")
+
     def test_background_writes_job_file(self) -> None:
         bg = self.result["background"]
         for key in ("job", "pack", "kind", "node", "pid", "log", "expected_outputs",
@@ -133,6 +144,10 @@ class IoToolsTest(unittest.TestCase):
         self.assertEqual(bg["pack"], "houdini_mcp_io")
         self.assertEqual(bg["kind"], "rop")
         self.assertEqual(bg["frame_range"], [1.0, 2.0, 1.0])
+        if bg.get("finished") and bg.get("returncode") == 0:
+            # 출력은 $HIP/bg 로 걸었다. 사본을 읽은 백그라운드가 $HIP 을 원래 씬
+            # 디렉토리로 되돌렸어야 여기에 쓴다.
+            self.assertEqual(bg["files"], ["wall.0001.bgeo.sc", "wall.0002.bgeo.sc"])
 
     def test_usd_rop_writes_and_verifies(self) -> None:
         usd = self.result["usd"]

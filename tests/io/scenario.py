@@ -61,6 +61,22 @@ importFBX 가 이것을 geo 오브젝트 하나로 들인다(실측). 그 안에
 지오메트리 연결이 최소 형식으로는 모자라다. 계층 들이기만 확인하는 용도다."""
 
 
+def _hip_state() -> dict:
+    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    import hashlib
+
+    import hou
+
+    path = Path(hou.hipFile.path())
+    return {
+        "path": hou.hipFile.path(),
+        "digest": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+        "mtime_ns": path.stat().st_mtime_ns if path.is_file() else None,
+        "unsaved": hou.hipFile.hasUnsavedChanges(),
+        "backup_dir": (path.parent / "backup").exists(),
+    }
+
+
 def main() -> int:
     import hou
 
@@ -140,9 +156,16 @@ def main() -> int:
               comment="Regression empty stl")
     out["write_empty"] = {"all_verified": stl["all_verified"] if stl else None}
 
-    bg = run("write_geometry", path=wall.path(), file_path=f"{tmp.as_posix()}/bg/wall.$F4.bgeo.sc",
+    # 앞선 툴 호출로 세션은 이미 "저장 안 됨" 이다(테스트가 단정한다). 사용자 .hip 은
+    # 그대로여야 하고 그 표시도 남아야 한다. /obj 에 표시용 노드를 더 만들지 않는다 -
+    # OBJ null 하나가 있으면 뒤의 export_gltf(/obj/castle) 가 메시를 못 담는다(실측).
+    hip_before = _hip_state()
+    # $HIP 으로 건다: 백그라운드가 사본을 읽은 뒤 setName 으로 $HIP 을 되돌려야
+    # tmp/bg 에 쓴다(되돌리지 못하면 잡 디렉토리 아래에 쓴다).
+    bg = run("write_geometry", path=wall.path(), file_path="$HIP/bg/wall.$F4.bgeo.sc",
              comment="Regression background bake", frame_range=[1, 2], background=True,
              overwrite=True)
+    out["hip_untouched"] = {"before": hip_before, "after": _hip_state()}
     if bg:
         job_file = Path(bg["job"]["job_file"])
         job = json.loads(job_file.read_text(encoding="utf-8"))

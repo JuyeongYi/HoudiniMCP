@@ -20,14 +20,18 @@
   export_alembic/export_fbx 가 frame_range 를 조용히 무시하던 원인이다
   (Geometry ROP 으로 재현: (3,5,1) 을 넣었는데 1~240 을 전부 썼다).
 - ROP 의 `Render in Background` 버튼은 아무 일도 하지 않는다. 백그라운드는
-  `$HFS/bin/hython` 을 직접 띄운다. 띄우기 전에 현재 경로로 씬을 저장한다 —
-  백그라운드 프로세스는 디스크의 씬을 읽는다.
+  `$HFS/bin/hython` 을 직접 띄운다. 백그라운드 프로세스는 디스크의 씬을 읽지만
+  사용자의 .hip 은 덮어쓰지 않는다 — `hou.hipFile.saveAsBackup()` 으로 사본을 떠
+  잡 디렉토리로 옮기고, 백그라운드 쪽에서 `hou.hipFile.setName(원래 경로)` 로
+  `$HIP`/`$HIPNAME` 을 되돌린다(saveAsBackup 은 세션 이름과 "저장 안 됨" 상태를
+  건드리지 않는다).
 - SOP 안의 ROP(`rop_fbx`, `rop_geometry`)도 `hou.RopNode` 라 `render()` 가 된다.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -265,12 +269,14 @@ from datetime import datetime
 
 import hou
 
-hip, rop_path, job_file = sys.argv[1], sys.argv[2], sys.argv[3]
-frames = [float(value) for value in sys.argv[4:]]
+snapshot, original, rop_path, job_file = sys.argv[1:5]
+frames = [float(value) for value in sys.argv[5:]]
 code = 0
 error = None
 try:
-    hou.hipFile.load(hip, suppress_save_prompt=True, ignore_load_warnings=True)
+    hou.hipFile.load(snapshot, suppress_save_prompt=True, ignore_load_warnings=True)
+    # 사본을 읽었으니 $HIP/$HIPNAME 을 원래 씬 기준으로 되돌린다.
+    hou.hipFile.setName(original)
     node = hou.node(rop_path)
     if node is None:
         raise RuntimeError("no such ROP: " + rop_path)
@@ -300,13 +306,36 @@ sys.exit(code)
 따옴표 문제에서 자유롭다. 끝나면 잡 파일에 finished/returncode 를 적는다."""
 
 
+def _snapshot_scene(work: Path) -> Path:
+    """현재 세션을 사용자 .hip 을 건드리지 않고 사본으로 내린다.
+
+    `hou.hipFile.saveAsBackup()` 은 현재 세션 이름과 "저장 안 됨" 상태를 그대로 두고
+    `$HIP/backup/<이름>_bakN.hip` 에 사본만 쓴다(실측, render/base 팩과 같은 방법).
+    사용자 폴더를 어지럽히지 않도록 잡 디렉토리로 옮기고, 방금 만든 backup
+    디렉토리가 비면 지운다.
+    """
+    backup_dir = Path(paths.expand("$HIP")) / "backup"
+    existed = backup_dir.exists()
+    written = Path(hou.hipFile.saveAsBackup())
+    target = work / f"scene{written.suffix or '.hip'}"
+    shutil.move(str(written), str(target))
+    if not existed and written.parent == backup_dir:
+        try:
+            written.parent.rmdir()
+        except OSError:
+            pass  # 비어 있지 않으면 남긴다.
+    return target
+
+
 def launch(
     rop: hou.RopNode,
     action: str,
     window: tuple[float, float, float] | None,
     expected_outputs: list[str],
 ) -> dict[str, Any]:
-    """현재 씬을 저장하고 hython 으로 ROP 을 굽는 프로세스를 띄운다. 기다리지 않는다.
+    """현재 씬의 사본을 떠서 hython 으로 ROP 을 굽는 프로세스를 띄운다. 기다리지 않는다.
+
+    사용자의 .hip 은 덮어쓰지 않는다.
 
     띄운 직후 잡 파일(`houdini_mcp_jobs/<job_id>.json`)을 쓴다.
     """
@@ -315,13 +344,12 @@ def launch(
     alf = rop.parm("alfprogress")
     if alf is not None:
         alf.set(1)  # 로그에 ALF_PROGRESS 가 찍혀야 진행률을 읽을 수 있다.
-    # 백그라운드 프로세스는 디스크의 씬을 읽는다. 방금 만든 ROP 이 빠지지 않게
-    # 현재 경로로 저장한다(경로를 바꾸지 않으므로 사용자의 파일 그대로다).
-    if hou.hipFile.hasUnsavedChanges():
-        hou.hipFile.save()
 
     job_id = f"{PACK}-{uuid.uuid4().hex[:8]}"
     work = Path(tempfile.mkdtemp(prefix="hmcp_io_rop_"))
+    # 백그라운드 프로세스는 디스크의 씬을 읽는다. 방금 만든 ROP 이 빠지지 않도록
+    # 현재 세션의 사본을 잡 디렉토리에 뜬다(사용자의 .hip 은 저장하지 않는다).
+    snapshot = _snapshot_scene(work)
     script = work / "run_rop.py"
     script.write_text(SPAWN_SCRIPT, encoding="utf-8")
     log = work / "rop.log"
@@ -329,7 +357,7 @@ def launch(
     jobs.mkdir(parents=True, exist_ok=True)
     job_file = jobs / f"{job_id}.json"
 
-    command = [str(hython), str(script), scene, rop.path(), str(job_file)]
+    command = [str(hython), str(script), snapshot.as_posix(), scene, rop.path(), str(job_file)]
     if window is not None:
         command += [f"{value:g}" for value in window]
     handle = log.open("w", encoding="utf-8")
@@ -366,11 +394,13 @@ def launch(
         "job_file": job_file.as_posix(),
         "pid": process.pid,
         "scene": scene,
+        "snapshot": snapshot.as_posix(),
         "log": log.as_posix(),
         "note": (
             "별도 hython 프로세스에서 굽습니다. 이 호출은 완료를 기다리지 않아 검증도 "
             "하지 않습니다. 진행은 job_status(job) 로, 끝난 뒤 결과는 probe_file 로 "
-            "확인하세요. 씬은 백그라운드가 읽을 수 있도록 현재 경로에 저장했습니다."
+            "확인하세요. 현재 씬의 사본을 잡 디렉토리에 떠서 읽힙니다 - 사용자의 .hip 은 "
+            "저장하지 않았습니다."
         ),
     }
 

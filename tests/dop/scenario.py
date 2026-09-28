@@ -28,6 +28,22 @@ MARKER = "DOPTEST_JSON:"
 """이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
 
 
+def _hip_state() -> dict:
+    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    import hashlib
+
+    import hou
+
+    path = Path(hou.hipFile.path())
+    return {
+        "path": hou.hipFile.path(),
+        "digest": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
+        "mtime_ns": path.stat().st_mtime_ns if path.is_file() else None,
+        "unsaved": hou.hipFile.hasUnsavedChanges(),
+        "backup_dir": (path.parent / "backup").exists(),
+    }
+
+
 def main() -> int:
     import hou
 
@@ -144,8 +160,14 @@ def main() -> int:
 
     # 백그라운드: 잡 파일 규약. 저장된 씬이어야 한다.
     hou.hipFile.save(str(tmp / "dop_regression.hip"))
-    bg = run("write_sim_cache", dopnet=rbd, directory=(tmp / "bg").as_posix(), start=1, end=3,
+    # 세션을 더럽힌 채로 띄운다. 사용자 .hip 은 그대로여야 하고 "저장 안 됨" 도 남아야 한다.
+    hou.node("/obj").createNode("null", "unsaved_marker")
+    hip_before = _hip_state()
+    # $HIP 으로 건다: 백그라운드가 사본을 읽은 뒤 setName 으로 $HIP 을 되돌려야
+    # tmp/bg 에 쓴다(되돌리지 못하면 잡 디렉토리 아래에 쓴다).
+    bg = run("write_sim_cache", dopnet=rbd, directory="$HIP/bg", start=1, end=3,
              comment="Background bake", background=True)
+    out["hip_untouched"] = {"before": hip_before, "after": _hip_state()}
     if bg is not None:
         job_file = Path(bg["job"]["job_file"])
         record = json.loads(job_file.read_text(encoding="utf-8")) if job_file.exists() else {}
