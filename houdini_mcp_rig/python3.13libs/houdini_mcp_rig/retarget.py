@@ -1,0 +1,417 @@
+"""리타깃 — 한 스켈레톤의 애니메이션을 다른 스켈레톤으로 옮기고 결과를 잰다.
+
+조립은 SideFX 표준 체인을 그대로 쓴다(실측 확인, Houdini 22.0.368):
+
+    rigmatchpose (0 대상, 1 원본)      두 레스트 포즈를 맞춘다. 출력 둘
+      -> mappoints (0 대상, 1 원본)    대상 점에 `mapping` 딕셔너리를 단다
+      -> fullbodyik (0 대상, 1 원본)   매핑된 조인트를 원본에 맞춰 푼다
+      -> null                          결과 스켈레톤
+
+mappoints 의 멀티파라미터는 0 부터 센다(`from0`/`to0`). `from` 이 대상, `to` 가
+원본이다. **`reftype` 을 attribvalue(1) 로 하고 값을 `@name=<조인트>` 로 넣어야**
+이름으로 매핑된다 — 이름만 넣으면 조용히 아무것도 매핑되지 않는다. 결과
+`mapping` 은 `{'reference': 'name', 'value': '<원본 조인트>'}` 모양이다.
+
+검증(`retarget_report`)은 위치를 직접 비교하지 않는다. 두 리그는 비율도 조인트
+축도 다르기 때문이다. 대신 기준 프레임에서부터의 **월드 회전 변화**가 같은지,
+키로 정규화한 루트 이동이 같은지, 발이 땅에 붙은 동안 미끄러지는지를 잰다.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Sequence
+
+import hou
+import numpy
+
+from houdini_mcp import tool, undoable
+
+from . import _output
+from ._common import (
+    NAME_ATTRIB,
+    TRANSFORM_ATTRIB,
+    Skeleton,
+    build,
+    clip_info,
+    geometry_of,
+    node_brief,
+    orthonormal,
+    point_floats,
+    read_skeleton,
+    require_comment,
+    require_sop,
+    rotation_angles,
+    same_parent_hint,
+)
+
+MAPPING_ATTRIB = "mapping"
+"""mappoints 가 대상 점에 다는 딕셔너리 어트리뷰트."""
+
+MAX_FRAMES = 120
+"""retarget_report 가 평가하는 프레임 수 상한. 넘으면 고르게 솎는다."""
+
+MAX_NAMES = 20
+
+FOOT_PATTERN = re.compile(r"foot|ankle|toe|ball", re.IGNORECASE)
+
+
+# --------------------------------------------------------------------------
+# 매핑
+# --------------------------------------------------------------------------
+
+
+def _plain(name: str) -> str:
+    """이름 비교용 정규형. 네임스페이스(mixamorig:)와 기호를 걷고 소문자로."""
+    return re.sub(r"[^a-z0-9]", "", name.rsplit(":", 1)[-1].lower())
+
+
+def _check_names(names: Sequence[str], wanted: Sequence[str], side: str) -> None:
+    known = set(names)
+    missing = [n for n in wanted if n not in known]
+    if missing:
+        sample = ", ".join(list(names)[:15])
+        raise ValueError(
+            f"mapping 의 {side} 조인트 {', '.join(missing[:10])} 가 {side} 스켈레톤에 없습니다. "
+            f"있는 이름 일부: {sample}. list_joints 로 확인하세요."
+        )
+
+
+def _mapping_attrib(geo: hou.Geometry, names: list[str]) -> dict[str, str]:
+    """mappoints 가 단 mapping 딕셔너리에서 대상->원본 이름을 읽는다."""
+    if geo.findPointAttrib(MAPPING_ATTRIB) is None:
+        return {}
+    out: dict[str, str] = {}
+    for point in geo.points():
+        value = point.attribValue(MAPPING_ATTRIB)
+        if isinstance(value, dict) and value.get("reference") == NAME_ATTRIB and value.get("value"):
+            out[names[point.number()]] = str(value["value"])
+    return out
+
+
+def resolve_mapping(
+    target: Skeleton,
+    source: Skeleton,
+    mapping: dict[str, str] | None,
+    target_geo: hou.Geometry | None = None,
+) -> tuple[list[tuple[int, int]], str]:
+    """대상 조인트 번호와 원본 조인트 번호의 쌍. 두 번째 값은 어디서 얻었는지.
+
+    순서: 명시한 mapping -> 대상의 mapping 어트리뷰트 -> 같은 이름 -> 정규화한 이름.
+    """
+    if mapping:
+        _check_names(target.names, list(mapping), "대상")
+        _check_names(source.names, list(mapping.values()), "원본")
+        pairs = {t: s for t, s in mapping.items()}
+        how = "explicit"
+    else:
+        pairs = _mapping_attrib(target_geo, target.names) if target_geo is not None else {}
+        how = "mapping_attrib"
+        if not pairs:
+            source_names = set(source.names)
+            pairs = {n: n for n in target.names if n in source_names}
+            how = "same_name"
+            plain = {_plain(n): n for n in source.names}
+            for name in target.names:
+                if name not in pairs and _plain(name) in plain:
+                    pairs[name] = plain[_plain(name)]
+                    how = "same_name+normalized"
+    target_index = {n: i for i, n in enumerate(target.names)}
+    source_index = {n: i for i, n in enumerate(source.names)}
+    resolved = [
+        (target_index[t], source_index[s])
+        for t, s in pairs.items()
+        if t in target_index and s in source_index
+    ]
+    return resolved, how
+
+
+def _no_mapping_error(target: Skeleton, source: Skeleton) -> ValueError:
+    return ValueError(
+        f"대상과 원본 사이에 이름이 맞는 조인트가 없습니다. mapping 을 {{대상: 원본}} 으로 "
+        f"주세요. 예: {{\"{target.names[0] if target.count else 'hips'}\": "
+        f"\"{source.names[0] if source.count else 'Hips'}\"}}. "
+        f"대상 이름 일부: {', '.join(target.names[:12])}. 원본 이름 일부: "
+        f"{', '.join(source.names[:12])}."
+    )
+
+
+# --------------------------------------------------------------------------
+# 조립
+# --------------------------------------------------------------------------
+
+
+@tool()
+@undoable("Build retarget chain")
+def retarget_skeleton(
+    source: str,
+    target: str,
+    comment: str,
+    mapping: dict[str, str] | None = None,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다.
+
+    rigmatchpose -> mappoints -> fullbodyik -> null 을 대상 옆에 잇는다. 매핑은
+    mappoints 의 멀티파라미터에 이름으로 적어 두므로 사람이 씬에서 읽고 고칠 수 있다.
+    결과가 맞는지는 retarget_report 로 잰다.
+
+    Args:
+        source: 애니메이션이 있는 원본 스켈레톤 SOP. 예: 모캡 FBX 의 animated_pose.
+        target: 옮겨 받을 대상 스켈레톤 SOP. 레스트(바인드) 포즈. 예: capture_pose.
+        comment: 이 리타깃이 무엇인지 영어로. 예: Retarget mocap kicks onto hero
+        mapping: {대상 조인트: 원본 조인트}. 생략하면 같은 이름, 그다음 네임스페이스·
+            대소문자·기호를 무시한 이름으로 짝을 짓는다. 체계가 다르면 반드시 준다.
+        name: 노드 이름 앞머리. 생략하면 retarget. 역할이 드러나게 짓는다.
+    """
+    require_comment(comment)
+    source_node = require_sop(source)
+    target_node = require_sop(target)
+    same_parent_hint(target_node, source_node)
+    target_skeleton = read_skeleton(geometry_of(target_node), target)
+    source_skeleton = read_skeleton(geometry_of(source_node), source)
+
+    pairs, how = resolve_mapping(target_skeleton, source_skeleton, mapping)
+    if not pairs:
+        raise _no_mapping_error(target_skeleton, source_skeleton)
+
+    base = name or "retarget"
+    text = comment.strip()
+    match = build(
+        target_node, "kinefx::rigmatchpose", f"{text} (match rest poses)",
+        name=f"{base}_match", extra_inputs=(source_node,), display=False,
+    )
+    mapper = build(
+        match, "kinefx::mappoints", f"{text} (joint mapping)",
+        name=f"{base}_map", extra_inputs=((match, 1),), display=False,
+    )
+    mapper.parm("reftype").set(1)  # attribvalue: from/to 를 이름으로 읽는다
+    mapper.parm("mappings").set(len(pairs))
+    for slot, (t, s) in enumerate(pairs):
+        mapper.parm(f"from{slot}").set(f"@name={target_skeleton.names[t]}")
+        mapper.parm(f"to{slot}").set(f"@name={source_skeleton.names[s]}")
+    solver = build(
+        mapper, "kinefx::fullbodyik", f"{text} (solve)",
+        name=f"{base}_solve", extra_inputs=((mapper, 1),), display=False,
+    )
+    output = build(solver, "null", f"{text} (retargeted skeleton)", name=f"{base}_out")
+
+    result_geo = geometry_of(output)
+    mapped_target = {t for t, _ in pairs}
+    mapped_source = {s for _, s in pairs}
+    return {
+        **node_brief(output),
+        "chain": [match.path(), mapper.path(), solver.path(), output.path()],
+        "mapping_source": how,
+        "mapped_joints": len(pairs),
+        "mapping": {
+            target_skeleton.names[t]: source_skeleton.names[s] for t, s in pairs[:MAX_NAMES]
+        },
+        "unmapped_target": [
+            n for i, n in enumerate(target_skeleton.names) if i not in mapped_target
+        ][:MAX_NAMES],
+        "unmapped_source": [
+            n for i, n in enumerate(source_skeleton.names) if i not in mapped_source
+        ][:MAX_NAMES],
+        "output_joints": result_geo.pointCount(),
+        "node_errors": {
+            node.name(): list(node.errors()) for node in (match, mapper, solver) if node.errors()
+        },
+        "next": f"retarget_report(source={source_node.path()!r}, target={output.path()!r})",
+    }
+
+
+# --------------------------------------------------------------------------
+# 검증
+# --------------------------------------------------------------------------
+
+
+def _frames(source: hou.SopNode, frame_range: Sequence[float] | None) -> numpy.ndarray:
+    parsed = _output.parse_range(frame_range)
+    if parsed is None:
+        clip = clip_info(geometry_of(source))
+        if clip and clip.get("animated"):
+            parsed = (clip["frame_range"][0], clip["frame_range"][1], 1.0)
+        else:
+            start, end = hou.playbar.frameRange()
+            parsed = (float(start), float(end), 1.0)
+    start, end, step = parsed
+    frames = numpy.arange(start, end + step * 0.5, step)
+    if frames.size > MAX_FRAMES:
+        frames = frames[numpy.linspace(0, frames.size - 1, MAX_FRAMES).round().astype(int)]
+    return frames
+
+
+def _sample(node: hou.SopNode, frames: numpy.ndarray, count: int) -> tuple[numpy.ndarray, numpy.ndarray | None]:
+    """프레임마다 위치와 (스케일을 걷은) 회전을 읽는다. 조인트 수가 바뀌면 실패한다."""
+    positions, rotations = [], []
+    for frame in frames:
+        geo = node.geometryAtFrame(float(frame))
+        if geo is None or geo.pointCount() != count:
+            raise ValueError(
+                f"{node.path()} 의 조인트 수가 프레임 {frame:g} 에서 바뀝니다. 토폴로지가 "
+                f"일정한 스켈레톤을 주세요."
+            )
+        positions.append(point_floats(geo, "P", 3))
+        if geo.findPointAttrib(TRANSFORM_ATTRIB) is not None:
+            rotations.append(orthonormal(point_floats(geo, TRANSFORM_ATTRIB, 9).reshape(-1, 3, 3)))
+    pos = numpy.stack(positions).astype(numpy.float64)
+    rot = numpy.stack(rotations) if len(rotations) == len(frames) else None
+    return pos, rot
+
+
+def _height(pos: numpy.ndarray) -> float:
+    extent = float(pos[:, 1].max() - pos[:, 1].min())
+    return extent if extent > 1e-9 else 1.0
+
+
+def _slide(pos: numpy.ndarray, tolerance: float) -> dict[str, Any]:
+    """접지한 동안의 수평 이동. pos 는 (frames, 3)."""
+    heights = pos[:, 1]
+    contact = heights <= heights.min() + tolerance
+    both = contact[1:] & contact[:-1]
+    steps = numpy.linalg.norm(numpy.diff(pos[:, [0, 2]], axis=0), axis=1)
+    slid = steps[both]
+    return {
+        "contact_frames": int(contact.sum()),
+        "slide": float(slid.sum()),
+        "max_slide_step": float(slid.max()) if slid.size else 0.0,
+    }
+
+
+@tool()
+def retarget_report(
+    source: str,
+    target: str,
+    mapping: dict[str, str] | None = None,
+    frame_range: Sequence[float] | None = None,
+    feet: Sequence[str] | None = None,
+    contact_tolerance: float = 0.02,
+) -> dict[str, Any]:
+    """리타깃 결과가 원본 모션을 따라가는지 프레임별로 잰다 — 회전 오차, 루트 이동, 발 미끄러짐.
+
+    두 리그는 비율과 조인트 축이 달라 위치를 직접 비교하면 의미가 없다. 대신
+    짝지은 조인트마다 기준 프레임(첫 프레임)에서의 **월드 회전 변화**가 원본과 얼마나
+    다른지(도), 키로 정규화한 루트 이동이 얼마나 벌어지는지, 발이 땅에 붙어 있는
+    동안 얼마나 미끄러지는지(원본의 미끄러짐을 키 비율로 환산한 값과 함께)를 준다.
+
+    Args:
+        source: 원본 애니메이션 스켈레톤 SOP.
+        target: 리타깃된 대상 스켈레톤 SOP. 예: retarget_skeleton 의 <name>_out.
+        mapping: {대상 조인트: 원본 조인트}. 생략하면 대상의 mapping 어트리뷰트
+            (mappoints 가 단 것), 그다음 같은 이름으로 짝짓는다.
+        frame_range: [start, end] 또는 [start, end, step]. 생략하면 원본 clipinfo 범위,
+            없으면 재생 범위. 최대 120 프레임만 고르게 평가한다.
+        feet: 미끄러짐을 잴 대상 조인트 이름들. 생략하면 이름에 foot/ankle/toe/ball
+            이 든 조인트(최대 4개).
+        contact_tolerance: 접지 판정 높이. 대상 키에 대한 비율(0.02 = 2%).
+    """
+    source_node = require_sop(source)
+    target_node = require_sop(target)
+    frames = _frames(source_node, frame_range)
+    first = float(frames[0])
+
+    target_geo = target_node.geometryAtFrame(first)
+    target_skeleton = read_skeleton(target_geo, target)
+    source_skeleton = read_skeleton(source_node.geometryAtFrame(first), source)
+    pairs, how = resolve_mapping(target_skeleton, source_skeleton, mapping, target_geo)
+    if not pairs:
+        raise _no_mapping_error(target_skeleton, source_skeleton)
+    ti = numpy.array([t for t, _ in pairs])
+    si = numpy.array([s for _, s in pairs])
+
+    t_pos, t_rot = _sample(target_node, frames, target_skeleton.count)
+    s_pos, s_rot = _sample(source_node, frames, source_skeleton.count)
+    t_height, s_height = _height(t_pos[0]), _height(s_pos[0])
+    scale = t_height / s_height
+
+    report: dict[str, Any] = {
+        "source": source_node.path(),
+        "target": target_node.path(),
+        "target_comment": target_node.comment(),
+        "frames": {"first": first, "last": float(frames[-1]), "evaluated": int(frames.size)},
+        "mapping_source": how,
+        "mapped_joints": len(pairs),
+        "unmapped_target": [
+            n for i, n in enumerate(target_skeleton.names) if i not in set(ti.tolist())
+        ][:MAX_NAMES],
+        "height": {"target": t_height, "source": s_height, "ratio": scale},
+    }
+
+    if t_rot is not None and s_rot is not None:
+        # 행벡터 규약: R_f = R_ref @ D  ->  D = R_ref^T @ R_f (월드 축 회전 변화)
+        t_delta = numpy.transpose(t_rot[0][ti], (0, 2, 1))[None] @ t_rot[:, ti]
+        s_delta = numpy.transpose(s_rot[0][si], (0, 2, 1))[None] @ s_rot[:, si]
+        frames_n, pairs_n = t_delta.shape[:2]
+        error = rotation_angles(
+            t_delta.reshape(-1, 3, 3), s_delta.reshape(-1, 3, 3)
+        ).reshape(frames_n, pairs_n)
+        per_joint = error.max(axis=0)
+        worst = numpy.argsort(-per_joint)[:10]
+        report["rotation_error_degrees"] = {
+            "mean": float(error.mean()),
+            "max": float(error.max()),
+            "worst_frame": float(frames[int(error.max(axis=1).argmax())]),
+            "worst_joints": [
+                {
+                    "target": target_skeleton.names[int(ti[i])],
+                    "source": source_skeleton.names[int(si[i])],
+                    "max": float(per_joint[i]),
+                    "mean": float(error[:, i].mean()),
+                }
+                for i in worst
+            ],
+        }
+    else:
+        report["rotation_error_degrees"] = None
+        report["note"] = "한쪽에 transform 어트리뷰트가 없어 회전 오차를 재지 못했습니다."
+
+    depths = target_skeleton.depths()
+    root = int(numpy.argmin(numpy.where(depths[ti] < 0, 1 << 20, depths[ti])))
+    t_root = t_pos[:, ti[root]] - t_pos[0, ti[root]]
+    s_root = (s_pos[:, si[root]] - s_pos[0, si[root]]) * scale
+    drift = numpy.linalg.norm(t_root - s_root, axis=1) / t_height
+    report["root"] = {
+        "target": target_skeleton.names[int(ti[root])],
+        "source": source_skeleton.names[int(si[root])],
+        "target_travel": float(numpy.linalg.norm(t_root[-1])),
+        "source_travel_scaled": float(numpy.linalg.norm(s_root[-1])),
+        "drift_max_fraction_of_height": float(drift.max()),
+        "drift_mean_fraction_of_height": float(drift.mean()),
+    }
+
+    report["feet"] = _feet_report(
+        target_skeleton, source_skeleton, pairs, feet, t_pos, s_pos,
+        contact_tolerance * t_height, contact_tolerance * s_height, scale,
+    )
+    return report
+
+
+def _feet_report(
+    target: Skeleton,
+    source: Skeleton,
+    pairs: list[tuple[int, int]],
+    feet: Sequence[str] | None,
+    t_pos: numpy.ndarray,
+    s_pos: numpy.ndarray,
+    t_tol: float,
+    s_tol: float,
+    scale: float,
+) -> list[dict[str, Any]]:
+    if feet:
+        _check_names(target.names, list(feet), "대상")
+        chosen = [target.names.index(f) for f in feet]
+    else:
+        chosen = [i for i, n in enumerate(target.names) if FOOT_PATTERN.search(n)][:4]
+    to_source = dict(pairs)
+    out = []
+    for index in chosen:
+        entry: dict[str, Any] = {"joint": target.names[index], **_slide(t_pos[:, index], t_tol)}
+        partner = to_source.get(index)
+        if partner is not None:
+            src = _slide(s_pos[:, partner], s_tol)
+            entry["source_joint"] = source.names[partner]
+            entry["source_slide_scaled"] = src["slide"] * scale
+            entry["excess_slide"] = entry["slide"] - src["slide"] * scale
+        out.append(entry)
+    return out

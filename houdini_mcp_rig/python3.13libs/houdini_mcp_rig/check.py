@@ -21,6 +21,7 @@ import numpy
 from houdini_mcp import tool
 
 from ._common import (
+    WEIGHT_TOLERANCE,
     Capture,
     Skeleton,
     capture_at,
@@ -32,9 +33,6 @@ from ._common import (
 ERROR = "error"
 WARNING = "warning"
 INFO = "info"
-
-WEIGHT_TOLERANCE = 1e-4
-"""웨이트 합이 1 에서 이만큼 벗어나면 지적한다."""
 
 BONE_EPSILON = 1e-6
 """본 길이가 이보다 짧으면 부모와 겹친 것으로 본다."""
@@ -347,8 +345,9 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
                 ERROR,
                 f"어느 조인트에도 붙지 않은 점이 {unweighted.size}개 있습니다.",
                 "디폼할 때 그 점들만 제자리에 남아 메시가 찢어집니다. "
-                "find_unweighted_points 로 어디에 몰려 있는지 보고, capture_skin 을 "
-                "dropoff 를 키우거나 max_influences 를 늘려 다시 부르세요.",
+                "find_unweighted_points 로 어디에 몰려 있는지 보세요. 몇 군데면 "
+                "fix_weights(smooth_iterations=3, normalize=true) 로 이웃 웨이트를 번지게 "
+                "하고, 넓게 비었으면 capture_skin 을 dropoff 를 키워 다시 부르세요.",
                 count=int(unweighted.size),
                 fraction=round(float(unweighted.size) / capture.point_count, 6),
             )
@@ -365,7 +364,7 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
                 f"웨이트 합이 1이 아닌 점이 {off.size}개 있습니다 "
                 f"(합 범위 {float(totals.min()):.6f} ~ {float(totals.max()):.6f}).",
                 "합이 1보다 작으면 디폼이 덜 먹고, 크면 메시가 부풀어 오릅니다. "
-                "capture_skin 을 normalize=true 로 다시 부르세요.",
+                "fix_weights(normalize=true) 로 합을 1 로 맞추세요.",
                 count=int(off.size),
                 min_sum=float(totals.min()),
                 max_sum=float(totals.max()),
@@ -379,8 +378,8 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
                 "negative_weights",
                 ERROR,
                 f"음수 웨이트를 가진 점이 {negative.size}개 있습니다.",
-                "음수 웨이트는 디폼에서 점을 반대로 끌어당깁니다. capture_skin 으로 "
-                "다시 캡처하거나 capturecorrect SOP 으로 정리하세요.",
+                "음수 웨이트는 디폼에서 점을 반대로 끌어당깁니다. "
+                "fix_weights(prune_below=0, normalize=true) 로 음수를 0 으로 버리세요.",
                 count=int(negative.size),
                 min_weight=float(weights.min()),
             )
@@ -395,8 +394,8 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
                 WARNING,
                 f"영향 조인트가 {max_influences}개를 넘는 점이 {excess.size}개 "
                 f"있습니다 (최대 {int(influences.max())}개).",
-                "게임 엔진은 보통 점당 4개까지만 받습니다. capture_skin 의 "
-                "max_influences 를 줄여 다시 캡처하세요.",
+                "게임 엔진은 보통 점당 4개까지만 받습니다. "
+                f"fix_weights(max_influences={max_influences}, normalize=true) 로 줄이세요.",
                 count=int(excess.size),
                 max_found=int(influences.max()),
                 limit=max_influences,
