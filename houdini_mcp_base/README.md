@@ -133,7 +133,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`make_video`](#make_video) | `video` | 뷰포트 캡처나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다. |  |
 | [`compare_videos`](#compare_videos) | `video` | 두 소스를 나란히(또는 위아래로) 붙인 A/B 비교 영상을 굽고, 다시 읽어 확인한다. |  |
 | [`visualize_attribute`](#visualize_attribute) | `visualize` | 어트리뷰트를 뷰포트에 색으로 표시한다. | ✓ |
-| [`list_visualizers`](#list_visualizers) | `visualize` | 붙어 있는 비주얼라이저를 나열한다. |  |
+| [`list_visualizers`](#list_visualizers) | `visualize` | 씬 전역 비주얼라이저를 나열한다. |  |
 | [`set_visualizer_active`](#set_visualizer_active) | `visualize` | 비주얼라이저를 켜거나 끈다. | ✓ |
 | [`remove_visualizer`](#remove_visualizer) | `visualize` | 비주얼라이저를 지운다. | ✓ |
 | [`list_node_types`](#list_node_types) | `nodetypes` | 카테고리에서 쓸 수 있는 노드 타입을 찾는다. |  |
@@ -1161,18 +1161,17 @@ compare_videos(a: str, b: str, output: str, label_a: str | None = 'A', label_b: 
 #### visualize_attribute
 
 ```python
-visualize_attribute(node: str, attribute: str, label: str, name: str | None = None, geometry_class: str = 'point', color_mode: str = 'attribramped', range_mode: str = 'auto', min_value: float | None = None, max_value: float | None = None)
+visualize_attribute(attribute: str, label: str, name: str | None = None, geometry_class: str = 'point', color_mode: str = 'attribramped', range_mode: str = 'auto', min_value: float | None = None, max_value: float | None = None)
 ```
 
 어트리뷰트를 뷰포트에 색으로 표시한다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `node` | `str` | 필수 | 비주얼라이저를 붙일 노드 경로. 보통 geo 오브젝트를 준다. |
-| `attribute` | `str` | 필수 | 표시할 어트리뷰트 이름. 예: Cd, density, P |
+| `attribute` | `str` | 필수 | 표시할 어트리뷰트 이름. 예: Cd, density, cluster |
 | `label` | `str` | 필수 | 뷰포트 툴바에 뜨는 이름. 영어로 쓴다. |
 | `name` | `str \| None` | `None` | 내부 이름. 생략하면 어트리뷰트 이름을 쓴다. |
-| `geometry_class` | `str` | `'point'` | vertex / point / primitive / detail / auto |
+| `geometry_class` | `str` | `'point'` | vertex / point / primitive / detail / auto. 어트리뷰트가 실제로 있는 클래스와 맞아야 색이 나온다. |
 | `color_mode` | `str` | `'attribramped'` | attribasis(벡터를 그대로 색으로) / attribramped(램프) / constant / random / attribrandom |
 | `range_mode` | `str` | `'auto'` | auto / min-max / center-width |
 | `min_value` | `float \| None` | `None` | range_mode 가 min-max 일 때 하한. |
@@ -1181,40 +1180,34 @@ visualize_attribute(node: str, attribute: str, label: str, name: str | None = No
 #### list_visualizers
 
 ```python
-list_visualizers(node: str | None = None)
+list_visualizers()
 ```
 
-붙어 있는 비주얼라이저를 나열한다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `node` | `str \| None` | `None` | 노드 경로. 주면 그 노드에 붙은 것만, 생략하면 씬 전역의 것. |
+씬 전역 비주얼라이저를 나열한다.
 
 #### set_visualizer_active
 
 ```python
-set_visualizer_active(node: str, name: str, active: bool = True)
+set_visualizer_active(name: str, active: bool = True)
 ```
 
 비주얼라이저를 켜거나 끈다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `node` | `str` | 필수 | 비주얼라이저가 붙은 노드 경로. |
 | `name` | `str` | 필수 | 비주얼라이저 이름. |
 | `active` | `bool` | `True` | 켤지 끌지. |
 
 #### remove_visualizer
 
 ```python
-remove_visualizer(node: str, name: str)
+remove_visualizer(name: str)
 ```
 
 비주얼라이저를 지운다.
 
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
-| `node` | `str` | 필수 | 비주얼라이저가 붙은 노드 경로. |
 | `name` | `str` | 필수 | 비주얼라이저 이름. |
 
 ### `nodetypes`

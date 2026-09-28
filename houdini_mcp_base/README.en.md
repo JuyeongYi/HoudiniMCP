@@ -133,7 +133,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`make_video`](#make_video) | `video` | Bakes a viewport capture or an image sequence into one video, then reads it back to check it. |  |
 | [`compare_videos`](#compare_videos) | `video` | Bakes an A/B comparison video with two sources side by side (or stacked), then reads it back to check it. |  |
 | [`visualize_attribute`](#visualize_attribute) | `visualize` | Displays an attribute as colors in the viewport. | ✓ |
-| [`list_visualizers`](#list_visualizers) | `visualize` | Lists attached visualizers. |  |
+| [`list_visualizers`](#list_visualizers) | `visualize` | Lists the scene-wide visualizers. |  |
 | [`set_visualizer_active`](#set_visualizer_active) | `visualize` | Turns a visualizer on or off. | ✓ |
 | [`remove_visualizer`](#remove_visualizer) | `visualize` | Deletes a visualizer. | ✓ |
 | [`list_node_types`](#list_node_types) | `nodetypes` | Finds the node types available in a category. |  |
@@ -1161,18 +1161,17 @@ Tools for attribute visualizers.
 #### visualize_attribute
 
 ```python
-visualize_attribute(node: str, attribute: str, label: str, name: str | None = None, geometry_class: str = 'point', color_mode: str = 'attribramped', range_mode: str = 'auto', min_value: float | None = None, max_value: float | None = None)
+visualize_attribute(attribute: str, label: str, name: str | None = None, geometry_class: str = 'point', color_mode: str = 'attribramped', range_mode: str = 'auto', min_value: float | None = None, max_value: float | None = None)
 ```
 
 Displays an attribute as colors in the viewport.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `node` | `str` | required | Node path to attach the visualizer to. Usually a geo object. |
-| `attribute` | `str` | required | Attribute name to display. Examples: Cd, density, P |
+| `attribute` | `str` | required | Attribute name to display. Examples: Cd, density, cluster |
 | `label` | `str` | required | Name shown in the viewport toolbar. Write it in English. |
 | `name` | `str \| None` | `None` | Internal name. The attribute name if omitted. |
-| `geometry_class` | `str` | `'point'` | vertex / point / primitive / detail / auto |
+| `geometry_class` | `str` | `'point'` | vertex / point / primitive / detail / auto. Must match the class the attribute actually lives on, or nothing is colored. |
 | `color_mode` | `str` | `'attribramped'` | attribasis (vectors as colors) / attribramped (ramp) / constant / random / attribrandom |
 | `range_mode` | `str` | `'auto'` | auto / min-max / center-width |
 | `min_value` | `float \| None` | `None` | Lower bound when range_mode is min-max. |
@@ -1181,40 +1180,34 @@ Displays an attribute as colors in the viewport.
 #### list_visualizers
 
 ```python
-list_visualizers(node: str | None = None)
+list_visualizers()
 ```
 
-Lists attached visualizers.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `node` | `str \| None` | `None` | Node path. If given, only those on that node; otherwise the scene-wide ones. |
+Lists the scene-wide visualizers.
 
 #### set_visualizer_active
 
 ```python
-set_visualizer_active(node: str, name: str, active: bool = True)
+set_visualizer_active(name: str, active: bool = True)
 ```
 
 Turns a visualizer on or off.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `node` | `str` | required | Path of the node the visualizer is attached to. |
 | `name` | `str` | required | Visualizer name. |
 | `active` | `bool` | `True` | Whether to turn it on or off. |
 
 #### remove_visualizer
 
 ```python
-remove_visualizer(node: str, name: str)
+remove_visualizer(name: str)
 ```
 
 Deletes a visualizer.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `node` | `str` | required | Path of the node the visualizer is attached to. |
 | `name` | `str` | required | Visualizer name. |
 
 ### `nodetypes`

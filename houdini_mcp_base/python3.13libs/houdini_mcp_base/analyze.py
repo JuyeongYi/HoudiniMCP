@@ -231,7 +231,9 @@ def find_expensive_nodes(
             continue
         try:
             count = count_fn()
-            seconds = time_fn()
+            # lastCookTime() 은 밀리초를 돌려준다(실측: cook_node 가 10.45 s 로 잰
+            # 체인의 노드가 9939 로 나왔다). 이름대로 초로 바꿔 돌려준다.
+            seconds = time_fn() / 1000.0
         except hou.OperationFailed:
             continue
         if not count:

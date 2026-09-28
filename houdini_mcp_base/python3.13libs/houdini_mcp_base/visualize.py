@@ -4,6 +4,11 @@
 어떤 값으로 퍼져 있는지는 색으로 봐야 안다. 이 모듈은 뷰포트 비주얼라이저를
 붙여서, viewport_snapshot 으로 그 색을 볼 수 있게 한다.
 
+비주얼라이저는 **씬 전역(Scene 카테고리)만** 만든다 - Display Options 의
+Visualizers 탭에 있는 것으로, 어느 노드를 표시하든 동작한다. 노드에 붙는
+Node 카테고리는 쓰지 않는다(사용자 결정): 표시 노드를 바꿀 때마다 다시 붙여야
+하고, 어트리뷰트 하나를 여러 노드에서 번갈아 볼 수 없다.
+
 `hou.viewportVisualizers` 는 UI 세션에만 있다. hython 에서는 아예 없으므로
 GUI 로 띄운 Houdini 에서만 쓸 수 있다.
 
@@ -44,15 +49,12 @@ def _require_ui() -> Any:
     return visualizers
 
 
-def _require_node(path: str) -> hou.Node:
-    node = hou.node(path)
-    if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
-    return node
+SCOPE = "scene"
 
 
 def _describe(vis: Any) -> dict[str, Any]:
     entry: dict[str, Any] = {
+        "scope": SCOPE,
         "name": vis.name(),
         "label": vis.label(),
         "type": vis.type().name(),
@@ -67,19 +69,31 @@ def _describe(vis: Any) -> dict[str, Any]:
     return entry
 
 
-def _find(visualizers: Any, node: hou.Node, name: str) -> Any | None:
-    for vis in visualizers.visualizers(
-        category=hou.viewportVisualizerCategory.Node, node=node
-    ):
+def _all(visualizers: Any) -> list[Any]:
+    return list(visualizers.visualizers(category=hou.viewportVisualizerCategory.Scene))
+
+
+def _find(visualizers: Any, name: str) -> Any | None:
+    for vis in _all(visualizers):
         if vis.name() == name:
             return vis
     return None
 
 
+def _require(visualizers: Any, name: str) -> Any:
+    vis = _find(visualizers, name)
+    if vis is None:
+        names = [v.name() for v in _all(visualizers)]
+        raise ValueError(
+            f"씬에 그런 비주얼라이저가 없습니다: {name}. "
+            f"있는 것: {', '.join(names) or '(없음)'}. list_visualizers 로 확인하세요."
+        )
+    return vis
+
+
 @tool()
 @undoable("Visualize attribute")
 def visualize_attribute(
-    node: str,
     attribute: str,
     label: str,
     name: str | None = None,
@@ -92,14 +106,15 @@ def visualize_attribute(
     """어트리뷰트를 뷰포트에 색으로 표시한다.
 
     붙인 뒤 viewport_snapshot 을 찍으면 값이 어떻게 퍼져 있는지 볼 수 있다.
-    같은 이름이 이미 있으면 새로 만들지 않고 고쳐 쓴다.
+    같은 이름이 이미 있으면 새로 만들지 않고 고쳐 쓴다. 씬 전역(Display Options
+    의 Visualizers)에 만들어지므로 어느 노드를 표시하든 동작한다.
 
     Args:
-        node: 비주얼라이저를 붙일 노드 경로. 보통 geo 오브젝트를 준다.
-        attribute: 표시할 어트리뷰트 이름. 예: Cd, density, P
+        attribute: 표시할 어트리뷰트 이름. 예: Cd, density, cluster
         label: 뷰포트 툴바에 뜨는 이름. 영어로 쓴다.
         name: 내부 이름. 생략하면 어트리뷰트 이름을 쓴다.
-        geometry_class: vertex / point / primitive / detail / auto
+        geometry_class: vertex / point / primitive / detail / auto.
+            어트리뷰트가 실제로 있는 클래스와 맞아야 색이 나온다.
         color_mode: attribasis(벡터를 그대로 색으로) / attribramped(램프) /
             constant / random / attribrandom
         range_mode: auto / min-max / center-width
@@ -121,15 +136,12 @@ def visualize_attribute(
         )
 
     visualizers = _require_ui()
-    target = _require_node(node)
     vis_name = name or attribute
 
-    vis = _find(visualizers, target, vis_name)
+    vis = _find(visualizers, vis_name)
     if vis is None:
         vis = visualizers.createVisualizer(
-            visualizers.type(COLOR_TYPE),
-            category=hou.viewportVisualizerCategory.Node,
-            node=target,
+            visualizers.type(COLOR_TYPE), category=hou.viewportVisualizerCategory.Scene
         )
         vis.setName(vis_name)
 
@@ -144,61 +156,41 @@ def visualize_attribute(
         vis.setParm("maxscalar", max_value)
     vis.setIsActive(True)
 
-    return {"node": target.path(), **_describe(vis)}
+    return _describe(vis)
 
 
 @tool()
-def list_visualizers(node: str | None = None) -> dict[str, Any]:
-    """붙어 있는 비주얼라이저를 나열한다.
-
-    Args:
-        node: 노드 경로. 주면 그 노드에 붙은 것만, 생략하면 씬 전역의 것.
-    """
+def list_visualizers() -> dict[str, Any]:
+    """씬 전역 비주얼라이저를 나열한다."""
     visualizers = _require_ui()
-    if node is None:
-        found = visualizers.visualizers(category=hou.viewportVisualizerCategory.Scene)
-        scope = "scene"
-    else:
-        target = _require_node(node)
-        found = visualizers.visualizers(
-            category=hou.viewportVisualizerCategory.Node, node=target
-        )
-        scope = target.path()
-    return {"scope": scope, "count": len(found), "visualizers": [_describe(v) for v in found]}
+    found = _all(visualizers)
+    return {"scope": SCOPE, "count": len(found), "visualizers": [_describe(v) for v in found]}
 
 
 @tool()
 @undoable("Toggle visualizer")
-def set_visualizer_active(node: str, name: str, active: bool = True) -> dict[str, Any]:
+def set_visualizer_active(name: str, active: bool = True) -> dict[str, Any]:
     """비주얼라이저를 켜거나 끈다.
 
     Args:
-        node: 비주얼라이저가 붙은 노드 경로.
         name: 비주얼라이저 이름.
         active: 켤지 끌지.
     """
     visualizers = _require_ui()
-    target = _require_node(node)
-    vis = _find(visualizers, target, name)
-    if vis is None:
-        raise ValueError(f"{node} 에 그런 비주얼라이저가 없습니다: {name}")
+    vis = _require(visualizers, name)
     vis.setIsActive(bool(active))
-    return {"node": target.path(), **_describe(vis)}
+    return _describe(vis)
 
 
 @tool()
 @undoable("Remove visualizer")
-def remove_visualizer(node: str, name: str) -> dict[str, str]:
+def remove_visualizer(name: str) -> dict[str, str]:
     """비주얼라이저를 지운다.
 
     Args:
-        node: 비주얼라이저가 붙은 노드 경로.
         name: 비주얼라이저 이름.
     """
     visualizers = _require_ui()
-    target = _require_node(node)
-    vis = _find(visualizers, target, name)
-    if vis is None:
-        raise ValueError(f"{node} 에 그런 비주얼라이저가 없습니다: {name}")
+    vis = _require(visualizers, name)
     vis.destroy()
-    return {"node": target.path(), "removed": name}
+    return {"scope": SCOPE, "removed": name}

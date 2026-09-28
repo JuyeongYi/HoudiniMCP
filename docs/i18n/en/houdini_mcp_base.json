@@ -737,15 +737,14 @@
       }
     },
     "visualize_attribute": {
-      "source": "어트리뷰트를 뷰포트에 색으로 표시한다.\nnode: 비주얼라이저를 붙일 노드 경로. 보통 geo 오브젝트를 준다.\nattribute: 표시할 어트리뷰트 이름. 예: Cd, density, P\nlabel: 뷰포트 툴바에 뜨는 이름. 영어로 쓴다.\nname: 내부 이름. 생략하면 어트리뷰트 이름을 쓴다.\ngeometry_class: vertex / point / primitive / detail / auto\ncolor_mode: attribasis(벡터를 그대로 색으로) / attribramped(램프) / constant / random / attribrandom\nrange_mode: auto / min-max / center-width\nmin_value: range_mode 가 min-max 일 때 하한.\nmax_value: range_mode 가 min-max 일 때 상한.",
-      "source_hash": "99b63919bda1",
+      "source": "어트리뷰트를 뷰포트에 색으로 표시한다.\nattribute: 표시할 어트리뷰트 이름. 예: Cd, density, cluster\nlabel: 뷰포트 툴바에 뜨는 이름. 영어로 쓴다.\nname: 내부 이름. 생략하면 어트리뷰트 이름을 쓴다.\ngeometry_class: vertex / point / primitive / detail / auto. 어트리뷰트가 실제로 있는 클래스와 맞아야 색이 나온다.\ncolor_mode: attribasis(벡터를 그대로 색으로) / attribramped(램프) / constant / random / attribrandom\nrange_mode: auto / min-max / center-width\nmin_value: range_mode 가 min-max 일 때 하한.\nmax_value: range_mode 가 min-max 일 때 상한.",
+      "source_hash": "bfe145c7a9c7",
       "summary": "Displays an attribute as colors in the viewport.",
       "args": {
-        "node": "Node path to attach the visualizer to. Usually a geo object.",
-        "attribute": "Attribute name to display. Examples: Cd, density, P",
+        "attribute": "Attribute name to display. Examples: Cd, density, cluster",
         "label": "Name shown in the viewport toolbar. Write it in English.",
         "name": "Internal name. The attribute name if omitted.",
-        "geometry_class": "vertex / point / primitive / detail / auto",
+        "geometry_class": "vertex / point / primitive / detail / auto. Must match the class the attribute actually lives on, or nothing is colored.",
         "color_mode": "attribasis (vectors as colors) / attribramped (ramp) / constant / random / attribrandom",
         "range_mode": "auto / min-max / center-width",
         "min_value": "Lower bound when range_mode is min-max.",
@@ -753,29 +752,25 @@
       }
     },
     "list_visualizers": {
-      "source": "붙어 있는 비주얼라이저를 나열한다.\nnode: 노드 경로. 주면 그 노드에 붙은 것만, 생략하면 씬 전역의 것.",
-      "source_hash": "dc18cbf5f6d6",
-      "summary": "Lists attached visualizers.",
-      "args": {
-        "node": "Node path. If given, only those on that node; otherwise the scene-wide ones."
-      }
+      "source": "씬 전역 비주얼라이저를 나열한다.",
+      "source_hash": "2758265bb11c",
+      "summary": "Lists the scene-wide visualizers.",
+      "args": {}
     },
     "set_visualizer_active": {
-      "source": "비주얼라이저를 켜거나 끈다.\nnode: 비주얼라이저가 붙은 노드 경로.\nname: 비주얼라이저 이름.\nactive: 켤지 끌지.",
-      "source_hash": "7328b5c1472b",
+      "source": "비주얼라이저를 켜거나 끈다.\nname: 비주얼라이저 이름.\nactive: 켤지 끌지.",
+      "source_hash": "4ead3e4a7bd0",
       "summary": "Turns a visualizer on or off.",
       "args": {
-        "node": "Path of the node the visualizer is attached to.",
         "name": "Visualizer name.",
         "active": "Whether to turn it on or off."
       }
     },
     "remove_visualizer": {
-      "source": "비주얼라이저를 지운다.\nnode: 비주얼라이저가 붙은 노드 경로.\nname: 비주얼라이저 이름.",
-      "source_hash": "38cc392e629d",
+      "source": "비주얼라이저를 지운다.\nname: 비주얼라이저 이름.",
+      "source_hash": "d57a4a9d15fd",
       "summary": "Deletes a visualizer.",
       "args": {
-        "node": "Path of the node the visualizer is attached to.",
         "name": "Visualizer name."
       }
     },
