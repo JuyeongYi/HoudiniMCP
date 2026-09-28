@@ -211,7 +211,8 @@ def export_cop_layers(
 
     Args:
         cop_path: 내보낼 COP 노드 경로. 예: "/img/tex/worley1"
-        outputs: 내보낼 출력들. 이름(`cop_layer_info` 나 `cop_node_ports` 로 확인)
+        outputs: 내보낼 출력들. 이름(`cop_layer_info` 나 base
+            `node_type_info(category="Cop", type_name=...)` 의 `ports` 로 확인)
             이나 숫자 인덱스 문자열. 예: ["dist1", "2"]
         file_pattern: 출력 파일 경로 원문($HIP 등 변수 가능). 출력이 둘 이상이면
             "{output}" 자리표시자가 있어야 한다(출력 이름으로 채운다). 여러
@@ -233,8 +234,8 @@ def export_cop_layers(
     node = _cop_node(cop_path)
     if not outputs:
         raise ValueError(
-            'outputs 가 비어 있습니다. cop_node_ports(node_type) 나 cop_layer_info(path) 로 '
-            "출력 이름을 먼저 확인하세요."
+            'outputs 가 비어 있습니다. node_type_info(category="Cop", type_name=...) 나 '
+            "cop_layer_info(path) 로 출력 이름을 먼저 확인하세요."
         )
     resolved = _resolve_outputs(node, outputs)
 

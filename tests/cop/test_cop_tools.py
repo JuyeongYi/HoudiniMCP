@@ -6,9 +6,12 @@ hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, **분석이 �
 PYTHONPATH 에 `houdini_mcp_base` 를 올리지 않는다 - 이 팩이 정말로 base 없이
 도는지(팩 독립 규칙) 이 테스트 자체가 증명한다.
 
+포트 이름·데이터 타입 조회(옛 `cop_node_ports`)는 감사 D3(2026-09-29)로 base
+`node_type_info` 에 흡수되었다 - 이 팩은 base 를 import 하지 않으므로 여기서
+검증하지 않는다.
+
 여기서 못 박는 것:
 
-  - `cop_node_ports` 가 씬에 흔적을 남기지 않는다는 것
   - `validate_cop_network` 가 Geometry -> Mono 처럼 실제로 안 되는 연결만 잡고,
     Mono -> Mono 는 통과시킨다는 것
   - `export_cop_layers` 가 실제 파일을 쓰고, 다시 읽은 해상도·채널이 맞는다는 것
@@ -55,7 +58,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_cop")
 """PYTHONPATH 에 올릴 패키지들. `houdini_mcp_base` 를 넣지 않는다 - 이 팩은 그것
-없이 돌아야 한다(팩 독립 규칙, docs/design/handoff/_common.md)."""
+없이 돌아야 한다(팩 독립 규칙, CLAUDE.md)."""
 
 TIMEOUT = 300
 
@@ -112,7 +115,6 @@ class CopToolsTest(unittest.TestCase):
         for expected in (
             "cop_preview",           # preview
             "cop_layer_info",        # preview
-            "cop_node_ports",        # network
             "validate_cop_network",  # network
             "export_cop_layers",     # export
         ):
@@ -137,26 +139,6 @@ class CopToolsTest(unittest.TestCase):
         self.assertGreaterEqual(info["outputs"], 5)  # worleynoise: dist1/dist2/border/center/id
         self.assertTrue(info["first_output_image"])
 
-    # ---- cop_node_ports -----------------------------------------------------
-
-    def test_node_ports_reports_types_before_creation(self) -> None:
-        ports = self.result["node_ports"]
-        self.assertEqual(ports["label"], "Worley Noise")
-        self.assertIn("dist1", ports["output_names"])
-        self.assertIn("id", ports["output_names"])
-        self.assertIn("pos", ports["input_names"])
-        # 데이터 타입이 출력마다 다르다는 것이 이 툴의 핵심이다.
-        self.assertIn("Mono", ports["output_types"])
-        self.assertIn("ID", ports["output_types"])
-
-    def test_node_ports_leaves_no_trace(self) -> None:
-        self.assertTrue(self.result["node_ports"]["no_scene_trace"])
-
-    def test_bad_node_type_message_points_at_finder(self) -> None:
-        message = self.result["bad_node_type_message"]
-        self.assertIn("list_node_types", message)
-        self.assertIn("Cop", message)
-
     # ---- validate_cop_network -------------------------------------------
 
     def test_validate_catches_real_type_mismatch_only(self) -> None:
@@ -180,11 +162,6 @@ class CopToolsTest(unittest.TestCase):
             ],
         )
         self.assertGreater(validate["disconnected_count"], 0)
-
-    def test_node_ports_on_rop_cop_explains_instead_of_crashing(self) -> None:
-        rop = self.result["rop_ports"]
-        self.assertEqual(rop["input_names"], ["input1"])
-        self.assertIn("RopNode", rop["note"])
 
     def test_not_a_network_message_explains_scope(self) -> None:
         message = self.result["not_a_network_message"]

@@ -6,10 +6,11 @@ tests/chop 가 쓰는 방식과 같다.
 
 이 팩은 `houdini_mcp_base` 를 import 하지 않는다(팩 독립 규칙) - 그래서
 PYTHONPATH 에도 `houdini_mcp_base` 를 올리지 않는다(test_cop_tools.py 참고).
+포트 이름·데이터 타입 조회(`cop_node_ports`)는 감사 D3(2026-09-29)로 base
+`node_type_info` 에 흡수되어 이 팩에서는 지웠다 - base 팩 테스트가 COP 카테고리
+경로를 커버한다(이 팩은 base 를 import 하지 않으므로 여기서 직접 검증하지 않는다).
 여기서 확인하는 것:
 
-  - `cop_node_ports` 가 만들기 전에 포트 이름·데이터 타입을 주고, 씬에 흔적을
-    남기지 않는가(임시 copnet 이 지워지는가)
   - `validate_cop_network` 가 실제로 타입이 안 맞는 연결(Geometry -> Mono)을
     잡고, 맞는 연결(Mono -> Mono)은 통과시키는가. 연결 안 된 입력도 보고하는가
   - `export_cop_layers` 가 `image` ROP 으로 실제 파일을 쓰고, 다시 읽은 해상도·
@@ -99,30 +100,6 @@ def main() -> int:
         "first_output_name": layer_info["outputs"][0]["name"],
         "first_output_image": layer_info["outputs"][0]["image"],
     }
-
-    # --- cop_node_ports: 만들기 전에 포트를 본다 ----------------------------
-    before_children = sorted(c.name() for c in img.children())
-    ports = run("cop_node_ports", node_type="worleynoise")
-    after_children = sorted(c.name() for c in img.children())
-    out["node_ports"] = {
-        "label": ports["label"],
-        "input_names": [p["name"] for p in ports["inputs"]],
-        "output_names": [p["name"] for p in ports["outputs"]],
-        "output_types": [p["data_type"] for p in ports["outputs"]],
-        "no_scene_trace": before_children == after_children,
-    }
-
-    rop_ports = run("cop_node_ports", node_type="rop_image")
-    out["rop_ports"] = {
-        "input_names": [p["name"] for p in rop_ports["inputs"]],
-        "note": rop_ports.get("note", ""),
-    }
-
-    try:
-        call["cop_node_ports"](node_type="totally_not_a_real_cop_type")
-        out["bad_node_type_message"] = ""
-    except Exception as exc:
-        out["bad_node_type_message"] = str(exc)
 
     # --- validate_cop_network ----------------------------------------------
     validation = run("validate_cop_network", path=net.path(), cook=True)
