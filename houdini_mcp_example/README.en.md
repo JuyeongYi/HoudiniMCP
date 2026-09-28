@@ -8,7 +8,7 @@
 
 | Item | Value |
 |---|---|
-| Package JSON | `packages/houdini_mcp_example.json` |
+| Package JSON | `packages/houdini_mcp_example.json.example` |
 | requires | `houdini_mcp` |
 | Tools | 1 |
 | Modules (`TOOL_MODULES`) | `tools` |
@@ -16,7 +16,11 @@
 ## Overview
 
 ```text
-Minimal example pack showing how to write a tool pack.
+Minimal example pack showing how to write a tool pack. It is not loaded by default.
+
+Its package JSON is `packages/houdini_mcp_example.json.example`, an extension Houdini does
+not read. To start a new pack, copy this pack and drop the `.example` from the JSON name.
+To try it out, copy the JSON to `.json`.
 
 List the names of the modules that contain tools in TOOL_MODULES and register_pack loads them one
 by one. Modules are not imported here so that one broken module does not stop the rest from
@@ -29,7 +33,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`tool_catalog`](#tool_catalog) | `tools` | Name, description and pack of every registered tool. |  |
+| [`add_sticky_note`](#add_sticky_note) | `tools` | Adds a sticky note to a network (the example tool of the example pack). | ✓ |
 
 ## Details by module
 
@@ -37,10 +41,16 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 Minimal example showing how to write a tool pack.
 
-#### tool_catalog
+#### add_sticky_note
 
 ```python
-tool_catalog()
+add_sticky_note(parent: str, text: str, color: NoteColor = 'yellow')
 ```
 
-Name, description and pack of every registered tool.
+Adds a sticky note to a network (the example tool of the example pack).
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `parent` | `str` | required | Network path to add the note to. Example: /obj/geo1 |
+| `text` | `str` | required | Text to write on the note (in English). |
+| `color` | `NoteColor` | `'yellow'` | Note color. One of yellow, blue, green, red. |

@@ -13,7 +13,8 @@
 스페어 파라미터를 붙인다(그 노드에만 남는다). 여기는 **HDA 정의**의 인터페이스를
 고친다(그 타입의 모든 인스턴스가 함께 바뀌고 .hda 파일에 저장된다).
 
-파라미터 템플릿을 만드는 일은 base 의 `parmtemplate` 헬퍼를 그대로 쓴다.
+파라미터 템플릿을 만드는 일은 이 팩의 `parmtemplate` 헬퍼가 한다(base 에서 복사했다 -
+팩은 서로 import 하지 않는다).
 DialogScript 문자열을 손으로 조립하지 않는다.
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩

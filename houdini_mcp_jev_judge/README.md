@@ -8,8 +8,8 @@ English: [README.en.md](README.en.md)
 
 | 항목 | 값 |
 |---|---|
-| 패키지 JSON | `packages/houdini_mcp_jev_judge.json` |
-| requires | `houdini_mcp`, `houdini_mcp_base` |
+| 패키지 JSON | `packages/houdini_mcp_jev_judge.json.example` |
+| requires | `houdini_mcp` |
 | 툴 | 4개 |
 | 모듈 (`TOOL_MODULES`) | `query`, `lookup` |
 

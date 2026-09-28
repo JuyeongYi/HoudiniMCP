@@ -110,7 +110,7 @@ def suggest_node_type(
 
     후보는 이 설치본에 실제로 있는 노드 타입이다. 없는 이름을 지어내지 않는다.
     **후보를 먼저 좁혀야 한다.** `candidates` 로 직접 주거나 `pattern` 으로 거른다.
-    좁히는 재료는 `list_node_types`, `node_type_help`, 또는 문서 검색에서 얻는다.
+    좁히는 재료는 `list_node_types`, `node_type_info(include_help=...)`, 또는 문서 검색에서 얻는다.
     그냥 부르면 후보가 너무 많다고 거절한다 - 답이 후보에 없으면 고를 수 없다.
 
     돌려주는 것은 고른 타입, 타입별 확률, 신뢰도다. 신뢰도가 낮으면 후보 중에

@@ -9,9 +9,9 @@
 | Item | Value |
 |---|---|
 | Package JSON | `packages/houdini_mcp_render.json` |
-| requires | `houdini_mcp`, `houdini_mcp_base` |
-| Tools | 13 |
-| Modules (`TOOL_MODULES`) | `settings`, `check`, `run`, `result` |
+| requires | `houdini_mcp` |
+| Tools | 11 |
+| Modules (`TOOL_MODULES`) | `settings`, `configure`, `check`, `run`, `result` |
 
 ## Overview
 
@@ -24,13 +24,18 @@ OpenImageIO, compute per-channel statistics, and say so if the image is black or
 
 Modules:
 
-    settings   reads render settings through the UsdRender schema
+    settings   reads render settings through the UsdRender schema, available delegates
+    configure  writes Karma Render Settings and reads them back to verify, AOV source list
     check      checks what is missing before a render starts
-    run        husk background renders and blocking ROP renders
-    result     reads result images for statistics, thumbnails and comparisons
+    run        renders a USD Render ROP in a background hython, cancelling
+    result     reads images for statistics, AOVs, texture usage, thumbnails and comparisons
 
-Modules starting with an underscore (_common, _usdrender, _image) are helpers and not listed here.
-register_pack loads only the modules listed in TOOL_MODULES, each in isolation.
+Progress tracking is not in this pack. It writes job files following the background job file
+contract, and base's `job_status` reads them. Blocking ROP runs are handled by base's `run_rop`.
+
+Modules starting with an underscore (_common, _paths, _rop, _usdrender, _image) are helpers and not
+listed here. Other tool packs (including houdini_mcp_base) are not imported. register_pack loads
+only the modules listed in TOOL_MODULES, each in isolation.
 ```
 
 ## Tools
@@ -40,18 +45,16 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
 | [`render_settings`](#render_settings) | `settings` | Reads the render settings of the stage a LOP node produces, through the UsdRender schema. |  |
-| [`list_renderers`](#list_renderers) | `settings` | Hydra render delegates actually usable on this installation. |  |
-| [`validate_render`](#validate_render) | `check` | Scans a stage to check whether it is ready to render. |  |
-| [`start_render`](#start_render) | `run` | Starts a background render with husk and returns a job handle. Houdini does not block. |  |
-| [`render_status`](#render_status) | `run` | Progress of render jobs. For finished jobs, the result images are actually read and statistics returned. |  |
-| [`render_log`](#render_log) | `run` | The tail of the husk log a render job wrote. |  |
-| [`cancel_render`](#cancel_render) | `run` | Stops a running render. |  |
-| [`render_rop`](#render_rop) | `run` | Renders a ROP and actually opens the produced files to return what was rendered. |  |
-| [`image_info`](#image_info) | `result` | Opens a rendered image and reports resolution, channels (AOVs), bit depth and per-channel pixel statistics. |  |
-| [`image_preview`](#image_preview) | `result` | Shrinks a rendered image to a thumbnail and returns it as a picture, for visual checks. |  |
-| [`compare_images`](#compare_images) | `result` | Compares two renders pixel by pixel, to confirm that a fix really changed something. |  |
+| [`list_renderers`](#list_renderers) | `settings` | The Hydra render delegates actually available in this installation. |  |
+| [`list_aov_sources`](#list_aov_sources) | `configure` | Lists the AOV (RenderVar) names and sources that Karma in this installation can output. |  |
+| [`set_render_settings`](#set_render_settings) | `configure` | Creates or edits a Karma Render Settings LOP and reads it back from the stage to verify. | ✓ |
+| [`validate_render`](#validate_render) | `check` | Scans the stage to check whether it is ready to render. |  |
+| [`start_render`](#start_render) | `run` | Puts a USD Render ROP (Karma) in the scene and renders it in a separate hython. Houdini does not block. | ✓ |
+| [`cancel_render`](#cancel_render) | `run` | Cancels a background render launched by start_render, including hython and the husk under it. |  |
+| [`image_info`](#image_info) | `result` | Opens an image or texture and reports resolution, channels, AOVs, bit depth and per-channel pixel statistics. |  |
+| [`image_preview`](#image_preview) | `result` | Shrinks a rendered image to a thumbnail and returns it as a picture, for checking by eye. |  |
+| [`compare_images`](#compare_images) | `result` | Compares two renders pixel by pixel, to check a fix really changed something. |  |
 | [`image_sequence_report`](#image_sequence_report) | `result` | Scans a whole rendered sequence for missing frames, black frames and flicker. |  |
-| [`list_aovs`](#list_aovs) | `result` | AOVs actually present in an image file, read from the result rather than the render settings. |  |
 
 ## Details by module
 
@@ -70,7 +73,7 @@ Reads the render settings of the stage a LOP node produces, through the UsdRende
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | LOP node path. Example: /stage/karma_settings |
-| `settings_prim` | `str \| None` | `None` | RenderSettings prim path to read. Defaults to the stage default. |
+| `settings_prim` | `str \| None` | `None` | RenderSettings prim path to read. Stage default if omitted. |
 
 #### list_renderers
 
@@ -78,7 +81,43 @@ Reads the render settings of the stage a LOP node produces, through the UsdRende
 list_renderers()
 ```
 
-Hydra render delegates actually usable on this installation.
+The Hydra render delegates actually available in this installation.
+
+### `configure`
+
+Tools that write render settings and tell which AOVs are available.
+
+#### list_aov_sources
+
+```python
+list_aov_sources(renderer: Literal['karma'] = 'karma', pattern: str | None = None)
+```
+
+Lists the AOV (RenderVar) names and sources that Karma in this installation can output.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `renderer` | `Literal['karma']` | `'karma'` | Renderer. Only karma is supported for now (CPU and XPU share the same AOV definitions). |
+| `pattern` | `str \| None` | `None` | Text that must appear in the name, label or sourceName (case-insensitive). Examples: "diffuse", "crypto". All if omitted. |
+
+#### set_render_settings
+
+```python
+set_render_settings(lop: str, comment: str, camera: str | None = None, resolution: list[int] | None = None, samples: int | None = None, output: str | None = None, aovs: list[str] | None = None, name: str | None = None)
+```
+
+Creates or edits a Karma Render Settings LOP and reads it back from the stage to verify.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `lop` | `str` | required | Path of the karmarendersettings to edit, or of the LOP to append a new one after. Examples: /stage/karma_settings, /stage/lights |
+| `comment` | `str` | required | English comment for the node: what these settings are for. Example: "Preview settings: 640x360, 8 spp, beauty + diffuse". |
+| `camera` | `str \| None` | `None` | USD prim path of the render camera (not a node path). Example: /cameras/shot_cam. Checked to exist in the input stage. |
+| `resolution` | `list[int] \| None` | `None` | [width, height]. Switches the resolution mode to manual. |
+| `samples` | `int \| None` | `None` | Primary samples per pixel (`samplesperpixel`). 4-16 for checks. |
+| `output` | `str \| None` | `None` | Output image path (`picture`). Set verbatim ($HIP/render/beauty.$F4.exr). |
+| `aovs` | `list[str] \| None` | `None` | Names of the AOVs to turn on. The toggles or render_vars names from `list_aov_sources`. Example: ["combineddiffuse", "albedo", "P", "CryptoObject"]. Nothing is turned off. |
+| `name` | `str \| None` | `None` | Node name when creating one, showing its role (preview_settings). karma_settings if omitted. |
 
 ### `check`
 
@@ -90,65 +129,37 @@ Tool that checks before a render starts.
 validate_render(path: str, settings_prim: str | None = None)
 ```
 
-Scans a stage to check whether it is ready to render.
+Scans the stage to check whether it is ready to render.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | LOP node path, or a usdrender_rop / karma ROP path. Given a ROP, the LOP it points to is followed. |
-| `settings_prim` | `str \| None` | `None` | RenderSettings prim to check. Defaults to the stage default. |
+| `path` | `str` | required | LOP node path, or a usdrender_rop / karma ROP path. Given a ROP, follows the LOP it points to. |
+| `settings_prim` | `str \| None` | `None` | RenderSettings prim to check. Stage default if omitted. |
 
 ### `run`
 
-Tools that actually start renders.
+Tools that start renders in the background and cancel them.
 
 #### start_render
 
 ```python
-start_render(target: str, output: str | None = None, frame: float | None = None, frame_count: int = 1, frame_inc: float = 1.0, resolution: list[int] | None = None, samples: int | None = None, renderer: str | None = None, settings_prim: str | None = None, snapshot_seconds: float | None = None, threads: int = 0, skip_validation: bool = False)
+start_render(target: str, comment: str, frame_range: list[float] | None = None, output: str | None = None, resolution: list[int] | None = None, renderer: str | None = None, settings_prim: str | None = None, samples_percent: float | None = None, rop_name: str | None = None, skip_validation: bool = False)
 ```
 
-Starts a background render with husk and returns a job handle. Houdini does not block.
+Puts a USD Render ROP (Karma) in the scene and renders it in a separate hython. Houdini does not block.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `target` | `str` | required | LOP node path, or the path of a .usd file to render. |
-| `output` | `str \| None` | `None` | Output image path override. If omitted, the one from RenderSettings is used. Frame variables such as $F4 can be used as is. |
-| `frame` | `float \| None` | `None` | Start frame. Defaults to the USD startTimeCode. |
-| `frame_count` | `int` | `1` | Number of frames to render. |
-| `frame_inc` | `float` | `1.0` | Frame increment. |
-| `resolution` | `list[int] \| None` | `None` | [width, height] override. |
-| `samples` | `int \| None` | `None` | Samples per pixel. 4–16 is enough for check renders. |
-| `renderer` | `str \| None` | `None` | Hydra delegate name. See `list_renderers`. |
-| `settings_prim` | `str \| None` | `None` | RenderSettings prim path to use. |
-| `snapshot_seconds` | `float \| None` | `None` | Save a partial image every this many seconds. Useful to preview a long render midway. |
-| `threads` | `int` | `0` | Number of threads to use. 0 means all. |
-| `skip_validation` | `bool` | `False` | Skip the pre-render check. |
-
-#### render_status
-
-```python
-render_status(job: str | None = None, with_stats: bool = True)
-```
-
-Progress of render jobs. For finished jobs, the result images are actually read and statistics returned.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `job` | `str \| None` | `None` | Job id. If omitted, all jobs of this session are summarised. |
-| `with_stats` | `bool` | `True` | Whether to open the result images of finished jobs and compute statistics. False keeps the response light for large sequences. |
-
-#### render_log
-
-```python
-render_log(job: str, lines: int = 40)
-```
-
-The tail of the husk log a render job wrote.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `job` | `str` | required | Job id. |
-| `lines` | `int` | `40` | Number of lines to return. Up to 200. |
+| `target` | `str` | required | LOP node path (/stage/karma_settings), USD Render ROP path (/stage/render_beauty), or a .usd/.usda/.usdc/.usdz file path to render. |
+| `comment` | `str` | required | English comment for the ROP: what this render is for. Example: "Beauty check render of the castle, 16 spp". |
+| `frame_range` | `list[float] \| None` | `None` | [start], [start, end] or [start, end, step]. If omitted, renders only the current frame. The ROP's `$FSTART`/`$FEND` expressions are cleared and this value is set. Test 1-2 frames before long sequences. |
+| `output` | `str \| None` | `None` | Output image path override (the ROP's `outputimage`). Set verbatim ($HIP, $F4 can be used). If omitted, the RenderProduct path in the RenderSettings. |
+| `resolution` | `list[int] \| None` | `None` | [width, height] override (the ROP's Override Resolution). |
+| `renderer` | `str \| None` | `None` | Hydra delegate token. Examples: BRAY_HdKarma, BRAY_HdKarmaXPU. Values not in the ROP's menu are refused. Check with `list_renderers`. |
+| `settings_prim` | `str \| None` | `None` | RenderSettings prim path to use. Stage default if omitted. |
+| `samples_percent` | `float \| None` | `None` | Reduces Karma sample counts to this percentage (0-100]. For check renders. |
+| `rop_name` | `str \| None` | `None` | Name of the ROP to create, showing its role (render_castle_beauty). If omitted, render_<LOP name> or render_usd_<file name>. |
+| `skip_validation` | `bool` | `False` | Skips the pre-render check. |
 
 #### cancel_render
 
@@ -156,27 +167,11 @@ The tail of the husk log a render job wrote.
 cancel_render(job: str)
 ```
 
-Stops a running render.
+Cancels a background render launched by start_render, including hython and the husk under it.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `job` | `str` | required | Job id. |
-
-#### render_rop
-
-```python
-render_rop(path: str, frame_range: list[float] | None = None, output_file: str | None = None, ignore_inputs: bool = False, inspect_outputs: bool = True)
-```
-
-Renders a ROP and actually opens the produced files to return what was rendered.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | ROP node path. Examples: /out/karma_beauty, /stage/usdrender_rop1 |
-| `frame_range` | `list[float] \| None` | `None` | [start, end] or [start, end, increment]. If omitted, the ROP settings are used. |
-| `output_file` | `str \| None` | `None` | Output path override. |
-| `ignore_inputs` | `bool` | `False` | True renders only this ROP and skips its input ROPs. |
-| `inspect_outputs` | `bool` | `True` | Whether to open the produced images and compute pixel statistics. |
+| `job` | `str` | required | Job id returned by start_render. Example: houdini_mcp_render-1a2b3c4d |
 
 ### `result`
 
@@ -185,16 +180,18 @@ Tools that read render result images.
 #### image_info
 
 ```python
-image_info(path: str, frame: float | None = None, subimage: int = 0)
+image_info(path: str, frame: float | None = None, subimage: int = 0, stats: bool = True, usage: Literal['color', 'scalar', 'normal'] | None = None)
 ```
 
-Opens a rendered image and reports resolution, channels (AOVs), bit depth and per-channel pixel statistics.
+Opens an image or texture and reports resolution, channels, AOVs, bit depth and per-channel pixel statistics.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Image path. Houdini variables such as $HIP/$F4 are allowed. |
+| `path` | `str` | required | Image path. Houdini variables such as $HIP/$F4 and the <UDIM> token can be used. |
 | `frame` | `float \| None` | `None` | Frame substituted when the path contains $F. |
-| `subimage` | `int` | `0` | Subimage (AOV) index to inspect. |
+| `subimage` | `int` | `0` | Subimage (AOV) number to look at. `aovs[].index`. |
+| `stats` | `bool` | `True` | Whether to compute pixel statistics and diagnostics. If False, only the header and AOV list (fast on large files). |
+| `usage` | `Literal['color', 'scalar', 'normal'] \| None` | `None` | Texture usage - color / scalar / normal. When given, judges whether the file fits that usage. |
 
 #### image_preview
 
@@ -202,15 +199,15 @@ Opens a rendered image and reports resolution, channels (AOVs), bit depth and pe
 image_preview(path: str, width: int = 512, frame: float | None = None, subimage: int = 0, exposure: float = 0.0)
 ```
 
-Shrinks a rendered image to a thumbnail and returns it as a picture, for visual checks.
+Shrinks a rendered image to a thumbnail and returns it as a picture, for checking by eye.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Image path. |
 | `width` | `int` | `512` | Thumbnail width in pixels. Height follows the aspect ratio. |
 | `frame` | `float \| None` | `None` | Frame substituted when the path contains $F. |
-| `subimage` | `int` | `0` | Subimage (AOV) index to view. |
-| `exposure` | `float` | `0.0` | Exposure adjustment in stops, e.g. +2 for a dark render. |
+| `subimage` | `int` | `0` | Subimage (AOV) number to look at. |
+| `exposure` | `float` | `0.0` | Exposure correction in stops. Such as +2 for viewing dark renders. |
 
 #### compare_images
 
@@ -218,14 +215,14 @@ Shrinks a rendered image to a thumbnail and returns it as a picture, for visual 
 compare_images(a: str, b: str, frame: float | None = None, fail_threshold: float = 0.01, warn_threshold: float = 0.001)
 ```
 
-Compares two renders pixel by pixel, to confirm that a fix really changed something.
+Compares two renders pixel by pixel, to check a fix really changed something.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `a` | `str` | required | First image path. |
 | `b` | `str` | required | Second image path. |
 | `frame` | `float \| None` | `None` | Frame substituted when both paths contain $F. |
-| `fail_threshold` | `float` | `0.01` | Differences larger than this count as 'failing pixels'. |
+| `fail_threshold` | `float` | `0.01` | Differences larger than this count as 'failed pixels'. |
 | `warn_threshold` | `float` | `0.001` | Differences larger than this count as 'warning pixels'. |
 
 #### image_sequence_report
@@ -242,16 +239,3 @@ Scans a whole rendered sequence for missing frames, black frames and flicker.
 | `start` | `float` | required | Start frame. |
 | `end` | `float` | required | End frame. |
 | `inc` | `float` | `1.0` | Frame increment. |
-
-#### list_aovs
-
-```python
-list_aovs(path: str, frame: float | None = None)
-```
-
-AOVs actually present in an image file, read from the result rather than the render settings.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Image path. |
-| `frame` | `float \| None` | `None` | Frame substituted when the path contains $F. |

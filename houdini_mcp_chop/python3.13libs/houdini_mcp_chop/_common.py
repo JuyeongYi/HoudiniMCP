@@ -408,7 +408,7 @@ def loop_verdict(
         return {
             "loops": False,
             "reason": f"NaN/inf 샘플이 {values.size - finite.size}개 있습니다. "
-            f"find_spikes 로 위치를 확인하세요.",
+            f'channel_stats(sections=["spikes"]) 로 위치를 확인하세요.',
         }
 
     span = float(values.max() - values.min())

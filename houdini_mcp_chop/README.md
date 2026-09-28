@@ -9,22 +9,23 @@ English: [README.en.md](README.en.md)
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_chop.json` |
-| requires | `houdini_mcp`, `houdini_mcp_base` |
-| 툴 | 17개 |
-| 모듈 (`TOOL_MODULES`) | `build`, `data`, `check`, `transfer`, `files`, `bake`, `audio` |
+| requires | `houdini_mcp` |
+| 툴 | 15개 |
+| 모듈 (`TOOL_MODULES`) | `build`, `data`, `transfer`, `files`, `bake`, `audio` |
 
 ## 개요
 
 ```text
 CHOP 전문 툴 팩 — 채널을 값이 아니라 **분석 결과**로 다룬다.
 
-파라미터 하나에 키를 찍고 읽고 지우는 것은 `houdini_mcp_base` 의 anim 모듈에
-있다. 프레임 범위는 base 의 `set_frame_range` 다. 여기는 채널을 시계열
-데이터로 보고 그 성질을 판정하는 것을 담는다.
+KineFX 애니메이션(FBX 캐릭터 임포트·MotionClip·리타깃·캐릭터 FBX 내보내기)은
+이 팩의 몫이 아니다 — `houdini_mcp_rig` 가 스켈레톤·MotionClip·APEX 그래프와
+함께 맡는다. 이 팩은 채널 분석·필터·전달(CHOP<->파라미터)·파일·오디오만
+다룬다. 파라미터 하나에 키를 찍고 읽고 지우는 것은 `houdini_mcp_base` 의
+anim 모듈에 있다.
 
     build      CHOP 네트워크·노드 생성, 필터 적용 (전후 통계 비교)
-    data       채널 목록·통계·샘플 — numpy 벌크 경로
-    check      루프 가능 여부와 튐을 실제 값으로 판정
+    data       채널 목록·통계(루프·튐 판정 포함)·샘플 — numpy 벌크 경로
     transfer   CHOP <-> 파라미터 (키로 굽기, 파라미터 끌어오기, 익스포트 플래그)
     files      Houdini 채널 파일 입출력 (.clip/.bclip, .chan/.bchan)
     bake       파라미터의 식을 키프레임으로 굽고 값이 같은지 검증
@@ -33,6 +34,10 @@ CHOP 전문 툴 팩 — 채널을 값이 아니라 **분석 결과**로 다룬�
 샘플을 하나씩 파지 않는다. `hou.Track.allSamples()` 가 범위를 통째로 주고,
 numpy 가 그것을 압축한다. 실측으로 240샘플에 360배 차이가 난다
 (docs/design/packs/chop.md 참고).
+
+이 팩은 다른 툴 팩(`houdini_mcp_base` 포함)을 import 하지 않는다. 쓰는 경로·
+ROP 헬퍼는 `_paths.py`/`_common.py` 에 복사해 두었다(결정 1 — 팩은 완전히
+독립이다). `houdini_mcp` 의 레지스트리·`undoable` 만 import 한다.
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
 격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
@@ -50,12 +55,10 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`list_channels`](#list_channels) | `data` | CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩. |  |
 | [`channel_stats`](#channel_stats) | `data` | 채널의 전체 분석. 이 팩의 핵심 툴이다. |  |
 | [`channel_samples`](#channel_samples) | `data` | 채널의 **실제 값**을 본다. 구간을 좁히거나 추려서. |  |
-| [`check_loop`](#check_loop) | `check` | 채널이 루프로 이어 붙일 수 있는지 실제 값으로 판정한다. |  |
-| [`find_spikes`](#find_spikes) | `check` | 채널이 튄 프레임을 찾는다. |  |
 | [`export_to_keyframes`](#export_to_keyframes) | `transfer` | CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검증해서** 돌려준다. | ✓ |
 | [`import_from_parms`](#import_from_parms) | `transfer` | 애니메이션된 파라미터를 Channel CHOP 으로 가져온다. | ✓ |
 | [`set_chop_export`](#set_chop_export) | `transfer` | CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있는 채로** 몬다. | ✓ |
-| [`export_channels`](#export_channels) | `files` | CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다. |  |
+| [`export_channels`](#export_channels) | `files` | CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다. | ✓ |
 | [`import_channels`](#import_channels) | `files` | 채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다. | ✓ |
 | [`export_parm_channels`](#export_parm_channels) | `files` | 파라미터 애니메이션을 `.chan` / `.bchan` 으로 쓴다. 다른 DCC 가 읽는다. |  |
 | [`import_parm_channels`](#import_parm_channels) | `files` | `.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다. | ✓ |
@@ -113,7 +116,7 @@ CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다.
 | `filter` | `str` | 필수 | lag, smooth, limit, shift, resample, spring, jiggle 중 하나. |
 | `comment` | `str` | 필수 | 왜 이 필터를 거는지. 영어로 적는다. |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `strength` | `float \| None` | `None` | 필터의 주 파라미터. 생략하면 노드 기본값. |
+| `strength` | `float \| None` | `None` | 필터의 주 파라미터. 생략하면 노드 기본값. 어느 파라미터로 가는지는 위 표를 본다. limit 처럼 strength 가 없는 필터에 주면 에러가 난다 — parms 를 대신 쓴다. |
 | `parms` | `dict[str, Any] \| None` | `None` | 세부 파라미터를 직접 덮어쓴다. 예: {"min": 0, "max": 1} |
 
 ### `data`
@@ -136,7 +139,7 @@ CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩.
 #### channel_stats
 
 ```python
-channel_stats(path: str, channels: Sequence[str] | None = None, output_index: int = 0, spike_threshold: float = c.SPIKE_THRESHOLD, still_tolerance: float | None = None, loop_tolerance: float = c.LOOP_TOLERANCE, sparkline_points: int = c.SPARKLINE_POINTS)
+channel_stats(path: str, channels: Sequence[str] | None = None, output_index: int = 0, sections: Sequence[ChannelSection] | None = None, spike_threshold: float = c.SPIKE_THRESHOLD, still_tolerance: float | None = None, loop_tolerance: float = c.LOOP_TOLERANCE, sparkline_points: int = c.SPARKLINE_POINTS)
 ```
 
 채널의 전체 분석. 이 팩의 핵심 툴이다.
@@ -146,6 +149,7 @@ channel_stats(path: str, channels: Sequence[str] | None = None, output_index: in
 | `path` | `str` | 필수 | CHOP 경로. |
 | `channels` | `Sequence[str] \| None` | `None` | 볼 채널 이름들. 생략하면 전부. |
 | `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
+| `sections` | `Sequence[ChannelSection] \| None` | `None` | 돌려줄 분석 항목. stats/spikes/still/loop/sparkline 중 골라 준다. 생략하면 전부 돌려준다(기존 동작 그대로). |
 | `spike_threshold` | `float` | `c.SPIKE_THRESHOLD` | 튐 판정 문턱. 낮출수록 민감해진다. 기본 6.0 |
 | `still_tolerance` | `float \| None` | `None` | 정지로 볼 변화량. 생략하면 값 범위의 0.01%. |
 | `loop_tolerance` | `float` | `c.LOOP_TOLERANCE` | 루프 판정 허용치. 값 범위 대비 비율. 기본 0.01 |
@@ -166,41 +170,6 @@ channel_samples(path: str, channel: str, start_frame: float | None = None, end_f
 | `start_frame` | `float \| None` | `None` | 볼 구간 시작 프레임. 생략하면 채널의 처음. |
 | `end_frame` | `float \| None` | `None` | 볼 구간 끝 프레임(포함). 생략하면 채널의 끝. |
 | `max_points` | `int` | `MAX_SAMPLE_POINTS` | 돌려줄 값의 상한. 넘으면 등간격으로 추린다. |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
-
-### `check`
-
-채널을 **실제 값으로** 판정한다.
-
-#### check_loop
-
-```python
-check_loop(path: str, channels: Sequence[str] | None = None, tolerance: float = c.LOOP_TOLERANCE, output_index: int = 0)
-```
-
-채널이 루프로 이어 붙일 수 있는지 실제 값으로 판정한다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `channels` | `Sequence[str] \| None` | `None` | 볼 채널 이름들. 생략하면 전부. |
-| `tolerance` | `float` | `c.LOOP_TOLERANCE` | 허용치. 값 범위 대비 비율. 기본 0.01 (1%) |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
-
-#### find_spikes
-
-```python
-find_spikes(path: str, channels: Sequence[str] | None = None, threshold: float = c.SPIKE_THRESHOLD, max_report: int = 40, output_index: int = 0)
-```
-
-채널이 튄 프레임을 찾는다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `channels` | `Sequence[str] \| None` | `None` | 볼 채널 이름들. 생략하면 전부. |
-| `threshold` | `float` | `c.SPIKE_THRESHOLD` | 문턱. 낮출수록 민감해진다. 기본 6.0 |
-| `max_report` | `int` | `40` | 채널당 돌려줄 튐 개수 상한. |
 | `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
 
 ### `transfer`
@@ -258,7 +227,7 @@ CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있�
 #### export_channels
 
 ```python
-export_channels(path: str, file_path: str)
+export_channels(path: str, file_path: str, start_frame: float | None = None, end_frame: float | None = None, step: float = 1.0)
 ```
 
 CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다.
@@ -267,6 +236,9 @@ CHOP 출력을 클립 파일로 쓴다. 채널 이름이 보존된다.
 |---|---|---|---|
 | `path` | `str` | 필수 | CHOP 경로. |
 | `file_path` | `str` | 필수 | 쓸 파일 경로. .clip / .bclip / .bclip.sc. $HIP 같은 변수를 그대로 쓴다. |
+| `start_frame` | `float \| None` | `None` | ROP에 기록해 둘 구간 시작 프레임. 생략하면 현재 프레임만 누른다. |
+| `end_frame` | `float \| None` | `None` | 구간 끝 프레임(포함). 생략하면 start_frame 과 같다. |
+| `step` | `float` | `1.0` | 구간을 누를 때의 프레임 간격. 기본 1. |
 
 #### import_channels
 

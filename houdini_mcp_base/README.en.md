@@ -11,7 +11,7 @@
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
 | Tools | 105 |
-| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `transform`, `context`, `explain`, `analyze`, `geometry`, `cache`, `rop`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `portability`, `takes`, `diagnose`, `anim`, `execute` |
+| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `catalog`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## Overview
 
@@ -21,37 +21,42 @@ The tool pack every task builds on.
 Holds what is used regardless of context or task. Split into modules only.
 
     info       scene, node and graph queries
-    edit       node creation, manipulation and wiring for any network type
-    parms      parameter queries
-    parmedit   changes parameters themselves - add spares, link, lock, revert
+    edit       node creation, manipulation, wiring, flags and locks for any network type
+    parms      parameter queries - search by name/label, instance menus, ramp values
+    parmedit   changes parameters themselves - spares, links, locks, revert, buttons, ramps
+    presets    finding and applying node parameter presets
     transform  node transforms and the OBJ hierarchy - world/parm/local/pre shown separately
-    context    node trees and dependencies - indirect references as well as direct connections
+    context    node trees and dependencies - indirect references as well as direct connections, both directions
     explain    a combined explanation of one node - one call instead of five
     analyze    scans a whole network - summary, cook order, expensive nodes, snapshot comparison
-    geometry   geometry statistics and attributes - needed in DOPs and elsewhere, not just SOPs
+    geometry   geometry counts, attributes and groups - a frame can be given
+    geostats   distribution statistics, group members, prim intrinsics, trends over time
     cache      disk caches - write them, check they are current, delete them
-    rop        running ROPs - bake regardless of type; long jobs go to the background
-    viewport   viewport capture and framing - see the result with your own eyes
+    rop        running ROPs - bake regardless of type and check the output files. Long jobs go to the background
+    jobs       background job status - read from job files whichever pack launched them
+    viewport   viewport capture, view and display options - see the result with your own eyes
     video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH
     visualize  attribute visualizers - see how values are distributed as colors
-    nodetypes  node type catalogue - see what can be created first
+    nodetypes  node type catalogue and help - see what can be created first
+    catalog    tool pack and tool catalogue - what features exist
     scene      saving and opening scene files, frame range
-    deps       the scene's file references - listing, collecting, path remapping. Obtained from hou.fileReferences()
-    portability  decides whether a scene can move to another machine - missing files, baked-in paths
+    deps       the scene's file references - listing, portability check, collecting, path remapping
     takes      takes - keep parameter variations apart and switch between them
-    diagnose   error/warning queries and cooking - find out what went wrong
+    diagnose   error/warning queries and cooking, cleaning up unused nodes
     anim       parameter expressions and keyframes
     execute    escape hatch for what the tools cannot do. A last resort
 
 Modules without tools are not in TOOL_MODULES.
 
-    parmtemplate  shared helper that builds hou.ParmTemplate. Used by both parmedit and
-                  houdini_mcp_hda
-    paths         path expansion, keeping raw strings, sequences, $HFS. Every pack that handles
-                  paths uses this and keeps no helper of its own
+    _common       helpers shared by the base modules (finding nodes, traversal, suggestions, geometry)
+    parmset       the engine that sets parameter values (menu validation, vectors, suggestions, warnings)
+    helpdocs      node help from $HFS/houdini/help/nodes.zip and the Tab menu index
+    parmtemplate  shared helper that builds hou.ParmTemplate
+    paths         path expansion, keeping raw strings, sequences, $HFS
     ffmpeg        finding and running external ffmpeg, encoder selection, drawtext, ffprobe verification
 
-Tools that only make sense in a specific context are split into dedicated packs (houdini_mcp_sop and so on).
+Other tool packs do not import this pack (packs are independent of each other). A pack that needs
+helpers such as paths, rop or parmtemplate copies them into itself.
 
 Modules are not imported here. register_pack reads TOOL_MODULES and loads each module in
 isolation, so one broken module does not stop the other tools from registering.
@@ -63,111 +68,111 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`houdini_version`](#houdini_version) | `info` | Version string of the running Houdini. |  |
-| [`scene_info`](#scene_info) | `info` | Path, saved state, FPS and frame range of the current scene. |  |
-| [`list_children`](#list_children) | `info` | Lists the child nodes under a network. |  |
-| [`node_info`](#node_info) | `info` | Type, parent, child count, flags and connections of one node. |  |
-| [`node_flags`](#node_flags) | `info` | display/render/bypass/lock flags of a node. |  |
-| [`find_nodes`](#find_nodes) | `info` | Finds nodes by pattern. |  |
-| [`network_graph`](#network_graph) | `info` | Scans the nodes and connections of a network in one pass. |  |
-| [`get_parms`](#get_parms) | `info` | Reads node parameter values together with the node's comment. |  |
-| [`create_node`](#create_node) | `edit` | Creates a node inside a network. Parameters can be set at the same time. | ✓ |
+| [`scene_info`](#scene_info) | `info` | The current scene file, save state, FPS, frame range, Houdini version and license. Call it when starting work. |  |
+| [`list_children`](#list_children) | `info` | Lists the child nodes under a network, with their comments. |  |
+| [`node_info`](#node_info) | `info` | Type, parent, child count, flags, connections and input/output labels of one node. |  |
+| [`find_nodes`](#find_nodes) | `info` | Finds nodes by pattern. Comments are included. |  |
+| [`network_graph`](#network_graph) | `info` | Scans the nodes of a network and their direct connections (wires) in one call. |  |
+| [`create_node`](#create_node) | `edit` | Creates a node inside a network. Sets parameters, wires inputs and checks the result in one call. | ✓ |
 | [`set_comment`](#set_comment) | `edit` | Changes a node's comment. | ✓ |
 | [`delete_node`](#delete_node) | `edit` | Deletes a node. | ✓ |
 | [`rename_node`](#rename_node) | `edit` | Renames a node. | ✓ |
-| [`set_parms`](#set_parms) | `edit` | Sets node parameters. | ✓ |
-| [`connect_nodes`](#connect_nodes) | `edit` | Connects an output of source to an input of target. | ✓ |
+| [`set_parms`](#set_parms) | `edit` | Sets node parameters. Returns the values that actually went in. | ✓ |
+| [`connect_nodes`](#connect_nodes) | `edit` | Connects the output of source to an input of target. | ✓ |
 | [`disconnect_input`](#disconnect_input) | `edit` | Disconnects one input of a node. | ✓ |
-| [`set_flags`](#set_flags) | `edit` | Sets node flags. Only the given ones change. | ✓ |
-| [`layout_children`](#layout_children) | `edit` | Arranges the nodes inside a network neatly. | ✓ |
-| [`copy_node`](#copy_node) | `edit` | Duplicates a node, including parameters and the network inside it. | ✓ |
-| [`reorder_inputs`](#reorder_inputs) | `edit` | Changes the order of a node's inputs. | ✓ |
+| [`set_flags`](#set_flags) | `edit` | Sets node flags. Only the ones given change. | ✓ |
+| [`set_node_lock`](#set_node_lock) | `edit` | Freezes a node's cook result. Hard and soft locks differ. | ✓ |
+| [`layout_children`](#layout_children) | `edit` | Lays out the nodes in a network neatly. | ✓ |
+| [`copy_node`](#copy_node) | `edit` | Duplicates a node. Parameters and the internal network are copied too. | ✓ |
+| [`reorder_inputs`](#reorder_inputs) | `edit` | Reorders a node's inputs. | ✓ |
 | [`set_node_appearance`](#set_node_appearance) | `edit` | Sets a node's color, position and shape in the network view. | ✓ |
-| [`get_selection`](#get_selection) | `edit` | The nodes the user currently has selected in the network view. |  |
+| [`get_selection`](#get_selection) | `edit` | The nodes the user has currently selected in the network view. |  |
 | [`select_by_pattern`](#select_by_pattern) | `edit` | Selects nodes in bulk by pattern or type. | ✓ |
-| [`set_selection`](#set_selection) | `edit` | Changes the selection in the network view. | ✓ |
-| [`list_parms`](#list_parms) | `parms` | Lists a node's parameters with name, label, type and current value. Also returns the node comment. |  |
-| [`parm_info`](#parm_info) | `parms` | Looks at one parameter in detail: default, range, menu items, help. |  |
+| [`set_selection`](#set_selection) | `edit` | Changes the network view selection. | ✓ |
+| [`list_parms`](#list_parms) | `parms` | Lists a node's parameters with name, label, type and current value. The node comment is included. |  |
+| [`parm_info`](#parm_info) | `parms` | Looks at one parameter in detail: default, range, menu items and kind, help, ramp keys. |  |
 | [`add_spare_parm`](#add_spare_parm) | `parmedit` | Adds a spare parameter to a node. | ✓ |
 | [`remove_spare_parm`](#remove_spare_parm) | `parmedit` | Removes a spare parameter. | ✓ |
 | [`link_parms`](#link_parms) | `parmedit` | Sets an expression so the target parameter follows the source parameter. | ✓ |
 | [`lock_parm`](#lock_parm) | `parmedit` | Locks or unlocks parameters. | ✓ |
-| [`revert_parm`](#revert_parm) | `parmedit` | Reverts parameters to their defaults, returning the values before reverting. | ✓ |
-| [`spare_parms`](#spare_parms) | `parmedit` | Lists the spare parameters on a node. |  |
+| [`revert_parm`](#revert_parm) | `parmedit` | Reverts parameters to their defaults. Returns the values before reverting. | ✓ |
+| [`press_button`](#press_button) | `parmedit` | Presses a button parameter. Returns the node's errors and warnings afterwards. | ✓ |
+| [`set_ramp`](#set_ramp) | `parmedit` | Sets a ramp parameter from a whole list of keys. Returns the resulting ramp in the same shape. | ✓ |
+| [`list_node_presets`](#list_node_presets) | `presets` | Names of the parameter presets for a node type, both installed and user-saved. |  |
+| [`apply_node_preset`](#apply_node_preset) | `presets` | Applies a parameter preset to a node. Returns the parameters that changed. | ✓ |
 | [`get_transform`](#get_transform) | `transform` | Shows a node's transform in all four spaces. |  |
-| [`set_transform`](#set_transform) | `transform` | Sets a node's transform. Only the given parts change. | ✓ |
-| [`set_pivot`](#set_pivot) | `transform` | Sets the center point for rotation and scale. | ✓ |
+| [`set_transform`](#set_transform) | `transform` | Sets a node's transform. Only what is given changes. | ✓ |
+| [`set_pivot`](#set_pivot) | `transform` | Sets the pivot for rotation and scale. | ✓ |
 | [`parent_node`](#parent_node) | `transform` | Parents an OBJ node to another OBJ node. The child follows when the parent moves. | ✓ |
 | [`unparent_node`](#unparent_node) | `transform` | Removes the parent in the OBJ hierarchy. | ✓ |
-| [`set_node_lock`](#set_node_lock) | `transform` | Freezes a node's cook result. Hard locks and soft locks differ. | ✓ |
-| [`node_references`](#node_references) | `context` | Shows in one call what this node depends on. |  |
-| [`scene_context`](#scene_context) | `context` | Scans a network including nodes and dependencies in one pass and builds context from it. |  |
-| [`find_referencing_nodes`](#find_referencing_nodes) | `context` | Finds who references this node. |  |
-| [`explain_node`](#explain_node) | `explain` | Explains one node comprehensively. Call this first to understand a node. |  |
+| [`node_references`](#node_references) | `context` | Shows a node's dependencies - what it uses (uses) and who uses it (used_by). |  |
+| [`scene_context`](#scene_context) | `context` | Scans a network including nodes and dependencies in one call and turns it into context. |  |
+| [`explain_node`](#explain_node) | `explain` | A combined explanation of one node. Call this first to understand a node. |  |
 | [`network_overview`](#network_overview) | `analyze` | Shows at a glance what a network looks like. Call it when first looking at a scene. |  |
-| [`cook_chain`](#cook_chain) | `analyze` | Shows what gets cooked, in what order, to produce this node. |  |
-| [`find_expensive_nodes`](#find_expensive_nodes) | `analyze` | Finds which nodes eat up time, **from measured values**. |  |
-| [`scene_snapshot`](#scene_snapshot) | `analyze` | Captures the current state. Later, `diff_scene` shows what changed. |  |
-| [`diff_scene`](#diff_scene) | `analyze` | Compares a snapshot with now (or another snapshot) to show what changed. |  |
-| [`geometry_stats`](#geometry_stats) | `geometry` | Point, primitive and vertex counts and bounding box of a SOP. |  |
-| [`list_attributes`](#list_attributes) | `geometry` | Lists the attributes of geometry by class. |  |
-| [`list_groups`](#list_groups) | `geometry` | Lists the groups of geometry by class. |  |
-| [`sample_points`](#sample_points) | `geometry` | Samples a few point positions. |  |
-| [`attribute_values`](#attribute_values) | `geometry` | Reads a few attribute values. |  |
-| [`write_cache`](#write_cache) | `cache` | Bakes geometry to a disk cache and confirms the files were created. | ✓ |
+| [`cook_chain`](#cook_chain) | `analyze` | Shows what cooks, and in what order, to produce this node. |  |
+| [`find_expensive_nodes`](#find_expensive_nodes) | `analyze` | Finds which nodes eat time, **from measured values**. |  |
+| [`scene_snapshot`](#scene_snapshot) | `analyze` | Takes a snapshot of the current state. Later, `diff_scene` shows what changed. |  |
+| [`diff_scene`](#diff_scene) | `analyze` | Compares a snapshot with now (or with another snapshot) to see what changed. |  |
+| [`geometry_stats`](#geometry_stats) | `geometry` | Point, primitive and vertex counts, counts per prim type, and the bounding box. |  |
+| [`list_attributes`](#list_attributes) | `geometry` | Lists geometry attributes by class (point/prim/vertex/detail). |  |
+| [`list_groups`](#list_groups) | `geometry` | Lists geometry groups by type (point/prim/vertex/edge) with member counts. |  |
+| [`attribute_values`](#attribute_values) | `geometry` | Reads a few attribute values. Point positions are name="P". |  |
+| [`attrib_stats`](#attrib_stats) | `geostats` | Returns statistics on the distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. |  |
+| [`group_members`](#group_members) | `geostats` | Returns what a group contains. Consecutive numbers are folded into ranges such as "12-340". |  |
+| [`prim_intrinsics`](#prim_intrinsics) | `geostats` | Reads a primitive's intrinsics - area, volume, the transform of packed geometry and so on. |  |
+| [`geometry_over_time`](#geometry_over_time) | `geostats` | Shows element counts, bounding box, attribute ranges and NaN trends across several frames in one call. |  |
+| [`write_cache`](#write_cache) | `cache` | Bakes geometry to a disk cache (File Cache SOP), then checks that the files were written. | ✓ |
 | [`list_caches`](#list_caches) | `cache` | Finds every cache node in the scene. |  |
 | [`cache_status`](#cache_status) | `cache` | Shows whether a cache exists and whether it is stale. |  |
 | [`clear_cache`](#clear_cache) | `cache` | Clears caches. Memory and disk are handled separately. |  |
-| [`run_rop`](#run_rop) | `rop` | Runs a ROP of any type - Geometry, Dynamics, Comp, Alembic, render. | ✓ |
-| [`viewport_snapshot`](#viewport_snapshot) | `viewport` | Captures the current viewport and returns it as a picture. |  |
-| [`viewport_sequence`](#viewport_sequence) | `viewport` | Captures several frames onto one sheet, to see what happens over time. |  |
-| [`frame_all`](#frame_all) | `viewport` | Fits the viewport so the whole scene is visible. |  |
-| [`frame_node`](#frame_node) | `viewport` | Fits the viewport to a specific node's geometry. |  |
-| [`viewport_info`](#viewport_info) | `viewport` | Name, size and camera state of the current viewport. |  |
-| [`set_viewport_camera`](#set_viewport_camera) | `viewport` | Looks through a camera in the viewport, to check what a render actually captures. |  |
+| [`run_rop`](#run_rop) | `rop` | Runs a ROP and opens the output files to verify them. Works for any type - caches, renders, exports. | ✓ |
+| [`job_status`](#job_status) | `jobs` | Status of background jobs (ROPs, caches, renders, sims): whether finished, percent done, whether files were written. |  |
+| [`viewport_snapshot`](#viewport_snapshot) | `viewport` | Captures the current viewport and returns it as an image. |  |
+| [`viewport_sequence`](#viewport_sequence) | `viewport` | Captures several frames into one image. For seeing what happens over time. |  |
+| [`frame_all`](#frame_all) | `viewport` | Frames the viewport on the whole scene. |  |
+| [`frame_node`](#frame_node) | `viewport` | Frames the viewport on a specific node's geometry. |  |
+| [`viewport_info`](#viewport_info) | `viewport` | The current viewport's name, size, camera state and current view (pivot, distance, azimuth, elevation). |  |
+| [`set_viewport_camera`](#set_viewport_camera) | `viewport` | Looks through a camera in the viewport. Used to check what the render actually captures. |  |
 | [`set_viewport_direction`](#set_viewport_direction) | `viewport` | Makes the viewport look from a fixed direction. |  |
-| [`set_viewport_display`](#set_viewport_display) | `viewport` | Sets how the viewport draws geometry. |  |
-| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | Changes the viewport renderer. Without a name, lists the available ones. |  |
+| [`set_viewport_display`](#set_viewport_display) | `viewport` | Sets how the viewport draws geometry: shading and number, normal and backface display. |  |
+| [`set_view`](#set_view) | `viewport` | Sets the free view by angles, distance and look-at target. Creates no camera node. |  |
+| [`set_viewport_renderer`](#set_viewport_renderer) | `viewport` | Changes the viewport renderer. If the name is omitted, lists the available ones. |  |
 | [`list_panes`](#list_panes) | `viewport` | The pane tabs currently open. Shows what the user is looking at. |  |
 | [`set_current_network`](#set_current_network) | `viewport` | Changes the network the network editor shows. |  |
-| [`make_video`](#make_video) | `video` | Bakes a viewport capture or an image sequence into one video, then reads it back to check it. |  |
-| [`compare_videos`](#compare_videos) | `video` | Bakes an A/B comparison video with two sources side by side (or stacked), then reads it back to check it. |  |
-| [`visualize_attribute`](#visualize_attribute) | `visualize` | Displays an attribute as colors in the viewport. | ✓ |
+| [`make_video`](#make_video) | `video` | Bakes a camera OpenGL render or an image sequence into one video, then reads it back to verify. |  |
+| [`compare_videos`](#compare_videos) | `video` | Bakes an A/B comparison video with two sources side by side (or stacked), then reads it back to verify. |  |
+| [`visualize_attribute`](#visualize_attribute) | `visualize` | Shows an attribute as color in the viewport. | ✓ |
 | [`list_visualizers`](#list_visualizers) | `visualize` | Lists the scene-wide visualizers. |  |
 | [`set_visualizer_active`](#set_visualizer_active) | `visualize` | Turns a visualizer on or off. | ✓ |
-| [`remove_visualizer`](#remove_visualizer) | `visualize` | Deletes a visualizer. | ✓ |
-| [`list_node_types`](#list_node_types) | `nodetypes` | Finds the node types available in a category. |  |
-| [`node_type_info`](#node_type_info) | `nodetypes` | Shows a type's parameters, inputs and outputs before creating the node. |  |
-| [`node_type_help`](#node_type_help) | `nodetypes` | Built-in help text of a node type. |  |
-| [`scene_path`](#scene_path) | `scene` | Current scene file path and saved state. |  |
+| [`remove_visualizer`](#remove_visualizer) | `visualize` | Removes a visualizer. | ✓ |
+| [`list_node_types`](#list_node_types) | `nodetypes` | Finds the node types available in a category. Call it first when you do not know which node to use. |  |
+| [`node_type_info`](#node_type_info) | `nodetypes` | Shows a type's parameters, inputs/outputs and help before creating the node. |  |
+| [`list_packs`](#list_packs) | `catalog` | Lists the loaded tool packs, their tool names and the modules that failed to load. |  |
+| [`describe_tool`](#describe_tool) | `catalog` | Shows one tool's full description, argument schema, owning pack and whether it is undoable. |  |
 | [`save_scene`](#save_scene) | `scene` | Saves the scene. |  |
 | [`load_scene`](#load_scene) | `scene` | Opens a scene file. |  |
 | [`new_scene`](#new_scene) | `scene` | Clears the scene and starts fresh. |  |
 | [`set_frame_range`](#set_frame_range) | `scene` | Sets the playbar frame range. |  |
-| [`list_dependencies`](#list_dependencies) | `deps` | Lists every external file the scene references and checks whether it actually exists. |  |
-| [`collect_dependencies`](#collect_dependencies) | `deps` | Gathers the files the scene uses into one directory. Optionally makes the scene point there. | ✓ |
+| [`list_dependencies`](#list_dependencies) | `deps` | Lists every external file the scene references and checks that each exists. Also judges portability. |  |
+| [`collect_dependencies`](#collect_dependencies) | `deps` | Gathers the files the scene uses into one directory, and optionally points the scene at them. | ✓ |
 | [`remap_paths`](#remap_paths) | `deps` | Replaces part of file reference paths. Used when moving a scene to another machine. | ✓ |
-| [`validate_scene`](#validate_scene) | `portability` | Decides whether a scene can move to another machine. Catches missing files and baked-in paths. |  |
-| [`list_takes`](#list_takes) | `takes` | Lists every take in the scene and which one is currently active. |  |
+| [`list_takes`](#list_takes) | `takes` | Lists the scene's takes and which one is current. Given a name, shows the parameters that take holds. |  |
 | [`create_take`](#create_take) | `takes` | Creates a take. | ✓ |
-| [`set_current_take`](#set_current_take) | `takes` | Changes the active take. | ✓ |
+| [`set_current_take`](#set_current_take) | `takes` | Changes the current take. | ✓ |
 | [`delete_take`](#delete_take) | `takes` | Deletes a take. Parameter values that existed only in that take are lost. | ✓ |
-| [`take_include`](#take_include) | `takes` | Decides which parameters vary separately in this take. | ✓ |
-| [`take_includes`](#take_includes) | `takes` | Shows which parameters this take includes. |  |
-| [`node_errors`](#node_errors) | `diagnose` | Reads the errors and warnings of one node. |  |
-| [`find_error_nodes`](#find_error_nodes) | `diagnose` | Finds nodes with errors or warnings in a scope. |  |
-| [`cook_node`](#cook_node) | `diagnose` | Cooks a node to confirm it actually computes. |  |
-| [`cook_status`](#cook_status) | `diagnose` | Whether a node has cooked, how long it took, and whether it is time dependent. |  |
-| [`delete_unused`](#delete_unused) | `diagnose` | Deletes nodes that do not lead to an output. | ✓ |
-| [`get_expression`](#get_expression) | `anim` | Reads the expression on a parameter. |  |
+| [`take_include`](#take_include) | `takes` | Chooses which parameters vary separately in this take. | ✓ |
+| [`node_errors`](#node_errors) | `diagnose` | Reads one node's errors and warnings. |  |
+| [`find_error_nodes`](#find_error_nodes) | `diagnose` | Finds nodes with errors or warnings within a range. Call it first when the scene looks wrong and you do not know where. |  |
+| [`cook_node`](#cook_node) | `diagnose` | Cooks a node to confirm it actually computes. With cook=False, only reads the cook state without cooking. |  |
+| [`delete_unused`](#delete_unused) | `diagnose` | Finds nodes that do not contribute to the result and deletes them when dry_run=False. By default it only lists them. | ✓ |
+| [`get_expression`](#get_expression) | `anim` | Reads the expression set on a parameter. |  |
 | [`set_expression`](#set_expression) | `anim` | Sets an expression on a parameter. | ✓ |
-| [`clear_expression`](#clear_expression) | `anim` | Removes a parameter's expression and returns it to a plain value. | ✓ |
-| [`set_keyframe`](#set_keyframe) | `anim` | Sets a keyframe on a parameter. | ✓ |
-| [`get_keyframes`](#get_keyframes) | `anim` | Keyframe list of a parameter. |  |
-| [`delete_keyframes`](#delete_keyframes) | `anim` | Deletes keyframes. Only that span if a range is given. | ✓ |
-| [`list_animated_parms`](#list_animated_parms) | `anim` | Finds parameters on a node that have keyframes or expressions. |  |
-| [`run_python`](#run_python) | `execute` | Runs Python inside Houdini. Use only when no dedicated tool can do it. | ✓ |
-| [`run_hscript`](#run_hscript) | `execute` | Runs HScript commands. |  |
+| [`clear_expression`](#clear_expression) | `anim` | Removes a parameter's expression and keyframes and returns it to a plain value. **Key animation is deleted too.** | ✓ |
+| [`set_keyframes`](#set_keyframes) | `anim` | Sets several keyframes at once. Multiple parameters and frames are grouped into one Undo. | ✓ |
+| [`get_keyframes`](#get_keyframes) | `anim` | A parameter's keyframe list. |  |
+| [`delete_keyframes`](#delete_keyframes) | `anim` | Deletes keyframes. Given a range, only that span. | ✓ |
+| [`list_animated_parms`](#list_animated_parms) | `anim` | Finds the parameters on a node that have keyframes or expressions. |  |
+| [`run_python`](#run_python) | `execute` | Runs Python inside Houdini. Use it only when no dedicated tool can do the job. | ✓ |
 
 ## Details by module
 
@@ -175,21 +180,13 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 Tools that read information about the scene and the node graph.
 
-#### houdini_version
-
-```python
-houdini_version()
-```
-
-Version string of the running Houdini.
-
 #### scene_info
 
 ```python
 scene_info()
 ```
 
-Path, saved state, FPS and frame range of the current scene.
+The current scene file, save state, FPS, frame range, Houdini version and license. Call it when starting work.
 
 #### list_children
 
@@ -197,7 +194,7 @@ Path, saved state, FPS and frame range of the current scene.
 list_children(path: str = '/obj')
 ```
 
-Lists the child nodes under a network.
+Lists the child nodes under a network, with their comments.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -209,24 +206,12 @@ Lists the child nodes under a network.
 node_info(path: str, include_parameters: bool = False)
 ```
 
-Type, parent, child count, flags and connections of one node.
+Type, parent, child count, flags, connections and input/output labels of one node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. Example: /obj/geo1 |
-| `include_parameters` | `bool` | `False` | True also returns the list of parameter names. Some nodes have hundreds, so the default is False. |
-
-#### node_flags
-
-```python
-node_flags(path: str)
-```
-
-display/render/bypass/lock flags of a node.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Node path. |
+| `include_parameters` | `bool` | `False` | If True, also returns the list of parameter names. Some nodes have hundreds, so the default is False. |
 
 #### find_nodes
 
@@ -234,12 +219,12 @@ display/render/bypass/lock flags of a node.
 find_nodes(pattern: str, root: str = '/obj')
 ```
 
-Finds nodes by pattern.
+Finds nodes by pattern. Comments are included.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `pattern` | `str` | required | Examples: "*geo*", "**/*box*" |
-| `root` | `str` | `'/obj'` | Network path to start searching from. |
+| `pattern` | `str` | required | e.g. "*geo*", "**/*box*" |
+| `root` | `str` | `'/obj'` | Network path to start searching from. Also accepts paths outside /obj (/out, /stage, /mat). |
 
 #### network_graph
 
@@ -247,25 +232,12 @@ Finds nodes by pattern.
 network_graph(path: str = '/obj', depth: int = 1)
 ```
 
-Scans the nodes and connections of a network in one pass.
+Scans the nodes of a network and their direct connections (wires) in one call.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | `'/obj'` | Network path. |
-| `depth` | `int` | `1` | How many levels of sub-networks to follow. 1 means only directly below. |
-
-#### get_parms
-
-```python
-get_parms(path: str, names: list[str] | None = None)
-```
-
-Reads node parameter values together with the node's comment.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Node path. |
-| `names` | `list[str] \| None` | `None` | Parameter names to read. If omitted, only those that differ from their defaults are returned (nodes have hundreds of parameters, so all of them would be useless). |
+| `depth` | `int` | `1` | How many levels of subnetworks to follow. 1 means only the direct children. |
 
 ### `edit`
 
@@ -274,18 +246,21 @@ Node creation, manipulation and wiring tools used regardless of network type.
 #### create_node
 
 ```python
-create_node(parent: str, node_type: str, comment: str, name: str | None = None, parms: dict[str, ParmValue] | None = None)
+create_node(parent: str, node_type: str, comment: str, name: str | None = None, parms: dict[str, ParmValue] | None = None, inputs: list[str | None] | None = None, report: bool = False, display: bool = False)
 ```
 
-Creates a node inside a network. Parameters can be set at the same time.
+Creates a node inside a network. Sets parameters, wires inputs and checks the result in one call.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `parent` | `str` | required | Parent network path. Examples: /obj, /obj/geo1 |
 | `node_type` | `str` | required | Node type name. Examples: geo, box, merge, copytopoints |
 | `comment` | `str` | required | What this node is for. Required. Stored in the scene file and read by other tools, so write it in English. Example: "Wall body, 20 x 4 x 1.2" |
-| `name` | `str \| None` | `None` | Node name, showing its role. Houdini picks one if omitted. |
-| `parms` | `dict[str, ParmValue] \| None` | `None` | Parameters to set right after creation. Example: {"sizex": 2.0, "ty": 1.5} |
+| `name` | `str \| None` | `None` | Node name, showing its role, in English. Houdini picks one if omitted. |
+| `parms` | `dict[str, ParmValue] \| None` | `None` | Parameters to set right after creation. Vectors can be given whole as a list; menus accept a token, label or index. Example: {"size": [2, 1, 2], "ty": 1.5, "type": "poly"} |
+| `inputs` | `list[str \| None] \| None` | `None` | Node paths to plug into the inputs, in input order; null leaves a slot empty. Example: ["/obj/geo1/wall_body", null, "/obj/geo1/points"] |
+| `report` | `bool` | `False` | If True, cooks and returns point/prim counts, bounding boxes and errors for the inputs (before) and the result (after). |
+| `display` | `bool` | `False` | If True, moves the display and render flags to this node (for nodes with flags, such as SOPs). |
 
 #### set_comment
 
@@ -331,12 +306,12 @@ Renames a node.
 set_parms(path: str, parms: dict[str, ParmValue])
 ```
 
-Sets node parameters.
+Sets node parameters. Returns the values that actually went in.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `parms` | `dict[str, ParmValue]` | required | Names and values. Example: {"sizex": 2.0, "ty": 1.5, "group": "0-3"} |
+| `parms` | `dict[str, ParmValue]` | required | Names and values. Example: {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"} |
 
 #### connect_nodes
 
@@ -344,14 +319,14 @@ Sets node parameters.
 connect_nodes(source: str, target: str, input_index: int = 0, output_index: int = 0)
 ```
 
-Connects an output of source to an input of target.
+Connects the output of source to an input of target.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str` | required | Path of the node on the output side. |
-| `target` | `str` | required | Path of the node on the input side. |
-| `input_index` | `int` | `0` | Which input of target to connect to. |
-| `output_index` | `int` | `0` | Which output of source to take from. |
+| `source` | `str` | required | Path of the output-side node. |
+| `target` | `str` | required | Path of the input-side node. |
+| `input_index` | `int` | `0` | Which input of target to plug into. Labels are in node_info's input_labels. |
+| `output_index` | `int` | `0` | Which output of source to take. |
 
 #### disconnect_input
 
@@ -364,15 +339,15 @@ Disconnects one input of a node.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `input_index` | `int` | `0` | Input index to disconnect. |
+| `input_index` | `int` | `0` | Input number to disconnect. |
 
 #### set_flags
 
 ```python
-set_flags(path: str, display: bool | None = None, render: bool | None = None, bypass: bool | None = None)
+set_flags(path: str, display: bool | None = None, render: bool | None = None, bypass: bool | None = None, template: bool | None = None)
 ```
 
-Sets node flags. Only the given ones change.
+Sets node flags. Only the ones given change.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -380,6 +355,21 @@ Sets node flags. Only the given ones change.
 | `display` | `bool \| None` | `None` | Viewport display flag. |
 | `render` | `bool \| None` | `None` | Render flag. |
 | `bypass` | `bool \| None` | `None` | Bypass flag. |
+| `template` | `bool \| None` | `None` | Template flag (grey reference display). |
+
+#### set_node_lock
+
+```python
+set_node_lock(path: str, hard: bool | None = None, soft: bool | None = None)
+```
+
+Freezes a node's cook result. Hard and soft locks differ.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Node path. Nodes that support locks are usually SOPs. |
+| `hard` | `bool \| None` | `None` | Sets or clears the hard lock. |
+| `soft` | `bool \| None` | `None` | Sets or clears the soft lock. |
 
 #### layout_children
 
@@ -387,7 +377,7 @@ Sets node flags. Only the given ones change.
 layout_children(path: str)
 ```
 
-Arranges the nodes inside a network neatly.
+Lays out the nodes in a network neatly.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -399,13 +389,13 @@ Arranges the nodes inside a network neatly.
 copy_node(path: str, parent: str | None = None, name: str | None = None)
 ```
 
-Duplicates a node, including parameters and the network inside it.
+Duplicates a node. Parameters and the internal network are copied too.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Path of the node to copy. |
-| `parent` | `str \| None` | `None` | Network to paste into. Same parent as the original if omitted. |
-| `name` | `str \| None` | `None` | New name. Houdini picks one if omitted. |
+| `parent` | `str \| None` | `None` | Network to paste into. Defaults to the source's parent. |
+| `name` | `str \| None` | `None` | New name, showing its role, in English. Houdini picks one if omitted. |
 
 #### reorder_inputs
 
@@ -413,12 +403,12 @@ Duplicates a node, including parameters and the network inside it.
 reorder_inputs(path: str, order: list[int])
 ```
 
-Changes the order of a node's inputs.
+Reorders a node's inputs.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `order` | `list[int]` | required | New order: the current input indices in the desired order. |
+| `order` | `list[int]` | required | The new order, as current input numbers in the desired order. |
 
 #### set_node_appearance
 
@@ -431,9 +421,9 @@ Sets a node's color, position and shape in the network view.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `color` | `list[float] \| None` | `None` | Three RGB values 0–1. Example: [0.9, 0.3, 0.3] |
+| `color` | `list[float] \| None` | `None` | Three RGB values 0-1. Example: [0.9, 0.3, 0.3] |
 | `position` | `list[float] \| None` | `None` | Two network view coordinates. Example: [3.0, -2.0] |
-| `shape` | `str \| None` | `None` | Node shape name. Examples: circle, oval, box |
+| `shape` | `str \| None` | `None` | Node shape name. Examples: circle, oval, rect, bulge, cloud |
 
 #### get_selection
 
@@ -441,7 +431,7 @@ Sets a node's color, position and shape in the network view.
 get_selection()
 ```
 
-The nodes the user currently has selected in the network view.
+The nodes the user has currently selected in the network view.
 
 #### select_by_pattern
 
@@ -455,8 +445,8 @@ Selects nodes in bulk by pattern or type.
 |---|---|---|---|
 | `pattern` | `str` | `'*'` | Node name pattern. `*` matches one level, `**` recurses. Examples: "*wall*", "**/*merlon*" |
 | `root` | `str` | `'/obj'` | Network path to start searching from. |
-| `node_type` | `str \| None` | `None` | Further filter by type. Examples: box, copytopoints |
-| `clear_existing` | `bool` | `True` | Clear the existing selection and select anew. |
+| `node_type` | `str \| None` | `None` | Filters again by type. Version suffixes are ignored. Examples: box, copytopoints |
+| `clear_existing` | `bool` | `True` | Clears the existing selection before selecting. |
 
 #### set_selection
 
@@ -464,12 +454,12 @@ Selects nodes in bulk by pattern or type.
 set_selection(paths: list[str], clear_existing: bool = True)
 ```
 
-Changes the selection in the network view.
+Changes the network view selection.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `paths` | `list[str]` | required | Node paths to select. |
-| `clear_existing` | `bool` | `True` | Clear the existing selection and select anew. |
+| `paths` | `list[str]` | required | Paths of the nodes to select. |
+| `clear_existing` | `bool` | `True` | Clears the existing selection before selecting. |
 
 ### `parms`
 
@@ -478,16 +468,20 @@ Tools that inspect parameters.
 #### list_parms
 
 ```python
-list_parms(path: str, pattern: str = '*', changed_only: bool = False)
+list_parms(path: str, pattern: str = '*', changed_only: bool = False, names: list[str] | None = None, spare_only: bool = False, search: str | None = None, detailed: bool = False)
 ```
 
-Lists a node's parameters with name, label, type and current value. Also returns the node comment.
+Lists a node's parameters with name, label, type and current value. The node comment is included.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `pattern` | `str` | `'*'` | Name pattern. Examples: "size*", "t?", "*color*" |
-| `changed_only` | `bool` | `False` | True returns only those that differ from their defaults. |
+| `pattern` | `str` | `'*'` | Name wildcard, case-insensitive. Examples: "size*", "t?", "*color*" |
+| `changed_only` | `bool` | `False` | If True, only parameters that differ from their defaults. |
+| `names` | `list[str] \| None` | `None` | Parameter names to read. When given, pattern is ignored. Vector names (t) are accepted. |
+| `spare_only` | `bool` | `False` | If True, only spare parameters. |
+| `search` | `str \| None` | `None` | Words to look for in names, labels, folders and tooltips. Several separated by spaces (OR). Examples: "velocity", "sub step" |
+| `detailed` | `bool` | `False` | If True, also returns each parameter's default, range, menu and help. |
 
 #### parm_info
 
@@ -495,12 +489,12 @@ Lists a node's parameters with name, label, type and current value. Also returns
 parm_info(path: str, name: str)
 ```
 
-Looks at one parameter in detail: default, range, menu items, help.
+Looks at one parameter in detail: default, range, menu items and kind, help, ramp keys.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `name` | `str` | required | Parameter name. Examples: sizex, type |
+| `name` | `str` | required | Parameter name. For vectors, the component name. Examples: sizex, type |
 
 ### `parmedit`
 
@@ -509,7 +503,7 @@ Tools that change parameters. They handle the parameters themselves, not values.
 #### add_spare_parm
 
 ```python
-add_spare_parm(path: str, kind: str, name: str, label: str, size: int = 1, default: Any = None, min_value: float | None = None, max_value: float | None = None, menu_items: list[str] | None = None, menu_labels: list[str] | None = None, string_type: str = 'regular', help_text: str | None = None, folder: list[str] | None = None)
+add_spare_parm(path: str, kind: Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator'], name: str, label: str, size: int = 1, default: Any = None, min_value: float | None = None, max_value: float | None = None, menu_items: list[str] | None = None, menu_labels: list[str] | None = None, string_type: Literal['regular', 'file', 'node', 'node_list'] = 'regular', help_text: str | None = None, folder: list[str] | None = None)
 ```
 
 Adds a spare parameter to a node.
@@ -517,16 +511,16 @@ Adds a spare parameter to a node.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `kind` | `str` | required | float / int / string / toggle / menu / button / ramp_float / ramp_color / separator. |
+| `kind` | `Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator']` | required | float / int / string / toggle / menu / button / ramp_float / ramp_color / separator. |
 | `name` | `str` | required | Internal name. Example: wall_height |
 | `label` | `str` | required | Name shown in the UI, in English. Example: "Wall Height" |
 | `size` | `int` | `1` | Number of components. Only meaningful for float/int/string. |
-| `default` | `Any` | `None` | Default value. For vectors, give a list or one value to fill every component. |
+| `default` | `Any` | `None` | Default value. For vectors, give a list or one value to fill all components. |
 | `min_value` | `float \| None` | `None` | Slider minimum. |
 | `max_value` | `float \| None` | `None` | Slider maximum. |
-| `menu_items` | `list[str] \| None` | `None` | Values to choose from for the menu kind. |
+| `menu_items` | `list[str] \| None` | `None` | Values to choose from, for the menu kind. |
 | `menu_labels` | `list[str] \| None` | `None` | Display names of those values. |
-| `string_type` | `str` | `'regular'` | For the string kind: regular / file / node / node_list. |
+| `string_type` | `Literal['regular', 'file', 'node', 'node_list']` | `'regular'` | For the string kind: regular / file (file path) / node (node path) / node_list. |
 | `help_text` | `str \| None` | `None` | Parameter tooltip, in English. |
 | `folder` | `list[str] \| None` | `None` | Folder path to put it in. Example: ["Controls"]. Created if missing. |
 
@@ -541,7 +535,7 @@ Removes a spare parameter.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `name` | `str` | required | Name of the parameter to remove. Give the tuple name for vectors. |
+| `name` | `str` | required | Name of the parameter to remove. For vectors, give the tuple name. |
 
 #### link_parms
 
@@ -557,7 +551,7 @@ Sets an expression so the target parameter follows the source parameter.
 | `source_parm` | `str` | required | Parameter name on that node. |
 | `target` | `str` | required | Path of the node receiving the value. |
 | `target_parm` | `str` | required | Parameter name on that node. |
-| `relative` | `bool` | `True` | True uses a relative path. |
+| `relative` | `bool` | `True` | If True, uses a relative path. |
 
 #### lock_parm
 
@@ -570,7 +564,7 @@ Locks or unlocks parameters.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `names` | `list[str]` | required | Parameter names. Use component names for vectors. Example: ["tx", "ty"] |
+| `names` | `list[str]` | required | Parameter names. Vectors by component name. Example: ["tx", "ty"] |
 | `locked` | `bool` | `True` | True locks, False unlocks. |
 
 #### revert_parm
@@ -579,24 +573,69 @@ Locks or unlocks parameters.
 revert_parm(path: str, names: list[str] | None = None)
 ```
 
-Reverts parameters to their defaults, returning the values before reverting.
+Reverts parameters to their defaults. Returns the values before reverting.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `names` | `list[str] \| None` | `None` | Parameter names to revert. All non-default parameters if omitted. |
+| `names` | `list[str] \| None` | `None` | Names of the parameters to revert. If omitted, every non-default parameter. |
 
-#### spare_parms
+#### press_button
 
 ```python
-spare_parms(path: str)
+press_button(path: str, name: str)
 ```
 
-Lists the spare parameters on a node.
+Presses a button parameter. Returns the node's errors and warnings afterwards.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
+| `name` | `str` | required | Button parameter name. Examples: reload, execute |
+
+#### set_ramp
+
+```python
+set_ramp(path: str, name: str, keys: list[dict[str, Any]], default_interp: RampInterp = 'linear')
+```
+
+Sets a ramp parameter from a whole list of keys. Returns the resulting ramp in the same shape.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Node path. |
+| `name` | `str` | required | Ramp parameter name. Examples: remap, ramp |
+| `keys` | `list[dict[str, Any]]` | required | Key list. Example: [{"pos": 0, "value": 0}, {"pos": 1, "value": 1, "interp": "linear"}]. interp is constant / linear / catmull-rom / monotonecubic / bezier / bspline / hermite. |
+| `default_interp` | `RampInterp` | `'linear'` | Interpolation used when a key has no interp. |
+
+### `presets`
+
+Node parameter presets - find and apply installed and user presets.
+
+#### list_node_presets
+
+```python
+list_node_presets(path: str)
+```
+
+Names of the parameter presets for a node type, both installed and user-saved.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Node path. Presets belong to the type, so any node of that type will do. |
+
+#### apply_node_preset
+
+```python
+apply_node_preset(path: str, preset: str)
+```
+
+Applies a parameter preset to a node. Returns the parameters that changed.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Node path. |
+| `preset` | `str` | required | Preset name, exactly as list_node_presets gave it. Example: "LSystem Settings" |
 
 ### `transform`
 
@@ -617,10 +656,10 @@ Shows a node's transform in all four spaces.
 #### set_transform
 
 ```python
-set_transform(path: str, translate: list[float] | None = None, rotate: list[float] | None = None, scale: list[float] | None = None, space: str = 'parm')
+set_transform(path: str, translate: list[float] | None = None, rotate: list[float] | None = None, scale: list[float] | None = None, space: Literal['parm', 'world'] = 'parm')
 ```
 
-Sets a node's transform. Only the given parts change.
+Sets a node's transform. Only what is given changes.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -628,7 +667,7 @@ Sets a node's transform. Only the given parts change.
 | `translate` | `list[float] \| None` | `None` | Three position values. Example: [0, 2, 0] |
 | `rotate` | `list[float] \| None` | `None` | Three rotation values (degrees). Example: [0, 45, 0] |
 | `scale` | `list[float] \| None` | `None` | Three scale values. Example: [1, 2, 1] |
-| `space` | `str` | `'parm'` | parm or world. |
+| `space` | `Literal['parm', 'world']` | `'parm'` | parm (set the parameters as given) or world (solve backwards from the final position). |
 
 #### set_pivot
 
@@ -636,13 +675,13 @@ Sets a node's transform. Only the given parts change.
 set_pivot(path: str, pivot: list[float] | None = None, pivot_rotate: list[float] | None = None)
 ```
 
-Sets the center point for rotation and scale.
+Sets the pivot for rotation and scale.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | OBJ node path. |
 | `pivot` | `list[float] \| None` | `None` | Three pivot values. Example: [0, 0, -1] |
-| `pivot_rotate` | `list[float] \| None` | `None` | Three values for the pivot's reference rotation (degrees). |
+| `pivot_rotate` | `list[float] \| None` | `None` | Three pivot orientation values (degrees). |
 
 #### parent_node
 
@@ -656,7 +695,7 @@ Parents an OBJ node to another OBJ node. The child follows when the parent moves
 |---|---|---|---|
 | `path` | `str` | required | Path of the node that becomes the child. |
 | `parent` | `str` | required | Path of the node that becomes the parent. |
-| `keep_position` | `bool` | `True` | Keep the visible position after parenting. |
+| `keep_position` | `bool` | `True` | Keeps the visible position after parenting. |
 
 #### unparent_node
 
@@ -669,21 +708,7 @@ Removes the parent in the OBJ hierarchy.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Path of the node to detach. |
-| `keep_position` | `bool` | `True` | Keep the visible position after detaching. |
-
-#### set_node_lock
-
-```python
-set_node_lock(path: str, hard: bool | None = None, soft: bool | None = None)
-```
-
-Freezes a node's cook result. Hard locks and soft locks differ.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Node path. Locks are mostly supported by SOPs. |
-| `hard` | `bool \| None` | `None` | Set or clear the hard lock. |
-| `soft` | `bool \| None` | `None` | Set or clear the soft lock. |
+| `keep_position` | `bool` | `True` | Keeps the visible position after detaching. |
 
 ### `context`
 
@@ -692,14 +717,17 @@ Tools that read node trees and dependencies in one pass and build context from t
 #### node_references
 
 ```python
-node_references(path: str)
+node_references(path: str, direction: Direction = 'uses', root: str = '/', depth: int = 6)
 ```
 
-Shows in one call what this node depends on.
+Shows a node's dependencies - what it uses (uses) and who uses it (used_by).
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
+| `direction` | `Direction` | `'uses'` | uses (what this node references) / used_by (what references this node) / both. |
+| `root` | `str` | `'/'` | Range to scan when finding used_by. Default is the whole scene. |
+| `depth` | `int` | `6` | How many levels to descend when finding used_by. |
 
 #### scene_context
 
@@ -707,26 +735,12 @@ Shows in one call what this node depends on.
 scene_context(path: str = '/obj', depth: int = 2)
 ```
 
-Scans a network including nodes and dependencies in one pass and builds context from it.
+Scans a network including nodes and dependencies in one call and turns it into context.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | `'/obj'` | Starting network path. |
-| `depth` | `int` | `2` | How many levels of sub-networks to follow. |
-
-#### find_referencing_nodes
-
-```python
-find_referencing_nodes(path: str, root: str = '/obj', depth: int = 3)
-```
-
-Finds who references this node.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Path of the referenced node. |
-| `root` | `str` | `'/obj'` | Scope to scan. |
-| `depth` | `int` | `3` | How many levels to descend. |
+| `depth` | `int` | `2` | How many levels of subnetworks to follow. |
 
 ### `explain`
 
@@ -738,12 +752,12 @@ Tool that explains one node in one call.
 explain_node(path: str, max_help_chars: int = MAX_HELP)
 ```
 
-Explains one node comprehensively. Call this first to understand a node.
+A combined explanation of one node. Call this first to understand a node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. Example: /obj/castle/wall_body |
-| `max_help_chars` | `int` | `MAX_HELP` | How many characters of type help to include. |
+| `max_help_chars` | `int` | `MAX_HELP` | How many characters of the type help summary to include. |
 
 ### `analyze`
 
@@ -760,7 +774,7 @@ Shows at a glance what a network looks like. Call it when first looking at a sce
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | `'/obj'` | Network path. Examples: /obj, /obj/castle |
-| `depth` | `int` | `1` | How many levels of sub-networks to follow. |
+| `depth` | `int` | `1` | How many levels of subnetworks to follow. |
 
 #### cook_chain
 
@@ -768,24 +782,24 @@ Shows at a glance what a network looks like. Call it when first looking at a sce
 cook_chain(path: str)
 ```
 
-Shows what gets cooked, in what order, to produce this node.
+Shows what cooks, and in what order, to produce this node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Path of the resulting node. Example: /obj/castle/OUT |
+| `path` | `str` | required | Path of the result node. Example: /obj/castle/OUT |
 
 #### find_expensive_nodes
 
 ```python
-find_expensive_nodes(root: str = '/obj', depth: int = 3, top: int = 15)
+find_expensive_nodes(root: str = '/', depth: int = 4, top: int = 15)
 ```
 
-Finds which nodes eat up time, **from measured values**.
+Finds which nodes eat time, **from measured values**.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `root` | `str` | `'/obj'` | Path to start scanning from. |
-| `depth` | `int` | `3` | How many levels of sub-networks to follow. |
+| `root` | `str` | `'/'` | Path to start scanning from. Default is the whole scene (/obj, /out, /stage ...). |
+| `depth` | `int` | `4` | How many levels of subnetworks to follow. |
 | `top` | `int` | `15` | How many of the slowest to show. |
 
 #### scene_snapshot
@@ -794,13 +808,13 @@ Finds which nodes eat up time, **from measured values**.
 scene_snapshot(label: str, root: str = '/obj', depth: int = 3)
 ```
 
-Captures the current state. Later, `diff_scene` shows what changed.
+Takes a snapshot of the current state. Later, `diff_scene` shows what changed.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `label` | `str` | required | Name to call this snapshot by. Example: "before_bevel" |
-| `root` | `str` | `'/obj'` | Scope to capture. |
-| `depth` | `int` | `3` | How many levels of sub-networks to follow. |
+| `label` | `str` | required | Name to refer to this snapshot by. Example: "before_bevel" |
+| `root` | `str` | `'/obj'` | Range to capture. |
+| `depth` | `int` | `3` | How many levels of subnetworks to follow. |
 
 #### diff_scene
 
@@ -808,87 +822,145 @@ Captures the current state. Later, `diff_scene` shows what changed.
 diff_scene(label: str, other: str | None = None)
 ```
 
-Compares a snapshot with now (or another snapshot) to show what changed.
+Compares a snapshot with now (or with another snapshot) to see what changed.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `label` | `str` | required | Name of the baseline snapshot. |
-| `other` | `str \| None` | `None` | Name of the snapshot to compare with. The current scene if omitted. |
+| `other` | `str \| None` | `None` | Name of the snapshot to compare with. If omitted, compares with the current scene. |
 
 ### `geometry`
 
-Tools that inspect geometry.
+Tools that inspect geometry - counts, bounding box, attributes, groups.
 
 #### geometry_stats
 
 ```python
-geometry_stats(path: str, output: int = 0)
+geometry_stats(path: str, output: int = 0, frame: float | None = None)
 ```
 
-Point, primitive and vertex counts and bounding box of a SOP.
+Point, primitive and vertex counts, counts per prim type, and the bounding box.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP node path. Example: /obj/castle/castle_wall |
-| `output` | `int` | `0` | Output port index to read. Default 0. Used on nodes with several outputs (RBD solver constraints are 1). |
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. Example: /obj/castle/castle_wall |
+| `output` | `int` | `0` | Output port to read. Default 0. Used on nodes with several outputs (constraints on an RBD solver are 1). |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. The user's frame is not changed. |
 
 #### list_attributes
 
 ```python
-list_attributes(path: str, output: int = 0)
+list_attributes(path: str, output: int = 0, frame: float | None = None)
 ```
 
-Lists the attributes of geometry by class.
+Lists geometry attributes by class (point/prim/vertex/detail).
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP node path. |
-| `output` | `int` | `0` | Output port index to read. Default 0. Used on nodes with several outputs (RBD solver constraints are 1). |
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `output` | `int` | `0` | Output port to read. Default 0. Used on nodes with several outputs (constraints on an RBD solver are 1). |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
 
 #### list_groups
 
 ```python
-list_groups(path: str, output: int = 0)
+list_groups(path: str, output: int = 0, frame: float | None = None)
 ```
 
-Lists the groups of geometry by class.
+Lists geometry groups by type (point/prim/vertex/edge) with member counts.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP node path. |
-| `output` | `int` | `0` | Output port index to read. Default 0. Used on nodes with several outputs (RBD solver constraints are 1). |
-
-#### sample_points
-
-```python
-sample_points(path: str, count: int = 10, start: int = 0, output: int = 0)
-```
-
-Samples a few point positions.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | SOP node path. |
-| `count` | `int` | `10` | Number to sample. Up to 200. |
-| `start` | `int` | `0` | Point index to start from. |
-| `output` | `int` | `0` | Output port index to read. Default 0. Used on nodes with several outputs (RBD solver constraints are 1). |
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `output` | `int` | `0` | Output port to read. Default 0. |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
 
 #### attribute_values
 
 ```python
-attribute_values(path: str, name: str, owner: str = 'point', count: int = 10, start: int = 0, output: int = 0)
+attribute_values(path: str, name: str, owner: Owner = 'point', count: int = 10, start: int = 0, output: int = 0, frame: float | None = None)
 ```
 
-Reads a few attribute values.
+Reads a few attribute values. Point positions are name="P".
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | SOP node path. |
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
 | `name` | `str` | required | Attribute name. Examples: P, Cd, name |
-| `owner` | `str` | `'point'` | One of point / prim / vertex / detail. UVs are usually vertex. |
-| `count` | `int` | `10` | Number to read. Up to 200. Ignored for detail, which has only one. |
-| `start` | `int` | `0` | Index to start from. |
-| `output` | `int` | `0` | Output port index to read. Default 0. Used on nodes with several outputs (RBD solver constraints are 1). |
+| `owner` | `Owner` | `'point'` | point / prim / vertex / detail. UVs are usually vertex. |
+| `count` | `int` | `10` | How many to read. At most 200. Ignored for detail, which has only one. |
+| `start` | `int` | `0` | Index of the first element to read. |
+| `output` | `int` | `0` | Output port to read. Default 0. Used on nodes with several outputs (constraints on an RBD solver are 1). |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
+
+### `geostats`
+
+Geometry analysis - distribution statistics, group members, prim intrinsics, trends over time.
+
+#### attrib_stats
+
+```python
+attrib_stats(path: str, name: str, owner: Owner = 'point', bins: int = 16, output: int = 0, frame: float | None = None)
+```
+
+Returns statistics on the distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `name` | `str` | required | Attribute name. Examples: P, N, Cd, pscale, v |
+| `owner` | `Owner` | `'point'` | point / prim / vertex / detail. |
+| `bins` | `int` | `16` | Number of histogram bins. At most 64. |
+| `output` | `int` | `0` | Output port to read. Default 0. For data on output 1, such as the constraints of an RBD solver. |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
+
+#### group_members
+
+```python
+group_members(path: str, group_name: str, group_type: GroupType = 'point', max_ranges: int = 50, output: int = 0, frame: float | None = None)
+```
+
+Returns what a group contains. Consecutive numbers are folded into ranges such as "12-340".
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `group_name` | `str` | required | Group name. |
+| `group_type` | `GroupType` | `'point'` | point / prim / edge / vertex. |
+| `max_ranges` | `int` | `50` | Maximum number of ranges to return. At most 100. |
+| `output` | `int` | `0` | Output port to read. Default 0. |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
+
+#### prim_intrinsics
+
+```python
+prim_intrinsics(path: str, prim_number: int = 0, names: list[str] | None = None, output: int = 0, frame: float | None = None)
+```
+
+Reads a primitive's intrinsics - area, volume, the transform of packed geometry and so on.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `prim_number` | `int` | `0` | Number of the primitive to look at. |
+| `names` | `list[str] \| None` | `None` | Names of the intrinsics to read. If omitted, all (at most 60). |
+| `output` | `int` | `0` | Output port to read. Default 0. |
+| `frame` | `float \| None` | `None` | Cooks and reads this frame. Defaults to the current frame. |
+
+#### geometry_over_time
+
+```python
+geometry_over_time(path: str, frames: list[float], attribs: list[str] | None = None, output: int = 0)
+```
+
+Shows element counts, bounding box, attribute ranges and NaN trends across several frames in one call.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node path, or an OBJ node whose display SOP is read. |
+| `frames` | `list[float]` | required | Frames to look at. At most 48. Example: [1, 12, 24, 48] |
+| `attribs` | `list[str] \| None` | `None` | Attributes whose ranges to show. Default ["v"] (if present). Example: ["v", "pscale", "density"] |
+| `output` | `int` | `0` | Output port to read. Default 0. |
 
 ### `cache`
 
@@ -900,30 +972,30 @@ Tools that write disk caches, check their status and clear them.
 write_cache(source: str, comment: str, file_path: str | None = None, frame_start: float | None = None, frame_end: float | None = None, name: str | None = None, background: bool = False)
 ```
 
-Bakes geometry to a disk cache and confirms the files were created.
+Bakes geometry to a disk cache (File Cache SOP), then checks that the files were written.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `source` | `str` | required | SOP path to bake, or the path of an existing cache node. |
-| `comment` | `str` | required | What this cache is. Required. Stored in the scene, so write it in English. Example: "Baked wall geometry, 1.2M points" |
-| `file_path` | `str \| None` | `None` | File path to write. If omitted, Houdini chooses one under $HIP/geo. |
-| `frame_start` | `float \| None` | `None` | Start frame. Only the current frame if omitted. |
+| `comment` | `str` | required | What this cache is. Required. Stored in the scene, so in English. Example: "Baked wall geometry, 1.2M points" |
+| `file_path` | `str \| None` | `None` | File path to write. If omitted, Houdini picks one under $HIP/geo. |
+| `frame_start` | `float \| None` | `None` | Start frame. If omitted, only the current frame. |
 | `frame_end` | `float \| None` | `None` | End frame. |
-| `name` | `str \| None` | `None` | Node name when creating a new one, showing its role, in English. |
-| `background` | `bool` | `False` | True bakes through the File Cache SOP's "Save to Disk in Background" button. Use it for long ranges, which would otherwise hit the 120 s main-thread limit. The call does not wait, so check the files with cache_status. |
+| `name` | `str \| None` | `None` | Node name to use when creating one, showing its role, in English. |
+| `background` | `bool` | `False` | If True, hands a scene snapshot to a separate hython process to bake. Use it for long ranges, which hit the 120-second main-thread limit in the foreground. The scene must have been saved once, and the user's scene file is not overwritten. This call does not wait for completion; check with job_status(job) or cache_status. |
 
 #### list_caches
 
 ```python
-list_caches(root: str = '/obj', depth: int = 4)
+list_caches(root: str = '/', depth: int = 5)
 ```
 
 Finds every cache node in the scene.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `root` | `str` | `'/obj'` | Path to start scanning from. |
-| `depth` | `int` | `4` | How many levels of sub-networks to follow. |
+| `root` | `str` | `'/'` | Path to start scanning from. |
+| `depth` | `int` | `5` | How many levels of subnetworks to follow. |
 
 #### cache_status
 
@@ -947,8 +1019,8 @@ Clears caches. Memory and disk are handled separately.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | Path of the cache node whose disk files to delete. Used with delete_files. |
-| `memory` | `bool` | `True` | Clear Houdini's memory cache. |
+| `path` | `str \| None` | `None` | Path of the cache node whose disk files are deleted. Used with delete_files. |
+| `memory` | `bool` | `True` | Clears Houdini's memory cache. |
 | `delete_files` | `bool` | `False` | **Permanently deletes** the disk files of the cache that path points to. |
 
 ### `rop`
@@ -958,17 +1030,36 @@ Run ROPs - one generic tool plus the helpers the packs share.
 #### run_rop
 
 ```python
-run_rop(path: str, frame_range: list[float] | None = None, background: bool = False, output: str | None = None)
+run_rop(path: str, frame_range: list[float] | None = None, background: bool = False, output: str | None = None, inspect_outputs: bool = True, ignore_inputs: bool = False)
 ```
 
-Runs a ROP of any type - Geometry, Dynamics, Comp, Alembic, render.
+Runs a ROP and opens the output files to verify them. Works for any type - caches, renders, exports.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | ROP node path. Examples: /out/wall_geo_rop, /stage/usdrender_rop1 |
-| `frame_range` | `list[float] \| None` | `None` | [start, end] or [start, end, step]. If omitted, the range already set on the ROP is used. |
-| `background` | `bool` | `False` | True bakes in a separate process and does not wait for completion. |
-| `output` | `str \| None` | `None` | Overrides the output path. Set as written, so Houdini variables such as $HIP work. |
+| `frame_range` | `list[float] \| None` | `None` | [start, end] or [start, end, step]. If omitted, the range set on the ROP. It also stays in the ROP's f1/f2 parameters so a person can rerun the same range. |
+| `background` | `bool` | `False` | If True, bakes in a separate process and does not wait for completion. |
+| `output` | `str \| None` | `None` | Overrides the output path. Set verbatim (variables such as $HIP and $F4 can be used). |
+| `inspect_outputs` | `bool` | `True` | Opens the output files afterwards and summarizes their contents. |
+| `ignore_inputs` | `bool` | `False` | If True, runs only this ROP and skips ROPs wired into its inputs. |
+
+### `jobs`
+
+Background job status - seen in one place, whichever pack launched the job.
+
+#### job_status
+
+```python
+job_status(job: str | None = None, pack: str | None = None)
+```
+
+Status of background jobs (ROPs, caches, renders, sims): whether finished, percent done, whether files were written.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `job` | `str \| None` | `None` | Job id. Example: houdini_mcp_base-1a2b3c4d. If omitted, a list. |
+| `pack` | `str \| None` | `None` | Filters the list to jobs from this pack. Example: houdini_mcp_render |
 
 ### `viewport`
 
@@ -980,7 +1071,7 @@ Tools that look at and control the viewport.
 viewport_snapshot(width: int = DEFAULT_WIDTH, height: int = DEFAULT_HEIGHT, frame: float | None = None, crop_to_camera: bool = False)
 ```
 
-Captures the current viewport and returns it as a picture.
+Captures the current viewport and returns it as an image.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -995,11 +1086,11 @@ Captures the current viewport and returns it as a picture.
 viewport_sequence(frames: list[float], columns: int = 4, tile_width: int = 480, tile_height: int = 270)
 ```
 
-Captures several frames onto one sheet, to see what happens over time.
+Captures several frames into one image. For seeing what happens over time.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `frames` | `list[float]` | required | Frames to capture. Up to 16. Example: [1, 12, 20, 24, 36, 48] |
+| `frames` | `list[float]` | required | Frames to capture. At most 16. Example: [1, 12, 20, 24, 36, 48] |
 | `columns` | `int` | `4` | Number of tiles per row. |
 | `tile_width` | `int` | `480` | Width of one tile in pixels. |
 | `tile_height` | `int` | `270` | Height of one tile in pixels. |
@@ -1010,7 +1101,7 @@ Captures several frames onto one sheet, to see what happens over time.
 frame_all()
 ```
 
-Fits the viewport so the whole scene is visible.
+Frames the viewport on the whole scene.
 
 #### frame_node
 
@@ -1018,11 +1109,11 @@ Fits the viewport so the whole scene is visible.
 frame_node(path: str)
 ```
 
-Fits the viewport to a specific node's geometry.
+Frames the viewport on a specific node's geometry.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Node path. Example: /obj/castle/castle_wall |
+| `path` | `str` | required | SOP or OBJ node path. Examples: /obj/castle/castle_wall, /obj/castle |
 
 #### viewport_info
 
@@ -1030,7 +1121,7 @@ Fits the viewport to a specific node's geometry.
 viewport_info()
 ```
 
-Name, size and camera state of the current viewport.
+The current viewport's name, size, camera state and current view (pivot, distance, azimuth, elevation).
 
 #### set_viewport_camera
 
@@ -1038,37 +1129,60 @@ Name, size and camera state of the current viewport.
 set_viewport_camera(path: str | None = None, lock: bool = False)
 ```
 
-Looks through a camera in the viewport, to check what a render actually captures.
+Looks through a camera in the viewport. Used to check what the render actually captures.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | Camera node path. Example: /obj/shot_cam |
-| `lock` | `bool` | `False` | True locks the view to the camera so the viewpoint does not move by accident. |
+| `path` | `str \| None` | `None` | Camera node path or USD camera prim path. Examples: /obj/shot_cam, /cameras/shot_cam |
+| `lock` | `bool` | `False` | If True, locks the view to the camera so the view does not move by accident. |
 
 #### set_viewport_direction
 
 ```python
-set_viewport_direction(direction: str = 'persp')
+set_viewport_direction(direction: Direction = 'persp')
 ```
 
 Makes the viewport look from a fixed direction.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `direction` | `str` | `'persp'` | top / bottom / front / back / left / right / persp / uv |
+| `direction` | `Direction` | `'persp'` | top / bottom / front / back / left / right / persp / uv |
 
 #### set_viewport_display
 
 ```python
-set_viewport_display(shading: str = 'smooth_wire', ghost_others: bool = False)
+set_viewport_display(shading: Shading | None = None, ghost_others: bool = False, point_numbers: bool | None = None, prim_numbers: bool | None = None, vertex_numbers: bool | None = None, point_markers: bool | None = None, point_normals: bool | None = None, prim_normals: bool | None = None, vertex_normals: bool | None = None, backfaces: bool | None = None)
 ```
 
-Sets how the viewport draws geometry.
+Sets how the viewport draws geometry: shading and number, normal and backface display.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `shading` | `str` | `'smooth_wire'` | wire / wire_ghost / hidden_line / hidden_line_ghost / flat / flat_wire / smooth / smooth_wire / bbox |
-| `ghost_others` | `bool` | `False` | Draw objects not being worked on semi-transparent. |
+| `shading` | `Shading \| None` | `None` | wire / wire_ghost / hidden_line / hidden_line_ghost / flat / flat_wire / smooth / smooth_wire / bbox. Unchanged if omitted. |
+| `ghost_others` | `bool` | `False` | Draws objects not being worked on as semi-transparent. |
+| `point_numbers` | `bool \| None` | `None` | Show point numbers. |
+| `prim_numbers` | `bool \| None` | `None` | Show primitive numbers. |
+| `vertex_numbers` | `bool \| None` | `None` | Show vertex numbers. |
+| `point_markers` | `bool \| None` | `None` | Show point markers. |
+| `point_normals` | `bool \| None` | `None` | Show point normals. |
+| `prim_normals` | `bool \| None` | `None` | Show primitive (face) normals. |
+| `vertex_normals` | `bool \| None` | `None` | Show vertex normals. |
+| `backfaces` | `bool \| None` | `None` | Shows back faces in a different color (to find flipped faces). |
+
+#### set_view
+
+```python
+set_view(azimuth: float = 45.0, elevation: float = 30.0, distance: float | None = None, target: str | list[float] | None = None)
+```
+
+Sets the free view by angles, distance and look-at target. Creates no camera node.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `azimuth` | `float` | `45.0` | Azimuth seen from above (degrees). 0 looks from the +Z side (front), 90 from the +X side. |
+| `elevation` | `float` | `30.0` | Elevation (degrees). Positive looks down from above. -89 to 89. |
+| `distance` | `float \| None` | `None` | Distance to the target. If omitted, chosen from the target's size. |
+| `target` | `str \| list[float] \| None` | `None` | Node path to look at (SOP/OBJ) or [x, y, z]. If omitted, the current pivot. |
 
 #### set_viewport_renderer
 
@@ -1076,11 +1190,11 @@ Sets how the viewport draws geometry.
 set_viewport_renderer(name: str | None = None)
 ```
 
-Changes the viewport renderer. Without a name, lists the available ones.
+Changes the viewport renderer. If the name is omitted, lists the available ones.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `name` | `str \| None` | `None` | Renderer name. If omitted, only the current one and the available ones are returned. |
+| `name` | `str \| None` | `None` | Renderer name. If omitted, returns only the current one and the available ones. |
 
 #### list_panes
 
@@ -1109,49 +1223,50 @@ Video tools - bake frames into one video, and put two sources side by side to co
 #### make_video
 
 ```python
-make_video(output: str, source: str | None = None, start: float | None = None, end: float | None = None, fps: float = 24.0, width: int = 1280, height: int = 720, label: str | None = None, font_file: str | None = None, exposure: float = 0.0, crf: int = 18, overwrite: bool = False)
+make_video(output: str, source: str | None = None, start: float | None = None, end: float | None = None, fps: float = 24.0, width: int = 1280, height: int = 720, camera: str | None = None, label: str | None = None, font_file: str | None = None, exposure: float = 0.0, crf: int = 18, overwrite: bool = False)
 ```
 
-Bakes a viewport capture or an image sequence into one video, then reads it back to check it.
+Bakes a camera OpenGL render or an image sequence into one video, then reads it back to verify.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `output` | `str` | required | Video path to write. .mp4 / .mov / .mkv / .webm. Variables such as $HIP are allowed. |
-| `source` | `str \| None` | `None` | Omit for a viewport capture. An image sequence is a path with a frame token, such as `$HIP/render/beauty.$F4.exr` or `.../frame.%04d.png`. Given a video file (.mp4 and so on), it is re-baked with only the label added. |
-| `start` | `float \| None` | `None` | Start frame. For viewport captures, defaults to the playbar start. For sequences, omitting both start and end uses every existing file. |
+| `output` | `str` | required | Video path to write. .mp4 / .mov / .mkv / .webm. Variables such as $HIP can be used. |
+| `source` | `str \| None` | `None` | If omitted, a viewport capture. An image sequence is a path containing a frame token, such as `$HIP/render/beauty.$F4.exr` or `.../frame.%04d.png`. Given a video file (.mp4 and so on), only the label is added and it is re-encoded. |
+| `start` | `float \| None` | `None` | Start frame. For the OpenGL render, defaults to the playbar start. For a sequence, if both start and end are omitted, every existing file is used. |
 | `end` | `float \| None` | `None` | End frame (inclusive). |
 | `fps` | `float` | `24.0` | Frames per second. |
-| `width` | `int` | `1280` | Width in pixels for viewport captures. Sequences keep their original size. |
-| `height` | `int` | `720` | Height in pixels for viewport captures. |
-| `label` | `str \| None` | `None` | Text placed at the top left. Example: "flag loop - after relax" |
-| `font_file` | `str \| None` | `None` | Label font (.ttf/.ttc/.otf). If omitted, English uses ffmpeg's default font; if there is Korean, the OS Korean font is looked up. |
-| `exposure` | `float` | `0.0` | Exposure (stops) added to linear images such as EXR and HDR. Not used for other images. |
-| `crf` | `int` | `18` | Quality. Lower is better and makes larger files. 18 is hard to tell apart by eye. |
+| `width` | `int` | `1280` | Width in pixels of the OpenGL render. Sequences keep their original size. |
+| `height` | `int` | `720` | Height in pixels of the OpenGL render. |
+| `camera` | `str \| None` | `None` | Camera for the OpenGL render. Example: /obj/shot_cam. If omitted, the camera the viewport is looking through (GUI). With no camera, lists the scene's cameras and stops. |
+| `label` | `str \| None` | `None` | Text to put at the top left. Example: "flag loop - after relax" |
+| `font_file` | `str \| None` | `None` | Label font (.ttf/.ttc/.otf). If omitted, ffmpeg's default font for Latin text, or an OS Korean font when the label contains Hangul. |
+| `exposure` | `float` | `0.0` | Exposure (stops) added to linear images such as EXR and HDR. Not applied to other images. |
+| `crf` | `int` | `18` | Quality. Lower is better and gives larger files. At 18 differences are hard to see. |
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 
 #### compare_videos
 
 ```python
-compare_videos(a: str, b: str, output: str, label_a: str | None = 'A', label_b: str | None = 'B', layout: str = 'horizontal', start: float | None = None, end: float | None = None, fps: float = 24.0, size: int | None = None, font_file: str | None = None, exposure: float = 0.0, crf: int = 18, overwrite: bool = False)
+compare_videos(a: str, b: str, output: str, label_a: str | None = 'A', label_b: str | None = 'B', layout: Literal['horizontal', 'vertical'] = 'horizontal', start: float | None = None, end: float | None = None, fps: float = 24.0, size: int | None = None, font_file: str | None = None, exposure: float = 0.0, crf: int = 18, overwrite: bool = False)
 ```
 
-Bakes an A/B comparison video with two sources side by side (or stacked), then reads it back to check it.
+Bakes an A/B comparison video with two sources side by side (or stacked), then reads it back to verify.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `a` | `str` | required | Left (top) source. A video file or an image sequence path with a `$F4`/`%04d` frame token. |
+| `a` | `str` | required | Left (top) source. A video file or an image sequence path with a `$F4` or `%04d` frame token. |
 | `b` | `str` | required | Right (bottom) source. Same format as a. |
 | `output` | `str` | required | Video path to write. .mp4 / .mov / .mkv / .webm. |
-| `label_a` | `str \| None` | `'A'` | Text for a. None or an empty string adds no label. Example: "before" |
-| `label_b` | `str \| None` | `'B'` | Text for b. Example: "after relax x80" |
-| `layout` | `str` | `'horizontal'` | "horizontal" (side by side) or "vertical" (stacked). |
-| `start` | `float \| None` | `None` | Start frame for image sequence sources. Not used for video file sources. All existing files if omitted. |
+| `label_a` | `str \| None` | `'A'` | Text to put on a. An empty string or None adds none. Example: "before" |
+| `label_b` | `str \| None` | `'B'` | Text to put on b. Example: "after relax x80" |
+| `layout` | `Literal['horizontal', 'vertical']` | `'horizontal'` | "horizontal" (side by side) or "vertical" (stacked). |
+| `start` | `float \| None` | `None` | Start frame for image sequence sources. Not used for video file sources. If omitted, every existing file. |
 | `end` | `float \| None` | `None` | End frame (inclusive) for image sequence sources. |
 | `fps` | `float` | `24.0` | Frames per second. Image sequences are read at this rate and the result is written at it. |
-| `size` | `int \| None` | `None` | Common height for horizontal, common width for vertical (pixels). The smaller of the two sources if omitted. |
-| `font_file` | `str \| None` | `None` | Label font (.ttf/.ttc/.otf). If omitted, English uses ffmpeg's default font; if there is Korean, the OS Korean font is looked up. |
+| `size` | `int \| None` | `None` | Common height for horizontal, common width for vertical (pixels). If omitted, the smaller of the two sources. |
+| `font_file` | `str \| None` | `None` | Label font (.ttf/.ttc/.otf). If omitted, ffmpeg's default font for Latin text, or an OS Korean font when the label contains Hangul. |
 | `exposure` | `float` | `0.0` | Exposure (stops) added to linear image sources such as EXR and HDR. |
-| `crf` | `int` | `18` | Quality. Lower is better and makes larger files. |
+| `crf` | `int` | `18` | Quality. Lower is better and gives larger files. |
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 
 ### `visualize`
@@ -1161,19 +1276,19 @@ Tools for attribute visualizers.
 #### visualize_attribute
 
 ```python
-visualize_attribute(attribute: str, label: str, name: str | None = None, geometry_class: str = 'point', color_mode: str = 'attribramped', range_mode: str = 'auto', min_value: float | None = None, max_value: float | None = None)
+visualize_attribute(attribute: str, label: str, name: str | None = None, geometry_class: Literal['vertex', 'point', 'primitive', 'detail', 'auto'] = 'point', color_mode: Literal['attribasis', 'attribramped', 'constant', 'random', 'attribrandom'] = 'attribramped', range_mode: Literal['auto', 'min-max', 'center-width'] = 'auto', min_value: float | None = None, max_value: float | None = None)
 ```
 
-Displays an attribute as colors in the viewport.
+Shows an attribute as color in the viewport.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `attribute` | `str` | required | Attribute name to display. Examples: Cd, density, cluster |
+| `attribute` | `str` | required | Name of the attribute to show. Examples: Cd, density, cluster |
 | `label` | `str` | required | Name shown in the viewport toolbar. Write it in English. |
-| `name` | `str \| None` | `None` | Internal name. The attribute name if omitted. |
-| `geometry_class` | `str` | `'point'` | vertex / point / primitive / detail / auto. Must match the class the attribute actually lives on, or nothing is colored. |
-| `color_mode` | `str` | `'attribramped'` | attribasis (vectors as colors) / attribramped (ramp) / constant / random / attribrandom |
-| `range_mode` | `str` | `'auto'` | auto / min-max / center-width |
+| `name` | `str \| None` | `None` | Internal name. Defaults to the attribute name. |
+| `geometry_class` | `Literal['vertex', 'point', 'primitive', 'detail', 'auto']` | `'point'` | vertex / point / primitive / detail / auto. Must match the class the attribute actually lives on, or no color appears. |
+| `color_mode` | `Literal['attribasis', 'attribramped', 'constant', 'random', 'attribrandom']` | `'attribramped'` | attribasis (vector used directly as color) / attribramped (ramp) / constant / random / attribrandom |
+| `range_mode` | `Literal['auto', 'min-max', 'center-width']` | `'auto'` | auto / min-max / center-width |
 | `min_value` | `float \| None` | `None` | Lower bound when range_mode is min-max. |
 | `max_value` | `float \| None` | `None` | Upper bound when range_mode is min-max. |
 
@@ -1196,7 +1311,7 @@ Turns a visualizer on or off.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | Visualizer name. |
-| `active` | `bool` | `True` | Whether to turn it on or off. |
+| `active` | `bool` | `True` | Whether to turn it on. |
 
 #### remove_visualizer
 
@@ -1204,7 +1319,7 @@ Turns a visualizer on or off.
 remove_visualizer(name: str)
 ```
 
-Deletes a visualizer.
+Removes a visualizer.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1217,57 +1332,70 @@ Tools that look into node types before creating nodes.
 #### list_node_types
 
 ```python
-list_node_types(category: str = 'Sop', pattern: str = '*', include_hidden: bool = False)
+list_node_types(category: str = 'Sop', pattern: str = '*', query: str | None = None, offset: int = 0, limit: int = MAX_TYPES, parent: str | None = None, include_hidden: bool = False, match: QueryMode = 'any')
 ```
 
-Finds the node types available in a category.
+Finds the node types available in a category. Call it first when you do not know which node to use.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `category` | `str` | `'Sop'` | Sop / Object / Dop / Cop / Top / Chop / Driver / Lop / Vop and so on. |
-| `pattern` | `str` | `'*'` | Wildcard over names or labels. Examples: "copy*", "*scatter*" |
-| `include_hidden` | `bool` | `False` | Include hidden and deprecated nodes. |
+| `category` | `str` | `'Sop'` | Sop / Object / Dop / Cop / Top / Chop / Driver / Lop / Vop and so on. If wrong, lists the valid ones. Ignored when parent is given. |
+| `pattern` | `str` | `'*'` | Wildcard on name or label, case-insensitive. |
+| `query` | `str \| None` | `None` | Keywords for what you want to do. Several separated by spaces. |
+| `offset` | `int` | `0` | Index of the first result to return. If truncated, increase offset to see the next page. |
+| `limit` | `int` | `MAX_TYPES` | How many to return at once. At most 200. |
+| `parent` | `str \| None` | `None` | Network path where the node will be created. Example: /obj/geo1 -> Sop |
+| `include_hidden` | `bool` | `False` | Includes hidden and deprecated nodes. |
+| `match` | `QueryMode` | `'any'` | Whether a result must contain any or all of the query keywords. |
 
 #### node_type_info
 
 ```python
-node_type_info(category: str, type_name: str, parm_pattern: str = '*', detailed: bool = False)
+node_type_info(category: str, type_name: str, parm_pattern: str = '*', detailed: bool = False, include_help: HelpPart = 'summary', search: str | None = None)
 ```
 
-Shows a type's parameters, inputs and outputs before creating the node.
+Shows a type's parameters, inputs/outputs and help before creating the node.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `category` | `str` | required | Sop / Object / Dop and so on. |
 | `type_name` | `str` | required | Node type name. Examples: tube, copytopoints::2.0 |
-| `parm_pattern` | `str` | `'*'` | Parameter name wildcard. Several can be given separated by spaces. Example: "rad* height cols". All by default. |
-| `detailed` | `bool` | `False` | True also returns menu items and conditional enable expressions (DisableWhen). |
+| `parm_pattern` | `str` | `'*'` | Parameter name wildcard; several can be separated by spaces. Example: "rad* height cols". Default is all. |
+| `detailed` | `bool` | `False` | If True, also returns menu items, ranges, tooltips and conditional enable expressions (DisableWhen). |
+| `include_help` | `HelpPart` | `'summary'` | none / summary (summary and tags) / parms (parameter descriptions) / inputs (input/output descriptions) / all. |
+| `search` | `str \| None` | `None` | Words to look for in parameter names, labels, folders and help. Several separated by spaces (OR). Examples: "velocity", "substep" |
 
-#### node_type_help
+### `catalog`
+
+Which packs and tools exist - the tool catalogue.
+
+#### list_packs
 
 ```python
-node_type_help(category: str, type_name: str, max_chars: int = 4000)
+list_packs(pack: str | None = None)
 ```
 
-Built-in help text of a node type.
+Lists the loaded tool packs, their tool names and the modules that failed to load.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `category` | `str` | required | Sop / Object / Dop and so on. |
-| `type_name` | `str` | required | Node type name. |
-| `max_chars` | `int` | `4000` | Length to truncate at. |
+| `pack` | `str \| None` | `None` | Only this pack. Example: houdini_mcp_sop. All if omitted. |
+
+#### describe_tool
+
+```python
+describe_tool(name: str)
+```
+
+Shows one tool's full description, argument schema, owning pack and whether it is undoable.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `name` | `str` | required | Tool name. Example: create_node |
 
 ### `scene`
 
 Tools that save and open scene files.
-
-#### scene_path
-
-```python
-scene_path()
-```
-
-Current scene file path and saved state.
 
 #### save_scene
 
@@ -1279,7 +1407,7 @@ Saves the scene.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str \| None` | `None` | Path to save to. The current scene path if omitted. |
+| `path` | `str \| None` | `None` | Path to save to. Defaults to the current scene path. |
 | `overwrite` | `bool` | `False` | True to overwrite an existing file. |
 
 #### load_scene
@@ -1292,8 +1420,8 @@ Opens a scene file.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Path of the .hip / .hipnc / .hiplc to open. |
-| `discard_changes` | `bool` | `False` | Discard unsaved changes and open. |
+| `path` | `str` | required | .hip / .hipnc / .hiplc path to open. |
+| `discard_changes` | `bool` | `False` | Discards unsaved changes and opens. |
 
 #### new_scene
 
@@ -1305,7 +1433,7 @@ Clears the scene and starts fresh.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `discard_changes` | `bool` | `False` | Discard unsaved changes. |
+| `discard_changes` | `bool` | `False` | Discards unsaved changes. |
 
 #### set_frame_range
 
@@ -1319,7 +1447,7 @@ Sets the playbar frame range.
 |---|---|---|---|
 | `start` | `float` | required | Start frame. |
 | `end` | `float` | required | End frame. |
-| `current` | `float \| None` | `None` | Current frame. Left unchanged if omitted. |
+| `current` | `float \| None` | `None` | Current frame. Unchanged if omitted. |
 
 ### `deps`
 
@@ -1328,17 +1456,18 @@ What the scene depends on — listing, collecting, path remapping.
 #### list_dependencies
 
 ```python
-list_dependencies(kinds: Sequence[str] | None = None, missing_only: bool = False, include_outputs: bool = False, limit: int = MAX_LISTED)
+list_dependencies(kinds: Sequence[str] | None = None, missing_only: bool = False, include_outputs: bool = False, limit: int = MAX_LISTED, check: Literal['none', 'portability'] = 'none')
 ```
 
-Lists every external file the scene references and checks whether it actually exists.
+Lists every external file the scene references and checks that each exists. Also judges portability.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `kinds` | `Sequence[str] \| None` | `None` | Filter by hou.fileType name: Geometry / Image / Otl / Usd / Alembic / Fbx / Hip / Directory / Any and so on. All if omitted. ["Image"] for textures only. |
-| `missing_only` | `bool` | `False` | True returns only missing files. |
-| `include_outputs` | `bool` | `False` | True also reports output path parameters. |
+| `kinds` | `Sequence[str] \| None` | `None` | Filters by hou.fileType name: Geometry / Image / Otl / Usd / Alembic / Fbx / Hip / Directory / Any and so on. All if omitted. For textures only, ["Image"]. |
+| `missing_only` | `bool` | `False` | If True, only missing files. |
+| `include_outputs` | `bool` | `False` | If True, output path parameters are included too. |
 | `limit` | `int` | `MAX_LISTED` | Maximum number of entries in the list. Totals cover everything. |
+| `check` | `Literal['none', 'portability']` | `'none'` | none (list only) / portability (portability verdict and how to fix it). |
 
 #### collect_dependencies
 
@@ -1346,15 +1475,15 @@ Lists every external file the scene references and checks whether it actually ex
 collect_dependencies(target_dir: str, kinds: Sequence[str] | None = None, overwrite: bool = False, relink: bool = False, dry_run: bool = True)
 ```
 
-Gathers the files the scene uses into one directory. Optionally makes the scene point there.
+Gathers the files the scene uses into one directory, and optionally points the scene at them.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `target_dir` | `str` | required | Directory to gather into. Created if missing. |
-| `kinds` | `Sequence[str] \| None` | `None` | Filter by hou.fileType name. If omitted, all input references such as images, geometry and HDAs. |
-| `overwrite` | `bool` | `False` | Overwrite when the same name already exists in the target directory. |
-| `relink` | `bool` | `False` | True rewrites the scene's parameters to the new paths after copying. Sequence tokens ($F4, <UDIM>) are preserved. |
-| `dry_run` | `bool` | `True` | True (default) returns only the plan without copying. |
+| `kinds` | `Sequence[str] \| None` | `None` | Filters by hou.fileType name. If omitted, every input reference such as images, geometry and HDAs. |
+| `overwrite` | `bool` | `False` | Overwrites files of the same name already in the target directory. |
+| `relink` | `bool` | `False` | If True, rewrites the scene's parameters to the new paths after copying. Sequence tokens ($F4, <UDIM>) are preserved. |
+| `dry_run` | `bool` | `True` | If True (default), copies nothing and returns only the plan. |
 
 #### remap_paths
 
@@ -1367,26 +1496,9 @@ Replaces part of file reference paths. Used when moving a scene to another machi
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `find` | `str` | required | String to find. Part of a path is enough. |
-| `replace` | `str` | required | String to put in its place. Houdini variables such as $HIP can be used as is. |
-| `kinds` | `Sequence[str] \| None` | `None` | Filter by hou.fileType name. All if omitted. |
-| `dry_run` | `bool` | `True` | True (default) returns only the plan without changing anything. |
-
-### `portability`
-
-What to check before handing a scene over — portability checks.
-
-#### validate_scene
-
-```python
-validate_scene(include_outputs: bool = False, limit: int = MAX_LISTED)
-```
-
-Decides whether a scene can move to another machine. Catches missing files and baked-in paths.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `include_outputs` | `bool` | `False` | True also judges output path parameters. |
-| `limit` | `int` | `MAX_LISTED` | Maximum number of entries in the problem list. |
+| `replace` | `str` | required | Replacement string. Houdini variables such as $HIP can be used as-is. |
+| `kinds` | `Sequence[str] \| None` | `None` | Filters by hou.fileType name. All if omitted. |
+| `dry_run` | `bool` | `True` | If True (default), changes nothing and returns only the plan. |
 
 ### `takes`
 
@@ -1395,10 +1507,14 @@ Tools for takes.
 #### list_takes
 
 ```python
-list_takes()
+list_takes(name: str | None = None)
 ```
 
-Lists every take in the scene and which one is currently active.
+Lists the scene's takes and which one is current. Given a name, shows the parameters that take holds.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `name` | `str \| None` | `None` | Take name. When given, returns the parameters (node, name, value) held in that take. |
 
 #### create_take
 
@@ -1411,8 +1527,8 @@ Creates a take.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | New take name, in English. Example: "night_lighting" |
-| `parent` | `str \| None` | `None` | Parent take name. The current take if omitted. |
-| `set_current` | `bool` | `True` | Switch to this take after creating it. |
+| `parent` | `str \| None` | `None` | Parent take name. Defaults to the current take. |
+| `set_current` | `bool` | `True` | Switches to this take after creating it. |
 
 #### set_current_take
 
@@ -1420,7 +1536,7 @@ Creates a take.
 set_current_take(name: str)
 ```
 
-Changes the active take.
+Changes the current take.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1437,7 +1553,7 @@ Deletes a take. Parameter values that existed only in that take are lost.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | Name of the take to delete. |
-| `recurse` | `bool` | `False` | Also delete child takes. |
+| `recurse` | `bool` | `False` | Also deletes child takes. |
 
 #### take_include
 
@@ -1445,26 +1561,14 @@ Deletes a take. Parameter values that existed only in that take are lost.
 take_include(name: str, path: str, parms: list[str] | None = None, include: bool = True)
 ```
 
-Decides which parameters vary separately in this take.
+Chooses which parameters vary separately in this take.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | Take name. |
 | `path` | `str` | required | Node path. |
-| `parms` | `list[str] \| None` | `None` | Parameter names to include. All non-default parameters if omitted. |
-| `include` | `bool` | `True` | False removes what was included. |
-
-#### take_includes
-
-```python
-take_includes(name: str)
-```
-
-Shows which parameters this take includes.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `name` | `str` | required | Take name. |
+| `parms` | `list[str] \| None` | `None` | Names of the parameters to include. If omitted, every non-default parameter. |
+| `include` | `bool` | `True` | If False, removes them from the take again. |
 
 ### `diagnose`
 
@@ -1476,7 +1580,7 @@ Tools that find out what went wrong.
 node_errors(path: str)
 ```
 
-Reads the errors and warnings of one node.
+Reads one node's errors and warnings.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1485,53 +1589,43 @@ Reads the errors and warnings of one node.
 #### find_error_nodes
 
 ```python
-find_error_nodes(root: str = '/obj', depth: int = 3)
+find_error_nodes(root: str = '/', depth: int = 4)
 ```
 
-Finds nodes with errors or warnings in a scope.
+Finds nodes with errors or warnings within a range. Call it first when the scene looks wrong and you do not know where.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `root` | `str` | `'/obj'` | Path to start scanning from. |
-| `depth` | `int` | `3` | How many levels of sub-networks to follow. |
+| `root` | `str` | `'/'` | Path to start scanning from. Examples: "/", "/obj/castle", "/stage" |
+| `depth` | `int` | `4` | How many levels of subnetworks to follow. |
 
 #### cook_node
 
 ```python
-cook_node(path: str, force: bool = False)
+cook_node(path: str, force: bool = False, cook: bool = True)
 ```
 
-Cooks a node to confirm it actually computes.
+Cooks a node to confirm it actually computes. With cook=False, only reads the cook state without cooking.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `force` | `bool` | `False` | Recook even nodes that are already cooked. |
-
-#### cook_status
-
-```python
-cook_status(path: str)
-```
-
-Whether a node has cooked, how long it took, and whether it is time dependent.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Node path. |
+| `force` | `bool` | `False` | Recooks even nodes that are already cooked. |
+| `cook` | `bool` | `True` | If False, does not cook and only reads the current state (cook count, time taken, errors). |
 
 #### delete_unused
 
 ```python
-delete_unused(parent: str, keep: list[str] | None = None)
+delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = True)
 ```
 
-Deletes nodes that do not lead to an output.
+Finds nodes that do not contribute to the result and deletes them when dry_run=False. By default it only lists them.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | required | Network path to clean up. |
-| `keep` | `list[str] \| None` | `None` | Node names to always keep. |
+| `parent` | `str` | required | Network path to clean up. Example: /obj/castle |
+| `keep` | `list[str] \| None` | `None` | Names of nodes to always keep. |
+| `dry_run` | `bool` | `True` | If True (default), deletes nothing and returns only the list. Check it, then call again with False. |
 
 ### `anim`
 
@@ -1543,7 +1637,7 @@ Tools that put expressions and keyframes on parameters.
 get_expression(path: str, name: str)
 ```
 
-Reads the expression on a parameter.
+Reads the expression set on a parameter.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1553,7 +1647,7 @@ Reads the expression on a parameter.
 #### set_expression
 
 ```python
-set_expression(path: str, name: str, expression: str, language: str = 'hscript')
+set_expression(path: str, name: str, expression: str, language: Language = 'hscript')
 ```
 
 Sets an expression on a parameter.
@@ -1563,7 +1657,7 @@ Sets an expression on a parameter.
 | `path` | `str` | required | Node path. |
 | `name` | `str` | required | Parameter name. |
 | `expression` | `str` | required | Expression string. |
-| `language` | `str` | `'hscript'` | hscript or python. |
+| `language` | `Language` | `'hscript'` | hscript or python. |
 
 #### clear_expression
 
@@ -1571,30 +1665,26 @@ Sets an expression on a parameter.
 clear_expression(path: str, name: str, keep_value: bool = True)
 ```
 
-Removes a parameter's expression and returns it to a plain value.
+Removes a parameter's expression and keyframes and returns it to a plain value. **Key animation is deleted too.**
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
 | `name` | `str` | required | Parameter name. |
-| `keep_value` | `bool` | `True` | Keep the value the expression last produced. |
+| `keep_value` | `bool` | `True` | Keeps the value the expression produced at the current frame. |
 
-#### set_keyframe
+#### set_keyframes
 
 ```python
-set_keyframe(path: str, name: str, frame: float, value: float | None = None, expression: str | None = None, interpolation: str = 'cubic')
+set_keyframes(path: str, keys: list[dict[str, Any]])
 ```
 
-Sets a keyframe on a parameter.
+Sets several keyframes at once. Multiple parameters and frames are grouped into one Undo.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `name` | `str` | required | Parameter name. |
-| `frame` | `float` | required | Frame number. |
-| `value` | `float \| None` | `None` | Key value. |
-| `expression` | `str \| None` | `None` | Expression to set instead of a value. |
-| `interpolation` | `str` | `'cubic'` | constant / linear / cubic / bezier / ease and so on. |
+| `keys` | `list[dict[str, Any]]` | required | Key list. At most 500. parm and frame are required in each entry. |
 
 #### get_keyframes
 
@@ -1602,7 +1692,7 @@ Sets a keyframe on a parameter.
 get_keyframes(path: str, name: str)
 ```
 
-Keyframe list of a parameter.
+A parameter's keyframe list.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1615,7 +1705,7 @@ Keyframe list of a parameter.
 delete_keyframes(path: str, name: str, start: float | None = None, end: float | None = None)
 ```
 
-Deletes keyframes. Only that span if a range is given.
+Deletes keyframes. Given a range, only that span.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1630,7 +1720,7 @@ Deletes keyframes. Only that span if a range is given.
 list_animated_parms(path: str)
 ```
 
-Finds parameters on a node that have keyframes or expressions.
+Finds the parameters on a node that have keyframes or expressions.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -1646,21 +1736,9 @@ Escape hatch for what the tools cannot do.
 run_python(code: str, comment: str)
 ```
 
-Runs Python inside Houdini. Use only when no dedicated tool can do it.
+Runs Python inside Houdini. Use it only when no dedicated tool can do the job.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `code` | `str` | required | Python code to run. |
-| `comment` | `str` | required | What is done and why. Logged together with the code. Required. |
-
-#### run_hscript
-
-```python
-run_hscript(command: str)
-```
-
-Runs HScript commands.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `command` | `str` | required | One or more lines of HScript. |
+| `comment` | `str` | required | What it does and why. Logged together with the code. Required. |

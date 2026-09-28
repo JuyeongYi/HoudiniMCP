@@ -298,7 +298,7 @@ def assign_texture(
             주면 파일이 용도에 맞는지(채널 수·비트뎁스·컬러스페이스) 판정한다.
             비우면 판정하지 않는다.
         colorspace: mtlximage 의 filecolorspace 에 걸 값. 비우면 건드리지 않는다.
-            쓸 수 있는 값은 list_color_spaces(node=...) 로 본다. 데이터 맵(scalar,
+            쓸 수 있는 값은 list_color_spaces(path=...) 로 본다. 데이터 맵(scalar,
             normal)은 Raw 계열이어야 한다.
         name: 만들 텍스처 노드 이름. 역할이 드러나게, 영어로. 비우면
             "<to_input>_tex" 로 짓는다.

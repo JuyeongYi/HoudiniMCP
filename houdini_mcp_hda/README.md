@@ -9,9 +9,9 @@ English: [README.en.md](README.en.md)
 | 항목 | 값 |
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_hda.json` |
-| requires | `houdini_mcp`, `houdini_mcp_base` |
-| 툴 | 19개 |
-| 모듈 (`TOOL_MODULES`) | `create`, `interface`, `sections`, `manage`, `vcs`, `check` |
+| requires | `houdini_mcp` |
+| 툴 | 24개 |
+| 모듈 (`TOOL_MODULES`) | `create`, `interface`, `edit_loop`, `sections`, `manage`, `vcs`, `check` |
 
 ## 개요
 
@@ -20,17 +20,19 @@ HDA 저작·관리 툴 팩 — 서브넷을 디지털 에셋으로 굽고, 인�
 설치하고, 버전 관리한다.
 
     create      서브넷 → HDA, 정의 복사
-    interface   HDA **정의**의 파라미터 인터페이스 — 추가·승격·삭제·재배치
+    interface   HDA **정의**의 파라미터 인터페이스 — 추가·승격·수정·삭제·재배치
+    edit_loop   내용물 편집 루프 — 서브넷 묶기, 잠금 해제, 정의에 다시 굽기
     sections    정의 안의 섹션 — PythonModule, OnCreated 등 콜백 스크립트
-    manage      설치·해제·리로드·조회
+    manage      설치·해제·리로드·조회·Tab 메뉴/입력 개수 옵션
     vcs         Git 친화 디렉토리로 펼치고 다시 접기
-    check       인스턴스를 실제로 놓고 쿡해서 검증
+    check       인스턴스를 실제로 놓고 쿡해서 검증(입력 와이어링 포함)
 
 `houdini_mcp_base` 의 parmedit 과 경계가 다르다. 거기는 **노드 인스턴스 하나**에
 스페어 파라미터를 붙인다(그 노드에만 남는다). 여기는 **HDA 정의**의 인터페이스를
 고친다(그 타입의 모든 인스턴스가 함께 바뀌고 .hda 파일에 저장된다).
 
-파라미터 템플릿을 만드는 일은 base 의 `parmtemplate` 헬퍼를 그대로 쓴다.
+파라미터 템플릿을 만드는 일은 이 팩의 `parmtemplate` 헬퍼가 한다(base 에서 복사했다 -
+팩은 서로 import 하지 않는다).
 DialogScript 문자열을 손으로 조립하지 않는다.
 
 여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
@@ -50,6 +52,10 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`promote_parm`](#promote_parm) | `interface` | 내부 노드의 파라미터를 HDA 인터페이스로 끌어올리고 식으로 묶는다. | ✓ |
 | [`remove_hda_parm`](#remove_hda_parm) | `interface` | HDA 인터페이스에서 파라미터나 폴더를 뗀다. | ✓ |
 | [`reorder_hda_parms`](#reorder_hda_parms) | `interface` | HDA 인터페이스의 최상위 항목 순서를 바꾼다. | ✓ |
+| [`edit_hda_parm`](#edit_hda_parm) | `interface` | 이미 있는 HDA 인터페이스 파라미터를 제자리에서 고친다. | ✓ |
+| [`collapse_to_subnet`](#collapse_to_subnet) | `edit_loop` | 여러 노드를 서브넷 하나로 묶는다. HDA 를 굽기 전 준비 단계. | ✓ |
+| [`set_hda_editable`](#set_hda_editable) | `edit_loop` | HDA 인스턴스의 내용물 잠금을 풀거나 되돌린다. | ✓ |
+| [`save_hda_contents`](#save_hda_contents) | `edit_loop` | 잠금을 푼 인스턴스의 내용물을 정의에 굽고 .hda 파일에 저장한다. | ✓ |
 | [`hda_sections`](#hda_sections) | `sections` | HDA 정의 안의 섹션을 나열한다. 크기와 언어, 내용 앞부분까지. |  |
 | [`get_hda_section`](#get_hda_section) | `sections` | 섹션 하나의 내용을 통째로 읽는다. |  |
 | [`set_hda_section`](#set_hda_section) | `sections` | 섹션 내용을 쓰고 .hda 파일에 저장한다. 없으면 만든다. | ✓ |
@@ -59,6 +65,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`reload_hda`](#reload_hda) | `manage` | .hda 파일을 디스크에서 다시 읽는다. 씬의 인스턴스가 새 정의로 갱신된다. | ✓ |
 | [`list_installed_hdas`](#list_installed_hdas) | `manage` | 이 세션에 설치된 HDA 라이브러리와 그 안의 에셋들을 나열한다. |  |
 | [`hda_info`](#hda_info) | `manage` | HDA 정의 하나를 자세히 읽는다 — 메타데이터·옵션·섹션·인스턴스까지. |  |
+| [`set_hda_options`](#set_hda_options) | `manage` | 이미 있는 HDA 정의의 메타데이터를 고친다. `create_hda` 는 구울 때만 이걸 정했다. | ✓ |
 | [`expand_hda`](#expand_hda) | `vcs` | .hda 파일을 디렉토리로 펼친다. Git 에 올릴 수 있는 모양으로. | ✓ |
 | [`collapse_hda`](#collapse_hda) | `vcs` | 펼쳐 둔 디렉토리를 다시 .hda 파일로 접는다. | ✓ |
 | [`validate_hda`](#validate_hda) | `check` | HDA 를 실제로 인스턴스화하고 쿡해서 동작하는지 확인한다. 임시 노드는 지운다. | ✓ |
@@ -127,7 +134,7 @@ HDA 정의의 파라미터 인터페이스를 폴더까지 펼쳐 읽는다.
 #### add_hda_parm
 
 ```python
-add_hda_parm(target: str, kind: str, name: str, label: str, size: int = 1, default: Any = None, min_value: float | None = None, max_value: float | None = None, menu_items: list[str] | None = None, menu_labels: list[str] | None = None, string_type: str = 'regular', help_text: str | None = None, folder: list[str] | None = None)
+add_hda_parm(target: str, kind: Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator'], name: str, label: str, size: int = 1, default: Any = None, min_value: float | None = None, max_value: float | None = None, menu_items: list[str] | None = None, menu_labels: list[str] | None = None, string_type: Literal['regular', 'file', 'node', 'node_list'] = 'regular', help_text: str | None = None, folder: list[str] | None = None, disable_when: str | None = None, hide_when: str | None = None, script_callback: str | None = None, script_callback_language: Literal['python', 'hscript'] = 'python')
 ```
 
 HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에 저장한다.
@@ -135,7 +142,7 @@ HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
-| `kind` | `str` | 필수 | float / int / string / toggle / menu / button / ramp_float / ramp_color / separator. |
+| `kind` | `Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator']` | 필수 | float / int / string / toggle / menu / button / ramp_float / ramp_color / separator. |
 | `name` | `str` | 필수 | 내부 이름. 식과 set_parms 가 쓴다. 예: wall_height |
 | `label` | `str` | 필수 | UI 에 뜨는 이름. 영어로. 예: "Wall Height" |
 | `size` | `int` | `1` | 성분 수. float/int/string 에만 의미가 있다. |
@@ -144,9 +151,13 @@ HDA 정의의 인터페이스에 파라미터를 새로 붙이고 .hda 파일에
 | `max_value` | `float \| None` | `None` | 슬라이더 최댓값. |
 | `menu_items` | `list[str] \| None` | `None` | menu 종류일 때 고를 값들. |
 | `menu_labels` | `list[str] \| None` | `None` | 그 값들의 표시 이름. |
-| `string_type` | `str` | `'regular'` | string 종류일 때 regular / file / node / node_list. |
+| `string_type` | `Literal['regular', 'file', 'node', 'node_list']` | `'regular'` | string 종류일 때 regular / file / node / node_list. |
 | `help_text` | `str \| None` | `None` | 파라미터 툴팁. 영어로. |
 | `folder` | `list[str] \| None` | `None` | 넣을 폴더 경로. 예: ["Controls"]. 없으면 만든다. |
+| `disable_when` | `str \| None` | `None` | 비활성 조건식. 예: `{ usefile == 0 }` |
+| `hide_when` | `str \| None` | `None` | 숨김 조건식. 예: `{ mode != 1 }` |
+| `script_callback` | `str \| None` | `None` | 값이 바뀌거나(대부분 종류) 눌렸을 때(button) 돌릴 스크립트. |
+| `script_callback_language` | `Literal['python', 'hscript']` | `'python'` | script_callback 의 언어. python / hscript. |
 
 #### promote_parm
 
@@ -192,6 +203,73 @@ HDA 인터페이스의 최상위 항목 순서를 바꾼다.
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
 | `order` | `list[str]` | 필수 | 최상위 항목 이름들을 원하는 순서로. 예: ["size", "controls"] |
 
+#### edit_hda_parm
+
+```python
+edit_hda_parm(target: str, name: str, label: str | None = None, default: Any = None, min_value: float | None = None, max_value: float | None = None, disable_when: str | None = None, hide_when: str | None = None, help_text: str | None = None, script_callback: str | None = None, script_callback_language: Literal['python', 'hscript'] = 'python')
+```
+
+이미 있는 HDA 인터페이스 파라미터를 제자리에서 고친다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
+| `name` | `str` | 필수 | 고칠 파라미터의 내부 이름. 벡터는 튜플 이름으로(예: size, t 는 안 됨). |
+| `label` | `str \| None` | `None` | 새 라벨. 영어로. 생략하면 그대로 둔다. |
+| `default` | `Any` | `None` | 새 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다. 생략하면 그대로 둔다. |
+| `min_value` | `float \| None` | `None` | 새 슬라이더 최솟값. float/int 만 받는다. |
+| `max_value` | `float \| None` | `None` | 새 슬라이더 최댓값. float/int 만 받는다. |
+| `disable_when` | `str \| None` | `None` | 비활성 조건식. 예: `{ usefile == 0 }` |
+| `hide_when` | `str \| None` | `None` | 숨김 조건식. 예: `{ mode != 1 }` |
+| `help_text` | `str \| None` | `None` | 새 툴팁. 영어로. |
+| `script_callback` | `str \| None` | `None` | 새 콜백 스크립트. |
+| `script_callback_language` | `Literal['python', 'hscript']` | `'python'` | script_callback 의 언어. python / hscript. |
+
+### `edit_loop`
+
+HDA 인스턴스의 잠금을 풀어 내용물을 고치고, 다시 정의에 굽는 편집 루프.
+
+#### collapse_to_subnet
+
+```python
+collapse_to_subnet(paths: list[str], name: str, comment: str)
+```
+
+여러 노드를 서브넷 하나로 묶는다. HDA 를 굽기 전 준비 단계.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `paths` | `list[str]` | 필수 | 묶을 노드들의 경로. 같은 부모 네트워크 안이어야 한다. |
+| `name` | `str` | 필수 | 새 서브넷 노드 이름. 역할이 드러나게. |
+| `comment` | `str` | 필수 | 이 서브넷이 무엇을 묶는지. 영어로. |
+
+#### set_hda_editable
+
+```python
+set_hda_editable(path: str, editable: bool)
+```
+
+HDA 인스턴스의 내용물 잠금을 풀거나 되돌린다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `path` | `str` | 필수 | HDA 인스턴스의 노드 경로. |
+| `editable` | `bool` | 필수 | True 면 편집을 허용한다(잠금 해제). False 면 정의에 맞춰 되돌리고 잠근다(저장 안 한 편집은 사라진다). |
+
+#### save_hda_contents
+
+```python
+save_hda_contents(path: str, note: str, relock: bool = True)
+```
+
+잠금을 푼 인스턴스의 내용물을 정의에 굽고 .hda 파일에 저장한다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `path` | `str` | 필수 | 편집을 푼 HDA 인스턴스의 노드 경로. |
+| `note` | `str` | 필수 | 이번에 무엇을 왜 고쳤는지. 영어로. 정의 코멘트는 그대로 두고 결과에만 담긴다. |
+| `relock` | `bool` | `True` | True 면 저장한 뒤 인스턴스를 다시 잠근다. False 면 계속 편집할 수 있게 풀어 둔다. |
+
 ### `sections`
 
 HDA 정의 안의 섹션 — 콜백 스크립트와 헬프를 읽고 쓴다.
@@ -224,7 +302,7 @@ get_hda_section(target: str, name: str)
 #### set_hda_section
 
 ```python
-set_hda_section(target: str, name: str, contents: str, language: str = 'python')
+set_hda_section(target: str, name: str, contents: str, language: Literal['python', 'hscript', 'text'] = 'python')
 ```
 
 섹션 내용을 쓰고 .hda 파일에 저장한다. 없으면 만든다.
@@ -232,9 +310,9 @@ set_hda_section(target: str, name: str, contents: str, language: str = 'python')
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
-| `name` | `str` | 필수 | 섹션 이름. 예: PythonModule, OnCreated, Help |
+| `name` | `str` | 필수 | 섹션 이름. 예: PythonModule, OnCreated, Help. 알려진 이름은 EVENT_SECTIONS 를 보세요. |
 | `contents` | `str` | 필수 | 넣을 내용. 스크립트라면 영어 주석으로 쓴다. |
-| `language` | `str` | `'python'` | python / hscript / text. text 는 스크립트가 아닌 섹션. |
+| `language` | `Literal['python', 'hscript', 'text']` | `'python'` | python / hscript / text. text 는 스크립트가 아닌 섹션. |
 
 #### remove_hda_section
 
@@ -316,6 +394,25 @@ HDA 정의 하나를 자세히 읽는다 — 메타데이터·옵션·섹션·�
 |---|---|---|---|
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름 (Sop/ns::brick_maker::1.0). |
 
+#### set_hda_options
+
+```python
+set_hda_options(target: str, preferred: bool | None = None, hidden: bool | None = None, tab_submenu: list[str] | None = None, min_inputs: int | None = None, max_inputs: int | None = None, label: str | None = None, icon: str | None = None)
+```
+
+이미 있는 HDA 정의의 메타데이터를 고친다. `create_hda` 는 구울 때만 이걸 정했다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름. |
+| `preferred` | `bool \| None` | `None` | True 면 같은 이름의 여러 버전 중 이 정의를 기본으로 쓴다. |
+| `hidden` | `bool \| None` | `None` | True 면 Tab 메뉴에서 숨긴다. False 면 보이게 한다. |
+| `tab_submenu` | `list[str] \| None` | `None` | Tab 메뉴 하위 경로. 예: ["Krafton", "Walls"]. 빈 목록을 주면 최상위에 둔다. |
+| `min_inputs` | `int \| None` | `None` | 최소 입력 개수. |
+| `max_inputs` | `int \| None` | `None` | 최대 입력 개수. |
+| `label` | `str \| None` | `None` | Tab 메뉴/노드 헤더에 뜨는 이름. 영어로. `create_hda` 의 label 과 같은 자리(`setDescription`)다. |
+| `icon` | `str \| None` | `None` | 아이콘 이름. 예: SOP_box |
+
 ### `vcs`
 
 HDA 를 Git 이 다룰 수 있는 디렉토리로 펼치고 다시 접는다.
@@ -355,7 +452,7 @@ collapse_hda(directory: str, file_path: str, install: bool = True)
 #### validate_hda
 
 ```python
-validate_hda(target: str, parms: dict[str, Any] | None = None, frame: float | None = None)
+validate_hda(target: str, parms: dict[str, Any] | None = None, frame: float | None = None, inputs: list[str] | None = None, test_input: Literal['box', 'grid'] | None = None)
 ```
 
 HDA 를 실제로 인스턴스화하고 쿡해서 동작하는지 확인한다. 임시 노드는 지운다.
@@ -365,3 +462,5 @@ HDA 를 실제로 인스턴스화하고 쿡해서 동작하는지 확인한다. 
 | `target` | `str` | 필수 | HDA 인스턴스의 노드 경로거나 노드 타입 이름 (Sop/ns::brick_maker::1.0). |
 | `parms` | `dict[str, Any] \| None` | `None` | 쿡하기 전에 걸어 볼 파라미터. 예: {"size": 2.0} |
 | `frame` | `float \| None` | `None` | 검증할 프레임. 생략하면 현재 프레임. |
+| `inputs` | `list[str] \| None` | `None` | 인스턴스에 물릴 입력들의 노드 경로. 인덱스 순서대로. Sop 은 다른 네트워크의 노드라도 임시 object_merge 로 끌어온다. |
+| `test_input` | `Literal['box', 'grid'] \| None` | `None` | 즉석 테스트 지오메트리. box / grid. Sop 카테고리에서만 쓴다. inputs 와 같이 주면 안 된다 — 하나만 고르세요. |

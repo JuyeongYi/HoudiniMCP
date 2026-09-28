@@ -8,8 +8,8 @@
 
 | Item | Value |
 |---|---|
-| Package JSON | `packages/houdini_mcp_jev_judge.json` |
-| requires | `houdini_mcp`, `houdini_mcp_base` |
+| Package JSON | `packages/houdini_mcp_jev_judge.json.example` |
+| requires | `houdini_mcp` |
 | Tools | 4 |
 | Modules (`TOOL_MODULES`) | `query`, `lookup` |
 
@@ -56,10 +56,10 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`ask_noul`](#ask_noul) | `query` | Asks yes/no questions about facts you already measured and returns the probability of yes for each. Several at once. |  |
-| [`ask_choice`](#ask_choice) | `query` | Picks one of the options you define, over facts you already measured, and returns the distribution. |  |
-| [`ask_score`](#ask_score) | `query` | Measures degree along levels you describe and returns a position on them with the distribution. |  |
-| [`suggest_node_type`](#suggest_node_type) | `lookup` | Describe the job and it picks the node type that does it, out of candidates that exist in this installation. |  |
+| [`ask_noul`](#ask_noul) | `query` | Asks yes/no questions grounded in measured facts and gets the probability of "yes". Several at once. |  |
+| [`ask_choice`](#ask_choice) | `query` | Has one of a fixed set of options chosen, grounded in measured facts, and gets the probability distribution. |  |
+| [`ask_score`](#ask_score) | `query` | Measures a degree, grounded in measured facts, and gets the position on the scale and the probability distribution. |  |
+| [`suggest_node_type`](#suggest_node_type) | `lookup` | Describe what you want to do and it picks, from candidates, the node type that does it. |  |
 
 ## Details by module
 
@@ -73,13 +73,13 @@ Opens the three answer types of TypeSafe (System One) as a tool each.
 ask_noul(state: dict[str, Any] | str, questions: list[str], model: str | None = None)
 ```
 
-Asks yes/no questions about facts you already measured and returns the probability of yes for each. Several at once.
+Asks yes/no questions grounded in measured facts and gets the probability of "yes". Several at once.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. Example: {"frame_brightness": [...], "shot_intent": "..."} |
-| `questions` | `list[str]` | required | Questions answerable with a single yes or no, in English, up to 16. They cannot see one another, so each has to read on its own. Example: ["Compare frame 12 in `frame_brightness` with the frames around it. Is it an unintended flicker: a jump `shot_intent` does not call for?"] |
-| `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
+| `state` | `dict[str, Any] \| str` | required | Grounds for the judgment. Holds only values we have already measured. With several parts, give a named object and say what the key names are. Example: {"frame_brightness": [...], "shot_intent": "..."} |
+| `questions` | `list[str]` | required | Questions answered yes or no, in English. At most 16. They cannot see each other, so each must read on its own. Example: ["Compare frame 12 in `frame_brightness` with the frames around it. Is it an unintended flicker: a jump `shot_intent` does not call for?"] |
+| `model` | `str \| None` | `None` | Model name to use. SDK default if omitted. |
 
 #### ask_choice
 
@@ -87,14 +87,14 @@ Asks yes/no questions about facts you already measured and returns the probabili
 ask_choice(state: dict[str, Any] | str, questions: list[str], options: dict[str, str], model: str | None = None)
 ```
 
-Picks one of the options you define, over facts you already measured, and returns the distribution.
+Has one of a fixed set of options chosen, grounded in measured facts, and gets the probability distribution.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. |
-| `questions` | `list[str]` | required | What to pick, in English, up to 16. Each question points at what in `state` the pick is based on. |
-| `options` | `dict[str, str]` | required | {"option name": "what that option means"}, two or more, written in English and shared by every question in the call. Example: {"looks_intended": "The statistics match the described shot.", "too_dark": "Darker than the shot intends.", "blown_out": "Brighter than the shot intends, up to clipped highlights."} |
-| `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
+| `state` | `dict[str, Any] \| str` | required | Grounds for the judgment. Holds only values we have already measured. |
+| `questions` | `list[str]` | required | What to choose, in English. At most 16. Each question points to what in state to look at when choosing. |
+| `options` | `dict[str, str]` | required | {"option name": "what that option means"}, two or more. Written in English and shared by all questions. Example: {"looks_intended": "The statistics match the described shot.", "too_dark": "Darker than the shot intends.", "blown_out": "Brighter than the shot intends, up to clipped highlights."} |
+| `model` | `str \| None` | `None` | Model name to use. SDK default if omitted. |
 
 #### ask_score
 
@@ -102,14 +102,14 @@ Picks one of the options you define, over facts you already measured, and return
 ask_score(state: dict[str, Any] | str, questions: list[str], levels: list[str], model: str | None = None)
 ```
 
-Measures degree along levels you describe and returns a position on them with the distribution.
+Measures a degree, grounded in measured facts, and gets the position on the scale and the probability distribution.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `state` | `dict[str, Any] \| str` | required | The evidence for the judgement; only values we already measured. Use a named object when it has several parts, and let the key say what the data is. |
-| `questions` | `list[str]` | required | The degrees to measure, in English, up to 16. Example: ["How much rework does this render need before a shot review?"] |
-| `levels` | `list[str]` | required | Descriptions from the lowest level to the highest, two or more, in English and shared by every question in the call. Example: ["Nothing to fix: the frames can be used as they are.", "Cosmetic: one or two frames need a re-render.", "The exposure of the whole sequence has to be redone.", "Unusable: the pixels are broken or nothing was rendered."] |
-| `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
+| `state` | `dict[str, Any] \| str` | required | Grounds for the judgment. Holds only values we have already measured. |
+| `questions` | `list[str]` | required | What degree to measure, in English. At most 16. Example: ["How much rework does this render need before a shot review?"] |
+| `levels` | `list[str]` | required | Descriptions from the lowest level to the highest, two or more. Written in English and shared by all questions. Example: ["Nothing to fix: the frames can be used as they are.", "Cosmetic: one or two frames need a re-render.", "The exposure of the whole sequence has to be redone.", "Unusable: the pixels are broken or nothing was rendered."] |
+| `model` | `str \| None` | `None` | Model name to use. SDK default if omitted. |
 
 ### `lookup`
 
@@ -121,13 +121,13 @@ Tools that pick from candidates - Houdini node type names cannot be guessed.
 suggest_node_type(description: str, category: str = 'Sop', pattern: str | None = None, candidates: list[str] | None = None, limit: int = MAX_CANDIDATES, model: str | None = None)
 ```
 
-Describe the job and it picks the node type that does it, out of candidates that exist in this installation.
+Describe what you want to do and it picks, from candidates, the node type that does it.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `description` | `str` | required | The job to do, in English. Example: "scatter points on a surface" |
-| `category` | `str` | `'Sop'` | Node category: Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top. |
-| `pattern` | `str \| None` | `None` | String that narrows the candidates; kept when it appears in the name or the label. Example: "fracture" |
-| `candidates` | `list[str] \| None` | `None` | Candidate type names given directly. Overrides pattern. Example: ["scatter", "scatterandalign", "copytopoints"] A versioned type can be given by its base name (`boolean` -> `boolean::2.0`). Names this installation does not have are dropped and reported in `unknown_candidates`. |
-| `limit` | `int` | `MAX_CANDIDATES` | Maximum number of candidates. Up to 60. |
-| `model` | `str \| None` | `None` | Model name to use. The SDK default if omitted. |
+| `description` | `str` | required | What you want to do, in English. Example: "break a mesh into pieces for a rigid body destruction" |
+| `category` | `str` | `'Sop'` | Node category. Sop / Object / Dop / Cop / Lop / Chop / Vop / Driver / Top. |
+| `pattern` | `str \| None` | `None` | String that narrows the candidates. Kept if contained in the name or label. Example: "fracture" |
+| `candidates` | `list[str] \| None` | `None` | Candidate type names given directly. When given, pattern is ignored. Example: ["scatter", "scatterandalign", "copytopoints"] For versioned types the base name is enough (`boolean` -> `boolean::2.0`). Names not in this installation are dropped and reported as `unknown_candidates`. |
+| `limit` | `int` | `MAX_CANDIDATES` | Upper limit on candidates. At most 60. |
+| `model` | `str \| None` | `None` | Model name to use. SDK default if omitted. |
