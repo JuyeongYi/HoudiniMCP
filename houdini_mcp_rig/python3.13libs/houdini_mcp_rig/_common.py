@@ -144,12 +144,12 @@ def build(
     parms: dict[str, Any] | None = None,
     extra_inputs: Sequence[hou.SopNode | None | tuple[hou.SopNode, int]] = (),
     source_output: int = 0,
-    display: bool = True,
+    display: bool = False,
 ) -> hou.SopNode:
     """입력 SOP 옆에 노드를 만들어 잇는다.
 
-    코멘트를 달고 네트워크 뷰에 보이게 하며, 디스플레이/렌더 플래그를 새 노드로
-    옮긴다. 새 노드가 체인의 끝이 되기 때문이다.
+    코멘트를 달고 네트워크 뷰에 보이게 한다. 디스플레이/렌더 플래그는 display=True
+    일 때만 새 노드로 옮긴다 - 기본은 지금 보이는 노드를 그대로 둔다.
 
     출력이 여럿인 노드(fbxcharacterimport, rigmatchpose 등)는 `source_output` 과
     `extra_inputs` 의 `(노드, 출력 번호)` 로 어느 출력을 이을지 고른다.

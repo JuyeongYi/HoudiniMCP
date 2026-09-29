@@ -350,7 +350,9 @@ def _parm_entry(parm: apex.Parm) -> dict[str, Any]:
 
 @tool()
 @undoable("Build FK rig graph")
-def build_fk_rig(skeleton: str, comment: str, name: str | None = None) -> dict[str, Any]:
+def build_fk_rig(skeleton: str, comment: str, name: str | None = None,
+    display: bool = False,
+) -> dict[str, Any]:
     """스켈레톤에서 APEX FK 리그 그래프를 만든다 — `apex::buildfkgraph` 노드 래퍼다.
 
     `apex::buildfkgraph` 가 조인트마다 `TransformObject` 콜백 노드를 놓고
@@ -365,6 +367,8 @@ def build_fk_rig(skeleton: str, comment: str, name: str | None = None) -> dict[s
             (create_skeleton 이나 kinefx::rigdoctor 를 거친 것).
         comment: 이 리그가 무엇인지 영어로. 예: FK rig for test tube character
         name: 노드 이름. 생략하면 Houdini 가 정한다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     skeleton_node = require_sop(skeleton)
@@ -382,6 +386,7 @@ def build_fk_rig(skeleton: str, comment: str, name: str | None = None) -> dict[s
         comment,
         name=name,
         extra_inputs=(skeleton_node,),
+        display=display,
     )
 
     geo = geometry_of(node)
@@ -413,7 +418,8 @@ def build_fk_rig(skeleton: str, comment: str, name: str | None = None) -> dict[s
 @tool()
 @undoable("Apply APEX script")
 def apex_script_apply(
-    path: str, code: str, comment: str, name: str | None = None
+    path: str, code: str, comment: str, name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그래프를 돌려준다.
 
@@ -432,6 +438,8 @@ def apex_script_apply(
         code: APEX 스크립트 코드 전체. 기존 코드를 대체한다.
         comment: 이 스크립트가 무엇을 하는지 영어로. 예: Add IK solver to arm chain
         name: 새로 만들 때의 노드 이름. 역할이 드러나게 짓는다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     target = hou.node(path)
@@ -446,7 +454,7 @@ def apex_script_apply(
         node = target
         set_comment(node, comment)
     elif isinstance(target, hou.SopNode):
-        node = build(target, SCRIPT_SOP, comment, name=name)
+        node = build(target, SCRIPT_SOP, comment, name=name, display=display)
         created = True
     elif target.childTypeCategory() == hou.sopNodeTypeCategory():
         node = target.createNode(SCRIPT_SOP, node_name=name)

@@ -232,6 +232,7 @@ def create_wrangle(
     attrib_types: dict[str, VexType] | None = None,
     create_channel_parms: bool = True,
     channel_values: dict[str, Any] | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파일해 본다.
 
@@ -240,9 +241,9 @@ def create_wrangle(
 
     만든 뒤에는 쿡해서 결과(점·프리미티브 수, 노드 에러, 쓴 어트리뷰트의
     min/max/mean)를 함께 돌려준다. 입력을 연결했다면 코드가 읽는 어트리뷰트가
-    실제로 있는지도 대조한다. SOP 카테고리면 display/render 플래그를 옮기고
-    네트워크에서 좋은 자리로 옮긴다 - 만들고 나서 바로 찍는 뷰포트 캡처가 이
-    노드를 보여주게 하기 위해서다.
+    실제로 있는지도 대조한다. 네트워크에서 좋은 자리로 옮긴다. 표시 플래그는
+    display=True 일 때만 이 노드로 옮긴다(SOP 만 해당) - 기본은 지금 보이는 노드를
+    그대로 둔다. 만든 직후 뷰포트로 이 노드를 보고 싶으면 display=True 를 준다.
 
     name 은 무엇을 하는지 드러나게 짓는다. attribwrangle1 같은 기본 이름은
     나중에 그래프를 읽을 수 없게 만든다. 좋은 예: scatter_noise,
@@ -275,6 +276,8 @@ def create_wrangle(
             예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로,
             타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이
             invalid_values 로 알린다.
+        display: True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 만). 기본 False - 지금
+            보이는 노드를 바꾸지 않는다.
     """
     if not comment or not comment.strip():
         raise ValueError(
@@ -347,7 +350,7 @@ def create_wrangle(
         node.destroy()
         raise
 
-    if node.type().category().name() == "Sop":
+    if display and node.type().category().name() == "Sop":
         node.setDisplayFlag(True)
         node.setRenderFlag(True)
     node.moveToGoodPosition()

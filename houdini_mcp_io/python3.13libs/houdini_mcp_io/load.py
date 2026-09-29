@@ -343,6 +343,7 @@ def import_geometry(
     file_path: str,
     comment: str,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다.
 
@@ -370,6 +371,8 @@ def import_geometry(
         file_path: 읽을 파일 경로. $HIP 같은 Houdini 변수를 써도 된다.
         comment: 이 노드가 왜 있는지 영어로. 씬을 여는 사람이 읽는다.
         name: 노드 이름. 생략하면 Houdini 가 짓는다. 역할이 드러나게 지으세요.
+        display: 기존 SOP 네트워크에 넣을 때 True 면 표시·렌더 플래그를 리더로 옮긴다. 기본
+            False. parent 가 /obj 라 새 geo 를 만들 때는 늘 표시한다.
     """
     require_comment(comment)
     parent_node = require_node(parent)
@@ -417,8 +420,11 @@ def import_geometry(
     for parm_name, value in READER_SETUP.get(sop_type, {}).items():
         reader.parm(parm_name).set(value)
     set_comment(reader, comment)
-    reader.setDisplayFlag(True)
-    reader.setRenderFlag(True)
+    # 새로 만든 geo 안에는 보던 노드가 없으니 늘 표시한다. 기존 SOP 네트워크에 넣을 때는
+    # display=True 일 때만 옮긴다 - 사용자가 걸어 둔 표시 노드를 빼앗지 않는다.
+    if display or container is not None:
+        reader.setDisplayFlag(True)
+        reader.setRenderFlag(True)
     try:
         reader.moveToGoodPosition()
     except hou.Error:

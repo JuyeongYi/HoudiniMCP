@@ -160,6 +160,7 @@ def skeleton_to_motionclip(
     comment: str,
     frame_range: Sequence[float] | None = None,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """애니메이션 스켈레톤을 MotionClip 으로 굽는다(kinefx::motionclip) 그리고 요약한다.
 
@@ -175,6 +176,8 @@ def skeleton_to_motionclip(
         frame_range: [start, end] 또는 [start, end, step]. step 이 1 이 아니면 샘플
             레이트를 씬 fps / step 으로 건다.
         name: 노드 이름. 생략하면 Houdini 가 정한다. 역할이 드러나게 짓는다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     source = require_sop(path)
@@ -194,7 +197,7 @@ def skeleton_to_motionclip(
                 f"않고 멈춥니다. [start, end] 를 주세요."
             )
 
-    node = build(source, "kinefx::motionclip", comment, name=name)
+    node = build(source, "kinefx::motionclip", comment, name=name, display=display)
     node.parm("useframerange").set(1)
     _output.set_values(node, {"framerange1": frames[0], "framerange2": frames[1]})
     if abs(frames[2] - 1.0) > 1e-9:

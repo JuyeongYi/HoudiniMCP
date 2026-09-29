@@ -139,9 +139,28 @@ def main() -> int:
     out["group"] = group["group"]
 
     # --- 복사 -------------------------------------------------------------
+    display_before_copy = network.displayNode().path()
     copied = run("copy_to_points", source=sphere["path"], target=oriented["path"],
                  comment="Scatter cutters on wall points", name="copy_cutters")
     out["copy_to_points"] = {"inputs": copied["inputs"], "after": copied["after"]}
+    # 기본값(display=False)은 사용자가 보던 노드를 그대로 둔다.
+    out["display_kept_by_default"] = network.displayNode().path() == display_before_copy
+
+    # --- 합치기 -------------------------------------------------------------
+    colored = network.createNode("color", "cd_only_on_sphere")
+    colored.setFirstInput(hou.node(sphere["path"]))
+    merged = run("merge_sops", inputs=[colored.path(), box["path"]],
+                 comment="Merge sphere and box", name="merge_parts", display=True)
+    out["merge"] = {
+        "inputs": [i["path"] for i in merged["inputs"]],
+        "points": merged["after"]["points"],
+        "sum_points": merged["before"]["points"],
+        "mismatch": [(m["class"], m["name"], m["missing_in"]) for m in merged["attribute_mismatch"]],
+        "is_display": hou.node(merged["path"]).isDisplayFlagSet(),
+    }
+    out["merge_cross_network_message"] = _message(
+        call["merge_sops"], inputs=[box["path"], "/obj"], comment="bad merge",
+    )
 
     # --- UV ---------------------------------------------------------------
     projected = run("uv_project", path=bevel["path"], comment="Project wall UVs",
@@ -156,7 +175,7 @@ def main() -> int:
 
     # --- 루프 블록 ----------------------------------------------------------
     pieces = run("create_loop_block", path=box["path"], comment="Per face loop",
-                 kind="pieces", name="face_loop")
+                 kind="pieces", name="face_loop", display=True)
     pieces_end_is_display = hou.node(pieces["loop"]["end"]).isDisplayFlagSet()
     feedback = run("create_loop_block", path=box["path"], comment="Repeat three times",
                    kind="feedback", iterations=3, name="grow_loop")

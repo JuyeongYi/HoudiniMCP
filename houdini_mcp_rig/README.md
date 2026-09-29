@@ -88,7 +88,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 #### create_skeleton
 
 ```python
-create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None)
+create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None, display: bool = False)
 ```
 
 조인트 목록으로 KineFX 스켈레톤을 만든다.
@@ -99,6 +99,7 @@ create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, nam
 | `joints` | `Sequence[dict[str, Any]]` | 필수 | 조인트 목록. 각각 다음 키를 갖는다. name     - 조인트 이름 (영어). 반드시 유일해야 한다. position - 월드 위치 [x, y, z]. parent   - 부모 조인트 이름. 루트는 생략하거나 null. |
 | `comment` | `str` | 필수 | 이 스켈레톤이 무엇인지 영어로. 예: Three joint test skeleton |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### skeleton_info
 
@@ -144,7 +145,7 @@ joint_info(path: str, joint: str)
 #### pose_joints
 
 ```python
-pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None, space: Literal['local', 'world'] = 'local')
+pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None, space: Literal['local', 'world'] = 'local', display: bool = False)
 ```
 
 조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다.
@@ -156,6 +157,7 @@ pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str 
 | `comment` | `str` | 필수 | 이 포즈가 무엇인지 영어로. 예: Bend elbow 45 degrees |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 pose. 역할이 드러나게 짓는다. |
 | `space` | `Literal['local', 'world']` | `'local'` | local 또는 world. 위 설명 참고. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### compare_poses
 
@@ -179,7 +181,7 @@ compare_poses(path: str, reference: str, limit: int = 20, mapping: dict[str, str
 #### capture_skin
 
 ```python
-capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, method: Literal['proximity', 'biharmonic'] = 'proximity', max_influences: int = 4, dropoff: float | None = None, normalize: bool = True)
+capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, method: Literal['proximity', 'biharmonic'] = 'proximity', max_influences: int = 4, dropoff: float | None = None, normalize: bool = True, display: bool = False)
 ```
 
 메시를 스켈레톤에 붙이고, 붙은 결과를 통계로 돌려준다.
@@ -194,6 +196,7 @@ capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, me
 | `max_influences` | `int` | `4` | 점 하나에 붙일 조인트 수 상한. |
 | `dropoff` | `float \| None` | `None` | 거리 감쇠. 생략하면 노드 기본값. |
 | `normalize` | `bool` | `True` | 웨이트 합을 1로 맞출지. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### weight_stats
 
@@ -238,7 +241,7 @@ joint_influence(path: str, joint: str, limit: int = 20)
 #### deform_skin
 
 ```python
-deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name: str | None = None)
+deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 스킨을 포즈에 맞춰 디폼하고, 실제로 움직였는지 측정해서 돌려준다.
@@ -250,11 +253,12 @@ deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name
 | `animated_pose` | `str` | 필수 | 목표 포즈 스켈레톤 SOP 경로. |
 | `comment` | `str` | 필수 | 무엇을 디폼하는지 영어로. 예: Deform body to bent elbow pose |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### fix_weights
 
 ```python
-fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float | None = None, max_influences: int | None = None, smooth_iterations: int = 0, smooth_strength: float = 0.5, name: str | None = None)
+fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float | None = None, max_influences: int | None = None, smooth_iterations: int = 0, smooth_strength: float = 0.5, name: str | None = None, display: bool = False)
 ```
 
 스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다.
@@ -269,6 +273,7 @@ fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float 
 | `smooth_iterations` | `int` | `0` | 이웃 평균을 몇 번 반복할지. 0 이면 스무딩하지 않는다. 최대 50. |
 | `smooth_strength` | `float` | `0.5` | 한 번에 이웃 쪽으로 섞는 비율. 0~1. 기본 0.5. |
 | `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 fix_weights. 역할이 드러나게 짓는다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 ### `apexgraph`
 
@@ -332,7 +337,7 @@ APEX 콜백 또는 서브그래프 하나의 시그니처 — 입력·출력 이
 #### build_fk_rig
 
 ```python
-build_fk_rig(skeleton: str, comment: str, name: str | None = None)
+build_fk_rig(skeleton: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 스켈레톤에서 APEX FK 리그 그래프를 만든다 — `apex::buildfkgraph` 노드 래퍼다.
@@ -342,11 +347,12 @@ build_fk_rig(skeleton: str, comment: str, name: str | None = None)
 | `skeleton` | `str` | 필수 | 스켈레톤 SOP 경로. transform 어트리뷰트가 있어야 한다 (create_skeleton 이나 kinefx::rigdoctor 를 거친 것). |
 | `comment` | `str` | 필수 | 이 리그가 무엇인지 영어로. 예: FK rig for test tube character |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### apex_script_apply
 
 ```python
-apex_script_apply(path: str, code: str, comment: str, name: str | None = None)
+apex_script_apply(path: str, code: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그래프를 돌려준다.
@@ -357,6 +363,7 @@ APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그�
 | `code` | `str` | 필수 | APEX 스크립트 코드 전체. 기존 코드를 대체한다. |
 | `comment` | `str` | 필수 | 이 스크립트가 무엇을 하는지 영어로. 예: Add IK solver to arm chain |
 | `name` | `str \| None` | `None` | 새로 만들 때의 노드 이름. 역할이 드러나게 짓는다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 ### `character`
 
@@ -365,7 +372,7 @@ FBX 캐릭터를 들여오고 내보낸다.
 #### import_character
 
 ```python
-import_character(fbx_file: str, comment: str, parent: str = '/obj', name: str | None = None, animation_file: str | None = None)
+import_character(fbx_file: str, comment: str, parent: str = '/obj', name: str | None = None, animation_file: str | None = None, display: bool = False)
 ```
 
 FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오고 세 출력을 검증한다.
@@ -377,6 +384,7 @@ FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오�
 | `parent` | `str` | `'/obj'` | 만들 곳. /obj 면 geo 노드를 새로 만들고, geo 노드 경로면 그 안에 만든다. |
 | `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 파일 이름에서 딴다. 역할이 드러나게 짓는다. |
 | `animation_file` | `str \| None` | `None` | 애니메이션을 다른 .fbx 에서 가져올 때 그 경로. 생략하면 fbx_file 의 애니메이션을 쓴다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 rest 출력 널로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. parent 가 /obj 라 새 geo 를 만들 때는 그 안에 보던 노드가 없으므로 늘 표시한다. |
 
 #### export_character_fbx
 
@@ -416,7 +424,7 @@ MotionClip 을 요약한다 — 샘플 수, 프레임 범위, 루트 이동, 가
 #### skeleton_to_motionclip
 
 ```python
-skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | None = None, name: str | None = None)
+skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | None = None, name: str | None = None, display: bool = False)
 ```
 
 애니메이션 스켈레톤을 MotionClip 으로 굽는다(kinefx::motionclip) 그리고 요약한다.
@@ -427,6 +435,7 @@ skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | N
 | `comment` | `str` | 필수 | 이 클립이 무엇인지 영어로. 예: Walk cycle clip for retarget |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. step 이 1 이 아니면 샘플 레이트를 씬 fps / step 으로 건다. |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. 역할이 드러나게 짓는다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 ### `retarget`
 
@@ -435,7 +444,7 @@ skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | N
 #### retarget_skeleton
 
 ```python
-retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str] | None = None, name: str | None = None)
+retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str] | None = None, name: str | None = None, display: bool = False)
 ```
 
 원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다.
@@ -447,6 +456,7 @@ retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str
 | `comment` | `str` | 필수 | 이 리타깃이 무엇인지 영어로. 예: Retarget mocap kicks onto hero |
 | `mapping` | `dict[str, str] \| None` | `None` | {대상 조인트: 원본 조인트}. 생략하면 같은 이름, 그다음 네임스페이스· 대소문자·기호를 무시한 이름으로 짝을 짓는다. 체계가 다르면 반드시 준다. |
 | `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 retarget. 역할이 드러나게 짓는다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### retarget_report
 

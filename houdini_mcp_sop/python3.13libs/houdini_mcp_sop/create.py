@@ -74,15 +74,16 @@ def _require_network(parent: str) -> hou.Node:
     return node
 
 
-def _finish(node: hou.SopNode, comment: str) -> dict[str, Any]:
-    """만든 생성 노드를 마무리하고 결과 통계를 붙인다."""
+def _finish(node: hou.SopNode, comment: str, display: bool = False) -> dict[str, Any]:
+    """만든 생성 노드를 마무리하고 결과 통계를 붙인다. display=True 면 표시 플래그를 옮긴다."""
     set_comment(node, comment)
     try:
         node.moveToGoodPosition()
     except hou.Error:
         pass
-    node.setDisplayFlag(True)
-    node.setRenderFlag(True)
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
 
     geo = geometry_of(node)
     return {
@@ -114,6 +115,7 @@ def create_primitive(
         "tetrahedron", "cube", "octahedron", "icosahedron", "dodecahedron",
         "soccerball", "teapot",
     ] = "cube",
+    display: bool = False,
 ) -> dict[str, Any]:
     """기본 도형 SOP 을 만들고 쿡해서 결과 통계를 돌려준다.
 
@@ -139,6 +141,8 @@ def create_primitive(
             points. 셰이프가 지원하지 않는 값이면 쓸 수 있는 값을 알려 준다.
         platonic_solid: shape="platonic" 일 때만. tetrahedron / cube /
             octahedron / icosahedron / dodecahedron / soccerball / teapot.
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     require_comment(comment)
     if shape not in _SHAPES:
@@ -188,7 +192,7 @@ def create_primitive(
         rx, ry, rz = vec3(rotate, (0.0, 0.0, 0.0))
         set_parms(node, {"rx": rx, "ry": ry, "rz": rz})
 
-    return _finish(node, comment)
+    return _finish(node, comment, display=display)
 
 
 @tool()
@@ -201,6 +205,7 @@ def create_curve(
     name: str | None = None,
     closed: bool = False,
     curve_type: Literal["poly", "nurbs", "bezier"] = "poly",
+    display: bool = False,
 ) -> dict[str, Any]:
     """점 목록으로 곡선을 만든다.
 
@@ -218,6 +223,8 @@ def create_curve(
         name: 노드 이름. 역할이 드러나게. 예: tower_profile, path_spine
         closed: 시작점과 끝점을 이을지.
         curve_type: poly / nurbs / bezier.
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     require_comment(comment)
     if curve_type not in _CURVE_TYPES:
@@ -244,7 +251,7 @@ def create_curve(
 
     to_type = _CURVE_TYPES[curve_type]
     if to_type is None:
-        return _finish(node, comment)
+        return _finish(node, comment, display=display)
 
     # Add SOP 은 폴리곤만 만든다. NURBS/Bezier 는 Convert 를 붙인다.
     node.setName(f"{node.name()}_points", unique_name=True)
@@ -252,7 +259,7 @@ def create_curve(
     convert = network.createNode("convert", node_name=name)
     convert.setFirstInput(node)
     convert.parm("totype").set(to_type)
-    return _finish(convert, comment)
+    return _finish(convert, comment, display=display)
 
 
 @tool()
@@ -267,6 +274,7 @@ def copy_to_points(
     pack: bool = False,
     pivot: Literal["origin", "centroid"] = "centroid",
     use_target_orientation: bool = True,
+    display: bool = False,
 ) -> dict[str, Any]:
     """소스 지오메트리를 타깃의 각 점에 복사한다.
 
@@ -284,6 +292,8 @@ def copy_to_points(
         pivot: origin / centroid. 소스의 어디를 점에 맞출지.
         use_target_orientation: 타깃 점의 N/up/orient 어트리뷰트로 회전할지.
             orient 는 create_attribute(attrib_type="vector4") 로 심는다.
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source_node, source_geo = _geometry_pair(source, "source")
     target_node, target_geo = _geometry_pair(target, "target")
@@ -322,9 +332,101 @@ def copy_to_points(
         node.moveToGoodPosition()
     except hou.Error:
         pass
-    node.setDisplayFlag(True)
-    node.setRenderFlag(True)
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
     return report(node, before, extra={"inputs": inputs})
+
+
+@tool()
+@undoable("Merge SOPs")
+@rollback_on_error("inputs")
+def merge_sops(
+    inputs: list[str],
+    comment: str,
+    name: str | None = None,
+    display: bool = False,
+) -> dict[str, Any]:
+    """여러 SOP 을 하나로 합친다(Merge SOP). 입력마다 개수와, 입력 사이에 어긋나는 어트리뷰트를 알려 준다.
+
+    Merge 는 어떤 입력에만 있는 어트리뷰트를 다른 입력 쪽에서는 기본값(0, 빈 문자열)으로
+    채운다. Houdini 는 이것을 "attribute mismatch" 경고로만 알리므로, 여기서 어느 입력에
+    어떤 어트리뷰트가 없는지 `attribute_mismatch` 로 짚어 준다. 색(Cd)이 한 입력에만 있으면
+    나머지가 검게 나오는 것이 흔한 예다.
+
+    입력은 모두 같은 네트워크 안에 있어야 한다. 순서가 곧 입력 번호다. 나중에 입력을 더
+    붙이려면 connect_nodes 로 이 노드의 다음 입력 번호에 잇는다.
+
+    Args:
+        inputs: 합칠 SOP 경로들. 순서대로 0, 1, 2 ... 번 입력이 된다. 한 개 이상.
+            예: ["/obj/house/walls", "/obj/house/roof"]
+        comment: 무엇을 왜 합치는지. 필수. 영어로. 예: "Final assembly of the house"
+        name: 노드 이름. 역할이 드러나게. 예: merge_house
+        display: True 면 표시·렌더 플래그를 이 merge 로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다. 최종 조립 노드라면 True 를 준다.
+    """
+    if not inputs:
+        raise ValueError("inputs 가 비어 있습니다. 합칠 SOP 경로를 한 개 이상 주세요.")
+    nodes: list[hou.SopNode] = []
+    geos: list[Any] = []
+    for index, path in enumerate(inputs):
+        node, geo = _geometry_pair(path, f"inputs[{index}]")
+        nodes.append(node)
+        geos.append(geo)
+    network = nodes[0].parent()
+    strays = [n.path() for n in nodes if n.parent() != network]
+    if strays:
+        raise ValueError(
+            f"inputs 가 한 네트워크 안에 있지 않습니다. {network.path()} 밖의 것: "
+            f"{', '.join(strays)}. 같은 geo 안의 SOP 만 합칠 수 있습니다 - 다른 오브젝트의 "
+            f"지오메트리는 Object Merge SOP(create_node node_type='object_merge')으로 먼저 가져오세요."
+        )
+
+    require_comment(comment)
+    node = network.createNode("merge", node_name=name)
+    for index, source in enumerate(nodes):
+        node.setInput(index, source)
+    set_comment(node, comment)
+    try:
+        node.moveToGoodPosition()
+    except hou.Error:
+        pass
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
+
+    before = {
+        key: sum(snapshot(geo)[key] for geo in geos) for key in ("points", "prims", "vertices")
+    }
+    listed = [
+        {"path": n.path(), "comment": n.comment(), "points": g.pointCount(), "prims": g.primCount()}
+        for n, g in zip(nodes, geos)
+    ]
+    return report(
+        node,
+        before,
+        extra={"inputs": listed, "attribute_mismatch": _attribute_mismatch(nodes, geos)},
+    )
+
+
+def _attribute_mismatch(nodes: list[hou.SopNode], geos: list[Any]) -> list[dict[str, Any]]:
+    """입력 일부에만 있는 어트리뷰트. Merge 가 나머지 입력 쪽을 기본값으로 채우는 것들이다."""
+    if len(geos) < 2:
+        return []
+    classes = {
+        "point": lambda g: g.pointAttribs(),
+        "prim": lambda g: g.primAttribs(),
+        "vertex": lambda g: g.vertexAttribs(),
+        "detail": lambda g: g.globalAttribs(),
+    }
+    found: list[dict[str, Any]] = []
+    for klass, attribs_of in classes.items():
+        present = [{a.name() for a in attribs_of(geo)} for geo in geos]
+        for attr in sorted(set().union(*present)):
+            missing = [nodes[i].path() for i, names in enumerate(present) if attr not in names]
+            if missing:
+                found.append({"class": klass, "name": attr, "missing_in": missing})
+    return found
 
 
 def _geometry_pair(path: str, label: str) -> tuple[hou.SopNode, Any]:

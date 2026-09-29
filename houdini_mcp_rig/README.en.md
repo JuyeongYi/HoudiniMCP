@@ -88,7 +88,7 @@ Create skeletons, read them and set poses.
 #### create_skeleton
 
 ```python
-create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None)
+create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None, display: bool = False)
 ```
 
 Creates a KineFX skeleton from a list of joints.
@@ -99,6 +99,7 @@ Creates a KineFX skeleton from a list of joints.
 | `joints` | `Sequence[dict[str, Any]]` | required | Joint list. Each entry has these keys. name     - joint name (English). Must be unique. position - world position [x, y, z]. parent   - parent joint name. Omit or null for the root. |
 | `comment` | `str` | required | What this skeleton is, in English. Example: Three joint test skeleton |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### skeleton_info
 
@@ -144,7 +145,7 @@ One joint in detail — hierarchy path, world position, rotation matrix, childre
 #### pose_joints
 
 ```python
-pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None, space: Literal['local', 'world'] = 'local')
+pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None, space: Literal['local', 'world'] = 'local', display: bool = False)
 ```
 
 Rotates or moves joints. Descendants follow through FK.
@@ -156,6 +157,7 @@ Rotates or moves joints. Descendants follow through FK.
 | `comment` | `str` | required | What this pose is, in English. Example: Bend elbow 45 degrees |
 | `name` | `str \| None` | `None` | Node name. pose if omitted. Choose a name that shows its role. |
 | `space` | `Literal['local', 'world']` | `'local'` | local or world. See above. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### compare_poses
 
@@ -179,7 +181,7 @@ Create, read and apply skin weights.
 #### capture_skin
 
 ```python
-capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, method: Literal['proximity', 'biharmonic'] = 'proximity', max_influences: int = 4, dropoff: float | None = None, normalize: bool = True)
+capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, method: Literal['proximity', 'biharmonic'] = 'proximity', max_influences: int = 4, dropoff: float | None = None, normalize: bool = True, display: bool = False)
 ```
 
 Attaches a mesh to a skeleton and returns statistics on the result.
@@ -194,6 +196,7 @@ Attaches a mesh to a skeleton and returns statistics on the result.
 | `max_influences` | `int` | `4` | Upper limit on joints attached to one point. |
 | `dropoff` | `float \| None` | `None` | Distance falloff. Node default if omitted. |
 | `normalize` | `bool` | `True` | Whether to make the weights sum to 1. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### weight_stats
 
@@ -238,7 +241,7 @@ Shows which points one joint pulls and how much.
 #### deform_skin
 
 ```python
-deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name: str | None = None)
+deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 Deforms a skin to a pose and returns a measurement of whether it actually moved.
@@ -250,11 +253,12 @@ Deforms a skin to a pose and returns a measurement of whether it actually moved.
 | `animated_pose` | `str` | required | Target pose skeleton SOP path. |
 | `comment` | `str` | required | What is being deformed, in English. Example: Deform body to bent elbow pose |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### fix_weights
 
 ```python
-fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float | None = None, max_influences: int | None = None, smooth_iterations: int = 0, smooth_strength: float = 0.5, name: str | None = None)
+fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float | None = None, max_influences: int | None = None, smooth_iterations: int = 0, smooth_strength: float = 0.5, name: str | None = None, display: bool = False)
 ```
 
 Fixes skin weights — smoothing, pruning small weights, limiting influences, normalizing to 1. Returns before/after summaries.
@@ -269,6 +273,7 @@ Fixes skin weights — smoothing, pruning small weights, limiting influences, no
 | `smooth_iterations` | `int` | `0` | How many times to repeat neighbor averaging. 0 means no smoothing. At most 50. |
 | `smooth_strength` | `float` | `0.5` | Fraction blended towards neighbors per iteration. 0-1. Default 0.5. |
 | `name` | `str \| None` | `None` | Node name prefix. fix_weights if omitted. Choose a name that shows its role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 ### `apexgraph`
 
@@ -332,7 +337,7 @@ The signature of one APEX callback or subgraph — input/output names and types,
 #### build_fk_rig
 
 ```python
-build_fk_rig(skeleton: str, comment: str, name: str | None = None)
+build_fk_rig(skeleton: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 Builds an APEX FK rig graph from a skeleton — a wrapper around the `apex::buildfkgraph` node.
@@ -342,11 +347,12 @@ Builds an APEX FK rig graph from a skeleton — a wrapper around the `apex::buil
 | `skeleton` | `str` | required | Skeleton SOP path. It must have a transform attribute (one that went through create_skeleton or kinefx::rigdoctor). |
 | `comment` | `str` | required | What this rig is, in English. Example: FK rig for test tube character |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### apex_script_apply
 
 ```python
-apex_script_apply(path: str, code: str, comment: str, name: str | None = None)
+apex_script_apply(path: str, code: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 Writes code into an APEX Script SOP, compiles it, and returns the errors and the resulting graph.
@@ -357,6 +363,7 @@ Writes code into an APEX Script SOP, compiles it, and returns the errors and the
 | `code` | `str` | required | The whole APEX Script code. Replaces the existing code. |
 | `comment` | `str` | required | What this script does, in English. Example: Add IK solver to arm chain |
 | `name` | `str \| None` | `None` | Node name when creating one. Choose a name that shows its role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 ### `character`
 
@@ -365,7 +372,7 @@ Brings FBX characters in and exports them.
 #### import_character
 
 ```python
-import_character(fbx_file: str, comment: str, parent: str = '/obj', name: str | None = None, animation_file: str | None = None)
+import_character(fbx_file: str, comment: str, parent: str = '/obj', name: str | None = None, animation_file: str | None = None, display: bool = False)
 ```
 
 Brings an FBX character (skin + skeleton + animation) into KineFX and verifies the three outputs.
@@ -377,6 +384,7 @@ Brings an FBX character (skin + skeleton + animation) into KineFX and verifies t
 | `parent` | `str` | `'/obj'` | Where to create it. For /obj a new geo node is created; for a geo node path it is created inside. |
 | `name` | `str \| None` | `None` | Node name prefix. Derived from the file name if omitted. Choose a name that shows its role. |
 | `animation_file` | `str \| None` | `None` | Path of another .fbx to take the animation from. If omitted, fbx_file's animation is used. |
+| `display` | `bool` | `False` | True moves the display/render flags to the rest output null. Default False - the node you are looking at stays displayed. When parent is /obj a new geo is created and, having nothing else in it, is always displayed. |
 
 #### export_character_fbx
 
@@ -416,7 +424,7 @@ Summarizes a MotionClip — sample count, frame range, root travel, the joints t
 #### skeleton_to_motionclip
 
 ```python
-skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | None = None, name: str | None = None)
+skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | None = None, name: str | None = None, display: bool = False)
 ```
 
 Bakes an animated skeleton into a MotionClip (kinefx::motionclip) and summarizes it.
@@ -427,6 +435,7 @@ Bakes an animated skeleton into a MotionClip (kinefx::motionclip) and summarizes
 | `comment` | `str` | required | What this clip is, in English. Example: Walk cycle clip for retarget |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. If step is not 1, the sample rate is set to scene fps / step. |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. Choose a name that shows its role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 ### `retarget`
 
@@ -435,7 +444,7 @@ Retargeting — moves one skeleton's animation onto another skeleton and measure
 #### retarget_skeleton
 
 ```python
-retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str] | None = None, name: str | None = None)
+retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str] | None = None, name: str | None = None, display: bool = False)
 ```
 
 Builds a KineFX retarget chain that moves a source skeleton's animation onto a target skeleton.
@@ -447,6 +456,7 @@ Builds a KineFX retarget chain that moves a source skeleton's animation onto a t
 | `comment` | `str` | required | What this retarget is, in English. Example: Retarget mocap kicks onto hero |
 | `mapping` | `dict[str, str] \| None` | `None` | {target joint: source joint}. If omitted, pairs by same name, then by name ignoring namespace, case and symbols. Required when the naming schemes differ. |
 | `name` | `str \| None` | `None` | Node name prefix. retarget if omitted. Choose a name that shows its role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False - the node you are looking at stays displayed. |
 
 #### retarget_report
 

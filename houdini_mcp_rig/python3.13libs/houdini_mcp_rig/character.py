@@ -114,6 +114,7 @@ def import_character(
     parent: str = "/obj",
     name: str | None = None,
     animation_file: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오고 세 출력을 검증한다.
 
@@ -138,12 +139,20 @@ def import_character(
         name: 노드 이름 앞머리. 생략하면 파일 이름에서 딴다. 역할이 드러나게 짓는다.
         animation_file: 애니메이션을 다른 .fbx 에서 가져올 때 그 경로. 생략하면
             fbx_file 의 애니메이션을 쓴다.
+        display: True 면 표시·렌더 플래그를 rest 출력 널로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다. parent 가 /obj 라 새 geo 를 만들 때는 그 안에 보던 노드가
+            없으므로 늘 표시한다.
     """
     require_comment(comment)
     raw = _require_file(fbx_file, "FBX")
     anim_raw = _require_file(animation_file, "애니메이션 FBX") if animation_file else None
     base = _node_name(name or _output.expand(raw).stem)
 
+    # /obj 를 주면 _sop_container 가 새 geo 를 만든다 - 그 안에는 사용자가 보던 노드가 없다.
+    parent_node = hou.node(parent)
+    fresh_container = (
+        parent_node is not None and parent_node.childTypeCategory() == hou.objNodeTypeCategory()
+    )
     network = _sop_container(parent, base, comment)
     importer = network.createNode(IMPORTER, node_name=f"{base}_import")
     set_comment(importer, comment)
@@ -182,7 +191,7 @@ def import_character(
             f"{comment.strip()} ({label})",
             name=f"{base}_{role}",
             source_output=index,
-            display=index == display_index,
+            display=(display or fresh_container) and index == display_index,
         )
 
     report: dict[str, Any] = {

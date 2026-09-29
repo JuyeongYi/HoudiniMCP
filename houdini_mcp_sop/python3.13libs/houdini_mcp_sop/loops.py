@@ -56,6 +56,7 @@ def create_loop_block(
     piece_attrib: str | None = None,
     piece_class: Literal["prim", "point"] = "prim",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """루프 블록(Block Begin/End 짝 + 메타데이터 노드)을 만들어 입력 SOP 뒤에 잇는다.
 
@@ -85,6 +86,8 @@ def create_loop_block(
         piece_class: pieces 일 때 조각 단위. prim / point.
         name: 노드 이름 접두어. <name>_begin, <name>_end, <name>_meta 가 된다.
             생략하면 foreach / repeat / foreach_count. 예: rock_pieces
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     require_comment(comment)
     if kind not in _KINDS:
@@ -144,8 +147,9 @@ def create_loop_block(
             node.moveToGoodPosition()
         except hou.Error:
             pass
-    end.setDisplayFlag(True)
-    end.setRenderFlag(True)
+    if display:
+        end.setDisplayFlag(True)
+        end.setRenderFlag(True)
 
     result = report(end, before)
     result["loop"] = {

@@ -199,7 +199,7 @@ probe_file(file_path: str, detail: bool = False)
 #### import_geometry
 
 ```python
-import_geometry(parent: str, file_path: str, comment: str, name: str | None = None)
+import_geometry(parent: str, file_path: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다.
@@ -210,6 +210,7 @@ import_geometry(parent: str, file_path: str, comment: str, name: str | None = No
 | `file_path` | `str` | 필수 | 읽을 파일 경로. $HIP 같은 Houdini 변수를 써도 된다. |
 | `comment` | `str` | 필수 | 이 노드가 왜 있는지 영어로. 씬을 여는 사람이 읽는다. |
 | `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 짓는다. 역할이 드러나게 지으세요. |
+| `display` | `bool` | `False` | 기존 SOP 네트워크에 넣을 때 True 면 표시·렌더 플래그를 리더로 옮긴다. 기본 False. parent 가 /obj 라 새 geo 를 만들 때는 늘 표시한다. |
 
 #### import_fbx
 

@@ -59,6 +59,7 @@ def convert_geometry(
     from_type: ConvertFrom = "all",
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """프리미티브 타입을 바꾼다(Convert SOP).
 
@@ -73,11 +74,13 @@ def convert_geometry(
         from_type: 바꿀 대상 타입. all 이면 전부. sphere / tube 는 Primitive 구·튜브.
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: convert_sphere_to_poly
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "convert", comment, name, parms={"group": group})
+    node = build(source, "convert", comment, name, parms={"group": group}, display=display)
     set_menu(node, "fromtype", from_type)
     set_menu(node, "totype", to_type)
 
@@ -101,6 +104,7 @@ def triangulate(
     avoid_slivers: bool = True,
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """폴리곤을 삼각형(또는 지정한 변 수 이하)으로 쪼갠다(Divide SOP).
 
@@ -111,6 +115,8 @@ def triangulate(
         avoid_slivers: 가늘고 긴 삼각형이 나오지 않게 할지.
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: triangulate_for_export
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     if max_sides < 3:
         raise ValueError(f"max_sides 는 3 이상이어야 합니다: {max_sides}")
@@ -132,7 +138,8 @@ def triangulate(
             "numsides": int(max_sides),
             "avoidsmallangles": int(bool(avoid_slivers)),
         },
-    )
+            display=display,
+        )
     return report(node, before)
 
 
@@ -147,6 +154,7 @@ def remesh_geometry(
     smoothing: float = 0.2,
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """삼각형 크기를 고르게 다시 짠다(Remesh SOP).
 
@@ -161,6 +169,8 @@ def remesh_geometry(
         smoothing: 스무딩 정도 0~1. 크면 형태가 뭉개진다.
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: remesh_rock_surface
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -177,7 +187,8 @@ def remesh_geometry(
             "iterations": int(iterations),
             "smoothing": float(smoothing),
         },
-    )
+            display=display,
+        )
     result = report(node, before)
     result["average_edge_length"] = {
         "before": input_edge,
@@ -199,6 +210,7 @@ def reduce_polygons(
     mode: Literal["poly_percent", "pt_percent", "poly_count", "pt_count"] = "poly_percent",
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """폴리곤 수를 줄인다(PolyReduce SOP).
 
@@ -212,6 +224,8 @@ def reduce_polygons(
         mode: poly_percent / pt_percent / poly_count / pt_count.
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: reduce_rock_lod1
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     if mode not in _REDUCE_TARGETS:
         raise ValueError(
@@ -221,7 +235,7 @@ def reduce_polygons(
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "polyreduce::2.0", comment, name, parms={"group": group})
+    node = build(source, "polyreduce::2.0", comment, name, parms={"group": group}, display=display)
     set_menu(node, "target", mode)
     parm_name = _REDUCE_TARGETS[mode]
     node.parm(parm_name).set(float(target) if parm_name == "percentage" else int(target))
@@ -254,6 +268,7 @@ def transform_geometry(
     group: str = "",
     group_type: XformGroup = "guess",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP).
 
@@ -276,6 +291,8 @@ def transform_geometry(
         group: 대상 패턴. 비우면 전부.
         group_type: guess / point / prim / edge / breakpoint.
         name: 노드 이름. 역할이 드러나게. 예: place_tower_northwest
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -297,7 +314,8 @@ def transform_geometry(
             "sx": sx, "sy": sy, "sz": sz,
             "px": px, "py": py, "pz": pz,
         },
-    )
+            display=display,
+        )
     set_group_type(node, "grouptype", group_type)
     return report(node, before)
 
@@ -313,6 +331,7 @@ def delete_geometry(
     keep_selected: bool = False,
     delete_unused_points: bool = True,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """그룹이나 패턴에 걸린 것을 지운다(Blast SOP).
 
@@ -327,6 +346,8 @@ def delete_geometry(
         keep_selected: True 면 걸린 것만 남기고 나머지를 지운다.
         delete_unused_points: 프림을 지운 뒤 남은 외톨이 점도 지울지.
         name: 노드 이름. 역할이 드러나게. 예: remove_inner_faces
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -341,6 +362,7 @@ def delete_geometry(
             "negate": int(bool(keep_selected)),
             "removegrp": int(bool(delete_unused_points)),
         },
-    )
+            display=display,
+        )
     set_group_type(node, "grouptype", group_type)
     return report(node, before)

@@ -66,6 +66,7 @@ def capture_skin(
     max_influences: int = 4,
     dropoff: float | None = None,
     normalize: bool = True,
+    display: bool = False,
 ) -> dict[str, Any]:
     """메시를 스켈레톤에 붙이고, 붙은 결과를 통계로 돌려준다.
 
@@ -82,6 +83,8 @@ def capture_skin(
         max_influences: 점 하나에 붙일 조인트 수 상한.
         dropoff: 거리 감쇠. 생략하면 노드 기본값.
         normalize: 웨이트 합을 1로 맞출지.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     if method not in CAPTURE_METHODS:
@@ -110,6 +113,7 @@ def capture_skin(
             "dropoff": dropoff,
         },
         extra_inputs=(skeleton_node,),
+        display=display,
     )
 
     geo = geometry_of(node)
@@ -337,6 +341,7 @@ def deform_skin(
     animated_pose: str,
     comment: str,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """스킨을 포즈에 맞춰 디폼하고, 실제로 움직였는지 측정해서 돌려준다.
 
@@ -350,6 +355,8 @@ def deform_skin(
         animated_pose: 목표 포즈 스켈레톤 SOP 경로.
         comment: 무엇을 디폼하는지 영어로. 예: Deform body to bent elbow pose
         name: 노드 이름. 생략하면 Houdini 가 정한다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     rest_node, rest_geo, capture = capture_at(rest)
@@ -364,6 +371,7 @@ def deform_skin(
         comment,
         name=name,
         extra_inputs=(bind_node, anim_node),
+        display=display,
     )
 
     geo = geometry_of(node)
@@ -445,6 +453,7 @@ def fix_weights(
     smooth_iterations: int = 0,
     smooth_strength: float = 0.5,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다.
 
@@ -469,6 +478,8 @@ def fix_weights(
         smooth_iterations: 이웃 평균을 몇 번 반복할지. 0 이면 스무딩하지 않는다. 최대 50.
         smooth_strength: 한 번에 이웃 쪽으로 섞는 비율. 0~1. 기본 0.5.
         name: 노드 이름 앞머리. 생략하면 fix_weights. 역할이 드러나게 짓는다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     node, _, before = capture_at(path)
@@ -509,6 +520,7 @@ def fix_weights(
             "maxregions": int(max_influences) if max_influences else None,
             "renormalize": bool(normalize),
         },
+        display=display,
     )
     after = read_capture(geometry_of(correct), correct.path())
     chain = _chain_between(node, correct)

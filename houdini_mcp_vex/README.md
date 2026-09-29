@@ -93,7 +93,7 @@ wrangle 노드를 만들고, 고치고, 찾고, 진단한다.
 #### create_wrangle
 
 ```python
-create_wrangle(parent: str, code: str, comment: str, node_type: str = 'attribwrangle', name: str | None = None, run_over: ElementClass = 'point', group: str | None = None, input_paths: list[str] | None = None, attrib_types: dict[str, VexType] | None = None, create_channel_parms: bool = True, channel_values: dict[str, Any] | None = None)
+create_wrangle(parent: str, code: str, comment: str, node_type: str = 'attribwrangle', name: str | None = None, run_over: ElementClass = 'point', group: str | None = None, input_paths: list[str] | None = None, attrib_types: dict[str, VexType] | None = None, create_channel_parms: bool = True, channel_values: dict[str, Any] | None = None, display: bool = False)
 ```
 
 wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파일해 본다.
@@ -111,6 +111,7 @@ wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파
 | `attrib_types` | `dict[str, VexType] \| None` | `None` | 접두사를 쓰지 않은 어트리뷰트의 타입 지정. 예: {"myvec": "vector"} |
 | `create_channel_parms` | `bool` | `True` | 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본 켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다. `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서 만들지 않는다 - channel_parms.external_refs 로 따로 알린다. 같은 이름을 chf("k") 와 chv("k") 처럼 모양이 다른 함수로 읽으면 만들지 않고 channel_parms.conflicts 로 알린다. |
 | `channel_values` | `dict[str, Any] \| None` | `None` | 만든(또는 이미 있는) 채널 파라미터의 초기값. 예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로, 타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이 invalid_values 로 알린다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 만). 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
 
 #### update_wrangle
 

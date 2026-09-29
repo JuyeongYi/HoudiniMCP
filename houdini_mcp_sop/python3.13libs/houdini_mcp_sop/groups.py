@@ -47,6 +47,7 @@ def create_group(
     normal_angle: float = 180.0,
     keep_by_normals: bool = False,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """그룹을 만들고 **실제로 몇 개가 걸렸는지** 돌려준다(GroupCreate SOP).
 
@@ -72,6 +73,8 @@ def create_group(
         keep_by_normals: normal_direction 을 쓸지. normal_direction 을 주면
             자동으로 켜진다.
         name: 노드 이름. 역할이 드러나게. 예: group_wall_top
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     if group_type not in _GROUP_LISTS:
         raise ValueError(
@@ -90,7 +93,7 @@ def create_group(
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "groupcreate", comment, name)
+    node = build(source, "groupcreate", comment, name, display=display)
     node.parm("groupname").set(group_name)
     set_group_type(node, "grouptype", group_type)
     node.parm("groupbase").set(1 if pattern else 0)

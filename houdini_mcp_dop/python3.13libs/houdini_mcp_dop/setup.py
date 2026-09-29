@@ -56,8 +56,8 @@ def _to_dops_null(source: hou.ObjNode) -> tuple[hou.SopNode, bool]:
     null = source.createNode("null", TO_DOPS)
     null.setFirstInput(display)
     set_comment(null, "Geometry handed to the DOP network")
-    null.setDisplayFlag(True)
-    null.setRenderFlag(display.isRenderFlagSet())
+    # 표시 플래그는 원래 노드에 둔다. 널은 원본 체인 끝에 붙는 연결점일 뿐이라
+    # 사용자가 보던 것을 바꿀 이유가 없다.
     try:
         null.moveToGoodPosition()
     except hou.Error:
@@ -87,16 +87,22 @@ def _readback_parent(source: hou.ObjNode | None, dop_object: hou.DopNode) -> tup
     return geo, True
 
 
-def _finish_sop(node: hou.SopNode) -> None:
-    node.setDisplayFlag(True)
-    node.setRenderFlag(True)
+def _finish_sop(node: hou.SopNode, display: bool) -> None:
+    """배치하고, display 면 표시 플래그를 옮긴다.
+
+    원본 오브젝트 안에 되읽기를 넣을 때는 옮기지 않는다 - 사용자가 보던 노드를 그대로
+    둔다. 되읽기 전용으로 새로 만든 오브젝트면 그 노드가 유일하므로 표시한다.
+    """
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
     try:
         node.moveToGoodPosition()
     except hou.Error:
         pass
 
 
-def _dop_import(parent: hou.ObjNode, dop_object: hou.DopNode) -> hou.SopNode:
+def _dop_import(parent: hou.ObjNode, dop_object: hou.DopNode, display: bool) -> hou.SopNode:
     """지오메트리를 가진 오브젝트(강체·천·FLIP 파티클·POP)를 되읽는 DOP Import SOP.
 
     `dopobjscreatedby` 표현식으로 이 DOP 노드가 만든 오브젝트만 가져온다.
@@ -110,11 +116,11 @@ def _dop_import(parent: hou.ObjNode, dop_object: hou.DopNode) -> hou.SopNode:
     node.parm("adddopobjectpath").set(True)
     node.parm("objpattern").set(f'`dopobjscreatedby("{dop_object.path()}")`')
     set_comment(node, f"Read {dop_object.name()} back from the simulation")
-    _finish_sop(node)
+    _finish_sop(node, display)
     return node
 
 
-def _dop_import_fields(parent: hou.ObjNode, dop_object: hou.DopNode) -> hou.SopNode:
+def _dop_import_fields(parent: hou.ObjNode, dop_object: hou.DopNode, display: bool) -> hou.SopNode:
     """필드만 가진 컨테이너(스모크·파이로)를 되읽는 DOP Import Fields SOP.
 
     컨테이너는 geometry() 가 None 이라 fetch 로는 빈 결과가 나온다(실측).
@@ -125,7 +131,7 @@ def _dop_import_fields(parent: hou.ObjNode, dop_object: hou.DopNode) -> hou.SopN
     node.parm("doppath").set(dop_object.dopNetNode().path())
     node.parm("defobj").set(_object_name(dop_object))
     set_comment(node, f"Read {dop_object.name()} fields back from the simulation")
-    _finish_sop(node)
+    _finish_sop(node, display)
     return node
 
 
@@ -415,10 +421,10 @@ def add_dop_object(
         if made_parent:
             created.append(described(parent, "Holds the simulation read-back"))
         if readback == "fields":
-            import_node = _dop_import_fields(parent, dop_object)
+            import_node = _dop_import_fields(parent, dop_object, display=made_parent)
             created.append(described(import_node, "Simulation fields read back into SOPs"))
         else:
-            import_node = _dop_import(parent, dop_object)
+            import_node = _dop_import(parent, dop_object, display=made_parent)
             created.append(described(import_node, "Simulation result read back into SOPs"))
 
     net.layoutChildren()

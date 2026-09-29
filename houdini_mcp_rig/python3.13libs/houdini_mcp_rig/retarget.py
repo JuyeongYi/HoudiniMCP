@@ -149,6 +149,7 @@ def retarget_skeleton(
     comment: str,
     mapping: dict[str, str] | None = None,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다.
 
@@ -163,6 +164,8 @@ def retarget_skeleton(
         mapping: {대상 조인트: 원본 조인트}. 생략하면 같은 이름, 그다음 네임스페이스·
             대소문자·기호를 무시한 이름으로 짝을 짓는다. 체계가 다르면 반드시 준다.
         name: 노드 이름 앞머리. 생략하면 retarget. 역할이 드러나게 짓는다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     source_node = require_sop(source)
@@ -194,7 +197,7 @@ def retarget_skeleton(
         mapper, "kinefx::fullbodyik", f"{text} (solve)",
         name=f"{base}_solve", extra_inputs=((mapper, 1),), display=False,
     )
-    output = build(solver, "null", f"{text} (retargeted skeleton)", name=f"{base}_out")
+    output = build(solver, "null", f"{text} (retargeted skeleton)", name=f"{base}_out", display=display)
 
     result_geo = geometry_of(output)
     mapped_target = {t for t, _ in pairs}

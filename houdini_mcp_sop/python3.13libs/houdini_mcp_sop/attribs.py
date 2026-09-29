@@ -115,6 +115,7 @@ def add_normals(
     weighting: Literal["angle", "area", "uniform"] = "angle",
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """노멀을 만든다(Normal SOP). 이미 있으면 덮어쓰기 전에 알려 준다.
 
@@ -129,6 +130,8 @@ def add_normals(
         weighting: angle(꼭짓점 각도) / area(면적) / uniform(균등).
         group: 대상 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: smooth_wall_normals
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -139,7 +142,7 @@ def add_normals(
         "prim": geo.findPrimAttrib("N") is not None,
     }
 
-    node = build(source, "normal", comment, name, parms={"group": group})
+    node = build(source, "normal", comment, name, parms={"group": group}, display=display)
     set_menu(node, "type", {"point": "typepoint", "vertex": "typevertex",
                             "prim": "typeprim", "detail": "typedetail"}.get(owner, owner))
     set_menu(node, "method", weighting)
@@ -166,6 +169,7 @@ def create_attribute(
     value: Sequence[float] | float | str | None = None,
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """어트리뷰트를 만들어 상수 값을 채운다(AttribCreate SOP).
 
@@ -185,6 +189,8 @@ def create_attribute(
             쿼터니언 (0, 0, 0, 1).
         group: 대상 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: set_merlon_scale
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     if owner not in OWNERS:
         raise ValueError(f"owner 는 {', '.join(OWNERS)} 중 하나여야 합니다: {owner!r}")
@@ -202,7 +208,7 @@ def create_attribute(
     before = snapshot(geo)
 
     type_token, size, typeinfo = _ATTRIB_TYPES[attrib_type]
-    node = build(source, "attribcreate::2.0", comment, name, parms={"group": group})
+    node = build(source, "attribcreate::2.0", comment, name, parms={"group": group}, display=display)
     node.parm("numattr").set(1)
     node.parm("name1").set(attrib_name)
     set_menu(node, "class1", {"prim": "primitive"}.get(owner, owner))

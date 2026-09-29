@@ -93,7 +93,7 @@ Create, change, find and diagnose wrangle nodes.
 #### create_wrangle
 
 ```python
-create_wrangle(parent: str, code: str, comment: str, node_type: str = 'attribwrangle', name: str | None = None, run_over: ElementClass = 'point', group: str | None = None, input_paths: list[str] | None = None, attrib_types: dict[str, VexType] | None = None, create_channel_parms: bool = True, channel_values: dict[str, Any] | None = None)
+create_wrangle(parent: str, code: str, comment: str, node_type: str = 'attribwrangle', name: str | None = None, run_over: ElementClass = 'point', group: str | None = None, input_paths: list[str] | None = None, attrib_types: dict[str, VexType] | None = None, create_channel_parms: bool = True, channel_values: dict[str, Any] | None = None, display: bool = False)
 ```
 
 Creates a wrangle node and puts VEX code in it. Compiles it first before putting it in.
@@ -111,6 +111,7 @@ Creates a wrangle node and puts VEX code in it. Compiles it first before putting
 | `attrib_types` | `dict[str, VexType] \| None` | `None` | Types of attributes written without a prefix. Example: {"myvec": "vector"} |
 | `create_channel_parms` | `bool` | `True` | Creates a spare parameter of the matching type for every `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/ `chramp()` call in the code. On by default - otherwise ch() silently reads 0 until the parameter exists. Paths pointing at other nodes, like `ch("../other/amp")`, are not created here - they are reported separately in channel_parms.external_refs. If the same name is read by differently shaped functions, like chf("k") and chv("k"), it is not created and is reported in channel_parms.conflicts. |
 | `channel_values` | `dict[str, Any] \| None` | `None` | Initial values for the created (or existing) channel parameters. Example: {"scale": 0.5}. Missing names are skipped and reported in skipped_values; mismatched types (e.g. a string for a vector parameter) are reported in invalid_values without raising. |
+| `display` | `bool` | `False` | True moves the display/render flags to this node (SOP only). Default False - the node you are looking at stays displayed. |
 
 #### update_wrangle
 

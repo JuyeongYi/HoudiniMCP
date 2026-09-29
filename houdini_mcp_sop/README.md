@@ -10,7 +10,7 @@ English: [README.en.md](README.en.md)
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_sop.json` |
 | requires | `houdini_mcp` |
-| 툴 | 28개 |
+| 툴 | 29개 |
 | 모듈 (`TOOL_MODULES`) | `create`, `polyedit`, `topology`, `attribs`, `groups`, `uv`, `loops`, `check`, `query` |
 
 ## 개요
@@ -50,6 +50,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`create_primitive`](#create_primitive) | `create` | 기본 도형 SOP 을 만들고 쿡해서 결과 통계를 돌려준다. | ✓ |
 | [`create_curve`](#create_curve) | `create` | 점 목록으로 곡선을 만든다. | ✓ |
 | [`copy_to_points`](#copy_to_points) | `create` | 소스 지오메트리를 타깃의 각 점에 복사한다. | ✓ |
+| [`merge_sops`](#merge_sops) | `create` | 여러 SOP 을 하나로 합친다(Merge SOP). 입력마다 개수와, 입력 사이에 어긋나는 어트리뷰트를 알려 준다. | ✓ |
 | [`bevel`](#bevel) | `polyedit` | 에지나 점을 깎는다(PolyBevel). 전후 포인트·프림 수를 비교해 돌려준다. | ✓ |
 | [`extrude_faces`](#extrude_faces) | `polyedit` | 면을 밀어낸다(PolyExtrude). 인셋만 하려면 distance=0, inset>0 을 준다. | ✓ |
 | [`bridge_edges`](#bridge_edges) | `polyedit` | 두 에지 루프 사이에 면을 만든다(PolyBridge). | ✓ |
@@ -85,7 +86,7 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 #### create_primitive
 
 ```python
-create_primitive(parent: str, shape: Literal['box', 'sphere', 'tube', 'grid', 'torus', 'circle', 'platonic'], comment: str, name: str | None = None, size: Sequence[float] | None = None, center: Sequence[float] | None = None, rotate: Sequence[float] | None = None, divisions: Sequence[int] | None = None, prim_type: Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points'] = 'poly', platonic_solid: Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot'] = 'cube')
+create_primitive(parent: str, shape: Literal['box', 'sphere', 'tube', 'grid', 'torus', 'circle', 'platonic'], comment: str, name: str | None = None, size: Sequence[float] | None = None, center: Sequence[float] | None = None, rotate: Sequence[float] | None = None, divisions: Sequence[int] | None = None, prim_type: Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points'] = 'poly', platonic_solid: Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot'] = 'cube', display: bool = False)
 ```
 
 기본 도형 SOP 을 만들고 쿡해서 결과 통계를 돌려준다.
@@ -102,11 +103,12 @@ create_primitive(parent: str, shape: Literal['box', 'sphere', 'tube', 'grid', 't
 | `divisions` | `Sequence[int] \| None` | `None` | 분할 수. box=(x,y,z), 나머지=(rows,cols), circle=(divs,). |
 | `prim_type` | `Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points']` | `'poly'` | poly / polysoup / polymesh / mesh / nurbs / bezier / prim / points. 셰이프가 지원하지 않는 값이면 쓸 수 있는 값을 알려 준다. |
 | `platonic_solid` | `Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot']` | `'cube'` | shape="platonic" 일 때만. tetrahedron / cube / octahedron / icosahedron / dodecahedron / soccerball / teapot. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### create_curve
 
 ```python
-create_curve(parent: str, points: Sequence[Sequence[float]], comment: str, name: str | None = None, closed: bool = False, curve_type: Literal['poly', 'nurbs', 'bezier'] = 'poly')
+create_curve(parent: str, points: Sequence[Sequence[float]], comment: str, name: str | None = None, closed: bool = False, curve_type: Literal['poly', 'nurbs', 'bezier'] = 'poly', display: bool = False)
 ```
 
 점 목록으로 곡선을 만든다.
@@ -119,11 +121,12 @@ create_curve(parent: str, points: Sequence[Sequence[float]], comment: str, name:
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: tower_profile, path_spine |
 | `closed` | `bool` | `False` | 시작점과 끝점을 이을지. |
 | `curve_type` | `Literal['poly', 'nurbs', 'bezier']` | `'poly'` | poly / nurbs / bezier. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### copy_to_points
 
 ```python
-copy_to_points(source: str, target: str, comment: str, name: str | None = None, target_group: str = '', pack: bool = False, pivot: Literal['origin', 'centroid'] = 'centroid', use_target_orientation: bool = True)
+copy_to_points(source: str, target: str, comment: str, name: str | None = None, target_group: str = '', pack: bool = False, pivot: Literal['origin', 'centroid'] = 'centroid', use_target_orientation: bool = True, display: bool = False)
 ```
 
 소스 지오메트리를 타깃의 각 점에 복사한다.
@@ -138,6 +141,22 @@ copy_to_points(source: str, target: str, comment: str, name: str | None = None, 
 | `pack` | `bool` | `False` | True 면 복사본을 패킹한다. 개수가 많으면 메모리가 크게 준다. |
 | `pivot` | `Literal['origin', 'centroid']` | `'centroid'` | origin / centroid. 소스의 어디를 점에 맞출지. |
 | `use_target_orientation` | `bool` | `True` | 타깃 점의 N/up/orient 어트리뷰트로 회전할지. orient 는 create_attribute(attrib_type="vector4") 로 심는다. |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
+
+#### merge_sops
+
+```python
+merge_sops(inputs: list[str], comment: str, name: str | None = None, display: bool = False)
+```
+
+여러 SOP 을 하나로 합친다(Merge SOP). 입력마다 개수와, 입력 사이에 어긋나는 어트리뷰트를 알려 준다.
+
+| 인자 | 타입 | 기본값 | 설명 |
+|---|---|---|---|
+| `inputs` | `list[str]` | 필수 | 합칠 SOP 경로들. 순서대로 0, 1, 2 ... 번 입력이 된다. 한 개 이상. 예: ["/obj/house/walls", "/obj/house/roof"] |
+| `comment` | `str` | 필수 | 무엇을 왜 합치는지. 필수. 영어로. 예: "Final assembly of the house" |
+| `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: merge_house |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 이 merge 로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. 최종 조립 노드라면 True 를 준다. |
 
 ### `polyedit`
 
@@ -146,7 +165,7 @@ copy_to_points(source: str, target: str, comment: str, name: str | None = None, 
 #### bevel
 
 ```python
-bevel(path: str, comment: str, offset: float = 0.05, group: str = '*', group_type: Literal['edge', 'point', 'prim', 'guess'] = 'edge', divisions: int = 1, shape: Literal['round', 'chamfer', 'crease', 'solid', 'none'] = 'round', name: str | None = None)
+bevel(path: str, comment: str, offset: float = 0.05, group: str = '*', group_type: Literal['edge', 'point', 'prim', 'guess'] = 'edge', divisions: int = 1, shape: Literal['round', 'chamfer', 'crease', 'solid', 'none'] = 'round', name: str | None = None, display: bool = False)
 ```
 
 에지나 점을 깎는다(PolyBevel). 전후 포인트·프림 수를 비교해 돌려준다.
@@ -161,11 +180,12 @@ bevel(path: str, comment: str, offset: float = 0.05, group: str = '*', group_typ
 | `divisions` | `int` | `1` | 필렛 분할 수. 1 이면 챔퍼처럼 각지고, 키우면 둥글어진다. |
 | `shape` | `Literal['round', 'chamfer', 'crease', 'solid', 'none']` | `'round'` | round / chamfer / crease / solid / none. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: bevel_wall_top |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### extrude_faces
 
 ```python
-extrude_faces(path: str, comment: str, distance: float = 0.1, inset: float = 0.0, group: str = '', divisions: int = 1, split_type: Literal['elements', 'components'] = 'elements', output_front: bool = True, output_side: bool = True, output_back: bool = False, name: str | None = None)
+extrude_faces(path: str, comment: str, distance: float = 0.1, inset: float = 0.0, group: str = '', divisions: int = 1, split_type: Literal['elements', 'components'] = 'elements', output_front: bool = True, output_side: bool = True, output_back: bool = False, name: str | None = None, display: bool = False)
 ```
 
 면을 밀어낸다(PolyExtrude). 인셋만 하려면 distance=0, inset>0 을 준다.
@@ -183,11 +203,12 @@ extrude_faces(path: str, comment: str, distance: float = 0.1, inset: float = 0.0
 | `output_side` | `bool` | `True` | 옆면을 만들지. |
 | `output_back` | `bool` | `False` | 원래 자리의 뒷면을 남길지. 속을 파낼 때 켠다. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: extrude_merlon_tops |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### bridge_edges
 
 ```python
-bridge_edges(path: str, comment: str, source_group: str, destination_group: str, divisions: int = 1, keep_input: bool = True, name: str | None = None)
+bridge_edges(path: str, comment: str, source_group: str, destination_group: str, divisions: int = 1, keep_input: bool = True, name: str | None = None, display: bool = False)
 ```
 
 두 에지 루프 사이에 면을 만든다(PolyBridge).
@@ -201,11 +222,12 @@ bridge_edges(path: str, comment: str, source_group: str, destination_group: str,
 | `divisions` | `int` | `1` | 잇는 구간의 분할 수. |
 | `keep_input` | `bool` | `True` | 원래 지오메트리를 함께 남길지. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: bridge_tower_to_wall |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### revolve_profile
 
 ```python
-revolve_profile(path: str, comment: str, axis: Sequence[float] | None = None, origin: Sequence[float] | None = None, divisions: int = 16, begin_angle: float = 0.0, end_angle: float = 360.0, cap: bool = False, name: str | None = None)
+revolve_profile(path: str, comment: str, axis: Sequence[float] | None = None, origin: Sequence[float] | None = None, divisions: int = 16, begin_angle: float = 0.0, end_angle: float = 360.0, cap: bool = False, name: str | None = None, display: bool = False)
 ```
 
 프로파일 커브를 축 둘레로 돌려 회전체를 만든다(선반/lathe).
@@ -221,11 +243,12 @@ revolve_profile(path: str, comment: str, axis: Sequence[float] | None = None, or
 | `end_angle` | `float` | `360.0` | 끝 각도(도). 360 이면 한 바퀴. |
 | `cap` | `bool` | `False` | 부분 회전체의 끝을 막을지. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: revolve_tower_roof |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### boolean_op
 
 ```python
-boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', 'intersect', 'subtract', 'shatter', 'seam'] = 'union', subtract_order: Literal['aminusb', 'bminusa', 'both'] = 'aminusb', a_is_solid: bool = True, b_is_solid: bool = True, name: str | None = None)
+boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', 'intersect', 'subtract', 'shatter', 'seam'] = 'union', subtract_order: Literal['aminusb', 'bminusa', 'both'] = 'aminusb', a_is_solid: bool = True, b_is_solid: bool = True, name: str | None = None, display: bool = False)
 ```
 
 두 메시로 불리언 연산을 한다(Boolean SOP).
@@ -240,6 +263,7 @@ boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', '
 | `a_is_solid` | `bool` | `True` | A 를 속이 찬 입체로 볼지. False 면 표면으로 본다. |
 | `b_is_solid` | `bool` | `True` | B 를 속이 찬 입체로 볼지. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: cut_windows |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `topology`
 
@@ -248,7 +272,7 @@ boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', '
 #### convert_geometry
 
 ```python
-convert_geometry(path: str, comment: str, to_type: ConvertTo, from_type: ConvertFrom = 'all', group: str = '', name: str | None = None)
+convert_geometry(path: str, comment: str, to_type: ConvertTo, from_type: ConvertFrom = 'all', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 프리미티브 타입을 바꾼다(Convert SOP).
@@ -261,11 +285,12 @@ convert_geometry(path: str, comment: str, to_type: ConvertTo, from_type: Convert
 | `from_type` | `ConvertFrom` | `'all'` | 바꿀 대상 타입. all 이면 전부. sphere / tube 는 Primitive 구·튜브. |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: convert_sphere_to_poly |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### triangulate
 
 ```python
-triangulate(path: str, comment: str, max_sides: int = 3, avoid_slivers: bool = True, group: str = '', name: str | None = None)
+triangulate(path: str, comment: str, max_sides: int = 3, avoid_slivers: bool = True, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 폴리곤을 삼각형(또는 지정한 변 수 이하)으로 쪼갠다(Divide SOP).
@@ -278,11 +303,12 @@ triangulate(path: str, comment: str, max_sides: int = 3, avoid_slivers: bool = T
 | `avoid_slivers` | `bool` | `True` | 가늘고 긴 삼각형이 나오지 않게 할지. |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: triangulate_for_export |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### remesh_geometry
 
 ```python
-remesh_geometry(path: str, comment: str, target_size: float = 0.1, iterations: int = 3, smoothing: float = 0.2, group: str = '', name: str | None = None)
+remesh_geometry(path: str, comment: str, target_size: float = 0.1, iterations: int = 3, smoothing: float = 0.2, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 삼각형 크기를 고르게 다시 짠다(Remesh SOP).
@@ -296,11 +322,12 @@ remesh_geometry(path: str, comment: str, target_size: float = 0.1, iterations: i
 | `smoothing` | `float` | `0.2` | 스무딩 정도 0~1. 크면 형태가 뭉개진다. |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: remesh_rock_surface |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### reduce_polygons
 
 ```python
-reduce_polygons(path: str, comment: str, target: float, mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count'] = 'poly_percent', group: str = '', name: str | None = None)
+reduce_polygons(path: str, comment: str, target: float, mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count'] = 'poly_percent', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 폴리곤 수를 줄인다(PolyReduce SOP).
@@ -313,11 +340,12 @@ reduce_polygons(path: str, comment: str, target: float, mode: Literal['poly_perc
 | `mode` | `Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count']` | `'poly_percent'` | poly_percent / pt_percent / poly_count / pt_count. |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: reduce_rock_lod1 |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### transform_geometry
 
 ```python
-transform_geometry(path: str, comment: str, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, pivot: Sequence[float] | None = None, group: str = '', group_type: XformGroup = 'guess', name: str | None = None)
+transform_geometry(path: str, comment: str, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, pivot: Sequence[float] | None = None, group: str = '', group_type: XformGroup = 'guess', name: str | None = None, display: bool = False)
 ```
 
 지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP).
@@ -333,11 +361,12 @@ transform_geometry(path: str, comment: str, translate: Sequence[float] | None = 
 | `group` | `str` | `''` | 대상 패턴. 비우면 전부. |
 | `group_type` | `XformGroup` | `'guess'` | guess / point / prim / edge / breakpoint. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: place_tower_northwest |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### delete_geometry
 
 ```python
-delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'guess', keep_selected: bool = False, delete_unused_points: bool = True, name: str | None = None)
+delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'guess', keep_selected: bool = False, delete_unused_points: bool = True, name: str | None = None, display: bool = False)
 ```
 
 그룹이나 패턴에 걸린 것을 지운다(Blast SOP).
@@ -351,6 +380,7 @@ delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'g
 | `keep_selected` | `bool` | `False` | True 면 걸린 것만 남기고 나머지를 지운다. |
 | `delete_unused_points` | `bool` | `True` | 프림을 지운 뒤 남은 외톨이 점도 지울지. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: remove_inner_faces |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `attribs`
 
@@ -374,7 +404,7 @@ export_attribute(path: str, name: str, file_path: str, owner: Literal['point', '
 #### add_normals
 
 ```python
-add_normals(path: str, comment: str, owner: Literal['point', 'vertex', 'prim', 'detail'] = 'point', cusp_angle: float = 60.0, weighting: Literal['angle', 'area', 'uniform'] = 'angle', group: str = '', name: str | None = None)
+add_normals(path: str, comment: str, owner: Literal['point', 'vertex', 'prim', 'detail'] = 'point', cusp_angle: float = 60.0, weighting: Literal['angle', 'area', 'uniform'] = 'angle', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 노멀을 만든다(Normal SOP). 이미 있으면 덮어쓰기 전에 알려 준다.
@@ -388,11 +418,12 @@ add_normals(path: str, comment: str, owner: Literal['point', 'vertex', 'prim', '
 | `weighting` | `Literal['angle', 'area', 'uniform']` | `'angle'` | angle(꼭짓점 각도) / area(면적) / uniform(균등). |
 | `group` | `str` | `''` | 대상 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: smooth_wall_normals |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### create_attribute
 
 ```python
-create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['point', 'prim', 'vertex', 'detail'] = 'point', attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string'] = 'float', value: Sequence[float] | float | str | None = None, group: str = '', name: str | None = None)
+create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['point', 'prim', 'vertex', 'detail'] = 'point', attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string'] = 'float', value: Sequence[float] | float | str | None = None, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 어트리뷰트를 만들어 상수 값을 채운다(AttribCreate SOP).
@@ -407,6 +438,7 @@ create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['poin
 | `value` | `Sequence[float] \| float \| str \| None` | `None` | 채울 값. float/int 는 숫자 하나, vector 는 값 3개, vector4 는 값 4개 (x, y, z, w), string 은 문자열. vector4 를 생략하면 항등 쿼터니언 (0, 0, 0, 1). |
 | `group` | `str` | `''` | 대상 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: set_merlon_scale |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `groups`
 
@@ -415,7 +447,7 @@ create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['poin
 #### create_group
 
 ```python
-create_group(path: str, comment: str, group_name: str, group_type: Literal['point', 'prim', 'edge', 'vertex'] = 'point', pattern: str = '', bounding_box: Sequence[float] | None = None, normal_direction: Sequence[float] | None = None, normal_angle: float = 180.0, keep_by_normals: bool = False, name: str | None = None)
+create_group(path: str, comment: str, group_name: str, group_type: Literal['point', 'prim', 'edge', 'vertex'] = 'point', pattern: str = '', bounding_box: Sequence[float] | None = None, normal_direction: Sequence[float] | None = None, normal_angle: float = 180.0, keep_by_normals: bool = False, name: str | None = None, display: bool = False)
 ```
 
 그룹을 만들고 **실제로 몇 개가 걸렸는지** 돌려준다(GroupCreate SOP).
@@ -432,6 +464,7 @@ create_group(path: str, comment: str, group_name: str, group_type: Literal['poin
 | `normal_angle` | `float` | `180.0` | normal_direction 에서 몇 도까지 받아줄지. |
 | `keep_by_normals` | `bool` | `False` | normal_direction 을 쓸지. normal_direction 을 주면 자동으로 켜진다. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: group_wall_top |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `uv`
 
@@ -453,7 +486,7 @@ UV 가 제대로 깔렸는지 확인한다.
 #### uv_project
 
 ```python
-uv_project(path: str, comment: str, projection: Literal['texture', 'polar', 'cylin', 'torus', 'wrap'] = 'texture', uv_attrib: str = 'uv', fit_to_bounds: bool = True, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, group: str = '', name: str | None = None)
+uv_project(path: str, comment: str, projection: Literal['texture', 'polar', 'cylin', 'torus', 'wrap'] = 'texture', uv_attrib: str = 'uv', fit_to_bounds: bool = True, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 투영으로 UV 를 만든다(UVProject SOP). 만든 뒤 UV 품질까지 확인해 돌려준다.
@@ -470,11 +503,12 @@ uv_project(path: str, comment: str, projection: Literal['texture', 'polar', 'cyl
 | `scale` | `Sequence[float] \| None` | `None` | 투영 기준의 배율 (sx,sy,sz). |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. 예: uv_wall_front |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 #### auto_uv
 
 ```python
-auto_uv(path: str, comment: str, method: Literal['flatten', 'unwrap'] = 'flatten', uv_attrib: str = 'uv', pack_scale: float = 1.0, padding: int = 2, group: str = '', name: str | None = None)
+auto_uv(path: str, comment: str, method: Literal['flatten', 'unwrap'] = 'flatten', uv_attrib: str = 'uv', pack_scale: float = 1.0, padding: int = 2, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 UV 를 자동으로 펴고 0~1 안에 배치한다. 결과 품질까지 확인해 돌려준다.
@@ -489,6 +523,7 @@ UV 를 자동으로 펴고 0~1 안에 배치한다. 결과 품질까지 확인�
 | `padding` | `int` | `2` | 아일랜드 사이 여백. 텍스처 픽셀 수로 준다. UVLayout 은 픽셀을 그대로 받고, UVUnwrap 은 UV 비율만 받으므로 1024 로 나눠 넘긴다. |
 | `group` | `str` | `''` | 대상 프림 패턴. 비우면 전부. |
 | `name` | `str \| None` | `None` | 노드 이름. 역할이 드러나게. flatten 이면 <name>_flatten 도 생긴다. 예: uv_rock_auto |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `loops`
 
@@ -497,7 +532,7 @@ SOP 루프 블록(For-Each / 반복)을 만드는 툴.
 #### create_loop_block
 
 ```python
-create_loop_block(path: str, comment: str, kind: Literal['feedback', 'pieces', 'count'], iterations: int | None = None, piece_attrib: str | None = None, piece_class: Literal['prim', 'point'] = 'prim', name: str | None = None)
+create_loop_block(path: str, comment: str, kind: Literal['feedback', 'pieces', 'count'], iterations: int | None = None, piece_attrib: str | None = None, piece_class: Literal['prim', 'point'] = 'prim', name: str | None = None, display: bool = False)
 ```
 
 루프 블록(Block Begin/End 짝 + 메타데이터 노드)을 만들어 입력 SOP 뒤에 잇는다.
@@ -511,6 +546,7 @@ create_loop_block(path: str, comment: str, kind: Literal['feedback', 'pieces', '
 | `piece_attrib` | `str \| None` | `None` | pieces 일 때 조각을 가르는 어트리뷰트. 생략하면 prim 의 name 이 있으면 name, 없으면 프림(점) 하나하나가 조각이다. |
 | `piece_class` | `Literal['prim', 'point']` | `'prim'` | pieces 일 때 조각 단위. prim / point. |
 | `name` | `str \| None` | `None` | 노드 이름 접두어. <name>_begin, <name>_end, <name>_meta 가 된다. 생략하면 foreach / repeat / foreach_count. 예: rock_pieces |
+| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게). |
 
 ### `check`
 

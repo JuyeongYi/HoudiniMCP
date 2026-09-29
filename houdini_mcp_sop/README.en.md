@@ -10,7 +10,7 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_sop.json` |
 | requires | `houdini_mcp` |
-| Tools | 28 |
+| Tools | 29 |
 | Modules (`TOOL_MODULES`) | `create`, `polyedit`, `topology`, `attribs`, `groups`, `uv`, `loops`, `check`, `query` |
 
 ## Overview
@@ -50,6 +50,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`create_primitive`](#create_primitive) | `create` | Creates a basic shape SOP, cooks it and returns statistics on the result. | ✓ |
 | [`create_curve`](#create_curve) | `create` | Creates a curve from a list of points. | ✓ |
 | [`copy_to_points`](#copy_to_points) | `create` | Copies source geometry onto each point of the target. | ✓ |
+| [`merge_sops`](#merge_sops) | `create` | Merges several SOPs into one (Merge SOP). Reports the counts per input and the attributes that differ between inputs. | ✓ |
 | [`bevel`](#bevel) | `polyedit` | Bevels edges or points (PolyBevel). Returns a comparison of point and prim counts before and after. | ✓ |
 | [`extrude_faces`](#extrude_faces) | `polyedit` | Extrudes faces (PolyExtrude). For an inset only, give distance=0 and inset>0. | ✓ |
 | [`bridge_edges`](#bridge_edges) | `polyedit` | Creates faces between two edge loops (PolyBridge). | ✓ |
@@ -85,7 +86,7 @@ Tools that create geometry from scratch.
 #### create_primitive
 
 ```python
-create_primitive(parent: str, shape: Literal['box', 'sphere', 'tube', 'grid', 'torus', 'circle', 'platonic'], comment: str, name: str | None = None, size: Sequence[float] | None = None, center: Sequence[float] | None = None, rotate: Sequence[float] | None = None, divisions: Sequence[int] | None = None, prim_type: Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points'] = 'poly', platonic_solid: Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot'] = 'cube')
+create_primitive(parent: str, shape: Literal['box', 'sphere', 'tube', 'grid', 'torus', 'circle', 'platonic'], comment: str, name: str | None = None, size: Sequence[float] | None = None, center: Sequence[float] | None = None, rotate: Sequence[float] | None = None, divisions: Sequence[int] | None = None, prim_type: Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points'] = 'poly', platonic_solid: Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot'] = 'cube', display: bool = False)
 ```
 
 Creates a basic shape SOP, cooks it and returns statistics on the result.
@@ -102,11 +103,12 @@ Creates a basic shape SOP, cooks it and returns statistics on the result.
 | `divisions` | `Sequence[int] \| None` | `None` | Number of divisions. box=(x,y,z), others=(rows,cols), circle=(divs,). |
 | `prim_type` | `Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points']` | `'poly'` | poly / polysoup / polymesh / mesh / nurbs / bezier / prim / points. If the shape does not support the value, lists the ones it does. |
 | `platonic_solid` | `Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot']` | `'cube'` | Only for shape="platonic". tetrahedron / cube / octahedron / icosahedron / dodecahedron / soccerball / teapot. |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### create_curve
 
 ```python
-create_curve(parent: str, points: Sequence[Sequence[float]], comment: str, name: str | None = None, closed: bool = False, curve_type: Literal['poly', 'nurbs', 'bezier'] = 'poly')
+create_curve(parent: str, points: Sequence[Sequence[float]], comment: str, name: str | None = None, closed: bool = False, curve_type: Literal['poly', 'nurbs', 'bezier'] = 'poly', display: bool = False)
 ```
 
 Creates a curve from a list of points.
@@ -119,11 +121,12 @@ Creates a curve from a list of points.
 | `name` | `str \| None` | `None` | Node name, showing its role. Examples: tower_profile, path_spine |
 | `closed` | `bool` | `False` | Whether to connect the first and last points. |
 | `curve_type` | `Literal['poly', 'nurbs', 'bezier']` | `'poly'` | poly / nurbs / bezier. |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### copy_to_points
 
 ```python
-copy_to_points(source: str, target: str, comment: str, name: str | None = None, target_group: str = '', pack: bool = False, pivot: Literal['origin', 'centroid'] = 'centroid', use_target_orientation: bool = True)
+copy_to_points(source: str, target: str, comment: str, name: str | None = None, target_group: str = '', pack: bool = False, pivot: Literal['origin', 'centroid'] = 'centroid', use_target_orientation: bool = True, display: bool = False)
 ```
 
 Copies source geometry onto each point of the target.
@@ -138,6 +141,22 @@ Copies source geometry onto each point of the target.
 | `pack` | `bool` | `False` | If True, packs the copies. Saves a lot of memory with many copies. |
 | `pivot` | `Literal['origin', 'centroid']` | `'centroid'` | origin / centroid. Which part of the source is aligned to the point. |
 | `use_target_orientation` | `bool` | `True` | Whether to rotate by the target points' N/up/orient attributes. Plant orient with create_attribute(attrib_type="vector4"). |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
+
+#### merge_sops
+
+```python
+merge_sops(inputs: list[str], comment: str, name: str | None = None, display: bool = False)
+```
+
+Merges several SOPs into one (Merge SOP). Reports the counts per input and the attributes that differ between inputs.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `inputs` | `list[str]` | required | SOP paths to merge. They become inputs 0, 1, 2 ... in order. At least one. Example: ["/obj/house/walls", "/obj/house/roof"] |
+| `comment` | `str` | required | What is merged and why. Required. In English. Example: "Final assembly of the house" |
+| `name` | `str \| None` | `None` | Node name, showing its role. Example: merge_house |
+| `display` | `bool` | `False` | True moves the display/render flags to this merge. Default False - the node you are looking at stays displayed. Pass True for a final assembly node. |
 
 ### `polyedit`
 
@@ -146,7 +165,7 @@ Tools that edit polygons — bevel, extrude, bridge, revolve, boolean.
 #### bevel
 
 ```python
-bevel(path: str, comment: str, offset: float = 0.05, group: str = '*', group_type: Literal['edge', 'point', 'prim', 'guess'] = 'edge', divisions: int = 1, shape: Literal['round', 'chamfer', 'crease', 'solid', 'none'] = 'round', name: str | None = None)
+bevel(path: str, comment: str, offset: float = 0.05, group: str = '*', group_type: Literal['edge', 'point', 'prim', 'guess'] = 'edge', divisions: int = 1, shape: Literal['round', 'chamfer', 'crease', 'solid', 'none'] = 'round', name: str | None = None, display: bool = False)
 ```
 
 Bevels edges or points (PolyBevel). Returns a comparison of point and prim counts before and after.
@@ -161,11 +180,12 @@ Bevels edges or points (PolyBevel). Returns a comparison of point and prim count
 | `divisions` | `int` | `1` | Number of fillet divisions. 1 is angular like a chamfer; more makes it rounder. |
 | `shape` | `Literal['round', 'chamfer', 'crease', 'solid', 'none']` | `'round'` | round / chamfer / crease / solid / none. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: bevel_wall_top |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### extrude_faces
 
 ```python
-extrude_faces(path: str, comment: str, distance: float = 0.1, inset: float = 0.0, group: str = '', divisions: int = 1, split_type: Literal['elements', 'components'] = 'elements', output_front: bool = True, output_side: bool = True, output_back: bool = False, name: str | None = None)
+extrude_faces(path: str, comment: str, distance: float = 0.1, inset: float = 0.0, group: str = '', divisions: int = 1, split_type: Literal['elements', 'components'] = 'elements', output_front: bool = True, output_side: bool = True, output_back: bool = False, name: str | None = None, display: bool = False)
 ```
 
 Extrudes faces (PolyExtrude). For an inset only, give distance=0 and inset>0.
@@ -183,11 +203,12 @@ Extrudes faces (PolyExtrude). For an inset only, give distance=0 and inset>0.
 | `output_side` | `bool` | `True` | Whether to create side faces. |
 | `output_back` | `bool` | `False` | Whether to keep the back faces at the original position. Turn it on when hollowing out. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: extrude_merlon_tops |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### bridge_edges
 
 ```python
-bridge_edges(path: str, comment: str, source_group: str, destination_group: str, divisions: int = 1, keep_input: bool = True, name: str | None = None)
+bridge_edges(path: str, comment: str, source_group: str, destination_group: str, divisions: int = 1, keep_input: bool = True, name: str | None = None, display: bool = False)
 ```
 
 Creates faces between two edge loops (PolyBridge).
@@ -201,11 +222,12 @@ Creates faces between two edge loops (PolyBridge).
 | `divisions` | `int` | `1` | Number of divisions across the bridge. |
 | `keep_input` | `bool` | `True` | Whether to keep the original geometry as well. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: bridge_tower_to_wall |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### revolve_profile
 
 ```python
-revolve_profile(path: str, comment: str, axis: Sequence[float] | None = None, origin: Sequence[float] | None = None, divisions: int = 16, begin_angle: float = 0.0, end_angle: float = 360.0, cap: bool = False, name: str | None = None)
+revolve_profile(path: str, comment: str, axis: Sequence[float] | None = None, origin: Sequence[float] | None = None, divisions: int = 16, begin_angle: float = 0.0, end_angle: float = 360.0, cap: bool = False, name: str | None = None, display: bool = False)
 ```
 
 Revolves a profile curve around an axis to make a surface of revolution (lathe).
@@ -221,11 +243,12 @@ Revolves a profile curve around an axis to make a surface of revolution (lathe).
 | `end_angle` | `float` | `360.0` | End angle (degrees). 360 is a full turn. |
 | `cap` | `bool` | `False` | Whether to close the ends of a partial revolution. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: revolve_tower_roof |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### boolean_op
 
 ```python
-boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', 'intersect', 'subtract', 'shatter', 'seam'] = 'union', subtract_order: Literal['aminusb', 'bminusa', 'both'] = 'aminusb', a_is_solid: bool = True, b_is_solid: bool = True, name: str | None = None)
+boolean_op(path_a: str, path_b: str, comment: str, operation: Literal['union', 'intersect', 'subtract', 'shatter', 'seam'] = 'union', subtract_order: Literal['aminusb', 'bminusa', 'both'] = 'aminusb', a_is_solid: bool = True, b_is_solid: bool = True, name: str | None = None, display: bool = False)
 ```
 
 Performs a boolean operation on two meshes (Boolean SOP).
@@ -240,6 +263,7 @@ Performs a boolean operation on two meshes (Boolean SOP).
 | `a_is_solid` | `bool` | `True` | Whether A is treated as a solid. If False, treated as a surface. |
 | `b_is_solid` | `bool` | `True` | Whether B is treated as a solid. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: cut_windows |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `topology`
 
@@ -248,7 +272,7 @@ Tools that change topology — convert, triangulate, remesh, reduce, transform, 
 #### convert_geometry
 
 ```python
-convert_geometry(path: str, comment: str, to_type: ConvertTo, from_type: ConvertFrom = 'all', group: str = '', name: str | None = None)
+convert_geometry(path: str, comment: str, to_type: ConvertTo, from_type: ConvertFrom = 'all', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Changes primitive types (Convert SOP).
@@ -261,11 +285,12 @@ Changes primitive types (Convert SOP).
 | `from_type` | `ConvertFrom` | `'all'` | Type to convert from. all means everything. sphere / tube are Primitive spheres and tubes. |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: convert_sphere_to_poly |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### triangulate
 
 ```python
-triangulate(path: str, comment: str, max_sides: int = 3, avoid_slivers: bool = True, group: str = '', name: str | None = None)
+triangulate(path: str, comment: str, max_sides: int = 3, avoid_slivers: bool = True, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Splits polygons into triangles (or polygons with at most the given number of sides) (Divide SOP).
@@ -278,11 +303,12 @@ Splits polygons into triangles (or polygons with at most the given number of sid
 | `avoid_slivers` | `bool` | `True` | Whether to avoid long thin triangles. |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: triangulate_for_export |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### remesh_geometry
 
 ```python
-remesh_geometry(path: str, comment: str, target_size: float = 0.1, iterations: int = 3, smoothing: float = 0.2, group: str = '', name: str | None = None)
+remesh_geometry(path: str, comment: str, target_size: float = 0.1, iterations: int = 3, smoothing: float = 0.2, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Rebuilds triangles with even sizes (Remesh SOP).
@@ -296,11 +322,12 @@ Rebuilds triangles with even sizes (Remesh SOP).
 | `smoothing` | `float` | `0.2` | Smoothing amount 0-1. High values blur the shape. |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: remesh_rock_surface |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### reduce_polygons
 
 ```python
-reduce_polygons(path: str, comment: str, target: float, mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count'] = 'poly_percent', group: str = '', name: str | None = None)
+reduce_polygons(path: str, comment: str, target: float, mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count'] = 'poly_percent', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Reduces the polygon count (PolyReduce SOP).
@@ -313,11 +340,12 @@ Reduces the polygon count (PolyReduce SOP).
 | `mode` | `Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count']` | `'poly_percent'` | poly_percent / pt_percent / poly_count / pt_count. |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: reduce_rock_lod1 |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### transform_geometry
 
 ```python
-transform_geometry(path: str, comment: str, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, pivot: Sequence[float] | None = None, group: str = '', group_type: XformGroup = 'guess', name: str | None = None)
+transform_geometry(path: str, comment: str, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, pivot: Sequence[float] | None = None, group: str = '', group_type: XformGroup = 'guess', name: str | None = None, display: bool = False)
 ```
 
 Moves, rotates and scales geometry (or part of it) (Transform SOP).
@@ -333,11 +361,12 @@ Moves, rotates and scales geometry (or part of it) (Transform SOP).
 | `group` | `str` | `''` | Target pattern. All if empty. |
 | `group_type` | `XformGroup` | `'guess'` | guess / point / prim / edge / breakpoint. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: place_tower_northwest |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### delete_geometry
 
 ```python
-delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'guess', keep_selected: bool = False, delete_unused_points: bool = True, name: str | None = None)
+delete_geometry(path: str, comment: str, group: str, group_type: XformGroup = 'guess', keep_selected: bool = False, delete_unused_points: bool = True, name: str | None = None, display: bool = False)
 ```
 
 Deletes what a group or pattern matches (Blast SOP).
@@ -351,6 +380,7 @@ Deletes what a group or pattern matches (Blast SOP).
 | `keep_selected` | `bool` | `False` | If True, keeps only what matches and deletes the rest. |
 | `delete_unused_points` | `bool` | `True` | Whether to also delete orphan points left after deleting prims. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: remove_inner_faces |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `attribs`
 
@@ -374,7 +404,7 @@ Writes all values of an attribute to a .npy file and returns the path (a dump fo
 #### add_normals
 
 ```python
-add_normals(path: str, comment: str, owner: Literal['point', 'vertex', 'prim', 'detail'] = 'point', cusp_angle: float = 60.0, weighting: Literal['angle', 'area', 'uniform'] = 'angle', group: str = '', name: str | None = None)
+add_normals(path: str, comment: str, owner: Literal['point', 'vertex', 'prim', 'detail'] = 'point', cusp_angle: float = 60.0, weighting: Literal['angle', 'area', 'uniform'] = 'angle', group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Creates normals (Normal SOP). Says so before overwriting existing ones.
@@ -388,11 +418,12 @@ Creates normals (Normal SOP). Says so before overwriting existing ones.
 | `weighting` | `Literal['angle', 'area', 'uniform']` | `'angle'` | angle (corner angle) / area / uniform. |
 | `group` | `str` | `''` | Target pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: smooth_wall_normals |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### create_attribute
 
 ```python
-create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['point', 'prim', 'vertex', 'detail'] = 'point', attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string'] = 'float', value: Sequence[float] | float | str | None = None, group: str = '', name: str | None = None)
+create_attribute(path: str, comment: str, attrib_name: str, owner: Literal['point', 'prim', 'vertex', 'detail'] = 'point', attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string'] = 'float', value: Sequence[float] | float | str | None = None, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Creates an attribute and fills it with a constant value (AttribCreate SOP).
@@ -407,6 +438,7 @@ Creates an attribute and fills it with a constant value (AttribCreate SOP).
 | `value` | `Sequence[float] \| float \| str \| None` | `None` | Value to fill. One number for float/int, three values for vector, four values (x, y, z, w) for vector4, a string for string. If vector4 is omitted, the identity quaternion (0, 0, 0, 1). |
 | `group` | `str` | `''` | Target pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: set_merlon_scale |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `groups`
 
@@ -415,7 +447,7 @@ Tools that create groups.
 #### create_group
 
 ```python
-create_group(path: str, comment: str, group_name: str, group_type: Literal['point', 'prim', 'edge', 'vertex'] = 'point', pattern: str = '', bounding_box: Sequence[float] | None = None, normal_direction: Sequence[float] | None = None, normal_angle: float = 180.0, keep_by_normals: bool = False, name: str | None = None)
+create_group(path: str, comment: str, group_name: str, group_type: Literal['point', 'prim', 'edge', 'vertex'] = 'point', pattern: str = '', bounding_box: Sequence[float] | None = None, normal_direction: Sequence[float] | None = None, normal_angle: float = 180.0, keep_by_normals: bool = False, name: str | None = None, display: bool = False)
 ```
 
 Creates a group and returns **how many elements it actually caught** (GroupCreate SOP).
@@ -432,6 +464,7 @@ Creates a group and returns **how many elements it actually caught** (GroupCreat
 | `normal_angle` | `float` | `180.0` | How many degrees from normal_direction to accept. |
 | `keep_by_normals` | `bool` | `False` | Whether to use normal_direction. Turned on automatically when normal_direction is given. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: group_wall_top |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `uv`
 
@@ -453,7 +486,7 @@ Checks whether UVs are laid out properly.
 #### uv_project
 
 ```python
-uv_project(path: str, comment: str, projection: Literal['texture', 'polar', 'cylin', 'torus', 'wrap'] = 'texture', uv_attrib: str = 'uv', fit_to_bounds: bool = True, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, group: str = '', name: str | None = None)
+uv_project(path: str, comment: str, projection: Literal['texture', 'polar', 'cylin', 'torus', 'wrap'] = 'texture', uv_attrib: str = 'uv', fit_to_bounds: bool = True, translate: Sequence[float] | None = None, rotate: Sequence[float] | None = None, scale: Sequence[float] | None = None, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Creates UVs by projection (UVProject SOP), then checks UV quality and returns it.
@@ -470,11 +503,12 @@ Creates UVs by projection (UVProject SOP), then checks UV quality and returns it
 | `scale` | `Sequence[float] \| None` | `None` | Scale of the projection frame (sx,sy,sz). |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. Example: uv_wall_front |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 #### auto_uv
 
 ```python
-auto_uv(path: str, comment: str, method: Literal['flatten', 'unwrap'] = 'flatten', uv_attrib: str = 'uv', pack_scale: float = 1.0, padding: int = 2, group: str = '', name: str | None = None)
+auto_uv(path: str, comment: str, method: Literal['flatten', 'unwrap'] = 'flatten', uv_attrib: str = 'uv', pack_scale: float = 1.0, padding: int = 2, group: str = '', name: str | None = None, display: bool = False)
 ```
 
 Unwraps UVs automatically and lays them out in 0-1, then checks the quality and returns it.
@@ -489,6 +523,7 @@ Unwraps UVs automatically and lays them out in 0-1, then checks the quality and 
 | `padding` | `int` | `2` | Margin between islands, in texture pixels. UVLayout takes pixels as is; UVUnwrap takes only a UV fraction, so it is divided by 1024. |
 | `group` | `str` | `''` | Target prim pattern. All if empty. |
 | `name` | `str \| None` | `None` | Node name, showing its role. With flatten, <name>_flatten is created too. Example: uv_rock_auto |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `loops`
 
@@ -497,7 +532,7 @@ Tools that build SOP loop blocks (For-Each / repeat).
 #### create_loop_block
 
 ```python
-create_loop_block(path: str, comment: str, kind: Literal['feedback', 'pieces', 'count'], iterations: int | None = None, piece_attrib: str | None = None, piece_class: Literal['prim', 'point'] = 'prim', name: str | None = None)
+create_loop_block(path: str, comment: str, kind: Literal['feedback', 'pieces', 'count'], iterations: int | None = None, piece_attrib: str | None = None, piece_class: Literal['prim', 'point'] = 'prim', name: str | None = None, display: bool = False)
 ```
 
 Creates a loop block (a Block Begin/End pair plus a metadata node) and wires it after the input SOP.
@@ -511,6 +546,7 @@ Creates a loop block (a Block Begin/End pair plus a metadata node) and wires it 
 | `piece_attrib` | `str \| None` | `None` | For pieces, the attribute that splits pieces. If omitted, prim name when present, otherwise each prim (point) is a piece. |
 | `piece_class` | `Literal['prim', 'point']` | `'prim'` | For pieces, the piece element. prim / point. |
 | `name` | `str \| None` | `None` | Node name prefix, giving <name>_begin, <name>_end, <name>_meta. If omitted, foreach / repeat / foreach_count. Example: rock_pieces |
+| `display` | `bool` | `False` | True moves the display/render flags to the new node. Default False - the node you are looking at stays displayed (the flag on your merge is not taken away). |
 
 ### `check`
 

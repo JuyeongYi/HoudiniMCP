@@ -78,7 +78,8 @@ for index, spec in enumerate(JOINTS):
 @tool()
 @undoable("Create skeleton")
 def create_skeleton(
-    parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None
+    parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """조인트 목록으로 KineFX 스켈레톤을 만든다.
 
@@ -97,6 +98,8 @@ def create_skeleton(
             parent   - 부모 조인트 이름. 루트는 생략하거나 null.
         comment: 이 스켈레톤이 무엇인지 영어로. 예: Three joint test skeleton
         name: 노드 이름. 생략하면 Houdini 가 정한다.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     specs = _normalize_joints(joints)
@@ -126,6 +129,7 @@ def create_skeleton(
         comment,
         name=f"{name}_doctor" if name else "skeleton",
         parms={"inittransforms": True, "outputparentidx": True},
+        display=display,
     )
     try:
         source.moveToGoodPosition()
@@ -405,6 +409,7 @@ def pose_joints(
     comment: str,
     name: str | None = None,
     space: Literal["local", "world"] = "local",
+    display: bool = False,
 ) -> dict[str, Any]:
     """조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다.
 
@@ -427,6 +432,8 @@ def pose_joints(
         comment: 이 포즈가 무엇인지 영어로. 예: Bend elbow 45 degrees
         name: 노드 이름. 생략하면 pose. 역할이 드러나게 짓는다.
         space: local 또는 world. 위 설명 참고.
+        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다.
     """
     require_comment(comment)
     if space not in ("local", "world"):
@@ -451,7 +458,7 @@ def pose_joints(
 
     before = skeleton.positions.copy()
     before_rot = orthonormal(skeleton.transforms)
-    rigpose = build(node, "kinefx::rigpose", comment, name=name or "pose")
+    rigpose = build(node, "kinefx::rigpose", comment, name=name or "pose", display=display)
     rigpose.parm("transformations").set(len(entries))
     applied: list[dict[str, Any]] = []
     for slot, entry in enumerate(entries):

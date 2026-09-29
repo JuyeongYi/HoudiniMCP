@@ -188,6 +188,7 @@ def uv_project(
     scale: Sequence[float] | None = None,
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """투영으로 UV 를 만든다(UVProject SOP). 만든 뒤 UV 품질까지 확인해 돌려준다.
 
@@ -210,6 +211,8 @@ def uv_project(
         scale: 투영 기준의 배율 (sx,sy,sz).
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. 예: uv_wall_front
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -239,7 +242,8 @@ def uv_project(
             "rx": rx, "ry": ry, "rz": rz,
             "sx": sx, "sy": sy, "sz": sz,
         },
-    )
+            display=display,
+        )
     set_menu(node, "projtype", projection)
 
     result = report(node, before)
@@ -263,6 +267,7 @@ def auto_uv(
     padding: int = 2,
     group: str = "",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """UV 를 자동으로 펴고 0~1 안에 배치한다. 결과 품질까지 확인해 돌려준다.
 
@@ -284,6 +289,8 @@ def auto_uv(
         group: 대상 프림 패턴. 비우면 전부.
         name: 노드 이름. 역할이 드러나게. flatten 이면 <name>_flatten 도 생긴다.
             예: uv_rock_auto
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     if method not in ("flatten", "unwrap"):
         raise ValueError(
@@ -301,6 +308,7 @@ def auto_uv(
             name,
             parms={"group": group, "uvattrib": uv_attrib, "scale": float(pack_scale),
                    "spacing": float(padding) / UNWRAP_TEXTURE_SIZE},
+            display=display,
         )
     else:
         flatten = build(
@@ -317,6 +325,7 @@ def auto_uv(
             name,
             parms={"group": group, "uvattrib": uv_attrib, "scale": float(pack_scale),
                    "padding": int(padding)},
+            display=display,
         )
 
     result = report(node, before)

@@ -311,6 +311,19 @@ class SopToolsTest(unittest.TestCase):
         self.assertEqual(self.result["sop_report_broken"],
                          {"cook_ok": False, "has_notes": True})
 
+    def test_create_tools_keep_display_flag_by_default(self) -> None:
+        self.assertTrue(self.result["display_kept_by_default"])
+
+    def test_merge_sops_reports_counts_and_mismatch(self) -> None:
+        merge = self.result["merge"]
+        self.assertEqual(len(merge["inputs"]), 2)
+        self.assertEqual(merge["points"], merge["sum_points"])
+        self.assertTrue(merge["is_display"])
+        # Cd 는 구에만 있다 - 상자 쪽이 기본값으로 채워진다는 것을 짚어야 한다.
+        names = {(klass, name) for klass, name, _ in merge["mismatch"]}
+        self.assertIn(("point", "Cd"), names)
+        self.assertIn("/obj", self.result["merge_cross_network_message"])
+
     def test_volume_info_checks_range(self) -> None:
         message = self.result["volume_range_message"]
         self.assertIn("범위", message)

@@ -192,11 +192,13 @@ def build(
     name: str | None = None,
     parms: dict[str, Any] | None = None,
     extra_inputs: Sequence[hou.SopNode] = (),
+    display: bool = False,
 ) -> hou.SopNode:
     """입력 SOP 옆에 노드를 만들어 잇는다.
 
-    코멘트를 달고 네트워크 뷰에 보이게 하며, 디스플레이/렌더 플래그를 새 노드로
-    옮긴다. 새 노드가 체인의 끝이 되기 때문이다.
+    코멘트를 달고 네트워크 뷰에 보이게 한다. 디스플레이/렌더 플래그는 display=True
+    일 때만 새 노드로 옮긴다 - 기본은 지금 보이는 노드를 그대로 둔다(사용자가 merge
+    끝에 걸어 둔 플래그를 툴 호출마다 빼앗지 않게).
     """
     require_comment(comment)
 
@@ -222,8 +224,9 @@ def build(
     except hou.Error:
         # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
         pass
-    node.setDisplayFlag(True)
-    node.setRenderFlag(True)
+    if display:
+        node.setDisplayFlag(True)
+        node.setRenderFlag(True)
     return node
 
 
@@ -407,6 +410,9 @@ def rollback_on_error(arg: str) -> Callable[[F], F]:
 
 
 def _network_of(path: Any) -> hou.Node | None:
+    if isinstance(path, (list, tuple)):
+        # merge_sops 처럼 경로 목록을 받는 툴은 첫 경로의 네트워크를 본다.
+        path = path[0] if path else None
     if not isinstance(path, str) or not path:
         return None
     node = hou.node(path)

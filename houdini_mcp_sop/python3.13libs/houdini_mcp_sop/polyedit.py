@@ -54,6 +54,7 @@ def bevel(
     divisions: int = 1,
     shape: Literal["round", "chamfer", "crease", "solid", "none"] = "round",
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """에지나 점을 깎는다(PolyBevel). 전후 포인트·프림 수를 비교해 돌려준다.
 
@@ -70,11 +71,13 @@ def bevel(
         divisions: 필렛 분할 수. 1 이면 챔퍼처럼 각지고, 키우면 둥글어진다.
         shape: round / chamfer / crease / solid / none.
         name: 노드 이름. 역할이 드러나게. 예: bevel_wall_top
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "polybevel", comment, name)
+    node = build(source, "polybevel", comment, name, display=display)
     set_group_type(node, "grouptype", group_type)
     set_menu(node, "filletshape", shape)
     node.parm("group").set(group)
@@ -104,6 +107,7 @@ def extrude_faces(
     output_side: bool = True,
     output_back: bool = False,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """면을 밀어낸다(PolyExtrude). 인셋만 하려면 distance=0, inset>0 을 준다.
 
@@ -123,11 +127,13 @@ def extrude_faces(
         output_side: 옆면을 만들지.
         output_back: 원래 자리의 뒷면을 남길지. 속을 파낼 때 켠다.
         name: 노드 이름. 역할이 드러나게. 예: extrude_merlon_tops
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "polyextrude", comment, name)
+    node = build(source, "polyextrude", comment, name, display=display)
     set_menu(node, "splittype", split_type)
     node.parm("group").set(group)
     node.parm("dist").set(float(distance))
@@ -150,6 +156,7 @@ def bridge_edges(
     divisions: int = 1,
     keep_input: bool = True,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """두 에지 루프 사이에 면을 만든다(PolyBridge).
 
@@ -161,11 +168,13 @@ def bridge_edges(
         divisions: 잇는 구간의 분할 수.
         keep_input: 원래 지오메트리를 함께 남길지.
         name: 노드 이름. 역할이 드러나게. 예: bridge_tower_to_wall
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
 
-    node = build(source, "polybridge", comment, name)
+    node = build(source, "polybridge", comment, name, display=display)
     node.parm("srcgroup").set(source_group)
     node.parm("dstgroup").set(destination_group)
     node.parm("srcdivs").set(int(divisions))
@@ -191,6 +200,7 @@ def revolve_profile(
     end_angle: float = 360.0,
     cap: bool = False,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """프로파일 커브를 축 둘레로 돌려 회전체를 만든다(선반/lathe).
 
@@ -207,6 +217,8 @@ def revolve_profile(
         end_angle: 끝 각도(도). 360 이면 한 바퀴.
         cap: 부분 회전체의 끝을 막을지.
         name: 노드 이름. 역할이 드러나게. 예: revolve_tower_roof
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -237,7 +249,8 @@ def revolve_profile(
             "endangle": float(end_angle),
             "cap": int(bool(cap)),
         },
-    )
+            display=display,
+        )
     set_menu(node, "type", "closed" if full else "openarc")
     return report(node, before)
 
@@ -254,6 +267,7 @@ def boolean_op(
     a_is_solid: bool = True,
     b_is_solid: bool = True,
     name: str | None = None,
+    display: bool = False,
 ) -> dict[str, Any]:
     """두 메시로 불리언 연산을 한다(Boolean SOP).
 
@@ -272,6 +286,8 @@ def boolean_op(
         a_is_solid: A 를 속이 찬 입체로 볼지. False 면 표면으로 본다.
         b_is_solid: B 를 속이 찬 입체로 볼지.
         name: 노드 이름. 역할이 드러나게. 예: cut_windows
+        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
+            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
     """
     node_a, geo_a = _side(path_a, "path_a")
     node_b, geo_b = _side(path_b, "path_b")
@@ -290,7 +306,7 @@ def boolean_op(
         "b": dict(snapshot(geo_b), path=node_b.path(), open_edges=open_b),
     }
 
-    node = build(node_a, "boolean", comment, name, extra_inputs=(node_b,))
+    node = build(node_a, "boolean", comment, name, extra_inputs=(node_b,), display=display)
     set_menu(node, "booleanop", operation)
     if operation == "subtract":
         set_menu(node, "subtractchoices", subtract_order)

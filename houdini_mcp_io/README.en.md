@@ -199,7 +199,7 @@ probe_file(file_path: str, detail: bool = False)
 #### import_geometry
 
 ```python
-import_geometry(parent: str, file_path: str, comment: str, name: str | None = None)
+import_geometry(parent: str, file_path: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
 Brings a geometry file on disk into a SOP (file -> SOP). Cooks it and returns what came in.
@@ -210,6 +210,7 @@ Brings a geometry file on disk into a SOP (file -> SOP). Cooks it and returns wh
 | `file_path` | `str` | required | File path to read. Houdini variables such as $HIP can be used. |
 | `comment` | `str` | required | Why this node exists, in English. Read by whoever opens the scene. |
 | `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. Choose a name that shows its role. |
+| `display` | `bool` | `False` | When reading into an existing SOP network, True moves the display/render flags to the reader. Default False. When parent is /obj and a new geo is created, the reader is always displayed. |
 
 #### import_fbx
 
