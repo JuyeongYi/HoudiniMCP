@@ -7,14 +7,15 @@
 등록된 것을 읽어 MCP 툴로 노출한다. 두 단계 사이의 경계는 Houdini 가 보장하므로
 (tests/package_order 참고) 패키지들의 로드 순서를 신경 쓸 필요가 없다.
 
-조회 API: `pack_status()` 는 팩별 모듈·툴·로드 실패를, `tool_schema(name)` 은 툴 하나의
-전체 description 과 inputSchema 를 준다. base 의 list_packs / describe_tool 툴이 이것을
-읽는다(코어는 툴을 갖지 않는다). tool_schema 만 입력 스키마를 만들려고 pydantic/SDK 를
+조회 API: `pack_status()` 는 팩 엔트리(키·설명·로드 여부·툴·로드 실패)를, `tool_schema(name)`
+은 툴 하나의 전체 description 과 inputSchema 를 준다. 코어 툴(entries.py 의 get_entries /
+describe_tool)이 이것을 읽는다. tool_schema 만 입력 스키마를 만들려고 pydantic/SDK 를
 함수 안에서 읽는다(schema.py).
 """
 
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
@@ -80,6 +81,8 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
         self._listeners: list[Listener] = []
+        self._batch_depth = 0
+        self._batch_dirty = False
 
     # ---- 등록 --------------------------------------------------------
 
@@ -120,6 +123,22 @@ class ToolRegistry:
     def __iter__(self) -> Iterator[ToolSpec]:
         return iter(self.all())
 
+    @contextlib.contextmanager
+    def batch(self) -> Iterator[None]:
+        """안에서 일어난 등록·해제를 모아 끝날 때 알림을 한 번만 보낸다.
+
+        팩 하나를 올리거나 내리면 툴 수십 개가 바뀐다. 툴마다 알리면 서버 동기화와
+        클라이언트 목록 변경 알림이 그만큼 반복된다.
+        """
+        self._batch_depth += 1
+        try:
+            yield
+        finally:
+            self._batch_depth -= 1
+            if self._batch_depth == 0 and self._batch_dirty:
+                self._batch_dirty = False
+                self._notify()
+
     # ---- 변경 구독 ---------------------------------------------------
 
     def subscribe(self, listener: Listener) -> Callable[[], None]:
@@ -135,6 +154,9 @@ class ToolRegistry:
         return unsubscribe
 
     def _notify(self) -> None:
+        if self._batch_depth:
+            self._batch_dirty = True
+            return
         # 구독자 하나가 실패해도 나머지는 알림을 받아야 한다.
         for listener in list(self._listeners):
             try:
@@ -226,23 +248,44 @@ def infer_package(fn: Callable[..., Any]) -> str:
     return module.split(".", 1)[0] if module else "unknown"
 
 
-# ---- 팩 상태 조회 (base 의 list_packs / describe_tool 이 읽는다) ---------------
+# ---- 팩 엔트리 (houdini_mcp.entries 의 get_entries / load_package 가 읽는다) ----------
 
 
 @dataclass
 class PackRecord:
-    """register_pack 이 남기는 팩 하나의 등록 결과."""
+    """register_pack 이 남기는 팩 하나의 엔트리.
+
+    팩은 등록될 때 툴을 바로 올리지 않는다. 키·설명·툴 목록(소스를 정적으로 읽은 것)만
+    엔트리로 남기고, load_package 가 부를 때 모듈을 import 해 툴을 올린다. 상시 로드 팩
+    (base)과 HOUDINI_MCP_PRELOAD 에 적은 팩만 시작할 때 올라간다.
+    """
 
     pack: str
+    key: str = ""
+    """짧은 이름. houdini_mcp_sop -> sop. load_package 가 받는 값."""
+
     modules: list[str] = field(default_factory=list)
     failed: list[dict[str, str]] = field(default_factory=list)
     """[{"module": 짧은 모듈 이름, "error": "예외클래스: 메시지"}]"""
 
-    enabled: bool = True
-    """HOUDINI_MCP_PACKS 로 걸러져 등록하지 않았으면 False."""
-
     doc: str = ""
     """팩 __init__.py 의 docstring 첫 문단."""
+
+    tools: list[dict[str, str]] = field(default_factory=list)
+    """[{"name", "summary"}] - import 없이 소스에서 읽은 툴 목록. 올리기 전에도 무엇이 있는지 보인다."""
+
+    always: bool = False
+    """상시 로드 팩(내릴 수 없다)."""
+
+    loaded: bool = False
+    targets: list[str] = field(default_factory=list, repr=False)
+    """import 할 모듈 경로들."""
+
+    imported: bool = False
+    """모듈을 한 번이라도 import 했는지. 내렸다 다시 올릴 때는 cached 를 다시 등록한다."""
+
+    cached: list[ToolSpec] = field(default_factory=list, repr=False)
+    """내릴 때 레지스트리에서 뺀 툴. 다시 올릴 때 import 없이 되돌린다."""
 
 
 _PACKS: dict[str, PackRecord] = {}
@@ -253,31 +296,46 @@ def record_pack(record: PackRecord) -> None:
     _PACKS[record.pack] = record
 
 
+def get_pack(name: str) -> PackRecord | None:
+    """팩 이름이나 키로 엔트리를 찾는다. houdini_mcp_sop 과 sop 을 모두 받는다."""
+    if name in _PACKS:
+        return _PACKS[name]
+    for record in _PACKS.values():
+        if record.key == name:
+            return record
+    return None
+
+
+def pack_records() -> list[PackRecord]:
+    return [_PACKS[name] for name in sorted(_PACKS)]
+
+
 def pack_status() -> list[dict[str, Any]]:
-    """팩별 등록 상태. 이름 순.
+    """팩별 상태. 이름 순.
 
-    register_pack 을 거친 팩과, 거치지 않았어도 툴이 등록된 패키지를 모두 낸다.
-    `tools` 는 지금 레지스트리에 있는 것을 읽으므로 핫 리로드 뒤에도 맞다.
-
-    Returns:
-        [{"pack", "modules", "tools", "failed", "enabled", "summary"}]
-        앞의 넷은 base 와 맞춘 계약이다. 뒤의 둘은 덧붙인 정보다.
+    register_pack 을 거친 팩과, 거치지 않았어도 툴이 등록된 패키지(코어 등)를 모두 낸다.
+    `tools` 는 올라가 있으면 지금 레지스트리의 것, 아니면 소스에서 읽은 목록이다.
     """
-    tools: dict[str, list[str]] = {}
+    live: dict[str, list[str]] = {}
     for spec in get_registry().all():
-        tools.setdefault(spec.package, []).append(spec.name)
-    names = sorted(set(_PACKS) | set(tools))
+        live.setdefault(spec.package, []).append(spec.name)
     out = []
-    for pack in names:
-        record = _PACKS.get(pack) or PackRecord(pack)
+    for pack in sorted(set(_PACKS) | set(live)):
+        record = _PACKS.get(pack)
+        if record is None:
+            # 엔트리 없이 툴만 있는 것은 코어(houdini_mcp)다. 늘 떠 있다.
+            record = PackRecord(pack, key=pack, always=True, loaded=True)
+        tools = sorted(live[pack]) if pack in live else sorted(t["name"] for t in record.tools)
         out.append(
             {
                 "pack": pack,
-                "modules": list(record.modules),
-                "tools": sorted(tools.get(pack, [])),
-                "failed": [dict(item) for item in record.failed],
-                "enabled": record.enabled,
+                "key": record.key or pack,
                 "summary": record.doc,
+                "loaded": pack in live or record.loaded,
+                "always": record.always,
+                "modules": list(record.modules),
+                "tools": tools,
+                "failed": [dict(item) for item in record.failed],
             }
         )
     return out
@@ -294,10 +352,17 @@ def tool_schema(name: str) -> dict[str, Any]:
         import difflib
 
         close = difflib.get_close_matches(name, get_registry().names(), n=5)
-        hint = f" 비슷한 이름: {', '.join(close)}" if close else ""
+        hint = f" Similar names: {', '.join(close)}." if close else ""
+        owner = next(
+            (r for r in _PACKS.values() if any(t["name"] == name for t in r.tools)), None
+        )
+        if owner is not None and not owner.loaded:
+            raise KeyError(
+                f"Tool {name!r} belongs to package {owner.key!r}, which is not loaded. "
+                f"Call load_package({owner.key!r}) first."
+            )
         raise KeyError(
-            f"등록되지 않은 툴입니다: {name!r}.{hint} "
-            f"팩이 로드되지 않았을 수 있으니 list_packs 로 확인하세요."
+            f"Unknown tool: {name!r}.{hint} Call get_entries to see every package and its tools."
         )
     # schema 는 pydantic/mcp 를 쓰므로 여기서만 읽는다. 이 모듈은 순수 파이썬으로 남긴다.
     from .schema import input_schema

@@ -1,0 +1,110 @@
+"""코어가 직접 갖는 툴 - 패키지 엔트리 조회와 올리기·내리기.
+
+코어는 원래 툴을 갖지 않는다(CLAUDE.md). 이 모듈이 예외다. 어떤 팩이 있고 무엇을 올릴지는
+팩이 아니라 서버가 아는 일이고, 팩이 하나도 안 올라가 있어도 모델이 부를 수 있어야 하기
+때문이다. 그래서 houdini_mcp 를 import 하면 늘 등록된다(__init__.py).
+
+MCP SDK 를 import 하지 않는다. 툴 목록이 바뀌었다는 클라이언트 알림은 서버 쪽
+(server.ListChangedNotifier)이 레지스트리 변경을 보고 보낸다.
+
+툴 설명과 에러 메시지는 모델에게 가므로 영어로 쓴다.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from . import pack as _pack
+from .registry import AFFINITY_ANY, get_registry, pack_status, tool, tool_schema
+
+
+@tool(affinity=AFFINITY_ANY)
+def get_entries(package: str | None = None) -> dict[str, Any]:
+    """List the tool packages: key, description, whether loaded, and the tools each one contains.
+
+    Packages are registered as entries and are not loaded until you ask. Call this first when
+    you need a capability that is not in your tool list, find the package whose tools cover it,
+    then call load_package with its key. The tool names and summaries are listed even for
+    unloaded packages, so you can pick a package without loading it.
+
+    Args:
+        package: Show only this package (key such as "sop", or full name). Omit for all.
+    """
+    status = pack_status()
+    if package:
+        wanted = package if package.startswith(_pack.PACK_PREFIX) else _pack.PACK_PREFIX + package
+        status = [e for e in status if e["pack"] in (package, wanted) or e["key"] == package]
+        if not status:
+            _pack._require(package)  # raises with the list of valid keys
+    records = {r.pack: r for r in _pack.pack_records()}
+    entries = []
+    for entry in status:
+        record = records.get(entry["pack"])
+        summaries = {t["name"]: t["summary"] for t in (record.tools if record else [])}
+        entries.append({
+            "key": entry["key"],
+            "package": entry["pack"],
+            "summary": entry["summary"],
+            "loaded": entry["loaded"],
+            "always_loaded": entry["always"],
+            "tool_count": len(entry["tools"]),
+            "tools": [{"name": n, "summary": summaries.get(n, "")} for n in entry["tools"]],
+            **({"failed": entry["failed"]} if entry["failed"] else {}),
+        })
+    optional = _pack.loaded_optional()
+    return {
+        "entries": entries,
+        "loaded_packages": [r.key for r in optional],
+        "limit": _pack.max_packages(),
+        "slots_left": _pack.max_packages() - len(optional),
+    }
+
+
+@tool(affinity=AFFINITY_ANY)
+def load_package(package: str) -> dict[str, Any]:
+    """Load a tool package so its tools become callable. Returns the tools that were added.
+
+    Only a few packages can be loaded at once (the limit and the free slots are in the result
+    and in get_entries). When the limit is reached this fails and names the loaded packages -
+    unload one you no longer need with unload_package, then load again. The always-loaded
+    base package does not count toward the limit.
+
+    Args:
+        package: Package key from get_entries, such as "sop", "dop", "lop". The full name
+            (houdini_mcp_sop) is accepted too.
+    """
+    return _pack.load(package)
+
+
+@tool(affinity=AFFINITY_ANY)
+def unload_package(package: str) -> dict[str, Any]:
+    """Unload a tool package to free a slot and shrink the tool list. Its tools stop being callable.
+
+    Unloading does not touch the scene - nodes the package created stay. Load it again with
+    load_package whenever you need it; reloading is instant.
+
+    Args:
+        package: Package key from get_entries, such as "sop".
+    """
+    return _pack.unload(package)
+
+
+@tool(affinity=AFFINITY_ANY)
+def describe_tool(name: str) -> dict[str, Any]:
+    """Show one loaded tool's full description, argument schema, package and undo behaviour.
+
+    Use it when a tool's arguments or allowed values are unclear. For a tool of a package that is
+    not loaded, this says which package to load.
+
+    Args:
+        name: Tool name, such as "create_node".
+    """
+    try:
+        return tool_schema(name)
+    except KeyError as exc:
+        raise ValueError(str(exc.args[0]) if exc.args else str(exc)) from None
+
+
+def core_tool_names() -> list[str]:
+    """이 모듈이 등록하는 툴 이름. 테스트와 서버 instructions 검사가 쓴다."""
+    return sorted(spec.name for spec in get_registry().all() if spec.fn.__module__ == __name__)

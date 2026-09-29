@@ -43,7 +43,7 @@ def main() -> int:
     from houdini_mcp import get_registry
     from houdini_mcp.pack import register_pack
 
-    registered = set(register_pack("houdini_mcp_sop"))
+    registered = set(register_pack("houdini_mcp_sop", load=True))
     call = {spec.name: spec.fn for spec in get_registry().all()}
 
     called: set[str] = set()

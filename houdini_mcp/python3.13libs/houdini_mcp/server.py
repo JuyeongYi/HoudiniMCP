@@ -14,6 +14,7 @@ import os
 import socket
 import sys
 import threading
+import weakref
 from typing import Any
 
 from .adapter import ToolSync
@@ -34,34 +35,45 @@ DEFAULT_PATH = "/mcp"
 SERVER_NAME = "houdini-mcp"
 SERVER_VERSION = "0.1.0"
 
-INSTRUCTIONS = """SideFX Houdini 세션 안에서 도는 툴 모음이다. 툴은 사용자가 보고 있는 그 씬을 직접 바꾼다.
+INSTRUCTIONS = """Tools that run inside a live SideFX Houdini session. They change the very scene the user is looking at.
 
-발견 — 이름을 추측하지 말고 조회한다.
-- 노드 타입: list_node_types(category, pattern) -> node_type_info(type) 로 파라미터 이름·메뉴 토큰을 먼저 본다.
-  만든 뒤에는 parm_info / list_parms 로 확인한다. 어트리뷰트는 list_attributes, VEX 함수는 vex_function_info.
-- 어떤 팩과 툴이 로드됐는지, 로드에 실패한 모듈이 있는지는 list_packs, 툴 하나의 전체 설명과 인자는
-  describe_tool. 기대한 툴이 없으면 그 팩이 설치되지 않았거나 로드에 실패한 것이다.
+Packages - load only what the task needs.
+- The always-loaded base package covers scene/node inspection, node creation and wiring, parameters,
+  errors, geometry statistics, the viewport, ROPs and scripting. Domain tools (sop, dop, lop, mat,
+  render, rig, chop, hda, io, cop, top, vex, groom ...) live in packages that are not loaded yet.
+- get_entries lists every package with its tools, even unloaded ones. Pick the package whose tools fit
+  the task and call load_package(key). Only a few can be loaded at once; unload_package frees a slot.
+- describe_tool shows a tool's full description and argument schema.
 
-씬 변경 규칙.
-- 씬을 바꾸는 툴은 호출 하나가 Undo 하나다(Undo 히스토리에 "MCP: " 로 보인다). 사용자는 Ctrl+Z 한 번으로 되돌릴 수 있다.
-  단, 디스크에 쓴 파일과 씬 저장은 Undo 로 되돌아가지 않는다.
-- 노드를 만들 때는 comment 로 왜 있는지 적고, 이름은 역할이 드러나게 짓는다(box1, geo2 금지).
-- Houdini 로 들어가는 문자열(노드 이름, comment, 파라미터 문자열 값)은 영어로 쓴다.
+Discovery - look names up instead of guessing.
+- Node types: list_node_types(category, query) -> node_type_info(type) for parameter names and menu
+  tokens before creating a node. After creating, parm_info / list_parms. Attributes: list_attributes.
+  VEX functions: vex_function_info (vex package).
 
-실행 시간.
-- 툴은 Houdini 메인 스레드에서 돌고, 응답을 120초까지 기다린다. 그보다 오래 걸릴 쿡·렌더·시뮬레이션은
-  씬을 저장한 뒤 백그라운드로 돌리고(run_rop(background=True)), job_status 로 진행을 본다.
-- ROP 은 frame_range 를 주고 1~2 프레임으로 먼저 시험한다. 긴 범위를 포그라운드로 돌리지 않는다.
+Changing the scene.
+- Each scene-changing call is one undo step (shown as "MCP: " in the undo history); the user can undo
+  it with a single Ctrl+Z. Files written to disk and scene saves are not undone.
+- Give every new node a comment saying why it exists, and a name that shows its role (not box1, geo2).
+- Strings that go into Houdini (node names, comments, string parameter values) are written in English.
+- Creating a SOP does not move the display flag unless you pass display=True.
 
-출력.
-- 캐시·렌더·익스포트처럼 파일을 남기는 일은 ROP 을 쓰는 전용 툴(run_rop 과 각 팩의 export/cache 툴)로 한다.
-- run_python 같은 스크립트 실행 툴은 전용 툴로 안 되는 일에만 쓰는 최후 수단이다. 캐시·렌더·익스포트에 쓰지 않는다.
+Run time.
+- Tools run on Houdini's main thread and are waited on for up to 120 seconds. Cooks, renders and
+  simulations that take longer: save the scene, run them in the background (run_rop(background=True))
+  and follow them with job_status.
+- Give ROPs a frame_range and try one or two frames first. Never run a long range in the foreground.
+
+Output.
+- Caches, renders and exports go through the dedicated ROP-based tools (run_rop and each package's
+  export/cache tools).
+- run_python is a last resort for what no tool covers. Never use it for caching, rendering or export.
 """
 """서버 instructions. 플러그인(스킬)이 없는 클라이언트도 받는 유일한 공통 안내다."""
 
 INSTRUCTION_TOOLS = (
     "list_node_types", "node_type_info", "parm_info", "list_parms", "list_attributes",
-    "vex_function_info", "list_packs", "describe_tool", "run_rop", "job_status",
+    "vex_function_info", "get_entries", "load_package", "unload_package", "describe_tool",
+    "run_rop", "job_status",
     "run_python",
 )
 """INSTRUCTIONS 가 이름으로 부르는 툴. 다른 팩(base 등)의 것이라 이름이 바뀌면 여기도 고친다.
@@ -107,6 +119,88 @@ def _quiet_disconnects(loop: asyncio.AbstractEventLoop, context: dict[str, Any])
         _log.debug("클라이언트가 연결을 끊었습니다: %s", context.get("message", ""))
         return
     loop.default_exception_handler(context)
+
+
+class ListChangedNotifier:
+    """툴 목록이 바뀌면 연결된 클라이언트에 알린다(notifications/tools/list_changed).
+
+    load_package / unload_package 나 핫 리로드로 레지스트리가 바뀌면 ToolSync 가 서버의
+    툴을 고친 뒤 changed() 를 부른다. 클라이언트는 이 알림을 받아 tools/list 를 다시 읽는다.
+
+    - 2025 세대 프로토콜: 세션에 직접 보낸다. 미들웨어로 요청을 보낸 세션을 기억해 둔다
+      (툴 시그니처에 SDK Context 를 넣지 않기 위해서다 - 팩 등록 단계는 SDK 없이 돈다).
+    - 2026-07-28 세대: 세션으로 보내면 SDK 가 버린다. 서버의 구독 버스에 ToolsListChanged 를
+      발행하면 subscriptions/listen 스트림으로 간다.
+
+    팩 하나를 올리면 등록이 여러 번 일어나도 레지스트리 batch 가 한 번으로 묶고, 여기서도
+    짧게 모아 한 번만 보낸다.
+    """
+
+    def __init__(self) -> None:
+        self._sessions: weakref.WeakSet[Any] = weakref.WeakSet()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._server: Any = None
+        self._pending = False
+
+    def bind(self, loop: asyncio.AbstractEventLoop, server: Any) -> None:
+        self._loop = loop
+        self._server = server
+
+    async def __call__(self, ctx: Any, call_next: Any) -> Any:
+        """MCPServer.middleware. 요청을 보낸 세션을 기억한다."""
+        session = getattr(ctx, "session", None)
+        if session is not None:
+            try:
+                self._sessions.add(session)
+            except TypeError:
+                pass  # 약한 참조를 못 거는 세션은 알림에서 빠진다
+        return await call_next(ctx)
+
+    def changed(self) -> None:
+        """레지스트리가 바뀌었다. 아무 스레드에서나 부를 수 있다."""
+        loop = self._loop
+        if loop is None or self._pending or loop.is_closed():
+            return
+        self._pending = True
+        loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self._flush()))
+
+    async def _flush(self) -> None:
+        await asyncio.sleep(0.05)
+        self._pending = False
+        sent = 0
+        for session in list(self._sessions):
+            try:
+                await session.send_tool_list_changed()
+                sent += 1
+            except Exception:  # noqa: BLE001 - 닫힌 세션이면 빼고 넘어간다
+                self._sessions.discard(session)
+        try:
+            from mcp.server.subscriptions import ToolsListChanged
+
+            bus = getattr(self._server, "_subscriptions", None)
+            if bus is not None:
+                await bus.publish(ToolsListChanged())
+        except Exception:  # noqa: BLE001 - SDK 마이너 버전이 구독 버스를 바꿀 수 있다
+            _log.debug("구독 버스에 ToolsListChanged 를 내지 못했습니다.", exc_info=True)
+        _log.info("툴 목록 변경 알림: 세션 %d개", sent)
+
+
+def _advertise_tool_list_changes(server: Any) -> None:
+    """초기화 응답의 capabilities 에 tools.listChanged=true 를 싣는다.
+
+    MCPServer 는 lowlevel Server.get_capabilities 를 옵션 없이 불러 2025 세대에서 이 값을
+    false 로 둔다. false 면 클라이언트는 목록 변경 알림을 기대하지 않는다.
+    """
+    from mcp.server.lowlevel.server import NotificationOptions
+
+    lowlevel = server._lowlevel_server
+    original = lowlevel.get_capabilities
+
+    def get_capabilities(notification_options: Any = None, *args: Any, **kwargs: Any) -> Any:
+        options = notification_options or NotificationOptions(tools_changed=True)
+        return original(options, *args, **kwargs)
+
+    lowlevel.get_capabilities = get_capabilities
 
 
 AUTO_ENABLE_ENV = "AUTO_ENABLE_HOUDINI_MCP"
@@ -173,6 +267,7 @@ class HoudiniMCPServer:
         self._sync: ToolSync | None = None
         self._server: Any = None
         self._uvicorn: Any = None
+        self._notifier = ListChangedNotifier()
 
         self.last_error: BaseException | None = None
         """서버 스레드가 죽은 원인. 로그를 뒤지지 않고 코드로 확인하려고 남긴다."""
@@ -215,6 +310,13 @@ class HoudiniMCPServer:
             instructions=INSTRUCTIONS,
         )
 
+        # 툴 목록 변경 알림: 능력을 선언하고, 세션을 기억하는 미들웨어를 끼운다.
+        try:
+            _advertise_tool_list_changes(self._server)
+            self._server.middleware.append(self._notifier)
+        except Exception:  # noqa: BLE001 - SDK 마이너 버전 차이. 알림만 못 보낸다
+            _log.warning("툴 목록 변경 알림을 켜지 못했습니다. load_package 뒤에는 재연결해야 목록이 바뀝니다.")
+
         # 로깅이 켜져 있으면 스키마 검증에서 거부된 호출도 통계에 잡히게 한다(observe.py).
         # middleware 는 SDK 가 provisional 로 표시한 API 라, 없으면 그 관측만 포기하고 계속 간다.
         if LOGGING_ENABLED:
@@ -223,7 +325,7 @@ class HoudiniMCPServer:
             except Exception:  # noqa: BLE001 - SDK 마이너 버전이 시그니처를 바꿀 수 있다
                 _log.warning("MCPServer.middleware 를 쓸 수 없어 거부된 툴 호출은 기록하지 않습니다.")
 
-        self._sync = ToolSync(self._server, get_registry())
+        self._sync = ToolSync(self._server, get_registry(), on_change=self._notifier.changed)
         self._sync.start()
 
         self._thread = threading.Thread(
@@ -238,6 +340,7 @@ class HoudiniMCPServer:
         loop = _new_standard_loop()
         loop.set_exception_handler(_quiet_disconnects)
         self._loop = loop
+        self._notifier.bind(loop, self._server)
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(self._serve_forever())

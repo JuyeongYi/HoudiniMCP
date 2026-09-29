@@ -46,3 +46,7 @@ __all__ = [
 ]
 
 __version__ = "0.1.0"
+
+# 코어 툴(get_entries, load_package, unload_package, describe_tool)을 등록한다. 팩이 하나도
+# 안 올라가 있어도 모델이 무엇을 올릴지 고를 수 있어야 하므로 코어 import 와 함께 늘 올라간다.
+from . import entries as _entries  # noqa: E402,F401

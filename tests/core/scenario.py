@@ -39,7 +39,7 @@ def main() -> int:
     repo = Path(sys.argv[1])
     out: dict[str, object] = {"errors": {}}
     for pack in _packs(repo):
-        register_pack(pack)
+        register_pack(pack, load=True)
 
     from mcp.server.mcpserver import MCPServer
 

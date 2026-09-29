@@ -127,8 +127,8 @@ class ToolDocsTest(unittest.TestCase):
         differ = [name for name, same in self.result["tool_schema_matches"].items() if not same]
         self.assertEqual(differ, [])
 
-    def test_unknown_tool_suggests_list_packs(self) -> None:
-        self.assertIn("list_packs", self.result["unknown_tool_message"])
+    def test_unknown_tool_suggests_get_entries(self) -> None:
+        self.assertIn("get_entries", self.result["unknown_tool_message"])
 
     def test_pack_status_contract(self) -> None:
         packs = {item["pack"]: item for item in self.result["packs"]}

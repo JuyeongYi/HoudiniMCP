@@ -33,7 +33,7 @@ def main() -> int:
     from houdini_mcp import get_registry
     from houdini_mcp.pack import register_pack
 
-    register_pack("houdini_mcp_jev_judge")
+    register_pack("houdini_mcp_jev_judge", load=True)
     names = get_registry().names()
     out["registered"] = sorted(
         n for n in names

@@ -5,8 +5,9 @@
   - docstrings.parse 가 요약(첫 문단), Args 를 뺀 본문, 인자별 설명을 나눈다.
   - @tool 이 Args 를 뺀 docstring 전체를 description 으로, Args 를 arg_docs 로 담는다.
   - @undoable 표식이 ToolSpec.undoable 로 이어진다.
-  - register_pack 이 pack_status 에 모듈·실패(module, error)를 남기고,
-    HOUDINI_MCP_PACKS 로 팩을 거를 수 있다.
+  - register_pack 은 엔트리(키·설명·정적 툴 목록)만 남기고 툴을 올리지 않는다.
+    load/unload 로 올리고 내리며, 상한(HOUDINI_MCP_MAX_PACKAGES)과 미리 올리기
+    (HOUDINI_MCP_PRELOAD), 상시 로드 팩을 지킨다. 깨진 모듈은 failed 에 남는다.
   - tool_schema 가 없는 이름에 KeyError 를, 있는 이름에 계약 키를 준다.
 
 실행:
@@ -27,7 +28,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(sorted(REPO.glob("houdini_mcp/python3.*libs"))[-1]))
 
 from houdini_mcp import docstrings, registry  # noqa: E402
-from houdini_mcp.pack import PACKS_ENV, register_pack  # noqa: E402
+from houdini_mcp import pack  # noqa: E402
+from houdini_mcp.pack import MAX_ENV, PRELOAD_ENV, register_pack  # noqa: E402
 from houdini_mcp.undo import undoable  # noqa: E402
 
 DOC = '''요약 한 줄.
@@ -118,7 +120,7 @@ class RegistryTest(unittest.TestCase):
     def test_unknown_tool_raises_keyerror_with_hint(self) -> None:
         with self.assertRaises(KeyError) as ctx:
             registry.tool_schema("zz_no_such_tool")
-        self.assertIn("list_packs", str(ctx.exception))
+        self.assertIn("get_entries", str(ctx.exception))
 
 
 class RegisterPackTest(unittest.TestCase):
@@ -151,39 +153,82 @@ class RegisterPackTest(unittest.TestCase):
         )
         (pkg / "bad.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
         sys.path.insert(0, str(root))
-        self.saved_env = os.environ.pop(PACKS_ENV, None)
+        self.saved_env = {key: os.environ.pop(key, None) for key in (MAX_ENV, PRELOAD_ENV)}
 
     def tearDown(self) -> None:
         registry.get_registry().unregister("zz_core_good")
+        registry._PACKS.pop("zz_core_pack", None)  # 다음 테스트가 '올라가 있던 팩' 으로 이어받지 않게
         for name in [m for m in sys.modules if m.startswith("zz_core_pack")]:
             del sys.modules[name]
         sys.path.remove(self.tmp.name)
         self.tmp.cleanup()
-        if self.saved_env is not None:
-            os.environ[PACKS_ENV] = self.saved_env
-        else:
-            os.environ.pop(PACKS_ENV, None)
+        for key, value in self.saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
 
     def _status(self) -> dict:
         return {item["pack"]: item for item in registry.pack_status()}["zz_core_pack"]
 
-    def test_records_modules_tools_and_failures(self) -> None:
-        self.assertEqual(register_pack("zz_core_pack"), ["zz_core_good"])
+    def test_register_only_records_an_entry(self) -> None:
+        self.assertEqual(register_pack("zz_core_pack"), [])
         status = self._status()
+        self.assertFalse(status["loaded"])
+        self.assertEqual(status["key"], "zz_core_pack")
         self.assertEqual(status["modules"], ["good", "bad"])
+        # 올리기 전에도 소스에서 읽은 툴 목록이 보인다.
         self.assertEqual(status["tools"], ["zz_core_good"])
-        self.assertEqual(len(status["failed"]), 1)
+        self.assertEqual(status["summary"], "시험용 팩.")
+        self.assertNotIn("zz_core_good", registry.get_registry())
+
+    def test_load_unload_and_reload(self) -> None:
+        register_pack("zz_core_pack")
+        loaded = pack.load("zz_core_pack")
+        self.assertEqual([t["name"] for t in loaded["tools"]], ["zz_core_good"])
+        self.assertIn("zz_core_good", registry.get_registry())
+        status = self._status()
+        self.assertTrue(status["loaded"])
         self.assertEqual(status["failed"][0]["module"], "bad")
         self.assertIn("RuntimeError: boom", status["failed"][0]["error"])
-        self.assertEqual(status["summary"], "시험용 팩.")
-        self.assertTrue(status["enabled"])
+        self.assertTrue(pack.load("zz_core_pack")["already_loaded"])
 
-    def test_packs_env_filters(self) -> None:
-        os.environ[PACKS_ENV] = "base, sop"
-        self.assertEqual(register_pack("zz_core_pack"), [])
-        self.assertFalse(self._status()["enabled"])
-        os.environ[PACKS_ENV] = "zz_core_pack"
+        unloaded = pack.unload("zz_core_pack")
+        self.assertEqual(unloaded["unloaded"], ["zz_core_good"])
+        self.assertNotIn("zz_core_good", registry.get_registry())
+        pack.load("zz_core_pack")  # 다시 올릴 때는 import 없이 되돌린다
+        self.assertIn("zz_core_good", registry.get_registry())
+        pack.unload("zz_core_pack")
+
+    def test_limit_refuses_and_names_loaded_packages(self) -> None:
+        register_pack("zz_core_pack")
+        os.environ[MAX_ENV] = "0"
+        with self.assertRaises(ValueError) as ctx:
+            pack.load("zz_core_pack")
+        self.assertIn("unload_package", str(ctx.exception))
+        self.assertNotIn("zz_core_good", registry.get_registry())
+
+    def test_preload_env_loads_at_registration(self) -> None:
+        os.environ[PRELOAD_ENV] = "zz_core_pack"
         self.assertEqual(register_pack("zz_core_pack"), ["zz_core_good"])
+        pack.unload("zz_core_pack")
+
+    def test_always_loaded_cannot_be_unloaded(self) -> None:
+        saved = pack.ALWAYS_LOADED
+        pack.ALWAYS_LOADED = ("zz_core_pack",)
+        try:
+            self.assertEqual(register_pack("zz_core_pack"), ["zz_core_good"])
+            with self.assertRaises(ValueError) as ctx:
+                pack.unload("zz_core_pack")
+            self.assertIn("always loaded", str(ctx.exception))
+        finally:
+            pack.ALWAYS_LOADED = saved
+
+    def test_unknown_package_lists_keys(self) -> None:
+        register_pack("zz_core_pack")
+        with self.assertRaises(ValueError) as ctx:
+            pack.load("zz_core_pak")
+        self.assertIn("zz_core_pack", str(ctx.exception))
 
 
 if __name__ == "__main__":

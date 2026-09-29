@@ -10,8 +10,8 @@ English: [README.en.md](README.en.md)
 |---|---|
 | 패키지 JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| 툴 | 103개 |
-| 모듈 (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `catalog`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
+| 툴 | 101개 |
+| 모듈 (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## 개요
 
@@ -38,7 +38,6 @@ English: [README.en.md](README.en.md)
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
     nodetypes  노드 타입 카탈로그와 도움말 - 무엇을 만들 수 있는지 먼저 본다
-    catalog    툴 팩과 툴 카탈로그 - 무슨 기능이 있는지
     scene      씬 파일 저장·열기, 프레임 범위
     deps       씬의 파일 참조 - 목록·이식성 판정·수집·경로 치환
     takes      테이크 - 파라미터 변형을 갈라 두고 오간다
@@ -146,8 +145,6 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 | [`remove_visualizer`](#remove_visualizer) | `visualize` | 비주얼라이저를 지운다. | ✓ |
 | [`list_node_types`](#list_node_types) | `nodetypes` | 카테고리에서 쓸 수 있는 노드 타입을 찾는다. 무슨 노드를 써야 할지 모를 때 먼저 부른다. |  |
 | [`node_type_info`](#node_type_info) | `nodetypes` | 노드를 만들기 전에 그 타입의 파라미터·입출력·도움말을 본다. |  |
-| [`list_packs`](#list_packs) | `catalog` | 로드된 툴 팩과 그 툴 이름, 로드에 실패한 모듈을 나열한다. |  |
-| [`describe_tool`](#describe_tool) | `catalog` | 툴 하나의 전체 설명, 인자 스키마, 소속 팩, Undo 여부를 본다. |  |
 | [`save_scene`](#save_scene) | `scene` | 씬을 저장한다. |  |
 | [`load_scene`](#load_scene) | `scene` | 씬 파일을 연다. |  |
 | [`new_scene`](#new_scene) | `scene` | 씬을 비우고 새로 시작한다. |  |
@@ -1343,34 +1340,6 @@ node_type_info(category: str, type_name: str, parm_pattern: str = '*', detailed:
 | `detailed` | `bool` | `False` | True 면 메뉴 항목·범위·툴팁·조건부 활성식(DisableWhen)까지 준다. |
 | `include_help` | `HelpPart` | `'summary'` | none / summary(요약·태그) / parms(파라미터 설명) / inputs(입출력 설명) / all. |
 | `search` | `str \| None` | `None` | 파라미터 이름·라벨·폴더·도움말에서 찾을 말. 공백으로 여러 개(OR). 예: "velocity", "substep" |
-
-### `catalog`
-
-무슨 팩과 툴이 있는지 - 툴 카탈로그.
-
-#### list_packs
-
-```python
-list_packs(pack: str | None = None)
-```
-
-로드된 툴 팩과 그 툴 이름, 로드에 실패한 모듈을 나열한다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `pack` | `str \| None` | `None` | 이 팩만 본다. 예: houdini_mcp_sop. 생략하면 전부. |
-
-#### describe_tool
-
-```python
-describe_tool(name: str)
-```
-
-툴 하나의 전체 설명, 인자 스키마, 소속 팩, Undo 여부를 본다.
-
-| 인자 | 타입 | 기본값 | 설명 |
-|---|---|---|---|
-| `name` | `str` | 필수 | 툴 이름. 예: create_node |
 
 ### `scene`
 

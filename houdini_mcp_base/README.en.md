@@ -10,8 +10,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| Tools | 103 |
-| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `catalog`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
+| Tools | 101 |
+| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
 
 ## Overview
 
@@ -38,7 +38,6 @@ Holds what is used regardless of context or task. Split into modules only.
     video      bakes frames into videos and makes A/B comparison videos - external ffmpeg from FFMPEG_BIN_PATH
     visualize  attribute visualizers - see how values are distributed as colors
     nodetypes  node type catalogue and help - see what can be created first
-    catalog    tool pack and tool catalogue - what features exist
     scene      saving and opening scene files, frame range
     deps       the scene's file references - listing, portability check, collecting, path remapping
     takes      takes - keep parameter variations apart and switch between them
@@ -146,8 +145,6 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`remove_visualizer`](#remove_visualizer) | `visualize` | Removes a visualizer. | ✓ |
 | [`list_node_types`](#list_node_types) | `nodetypes` | Finds the node types available in a category. Call it first when you do not know which node to use. |  |
 | [`node_type_info`](#node_type_info) | `nodetypes` | Shows a type's parameters, inputs/outputs and help before creating the node. |  |
-| [`list_packs`](#list_packs) | `catalog` | Lists the loaded tool packs, their tool names and the modules that failed to load. |  |
-| [`describe_tool`](#describe_tool) | `catalog` | Shows one tool's full description, argument schema, owning pack and whether it is undoable. |  |
 | [`save_scene`](#save_scene) | `scene` | Saves the scene. |  |
 | [`load_scene`](#load_scene) | `scene` | Opens a scene file. |  |
 | [`new_scene`](#new_scene) | `scene` | Clears the scene and starts fresh. |  |
@@ -1343,34 +1340,6 @@ Shows a type's parameters, inputs/outputs and help before creating the node.
 | `detailed` | `bool` | `False` | If True, also returns menu items, ranges, tooltips and conditional enable expressions (DisableWhen). |
 | `include_help` | `HelpPart` | `'summary'` | none / summary (summary and tags) / parms (parameter descriptions) / inputs (input/output descriptions) / all. |
 | `search` | `str \| None` | `None` | Words to look for in parameter names, labels, folders and help. Several separated by spaces (OR). Examples: "velocity", "substep" |
-
-### `catalog`
-
-Which packs and tools exist - the tool catalogue.
-
-#### list_packs
-
-```python
-list_packs(pack: str | None = None)
-```
-
-Lists the loaded tool packs, their tool names and the modules that failed to load.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `pack` | `str \| None` | `None` | Only this pack. Example: houdini_mcp_sop. All if omitted. |
-
-#### describe_tool
-
-```python
-describe_tool(name: str)
-```
-
-Shows one tool's full description, argument schema, owning pack and whether it is undoable.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `name` | `str` | required | Tool name. Example: create_node |
 
 ### `scene`
 

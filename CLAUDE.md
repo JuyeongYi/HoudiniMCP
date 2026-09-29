@@ -67,7 +67,7 @@ Houdini 패키지 JSON(`*.json`) 의 `hpath` / `env` 값은 **모든 플랫폼�
 않는다. 경계는 Houdini 의 컨텍스트·도메인 계층을 따른다.
 
 ```
-houdini_mcp                  서버 + 레지스트리 (툴 없음)
+houdini_mcp                  서버 + 레지스트리 + 패키지 엔트리 (코어 툴만)
 ├─ houdini_mcp_base          모든 작업의 토대 (아래 참고)
 ├─ houdini_mcp_sop           SOP 전문
 ├─ houdini_mcp_dop           DOP 공통
@@ -95,6 +95,22 @@ houdini_mcp                  서버 + 레지스트리 (툴 없음)
 
 컨텍스트를 가리지 않는지가 기준이다. 어느 하나에서만 의미가 있으면 전용 팩으로
 분리한다.
+
+### 팩은 엔트리로 등록되고, 필요할 때 올린다
+
+`register_pack` 은 툴을 바로 올리지 않는다. 팩의 키(`houdini_mcp_sop` → `sop`), 설명
+(`__init__.py` docstring 첫 문단), 툴 이름과 요약(소스를 import 없이 읽은 것)을 **엔트리**로
+남긴다. 모델은 `get_entries` 로 무엇이 있는지 보고 `load_package` / `unload_package` 로 필요한
+팩만 올리고 내린다. 한꺼번에 수백 개가 떠 컨텍스트를 먹고 비슷한 툴끼리 헷갈리는 것을 막는다.
+
+- `houdini_mcp_base` 는 상시 로드다. 내릴 수 없고 상한에 세지 않는다.
+- 동시에 올릴 수 있는 팩 수는 `HOUDINI_MCP_MAX_PACKAGES`(기본 3), 시작할 때 미리 올릴 팩은
+  `HOUDINI_MCP_PRELOAD`(쉼표 구분)다. 상한을 넘으면 거절하고 무엇을 내릴지 알려 준다.
+- 패키지 정보와 올리기·내리기는 코어(`houdini_mcp`)에 직접 둔다(`pack.py`, `entries.py`).
+  코어가 툴을 갖는 유일한 예외다: `get_entries`, `load_package`, `unload_package`, `describe_tool`.
+- 툴 목록이 바뀌면 서버가 `notifications/tools/list_changed` 를 보낸다.
+- 다른 팩의 툴을 안내할 때는 그 팩이 안 올라가 있을 수 있다는 것을 전제로, 툴 이름과 함께
+  팩 키를 적는다(예: "use merge_sops (sop package)").
 
 규칙:
 
@@ -183,10 +199,21 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 ### Houdini 로 들어가는 문자열은 영어로
 
 씬 파일에 저장되거나 Houdini UI 에 뜨는 문자열은 영어로 쓴다. 노드 이름, 노드
-코멘트, `@undoable` 레이블이 여기 해당한다. 씬을 여는 사람의 로케일과 무관해야
-하고, 다른 도구에서도 읽히기 때문이다.
+코멘트, `@undoable` 레이블, 상태바·대화상자 문구가 여기 해당한다. 씬을 여는 사람의
+로케일과 무관해야 하고, 다른 도구에서도 읽히기 때문이다.
 
-코드 주석과 docstring 은 한국어를 그대로 쓴다. 그것은 이 저장소 안에만 있다.
+### 모델이 읽는 텍스트는 영어로
+
+모델에게 가는 텍스트는 전부 영어로 쓴다. 영어가 토큰을 덜 먹고, 모델이 더 정확히 읽는다.
+
+- `@tool` 함수의 docstring 전체 — 요약, 본문, `Args:`, `Returns:`. MCP 툴 설명과 인자
+  설명이 이것에서 만들어진다.
+- 툴이 올리는 예외 메시지(`adapter` 가 그대로 모델에게 넘긴다)와 결과에 싣는 안내
+  문구(`note`, `hint`, `next_steps`, 경고 등).
+- 서버 instructions(`server.py`), 팩 `__init__.py` docstring 첫 문단(엔트리 설명이 된다).
+
+그 밖의 코드 주석, 툴이 아닌 함수·모듈의 docstring, 로그 메시지는 한국어를 그대로 쓴다.
+그것은 이 저장소 안에만 있다. 팩 README 는 영어 docstring 에서 생성한다.
 
 ### 실패는 다음에 무엇을 할지 알려 준다
 
@@ -194,7 +221,7 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 무엇이 잘못됐는지만이 아니라 어떻게 고치는지까지 적는다.
 
 ```
-'t' 은 벡터 파라미터입니다. 성분 이름으로 거세요: tx, ty, tz
+'t' is a vector parameter. Set its components instead: tx, ty, tz
 ```
 
 ### 디스크로 나가는 결과물은 ROP 으로 만든다

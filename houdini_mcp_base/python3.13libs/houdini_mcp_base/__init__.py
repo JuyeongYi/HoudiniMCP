@@ -20,7 +20,6 @@
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
     nodetypes  노드 타입 카탈로그와 도움말 - 무엇을 만들 수 있는지 먼저 본다
-    catalog    툴 팩과 툴 카탈로그 - 무슨 기능이 있는지
     scene      씬 파일 저장·열기, 프레임 범위
     deps       씬의 파일 참조 - 목록·이식성 판정·수집·경로 치환
     takes      테이크 - 파라미터 변형을 갈라 두고 오간다
@@ -64,7 +63,6 @@ TOOL_MODULES = (
     "video",
     "visualize",
     "nodetypes",
-    "catalog",
     "scene",
     "deps",
     "takes",

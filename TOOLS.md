@@ -13,7 +13,8 @@ in each pack README.
 
 | Pack | Tools | Load |
 |---|---|---|
-| [houdini_mcp_base](#houdini_mcp_base) | 103 | default |
+| [houdini_mcp_base](#houdini_mcp_base) | 101 | default |
+| [houdini_mcp](#houdini_mcp) | 4 | default |
 | [houdini_mcp_chop](#houdini_mcp_chop) | 12 | default |
 | [houdini_mcp_cop](#houdini_mcp_cop) | 4 | default |
 | [houdini_mcp_dop](#houdini_mcp_dop) | 19 | default |
@@ -33,7 +34,7 @@ in each pack README.
 
 ## houdini_mcp_base
 
-[README](houdini_mcp_base/README.md) · 103 tools
+[README](houdini_mcp_base/README.md) · 101 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
@@ -114,8 +115,6 @@ in each pack README.
 | `remove_visualizer` | `visualize` | 비주얼라이저를 지운다. | `name: str` |  |
 | `list_node_types` | `nodetypes` | 카테고리에서 쓸 수 있는 노드 타입을 찾는다. 무슨 노드를 써야 할지 모를 때 먼저 부른다. | `category: str`<br>`pattern: str`<br>`query: str \| None`<br>`offset: int`<br>`limit: int`<br>`parent: str \| None`<br>`include_hidden: bool`<br>`match: Literal['any', 'all']` |  |
 | `node_type_info` | `nodetypes` | 노드를 만들기 전에 그 타입의 파라미터·입출력·도움말을 본다. | `category: str`<br>`type_name: str`<br>`parm_pattern: str`<br>`detailed: bool`<br>`include_help: Literal['none', 'summary', 'parms', 'inputs', 'all']`<br>`search: str \| None` |  |
-| `list_packs` | `catalog` | 로드된 툴 팩과 그 툴 이름, 로드에 실패한 모듈을 나열한다. | `pack: str \| None` |  |
-| `describe_tool` | `catalog` | 툴 하나의 전체 설명, 인자 스키마, 소속 팩, Undo 여부를 본다. | `name: str` |  |
 | `save_scene` | `scene` | 씬을 저장한다. | `path: str \| None`<br>`overwrite: bool` |  |
 | `load_scene` | `scene` | 씬 파일을 연다. | `path: str`<br>`discard_changes: bool` |  |
 | `new_scene` | `scene` | 씬을 비우고 새로 시작한다. | `discard_changes: bool` |  |
@@ -140,6 +139,17 @@ in each pack README.
 | `delete_keyframes` | `anim` | 키프레임을 지운다. 범위를 주면 그 구간만. | `path: str`<br>`name: str`<br>`start: float \| None`<br>`end: float \| None` |  |
 | `list_animated_parms` | `anim` | 노드에서 키프레임이나 식이 걸린 파라미터를 찾는다. | `path: str` |  |
 | `run_python` | `execute` | Houdini 안에서 Python 을 실행한다. 전용 툴로 안 될 때만 쓴다. | `code: str`<br>`comment: str` |  |
+
+## houdini_mcp
+
+[README](houdini_mcp/README.md) · 4 tools
+
+| Tool | Module | Summary | Args | Returns |
+|---|---|---|---|---|
+| `get_entries` | `entries` | List the tool packages: key, description, whether loaded, and the tools each one contains. | `package: str \| None` |  |
+| `load_package` | `entries` | Load a tool package so its tools become callable. Returns the tools that were added. | `package: str` |  |
+| `unload_package` | `entries` | Unload a tool package to free a slot and shrink the tool list. Its tools stop being callable. | `package: str` |  |
+| `describe_tool` | `entries` | Show one loaded tool's full description, argument schema, package and undo behaviour. | `name: str` |  |
 
 ## houdini_mcp_chop
 

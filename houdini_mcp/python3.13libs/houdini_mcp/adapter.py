@@ -104,9 +104,13 @@ class ToolSync:
     구독 콜백으로 붙는다. 덕분에 패키지 로드 순서를 신경 쓸 필요가 없다.
     """
 
-    def __init__(self, server: Any, registry: ToolRegistry) -> None:
+    def __init__(
+        self, server: Any, registry: ToolRegistry, on_change: Callable[[], None] | None = None
+    ) -> None:
         self._server = server
         self._registry = registry
+        self._on_change = on_change
+        """툴이 붙거나 빠진 뒤 부른다. 서버가 클라이언트에 목록 변경을 알리는 데 쓴다."""
         self._bound: set[str] = set()
         self._unsubscribe: Callable[[], None] | None = None
 
@@ -156,3 +160,5 @@ class ToolSync:
             _log.info(
                 "툴 갱신 +%d -%d (추가: %s)", len(added), len(removed), ", ".join(added)
             )
+            if self._on_change is not None:
+                self._on_change()

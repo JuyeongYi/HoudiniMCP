@@ -113,7 +113,7 @@ class BaseToolsTest(unittest.TestCase):
             "get_transform", "node_references", "explain_node", "network_overview",
             "geometry_stats", "attrib_stats", "write_cache", "run_rop", "job_status",
             "viewport_snapshot", "make_video", "visualize_attribute", "list_node_types",
-            "list_packs", "save_scene", "list_dependencies", "list_takes", "cook_node",
+            "save_scene", "list_dependencies", "list_takes", "cook_node",
             "set_keyframes", "run_python", "cancel_job",
         ):
             self.assertIn(expected, names)
@@ -296,7 +296,10 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(all("/" not in name for name in self.result["query_fracture"]))
 
     def test_catalog(self) -> None:
-        self.assertGreater(self.result["list_packs"], 50)
+        entry = self.result["base_entry"]
+        self.assertGreater(entry["tool_count"], 50)
+        self.assertTrue(entry["loaded"])
+        self.assertTrue(entry["always_loaded"])
         self.assertEqual(self.result["describe_tool"]["pack"], "houdini_mcp_base")
         self.assertTrue(self.result["describe_tool"]["undoable"])
 

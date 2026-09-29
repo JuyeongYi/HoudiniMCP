@@ -38,7 +38,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     from houdini_mcp import get_registry
     from houdini_mcp.pack import register_pack
 
-    registered = set(register_pack("houdini_mcp_base"))
+    registered = set(register_pack("houdini_mcp_base", load=True))
     call = {spec.name: spec.fn for spec in get_registry().all()}
 
     called: set[str] = set()
@@ -417,8 +417,11 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["type_summary"] = typed["help"]["summary"] if typed else None
     searched = run("node_type_info", category="Sop", type_name="copytopoints", search="pack")
     out["type_search"] = (searched["node_type"], [p["name"] for p in searched["parms"]][:8]) if searched else None
-    packs = run("list_packs", pack="houdini_mcp_base")
-    out["list_packs"] = packs["packs"][0]["tool_count"] if packs else None
+    # 팩 조회는 코어(houdini_mcp.entries)로 옮겼다. base 는 상시 로드 팩이다.
+    entries = run("get_entries", package="base")
+    out["base_entry"] = (
+        {k: entries["entries"][0][k] for k in ("tool_count", "loaded", "always_loaded")} if entries else None
+    )
     described = run("describe_tool", name="create_node")
     out["describe_tool"] = {k: described.get(k) for k in ("name", "pack", "undoable")} if described else None
 

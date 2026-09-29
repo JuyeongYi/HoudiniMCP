@@ -24,8 +24,8 @@
 실패는 예외를 던지면 된다. 메시지는 모델에게 그대로 가므로 무엇을 고치면 되는지까지
 적는다. 어느 팩에서 났는지와 함께 자동으로 로그에 남는다.
 
-팩과 툴 목록을 돌려주는 툴은 여기 두지 않는다 - base 의 list_packs / describe_tool 이
-코어 레지스트리(`houdini_mcp.registry.pack_status`, `tool_schema`)를 읽어 준다.
+팩과 툴 목록을 돌려주는 툴은 여기 두지 않는다 - 코어의 get_entries / describe_tool 이
+준다. 팩은 엔트리로 등록되고 load_package 때 툴이 올라간다(houdini_mcp.pack).
 """
 
 from __future__ import annotations

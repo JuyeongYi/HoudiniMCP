@@ -23,9 +23,12 @@
     툴 팩 없이 서버 패키지만 로드한다.
 
 .PARAMETER Packs
-    등록할 툴 팩만 고른다. 쉼표로 가른 이름이고 houdini_mcp_ 접두사는 생략할 수 있다
-    (예: base,sop,vex). HOUDINI_MCP_PACKS 로 넘어가 register_pack 이 나머지 팩을 건너뛴다.
-    팩 디렉토리는 그대로 로드되므로 툴만 빠진다.
+    시작할 때 미리 올릴 툴 팩. 쉼표로 가른 이름이고 houdini_mcp_ 접두사는 생략할 수 있다
+    (예: sop,vex). HOUDINI_MCP_PRELOAD 로 넘어간다. base 는 늘 올라간다. 나머지 팩은
+    엔트리로만 등록되고 모델이 load_package 로 올린다.
+
+.PARAMETER MaxPackages
+    동시에 올릴 수 있는 팩 수(base 제외). HOUDINI_MCP_MAX_PACKAGES 로 넘어간다. 기본 3.
 
 .PARAMETER LogDir
     로그 디렉토리. 기본은 $HOUDINI_USER_PREF_DIR/log.
@@ -55,6 +58,7 @@ param(
     [switch]$IsolatePrefs,
     [switch]$NoTools,
     [string]$Packs,
+    [int]$MaxPackages,
     [string]$LogDir,
     [switch]$ConsoleLog,
     [switch]$Wait,
@@ -132,7 +136,10 @@ if ($IsolatePrefs) {
 }
 
 if ($Packs) {
-    $env:HOUDINI_MCP_PACKS = $Packs
+    $env:HOUDINI_MCP_PRELOAD = $Packs
+}
+if ($MaxPackages) {
+    $env:HOUDINI_MCP_MAX_PACKAGES = "$MaxPackages"
 }
 if ($LogDir) {
     $env:HOUDINI_MCP_LOG_DIR = $LogDir
@@ -146,7 +153,8 @@ Write-Host "MCP_PORT     : $env:HOUDINI_MCP_PORT"
 Write-Host "MCP URL      : http://127.0.0.1:$Port/mcp"
 if ($IsolatePrefs) { Write-Host "USER_PREF_DIR: $env:HOUDINI_USER_PREF_DIR" }
 if ($NoTools)      { Write-Host "TOOLS        : (제외됨)" }
-if ($Packs)        { Write-Host "MCP_PACKS    : $env:HOUDINI_MCP_PACKS" }
+if ($Packs)        { Write-Host "MCP_PRELOAD  : $env:HOUDINI_MCP_PRELOAD" }
+if ($MaxPackages)  { Write-Host "MCP_MAX_PACK : $env:HOUDINI_MCP_MAX_PACKAGES" }
 if ($LogDir)       { Write-Host "LOG_DIR      : $env:HOUDINI_MCP_LOG_DIR" }
 else               { Write-Host "LOG_DIR      : (기본) <USER_PREF_DIR>/log" }
 if ($ConsoleLog)   { Write-Host "LOG_CONSOLE  : 콘솔에도 출력" }

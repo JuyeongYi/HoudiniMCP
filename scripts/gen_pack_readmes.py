@@ -273,12 +273,28 @@ def load_packs() -> list[PackInfo]:
     optional_names = {path.name.removesuffix(OPTIONAL_SUFFIX) for path in optional}
     found = [p for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json")) if p.stem not in optional_names]
     found += optional
-    packs = []
+    packs = [load_core()]
     for path in found:
         name = path.name.removesuffix(OPTIONAL_SUFFIX).removesuffix(".json")
         if "." not in name and (REPO / name).is_dir():
             packs.append(load_pack(path))
     return sorted(packs, key=lambda pack: pack.name)
+
+
+def load_core() -> PackInfo:
+    """서버 패키지(houdini_mcp)가 직접 갖는 툴 - 패키지 엔트리 조회와 올리기·내리기.
+
+    코어는 TOOL_MODULES 를 선언하지 않는다(팩이 아니다). @tool 이 있는 모듈만 싣는다.
+    """
+    package_dir = sorted((REPO / SERVER_PACKAGE).glob("python3.*libs"))[-1] / SERVER_PACKAGE
+    init_tree = ast.parse((package_dir / "__init__.py").read_text(encoding="utf-8"))
+    modules = []
+    for path in sorted(package_dir.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tools = _tools_in(tree)
+        if tools:
+            modules.append(ModuleInfo(path.stem, docstrings.summary(ast.get_docstring(tree) or ""), tools))
+    return PackInfo(SERVER_PACKAGE, [], ast.get_docstring(init_tree) or "", modules, f"{SERVER_PACKAGE}.json")
 
 
 # --------------------------------------------------------------------------
