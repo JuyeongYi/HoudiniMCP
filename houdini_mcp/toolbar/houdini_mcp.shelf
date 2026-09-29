@@ -2,17 +2,14 @@
 <shelfDocument>
   <!-- Houdini MCP shelf. Loaded from $HOUDINI_PATH/toolbar via the houdini_mcp package.
        The buttons call houdini_mcp.shelf; set AUTO_ENABLE_HOUDINI_MCP=0 to start the
-       server only from here. -->
+       server only from here. Editing the shelf in Houdini rewrites this file: keep
+       fileLocation as $HFS/... (not an absolute install path) before committing. -->
 
   <toolshelf name="houdini_mcp" label="Houdini MCP">
     <memberTool name="houdini_mcp_toggle"/>
     <memberTool name="houdini_mcp_start"/>
     <memberTool name="houdini_mcp_stop"/>
   </toolshelf>
-
-  <shelfSetEdit name="shelf_set_1" fileLocation="$HFS/houdini/toolbar/ShelfDefinitions.shelf">
-    <addMemberToolshelf name="houdini_mcp" inPosition="15"/>
-  </shelfSetEdit>
 
   <tool name="houdini_mcp_toggle" label="MCP Server" icon="MISC_python">
     <helpText><![CDATA[Starts the Houdini MCP server, or shows its address and offers to stop it when it is already running.]]></helpText>
@@ -22,7 +19,7 @@ shelf.toggle()
 ]]></script>
   </tool>
 
-  <tool name="houdini_mcp_start" label="Start MCP" icon="BUTTONS_play">
+  <tool name="houdini_mcp_start" label="Start MCP" icon="hicon:/SVGIconsUI.index?PLAYBAR_play_forward.svg">
     <helpText><![CDATA[Starts the Houdini MCP server on HOUDINI_MCP_PORT (default 22926).]]></helpText>
     <script scriptType="python"><![CDATA[
 from houdini_mcp import shelf
@@ -37,4 +34,8 @@ from houdini_mcp import shelf
 shelf.stop()
 ]]></script>
   </tool>
+
+  <shelfSetEdit name="shelf_set_1" fileLocation="$HFS/houdini/toolbar/ShelfDefinitions.shelf">
+    <addMemberToolshelf name="houdini_mcp" inPosition="15"/>
+  </shelfSetEdit>
 </shelfDocument>

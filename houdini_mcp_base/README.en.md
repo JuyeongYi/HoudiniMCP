@@ -464,7 +464,7 @@ Lists a node's parameters with name, label, type and current value. The node com
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
-| `pattern` | `str` | `'*'` | Name wildcard, case-insensitive. Examples: "size*", "t?", "*color*" |
+| `pattern` | `str` | `'*'` | Name wildcard, case-insensitive. Several patterns separated by spaces match if any one matches (OR). Examples: "size*", "t?", "*color* *pattern*" |
 | `changed_only` | `bool` | `False` | If True, only parameters that differ from their defaults. |
 | `names` | `list[str] \| None` | `None` | Parameter names to read. When given, pattern is ignored. Vector names (t) are accepted. |
 | `spare_only` | `bool` | `False` | If True, only spare parameters. |

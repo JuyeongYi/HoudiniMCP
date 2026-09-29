@@ -163,6 +163,8 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     listed = run("list_parms", path=box["path"], search="size")
     out["list_parms_search"] = [p["name"] for p in listed["parms"]] if listed else None
     run("list_parms", path=box["path"], names=["t", "sizex"])
+    multi = run("list_parms", path=box["path"], pattern="size? t?")
+    out["list_parms_multi"] = sorted(p["name"] for p in multi["parms"]) if multi else None
     run("list_parms", path=box["path"], changed_only=True, detailed=True)
     menu_info = run("parm_info", path=wrangle["path"], name="class")
     out["parm_info_menu"] = {k: menu_info.get(k) for k in ("menu_type", "menu_strict", "menu_source")} if menu_info else None

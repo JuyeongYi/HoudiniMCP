@@ -359,5 +359,12 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("video", self.result["scene_info"])
 
 
+    def test_list_parms_pattern_takes_several_patterns(self) -> None:
+        names = self.result["list_parms_multi"]
+        # "size? t?" 는 OR - 크기 성분과 이동 성분이 함께 나와야 한다.
+        for expected in ("sizex", "sizey", "sizez", "tx", "ty", "tz"):
+            self.assertIn(expected, names)
+        self.assertNotIn("rx", names)
+
 if __name__ == "__main__":
     unittest.main()

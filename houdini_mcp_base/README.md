@@ -464,7 +464,7 @@ list_parms(path: str, pattern: str = '*', changed_only: bool = False, names: lis
 | 인자 | 타입 | 기본값 | 설명 |
 |---|---|---|---|
 | `path` | `str` | 필수 | 노드 경로. |
-| `pattern` | `str` | `'*'` | 이름 와일드카드. 대소문자를 가리지 않는다. 예: "size*", "t?", "*color*" |
+| `pattern` | `str` | `'*'` | 이름 와일드카드. 대소문자를 가리지 않는다. 공백으로 여러 개를 주면 하나라도 맞는 것(OR). 예: "size*", "t?", "*color* *pattern*" |
 | `changed_only` | `bool` | `False` | True 면 기본값과 다른 것만. |
 | `names` | `list[str] \| None` | `None` | 읽을 파라미터 이름들. 주면 pattern 은 무시한다. 벡터 이름(t)도 받는다. |
 | `spare_only` | `bool` | `False` | True 면 스페어 파라미터만. |

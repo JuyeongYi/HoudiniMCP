@@ -215,7 +215,8 @@ def list_parms(
 
     Args:
         path: 노드 경로.
-        pattern: 이름 와일드카드. 대소문자를 가리지 않는다. 예: "size*", "t?", "*color*"
+        pattern: 이름 와일드카드. 대소문자를 가리지 않는다. 공백으로 여러 개를 주면 하나라도
+            맞는 것(OR). 예: "size*", "t?", "*color* *pattern*"
         changed_only: True 면 기본값과 다른 것만.
         names: 읽을 파라미터 이름들. 주면 pattern 은 무시한다. 벡터 이름(t)도 받는다.
         spare_only: True 면 스페어 파라미터만.
@@ -232,8 +233,12 @@ def list_parms(
                 raise not_found(node, name)
             matched.extend(target if isinstance(target, hou.ParmTuple) else [target])
     else:
-        lowered = pattern.lower()
-        matched = [p for p in node.parms() if fnmatch.fnmatchcase(p.name().lower(), lowered)]
+        # node_type_info(parm_pattern) 과 같은 규칙: 공백으로 가른 패턴 중 하나라도 맞으면.
+        patterns = [part.lower() for part in pattern.split()] or ["*"]
+        matched = [
+            p for p in node.parms()
+            if any(fnmatch.fnmatchcase(p.name().lower(), part) for part in patterns)
+        ]
 
     if spare_only:
         spare = {p.name() for p in node.spareParms()}
@@ -254,7 +259,7 @@ def list_parms(
     }
     if len(matched) > MAX_LISTED:
         result["truncated"] = f"{len(matched)}개 중 {MAX_LISTED}개만 보입니다. pattern 이나 search 로 좁히세요."
-    if not matched and (search or pattern != "*"):
+    if not matched and (search or pattern.strip() not in ("", "*")):
         result["hint"] = "맞는 것이 없습니다. search 에 라벨의 단어를 주거나 pattern='*' 로 전체를 보세요."
     return result
 
