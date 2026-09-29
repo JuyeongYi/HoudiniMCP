@@ -8,6 +8,9 @@
         },
         {
             "ENABLE_HOUDINI_MCP_LOG": "1"
+        },
+        {
+            "AUTO_ENABLE_HOUDINI_MCP": "1"
         }
     ],
     "hpath": "$HOUDINI_MCP",

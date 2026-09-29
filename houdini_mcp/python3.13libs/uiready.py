@@ -7,6 +7,9 @@
     보장하므로, 이 시점에는 모든 툴이 이미 레지스트리에 등록되어 있다.
   - UI 가 완전히 뜬 뒤라 hdefereval 의 이벤트 루프를 믿을 수 있다.
 
+AUTO_ENABLE_HOUDINI_MCP=0 이면 서버를 띄우지 않는다. 그때는 쉘프 "Houdini MCP" 의
+버튼(houdini_mcp.shelf)으로 켠다.
+
 근거는 tests/package_order 의 실측 테스트에 고정해 두었다.
 """
 
@@ -55,6 +58,13 @@ def _main() -> None:
     except ImportError:
         log.error("%s", _sdk_hint())
         log.debug("%s", traceback.format_exc())
+        return
+
+    if not server.auto_enable():
+        log.info(
+            "%s=0 이라 서버를 자동으로 띄우지 않습니다. 쉘프 Houdini MCP 의 버튼으로 켜세요.",
+            server.AUTO_ENABLE_ENV,
+        )
         return
 
     try:

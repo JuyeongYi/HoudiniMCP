@@ -90,6 +90,35 @@ def _new_standard_loop() -> asyncio.AbstractEventLoop:
     return asyncio.SelectorEventLoop()
 
 
+_DISCONNECT_ERRORS = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
+def _quiet_disconnects(loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+    """클라이언트가 연결을 강제로 끊어 생긴 정리 단계 예외만 debug 로 내린다.
+
+    Windows 의 ProactorEventLoop 는 상대가 RST 로 끊은 소켓을 정리할 때
+    `_call_connection_lost` 에서 `shutdown()` 을 다시 부르다 WinError 10054 를 낸다.
+    CPython 의 오래된 알려진 문제이고 서버 동작에는 영향이 없는데, 기본 핸들러가
+    트레이스백을 stderr 로 찍어 Houdini 콘솔을 어지럽힌다. 사내 프록시·보안 장비가
+    로컬 연결을 끊는 환경(NO_PROXY 에 127.0.0.1 이 빠진 경우 등)에서 자주 보인다.
+    나머지 예외는 기본 핸들러에 그대로 넘긴다.
+    """
+    if isinstance(context.get("exception"), _DISCONNECT_ERRORS):
+        _log.debug("클라이언트가 연결을 끊었습니다: %s", context.get("message", ""))
+        return
+    loop.default_exception_handler(context)
+
+
+AUTO_ENABLE_ENV = "AUTO_ENABLE_HOUDINI_MCP"
+"""Houdini 가 뜰 때 서버를 자동으로 띄울지. 0/false/no/off 면 띄우지 않고 쉘프로 켠다."""
+
+
+def auto_enable() -> bool:
+    """AUTO_ENABLE_HOUDINI_MCP 판정. 변수가 없으면 켠다(예전 동작)."""
+    raw = os.environ.get(AUTO_ENABLE_ENV, "").strip().lower()
+    return raw not in ("0", "false", "no", "off")
+
+
 def port_in_use(host: str, port: int, timeout: float = 1.0) -> bool:
     """누군가 이미 그 포트에서 듣고 있는지."""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -143,6 +172,7 @@ class HoudiniMCPServer:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._sync: ToolSync | None = None
         self._server: Any = None
+        self._uvicorn: Any = None
 
         self.last_error: BaseException | None = None
         """서버 스레드가 죽은 원인. 로그를 뒤지지 않고 코드로 확인하려고 남긴다."""
@@ -206,6 +236,7 @@ class HoudiniMCPServer:
 
     def _serve(self) -> None:
         loop = _new_standard_loop()
+        loop.set_exception_handler(_quiet_disconnects)
         self._loop = loop
         asyncio.set_event_loop(loop)
         try:
@@ -241,24 +272,39 @@ class HoudiniMCPServer:
             access_log=False,
         )
         server = uvicorn.Server(config)
+        self._uvicorn = server
         # 시그널 핸들러는 메인 스레드에서만 걸 수 있다. 여기는 워커 스레드다.
         server.install_signal_handlers = lambda: None
 
         quiet_third_party()
         await server.serve()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 5.0) -> bool:
+        """서버를 멈추고 포트가 풀릴 때까지 기다린다. 제때 멈췄으면 True.
+
+        uvicorn 에 종료를 알려(should_exit) 열린 연결을 정리하게 한다. 태스크를 바로
+        취소하면 포트가 한동안 남아 쉘프에서 끄고 바로 켤 때 "포트 사용 중" 이 된다.
+        제한 시간 안에 안 끝나면 남은 태스크를 취소한다.
+        """
         if self._sync is not None:
             self._sync.stop()
             self._sync = None
 
-        loop = self._loop
-        if loop is not None:
-            for task in asyncio.all_tasks(loop):
-                loop.call_soon_threadsafe(task.cancel)
+        loop, thread, uv = self._loop, self._thread, self._uvicorn
+        if loop is not None and uv is not None:
+            loop.call_soon_threadsafe(setattr, uv, "should_exit", True)
+        if thread is not None:
+            thread.join(timeout)
+            if thread.is_alive() and loop is not None:
+                for task in asyncio.all_tasks(loop):
+                    loop.call_soon_threadsafe(task.cancel)
+                thread.join(timeout)
+        stopped = thread is None or not thread.is_alive()
 
         self._thread = None
-        _log.info("서버 중지를 요청했습니다.")
+        self._uvicorn = None
+        _log.info("서버를 멈췄습니다." if stopped else "서버 스레드가 제때 끝나지 않았습니다.")
+        return stopped
 
 
 _SERVER: HoudiniMCPServer | None = None
@@ -278,6 +324,8 @@ def start() -> HoudiniMCPServer:
     return server
 
 
-def stop() -> None:
+def stop() -> bool:
+    """서버를 멈춘다. 떠 있지 않았거나 제때 멈췄으면 True."""
     if _SERVER is not None:
-        _SERVER.stop()
+        return _SERVER.stop()
+    return True
