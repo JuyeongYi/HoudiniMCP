@@ -68,19 +68,19 @@ def require_dir(raw: str | Path) -> Path:
     if missing:
         listed = ", ".join(f"${name}" for name in missing)
         raise ValueError(
-            f"그런 디렉토리가 없습니다: {resolved.as_posix()}. "
-            f"{listed} 가 비어 있어 경로에서 사라졌습니다. 변수 이름을 확인하세요."
+            f"No such directory: {resolved.as_posix()}. "
+            f"{listed} expanded to an empty string and vanished from the path. Check the variable names."
         )
     if resolved.exists():
-        raise ValueError(f"{resolved.as_posix()} 는 디렉토리가 아니라 파일입니다.")
+        raise ValueError(f"{resolved.as_posix()} is a file, not a directory.")
 
     hint = ""
     parent = resolved.parent
     if parent.is_dir():
         siblings = sorted(p.name for p in parent.iterdir())[:MAX_SIBLINGS]
         if siblings:
-            hint = f" 같은 디렉토리에 있는 것: {', '.join(siblings)}"
-    raise ValueError(f"그런 디렉토리가 없습니다: {resolved.as_posix()}.{hint}")
+            hint = f" Entries in the same directory: {', '.join(siblings)}"
+    raise ValueError(f"No such directory: {resolved.as_posix()}.{hint}")
 
 
 def hfs_bin(name: str) -> Path | None:

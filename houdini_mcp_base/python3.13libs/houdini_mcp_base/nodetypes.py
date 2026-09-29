@@ -1,4 +1,4 @@
-"""노드 타입을 만들기 전에 알아보는 툴들.
+"""Look up node types before creating them: catalog, parameters, ports and help.
 
 노드를 만들어 봐야만 파라미터 이름을 알 수 있으면 작업이 느려진다. 실제로 성을
 만들 때 `tube` 의 `rad1` 이 위쪽인지 아래쪽인지 몰라 원뿔을 거꾸로 붙였고,
@@ -59,9 +59,9 @@ def _category(name: str) -> Any:
     if name not in cats:
         close = suggest(name, cats)
         raise ValueError(
-            f"그런 카테고리가 없습니다: {name}."
-            + (f" 혹시: {', '.join(close)}." if close else "")
-            + f" 쓸 수 있는 것: {', '.join(sorted(cats))}"
+            f"No such category: {name}."
+            + (f" Did you mean: {', '.join(close)}." if close else "")
+            + f" Available: {', '.join(sorted(cats))}"
         )
     return cats[name]
 
@@ -85,9 +85,9 @@ def _find_type(category: str, type_name: str) -> Any:
     close += [by_label[label] for label in suggest(type_name.lower(), by_label)]
     close = list(dict.fromkeys(close))[:5]
     raise ValueError(
-        f"{category}/{type_name} 노드 타입이 없습니다."
-        + (f" 비슷한 것: {', '.join(close)}." if close else "")
-        + f" list_node_types(category={category!r}, query='<하려는 일>') 로 찾아보세요."
+        f"No node type {category}/{type_name}."
+        + (f" Similar: {', '.join(close)}." if close else "")
+        + f" Search with list_node_types(category={category!r}, query='<what you want to do>')."
     )
 
 
@@ -145,7 +145,7 @@ def _describe(template: Any, folder: str, multi: bool, detailed: bool) -> list[d
                 menu_extra["menu_truncated"] = len(items)
         elif getattr(template, "itemGeneratorScript", lambda: "")():
             # 스크립트로 채우는 메뉴는 인스턴스가 있어야 채워진다.
-            menu_extra["dynamic_menu"] = "노드를 만든 뒤 parm_info 로 보세요."
+            menu_extra["dynamic_menu"] = "Create the node, then look with parm_info."
     help_text = ""
     if detailed:
         try:
@@ -303,9 +303,9 @@ def _typed_ports(node_type: Any) -> dict[str, Any]:
     placed = _with_placed(node_type, lambda node: _ports.ports(node, connections=False))
     if placed is None:
         return {"ports": None, "ports_note": (
-            f"{node_type.category().name()}/{node_type.name()} 를 임시로 놓지 못해 포트를 읽지 "
-            f"못했습니다(특정 네트워크 안에서만 만들어지는 타입). 실제 네트워크에 만든 뒤 "
-            f"node_info 의 ports 로 보세요."
+            f"Could not place {node_type.category().name()}/{node_type.name()} temporarily, so its ports "
+            f"were not read (a type that can only be created in a specific network). Create it in a real "
+            f"network, then look at `ports` in node_info."
         )}
     return {"ports": placed}
 
@@ -371,40 +371,43 @@ def list_node_types(
     include_hidden: bool = False,
     match: QueryMode = "any",
 ) -> dict[str, Any]:
-    """카테고리에서 쓸 수 있는 노드 타입을 찾는다. 무슨 노드를 써야 할지 모를 때 먼저 부른다.
+    """Find node types available in a category. Call it first when you do not know which node to use.
 
-    두 가지로 찾는다.
+    Two ways to search:
 
-    - `pattern`: 이름이나 라벨에 대한 와일드카드. 예: "copy*", "*scatter*"
-    - `query`: 하려는 일을 키워드로. 설치본 도움말의 요약·태그와 Tab 메뉴 위치
-      (예: "Geometry/Copying")까지 뒤진다. 예: "fracture", "hair guide", "loop retime"
+    - `pattern`: wildcard on name or label, e.g. "copy*", "*scatter*".
+    - `query`: keywords for what you want to do. Searches the installed help summary, tags
+      and Tab-menu location (e.g. "Geometry/Copying"), e.g. "fracture", "hair guide",
+      "loop retime".
 
-    결과마다 도움말 첫 줄(summary)과 Tab 메뉴 위치를 붙이므로 이름을 몰라도 고를 수
-    있다. 고른 뒤에는 `node_type_info` 로 파라미터와 입출력을 본다.
+    Each result carries the help's first line (summary) and Tab-menu location, so you can
+    choose without knowing names. After choosing, use `node_type_info` for parameters and
+    inputs/outputs.
 
-    `parent` 에 네트워크 경로를 주면 그 안에 만들 수 있는 카테고리를 알아서 고른다.
+    If `parent` is a network path, the category that can be created inside it is chosen
+    automatically.
 
     Args:
-        category: Sop / Object / Dop / Cop / Top / Chop / Driver / Lop / Vop 등.
-            틀리면 쓸 수 있는 목록을 알려 준다. parent 를 주면 무시한다.
-        pattern: 이름이나 라벨에 대한 와일드카드. 대소문자를 가리지 않는다.
-        query: 하려는 일의 키워드. 공백으로 여러 개를 준다.
-        offset: 몇 번째 결과부터 줄지. truncated 이면 offset 을 늘려 다음을 본다.
-        limit: 한 번에 줄 개수. 최대 200.
-        parent: 노드를 만들 네트워크 경로. 예: /obj/geo1 -> Sop
-        include_hidden: 숨김·폐기 노드까지 포함한다.
-        match: query 의 키워드를 하나라도(any) 또는 전부(all) 포함해야 하는지.
+        category: Sop / Object / Dop / Cop / Top / Chop / Driver / Lop / Vop etc.
+            A wrong value returns the valid list. Ignored if parent is given.
+        pattern: Wildcard on name or label, case-insensitive.
+        query: Keywords for what you want to do, separated by spaces.
+        offset: Result to start from. If truncated, increase offset to see the next page.
+        limit: Results per call. Max 200.
+        parent: Network path where the node will be created, e.g. /obj/geo1 -> Sop.
+        include_hidden: Include hidden and deprecated types.
+        match: Whether a result must contain any (any) or all (all) query keywords.
     """
     if parent:
         network = require(parent)
         child_category = network.childTypeCategory()
         if child_category is None:
-            raise ValueError(f"{parent} 는 안에 노드를 둘 수 있는 네트워크가 아닙니다.")
+            raise ValueError(f"{parent} is not a network that can contain nodes.")
         category = child_category.name()
     if not 1 <= limit <= MAX_TYPES:
-        raise ValueError(f"limit 은 1 이상 {MAX_TYPES} 이하여야 합니다: {limit}")
+        raise ValueError(f"limit must be between 1 and {MAX_TYPES}: {limit}")
     if offset < 0:
-        raise ValueError(f"offset 은 0 이상이어야 합니다: {offset}")
+        raise ValueError(f"offset must be 0 or greater: {offset}")
 
     words = [w.lower() for w in (query or "").split() if w]
     lowered = pattern.lower()
@@ -461,8 +464,8 @@ def list_node_types(
         result["next_offset"] = offset + len(page)
     if not total:
         result["hint"] = (
-            "맞는 타입이 없습니다. query 를 더 일반적인 말로 바꾸거나(예: 'break', 'copy'), "
-            "pattern 을 '*' 로 두거나, 다른 category 를 보세요."
+            "No matching types. Try a more general query (e.g. 'break', 'copy'), "
+            "leave pattern as '*', or look in another category."
         )
         result["categories"] = sorted(hou.nodeTypeCategories())
     return result
@@ -480,34 +483,37 @@ def node_type_info(
     include_help: HelpPart = "summary",
     search: str | None = None,
 ) -> dict[str, Any]:
-    """노드를 만들기 전에 그 타입의 파라미터·입출력·도움말을 본다.
+    """Parameters, inputs/outputs and help of a node type, before creating any node.
 
-    노드를 만들지 않으므로 씬을 건드리지 않는다. 벡터 파라미터는 성분 이름으로
-    펼쳐서 준다 - `rad` 가 아니라 `rad1`/`rad2` 로 나오므로 set_parms 에 그대로
-    쓸 수 있다. 버전 없이 준 이름(`copytopoints`)은 Houdini 가 고르는 기본 버전으로 푼다.
+    Creates no node, so the scene is untouched. Vector parameters are expanded to component
+    names - `rad1`/`rad2` rather than `rad` - so they can go straight into set_parms. A name
+    given without a version (`copytopoints`) resolves to the default version Houdini picks.
 
-    입출력 포트 라벨도 준다. RBD Bullet Solver 처럼 입력이 여럿인 노드는 몇 번이
-    제약이고 몇 번이 충돌체인지 모르고 이으면 조용히 틀린다.
+    Input/output port labels are included. On nodes with several inputs, such as RBD Bullet
+    Solver, wiring without knowing which input is constraints and which is colliders fails
+    silently.
 
-    셰이더(Vop)와 Copernicus(Cop) 타입은 `ports` 로 입출력 포트의 이름과 데이터 타입
-    (Mono/RGB/UV/ID, float/color/surface ...)까지 준다. 이름만으로는 몇 번 출력이
-    무엇인지 알 수 없고(worleynoise 의 출력은 dist1/dist2/border(Mono), center(UV),
-    id(ID)), 타입이 안 맞으면 connect_nodes 가 거절한다. 임시 노드를 Undo 없이 놓아
-    읽고 바로 지운다. Cop 카테고리의 ROP(rop_image)은 타입이 없어 `ports.note` 로 알린다.
+    For shader (Vop) and Copernicus (Cop) types, `ports` also gives each port's name and
+    data type (Mono/RGB/UV/ID, float/color/surface ...). Names alone do not say what each
+    output is (worleynoise outputs dist1/dist2/border (Mono), center (UV), id (ID)), and
+    connect_nodes refuses mismatched types. A temporary node is placed without undo, read
+    and deleted immediately. A ROP in the Cop category (rop_image) has no types, reported in
+    `ports.note`.
 
-    도움말은 설치본의 nodes.zip 에서 읽는다(빌트인은 내장 도움말이 비어 있다).
-    `include_help="parms"` 면 파라미터마다 설명(`help`)을 붙인다.
+    Help is read from the installed nodes.zip (built-in nodes have empty embedded help).
+    With `include_help="parms"` each parameter gets a description (`help`).
 
     Args:
-        category: Sop / Object / Dop / Vop / Cop 등.
-        type_name: 노드 타입 이름. 예: tube, copytopoints::2.0, mtlxstandard_surface, worleynoise
-        parm_pattern: 파라미터 이름 와일드카드. 공백으로 여러 개를 줄 수 있다.
-            예: "rad* height cols". 기본은 전부.
-        detailed: True 면 메뉴 항목·범위·툴팁·조건부 활성식(DisableWhen)까지 준다.
-        include_help: none / summary(요약·태그) / parms(파라미터 설명) /
-            inputs(입출력 설명) / all.
-        search: 파라미터 이름·라벨·폴더·도움말에서 찾을 말. 공백으로 여러 개(OR).
-            예: "velocity", "substep"
+        category: Sop / Object / Dop / Vop / Cop etc.
+        type_name: Node type name, e.g. tube, copytopoints::2.0, mtlxstandard_surface, worleynoise.
+        parm_pattern: Parameter name wildcard; several may be separated by spaces,
+            e.g. "rad* height cols". Default: all.
+        detailed: If True, also return menu items, ranges, tooltips and conditional
+            disable expressions (DisableWhen).
+        include_help: none / summary (summary and tags) / parms (parameter descriptions) /
+            inputs (input/output descriptions) / all.
+        search: Words to find in parameter name, label, folder and help; several separated
+            by spaces (OR), e.g. "velocity", "substep".
     """
     patterns = [p.lower() for p in parm_pattern.split()] or ["*"]
     words = [w.lower() for w in (search or "").split() if w]
@@ -552,7 +558,7 @@ def node_type_info(
         info["resolved_from"] = type_name
     if len(parms) > MAX_PARMS:
         info["truncated"] = (
-            f"파라미터 {len(parms)}개 중 {MAX_PARMS}개만 보입니다. parm_pattern 이나 search 로 좁히세요."
+            f"Showing {MAX_PARMS} of {len(parms)} parameters. Narrow with parm_pattern or search."
         )
     info.update(_origin(node_type))
     menu = helpdocs.tab_menu(node_type.category().name(), node_type.name())

@@ -1,4 +1,4 @@
-r"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+r"""Path helpers. No tools - not listed in TOOL_MODULES.
 
 `houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
 다른 툴 팩을 import 하지 않는다(코드 중복은 허용). 실측 규칙은 원본 docstring 과
@@ -105,8 +105,8 @@ def require_resolved(raw: str | Path) -> None:
     if names:
         listed = ", ".join(f"${name}" for name in names)
         raise ValueError(
-            f"경로를 풀 수 없습니다: {to_parm(raw)}. {listed} 가 비어 있어 경로에서 "
-            f"사라졌습니다. 변수 이름을 확인하세요."
+            f"Cannot resolve path: {to_parm(raw)}. {listed} is empty and vanished "
+            f"from the path. Check the variable names."
         )
 
 

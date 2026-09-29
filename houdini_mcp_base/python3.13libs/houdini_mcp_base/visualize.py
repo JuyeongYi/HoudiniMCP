@@ -1,4 +1,4 @@
-"""어트리뷰트 비주얼라이저를 다루는 툴들.
+"""Scene-wide attribute visualizer tools.
 
 지오메트리를 눈으로 확인할 때 형태만으로는 알 수 없는 것이 있다. 어트리뷰트가
 어떤 값으로 퍼져 있는지는 색으로 봐야 안다. 이 모듈은 뷰포트 비주얼라이저를
@@ -40,12 +40,12 @@ def _require_ui() -> Any:
     """비주얼라이저 모듈을 얻는다. UI 세션에만 있다."""
     if not hou.isUIAvailable():
         raise RuntimeError(
-            "UI 가 없는 세션이라 비주얼라이저를 다룰 수 없습니다. "
-            "Houdini 를 GUI 로 실행하세요."
+            "No UI in this session, so visualizers are unavailable. "
+            "Run Houdini with the GUI."
         )
     visualizers = getattr(hou, "viewportVisualizers", None)
     if visualizers is None:
-        raise RuntimeError("hou.viewportVisualizers 를 찾지 못했습니다.")
+        raise RuntimeError("hou.viewportVisualizers not found. Run Houdini with the GUI.")
     return visualizers
 
 
@@ -85,8 +85,8 @@ def _require(visualizers: Any, name: str) -> Any:
     if vis is None:
         names = [v.name() for v in _all(visualizers)]
         raise ValueError(
-            f"씬에 그런 비주얼라이저가 없습니다: {name}. "
-            f"있는 것: {', '.join(names) or '(없음)'}. list_visualizers 로 확인하세요."
+            f"No such scene visualizer: {name}. "
+            f"Existing: {', '.join(names) or '(none)'}. Check with list_visualizers."
         )
     return vis
 
@@ -103,36 +103,37 @@ def visualize_attribute(
     min_value: float | None = None,
     max_value: float | None = None,
 ) -> dict[str, Any]:
-    """어트리뷰트를 뷰포트에 색으로 표시한다.
+    """Show an attribute as colour in the viewport.
 
-    붙인 뒤 viewport_snapshot 을 찍으면 값이 어떻게 퍼져 있는지 볼 수 있다.
-    같은 이름이 이미 있으면 새로 만들지 않고 고쳐 쓴다. 씬 전역(Display Options
-    의 Visualizers)에 만들어지므로 어느 노드를 표시하든 동작한다.
+    Take a viewport_snapshot afterwards to see how the values are distributed. An
+    existing visualizer with the same name is updated instead of duplicated. It is
+    created scene-wide (Display Options > Visualizers), so it works whichever node is
+    displayed.
 
     Args:
-        attribute: 표시할 어트리뷰트 이름. 예: Cd, density, cluster
-        label: 뷰포트 툴바에 뜨는 이름. 영어로 쓴다.
-        name: 내부 이름. 생략하면 어트리뷰트 이름을 쓴다.
+        attribute: Attribute to display. Example: Cd, density, cluster
+        label: Name shown in the viewport toolbar. Write it in English.
+        name: Internal name. Defaults to the attribute name.
         geometry_class: vertex / point / primitive / detail / auto.
-            어트리뷰트가 실제로 있는 클래스와 맞아야 색이 나온다.
-        color_mode: attribasis(벡터를 그대로 색으로) / attribramped(램프) /
+            Must match the class the attribute actually lives in, or no colour shows.
+        color_mode: attribasis (vector used directly as colour) / attribramped (ramp) /
             constant / random / attribrandom
         range_mode: auto / min-max / center-width
-        min_value: range_mode 가 min-max 일 때 하한.
-        max_value: range_mode 가 min-max 일 때 상한.
+        min_value: Lower bound when range_mode is min-max.
+        max_value: Upper bound when range_mode is min-max.
     """
     if geometry_class not in GEOMETRY_CLASSES:
         raise ValueError(
-            f"geometry_class 는 {', '.join(GEOMETRY_CLASSES)} 중 하나여야 합니다: "
+            f"geometry_class must be one of {', '.join(GEOMETRY_CLASSES)}: "
             f"{geometry_class!r}"
         )
     if color_mode not in COLOR_MODES:
         raise ValueError(
-            f"color_mode 는 {', '.join(COLOR_MODES)} 중 하나여야 합니다: {color_mode!r}"
+            f"color_mode must be one of {', '.join(COLOR_MODES)}: {color_mode!r}"
         )
     if range_mode not in RANGE_MODES:
         raise ValueError(
-            f"range_mode 는 {', '.join(RANGE_MODES)} 중 하나여야 합니다: {range_mode!r}"
+            f"range_mode must be one of {', '.join(RANGE_MODES)}: {range_mode!r}"
         )
 
     visualizers = _require_ui()
@@ -161,7 +162,7 @@ def visualize_attribute(
 
 @tool()
 def list_visualizers() -> dict[str, Any]:
-    """씬 전역 비주얼라이저를 나열한다."""
+    """List the scene-wide visualizers."""
     visualizers = _require_ui()
     found = _all(visualizers)
     return {"scope": SCOPE, "count": len(found), "visualizers": [_describe(v) for v in found]}
@@ -170,11 +171,11 @@ def list_visualizers() -> dict[str, Any]:
 @tool()
 @undoable("Toggle visualizer")
 def set_visualizer_active(name: str, active: bool = True) -> dict[str, Any]:
-    """비주얼라이저를 켜거나 끈다.
+    """Turn a visualizer on or off.
 
     Args:
-        name: 비주얼라이저 이름.
-        active: 켤지 끌지.
+        name: Visualizer name (see list_visualizers).
+        active: True to turn on, False to turn off.
     """
     visualizers = _require_ui()
     vis = _require(visualizers, name)
@@ -185,10 +186,10 @@ def set_visualizer_active(name: str, active: bool = True) -> dict[str, Any]:
 @tool()
 @undoable("Remove visualizer")
 def remove_visualizer(name: str) -> dict[str, str]:
-    """비주얼라이저를 지운다.
+    """Delete a visualizer.
 
     Args:
-        name: 비주얼라이저 이름.
+        name: Visualizer name (see list_visualizers).
     """
     visualizers = _require_ui()
     vis = _require(visualizers, name)

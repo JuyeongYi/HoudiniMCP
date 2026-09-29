@@ -1,4 +1,4 @@
-"""TOP 네트워크의 스케줄러 - 무엇이 워크아이템을 돌리고, 몇 개를 동시에 돌리는지.
+"""Inspect TOP schedulers: which scheduler runs work items and how many run concurrently.
 
     list_schedulers  스케줄러 노드마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 중인 작업 수
 
@@ -36,7 +36,7 @@ KEY_PARMS = (
 )
 """스케줄러마다 있으면 싣는 파라미터. 없는 것은 건너뛴다(팜 스케줄러는 이름이 다르다)."""
 
-SLOT_MENU = {0: "CPU 수의 1/4", -1: "CPU 수 - 1", 1: "maxprocs 직접 지정"}
+SLOT_MENU = {0: "1/4 of CPU count", -1: "CPU count - 1", 1: "set explicitly via maxprocs"}
 
 
 def _network(path: str) -> hou.TopNode:
@@ -46,7 +46,7 @@ def _network(path: str) -> hou.TopNode:
     parent = node.parent()
     if isinstance(parent, hou.TopNode) and _pdg.is_network(parent):
         return parent
-    raise ValueError(f"{path} 에서 TOP 네트워크를 찾지 못했습니다. topnet 경로를 주세요.")
+    raise ValueError(f"No TOP network found from {path}. Pass a topnet path.")
 
 
 def _parm_values(node: hou.Node) -> dict[str, Any]:
@@ -94,16 +94,17 @@ def _schedulers(network: hou.TopNode) -> list[hou.TopNode]:
 
 @tool()
 def list_schedulers(topnet: str) -> dict[str, Any]:
-    """TOP 네트워크의 스케줄러마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 작업 수를 준다.
+    """List each scheduler of a TOP network: type, default flag, slot settings, and running / queued work item counts.
 
-    쿡이 느리면 먼저 본다. `slots` 는 PDG 가 실제로 계산한 동시 실행 수(한 번이라도
-    쿡해야 나온다)이고, `cooking` / `queued` 는 이 스케줄러에 걸린 노드들의 지금
-    워크아이템 수다. 노드마다 스케줄러를 따로 걸었으면 `nodes` 에 나온다.
+    Look here first when cooks are slow. `slots` is the concurrency PDG actually
+    computed (only available after at least one cook); `cooking` / `queued` are the
+    current work-item counts of the nodes using that scheduler. Nodes that
+    override the scheduler are listed in `nodes`.
 
-    스케줄러 설정을 바꾸는 것은 base 의 set_parms 로 한다(예: maxprocsmenu=1, maxprocs=4).
+    Change scheduler settings with the base set_parms (e.g. maxprocsmenu=1, maxprocs=4).
 
     Args:
-        topnet: TOP 네트워크 경로. 안의 TOP 노드 경로를 줘도 그 네트워크를 본다.
+        topnet: TOP network path. A TOP node path inside it also works and selects its network.
     """
     network = _network(topnet)
     default_parm = network.parm("topscheduler")
@@ -157,5 +158,5 @@ def list_schedulers(topnet: str) -> dict[str, Any]:
         "schedulers": list(rows.values()),
     }
     if not rows:
-        result["hint"] = "스케줄러 노드가 없습니다. create_node 로 localscheduler 를 만들고 topnet 의 topscheduler 에 거세요."
+        result["hint"] = "No scheduler nodes. Create a localscheduler with create_node and set it on the topnet's topscheduler parameter."
     return result

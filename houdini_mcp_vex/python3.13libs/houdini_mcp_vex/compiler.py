@@ -78,8 +78,8 @@ def vcc_path() -> Path:
         found = Path(on_path) if on_path else None
     if found is None:
         raise RuntimeError(
-            f"VEX 컴파일러(vcc)를 $HFS/bin 에서도 PATH 에서도 찾지 못했습니다 "
-            f"({_common.expand('$HFS') or '$HFS 없음'}). Houdini 설치가 온전한지 확인하세요."
+            f"VEX compiler (vcc) not found in $HFS/bin or on PATH "
+            f"({_common.expand('$HFS') or '$HFS not set'}). Check that the Houdini installation is intact."
         )
     _vcc_path = found
     return _vcc_path
@@ -115,8 +115,8 @@ def run_vcc(args: list[str], *, timeout: int = TIMEOUT) -> subprocess.CompletedP
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            f"vcc 가 {timeout}초 안에 끝나지 않았습니다. 코드가 지나치게 크거나 "
-            f"include 가 서로를 물고 있는지 보세요."
+            f"vcc did not finish within {timeout}s. Check whether the code is very large "
+            f"or the includes are circular."
         ) from exc
 
 
@@ -237,8 +237,8 @@ def context_info(context: str) -> dict[str, Any]:
     known = contexts()
     if context not in known:
         raise ValueError(
-            f"그런 VEX 컨텍스트가 없습니다: {context!r}. "
-            f"쓸 수 있는 것: {', '.join(known)}"
+            f"No such VEX context: {context!r}. "
+            f"Available: {', '.join(known)}"
         )
 
     proc = run_vcc([f"--list-context-json={context}"])
@@ -246,8 +246,8 @@ def context_info(context: str) -> dict[str, Any]:
         data = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
         raise RuntimeError(
-            f"vcc 가 {context!r} 컨텍스트 정보를 JSON 으로 주지 않았습니다. "
-            f"Houdini 버전이 바뀌어 출력 형식이 달라졌는지 확인하세요. ({exc})"
+            f"vcc did not return JSON for context {context!r}. "
+            f"Check whether a Houdini version change altered the output format. ({exc})"
         ) from exc
     _context_json[context] = data
     return data

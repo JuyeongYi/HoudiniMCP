@@ -1,4 +1,4 @@
-"""무엇이 잘못됐는지 알아내는 툴들.
+"""Find out what went wrong: node errors, cook state, unused nodes.
 
 노드를 만들고 연결했는데 결과가 안 나올 때, 지금까지는 뷰포트를 보고 짐작하는
 수밖에 없었다. 에러는 노드에 붙어 있으므로 읽으면 된다.
@@ -26,14 +26,14 @@ _messages = messages
 
 @tool()
 def node_errors(path: str) -> dict[str, Any]:
-    """노드 하나의 에러와 경고를 읽기만 한다. 쿡하지 않는다 - 가장 가벼운 확인.
+    """Read one node's errors and warnings without cooking it - the lightest check.
 
-    쿡하지 않은 노드는 메시지가 비어 있을 수 있다(cook_count 가 0). 그럴 때는
-    cook_node 로 쿡해서 본다. 쿡 시간·시간 의존 여부까지 보려면 cook_node(cook=False)
-    (메시지도 함께 준다), 씬 전체에서 에러 난 노드를 찾으려면 find_error_nodes.
+    A node that has not been cooked may show no messages (cook_count is 0); then use
+    cook_node to cook it. For cook time and time dependence use cook_node(cook=False)
+    (it returns the messages too). To find error nodes across the scene use find_error_nodes.
 
     Args:
-        path: 노드 경로.
+        path: Node path.
     """
     node = require(path)
     result: dict[str, Any] = {
@@ -52,19 +52,19 @@ def node_errors(path: str) -> dict[str, Any]:
     if "errors" not in result and "warnings" not in result:
         result["clean"] = True
         if result.get("cooked") is False:
-            result["note"] = "한 번도 쿡되지 않아 메시지가 없을 수 있습니다. cook_node 로 쿡해 보세요."
+            result["note"] = "The node has never cooked, so messages may be missing. Cook it with cook_node."
     return result
 
 
 @tool()
 def find_error_nodes(root: str = "/", depth: int = 4) -> dict[str, Any]:
-    """범위 안에서 에러나 경고가 붙은 노드를 찾는다. 씬이 이상한데 어디가 문제인지 모를 때 먼저 부른다.
+    """Find nodes with errors or warnings under a root. Call it first when the scene is wrong and you do not know where.
 
-    기본 범위는 씬 전체(/obj, /out, /stage, /mat ...)다. 느리면 root 를 좁힌다.
+    The default scope is the whole scene (/obj, /out, /stage, /mat ...). Narrow root if it is slow.
 
     Args:
-        root: 훑기 시작할 경로. 예: "/", "/obj/castle", "/stage"
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
+        root: Path to start scanning from. E.g. "/", "/obj/castle", "/stage"
+        depth: How many levels of sub-networks to descend into.
     """
     scope = require(root)
     found = []
@@ -111,17 +111,17 @@ def _cook_state(node: hou.Node) -> dict[str, Any]:
 
 @tool()
 def cook_node(path: str, force: bool = False, cook: bool = True) -> dict[str, Any]:
-    """노드를 쿡해서 실제로 계산되는지 확인한다. cook=False 면 쿡하지 않고 쿡 상태만 본다.
+    """Cook a node to check that it actually computes. With cook=False it only reads the cook state.
 
-    에러·경고 메시지만 필요하면 node_errors 가 더 가볍다(쿡하지 않는다).
+    If you only need error/warning messages, node_errors is lighter (it does not cook).
 
-    에러는 쿡해야 드러나는 경우가 많다. 무거운 노드면 오래 걸릴 수 있다. 쿡 횟수·
-    마지막 쿡 시간·시간 의존 여부도 함께 준다.
+    Errors often show up only after cooking. A heavy node can take a long time. The result
+    also includes cook count, last cook time and time dependence.
 
     Args:
-        path: 노드 경로.
-        force: 이미 쿡된 노드도 다시 쿡한다.
-        cook: False 면 쿡하지 않고 지금 상태(쿡 횟수, 걸린 시간, 에러)만 읽는다.
+        path: Node path.
+        force: Re-cook even if the node is already cooked.
+        cook: If False, do not cook; just read the current state (cook count, time taken, errors).
     """
     node = require(path)
     result: dict[str, Any] = {"path": node.path(), "type": node.type().name(), "comment": node.comment()}
@@ -167,32 +167,33 @@ def _flagged(node: hou.Node) -> bool:
 @tool()
 @undoable("Delete unused nodes")
 def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = True) -> dict[str, Any]:
-    """결과에 기여하지 않는 노드를 찾고, dry_run=False 면 지운다. 기본은 목록만 준다.
+    """Find nodes that do not contribute to the result and, with dry_run=False, delete them. By default it only lists them.
 
-    시행착오로 만든 노드가 네트워크에 남아 있을 때 정리용이다. 남기는 것:
+    Use it to clean up leftovers of trial and error. It keeps:
 
-    - display·render 플래그가 걸린 노드와 그 입력 조상
-    - 씬 어디서든 참조하는 노드와 그 조상 - Object Merge(objpath), ch() 식, 노드 경로
-      파라미터로 가리키는 것. 입력 연결만 보면 이것들을 지운다.
-      씬이 커서 이 검사가 상한에 걸리면 결과에 scan_truncated 가 붙고 dry_run=False 는 거절된다.
-    - keep 에 준 이름
+    - nodes with the display or render flag, and their input ancestors
+    - nodes referenced from anywhere in the scene, and their ancestors: targets of Object Merge
+      (objpath), ch() expressions and node-path parameters. Looking at input wires alone would delete these.
+      If the scene is so large that this check hits its limit, the result carries scan_truncated
+      and dry_run=False is refused.
+    - names passed in keep
 
-    플래그 개념이 없는 네트워크(matnet/VOP, /out 의 ROP, 대부분의 LOP·DOP)는 거절한다 -
-    "결과"가 무엇인지 알 수 없어 전부 지우게 된다.
+    Networks without flags (matnet/VOP, ROPs in /out, most LOP/DOP) are refused: there is no
+    way to tell what the "result" is, so everything would be deleted.
 
     Args:
-        parent: 정리할 네트워크 경로. 예: /obj/castle
-        keep: 무조건 남길 노드 이름들.
-        dry_run: True(기본)면 지우지 않고 지울 목록만 돌려준다. 확인한 뒤 False 로 다시 부른다.
+        parent: Network path to clean up. E.g. /obj/castle
+        keep: Node names to always keep.
+        dry_run: True (default) only returns the list to delete. Review it, then call again with False.
     """
     network = require(parent)
     children = list(network.children())
     if children and not any(_has_flags(child) for child in children):
         raise ValueError(
-            f"{network.path()} ({network.childTypeCategory().name()} 네트워크)의 노드에는 "
-            f"display/render 플래그가 없어 무엇이 결과인지 알 수 없습니다. 이런 네트워크는 "
-            f"자동으로 정리하지 않습니다 - network_overview 와 node_references 로 보고 "
-            f"delete_node 로 하나씩 지우세요."
+            f"Nodes in {network.path()} ({network.childTypeCategory().name()} network) have no "
+            f"display/render flags, so the result cannot be determined. Such networks are not "
+            f"cleaned up automatically - inspect them with network_overview and node_references, "
+            f"then delete nodes one by one with delete_node."
         )
     protected: set[str] = set(keep or [])
     unknown_keep = [name for name in protected if network.node(name) is None]
@@ -200,18 +201,18 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
     anchors = [child for child in children if _flagged(child)]
     if not anchors:
         raise ValueError(
-            f"{network.path()} 에 display/render 플래그가 걸린 노드가 없습니다. 결과가 무엇인지 "
-            f"정할 수 없어 아무것도 지우지 않습니다. set_flags 로 결과 노드를 먼저 지정하세요."
+            f"{network.path()} has no node with the display/render flag set. The result cannot be "
+            f"determined, so nothing is deleted. Set the result node first with set_flags."
         )
 
     # 씬 전체에서 이 네트워크의 노드를 가리키는 참조(objpath, ch(), 노드 경로 파라미터).
     referenced, scan_truncated = collect_referenced(network)
     if scan_truncated and not dry_run:
         raise ValueError(
-            "씬이 커서 역참조 검사가 상한에서 멈췄습니다. 이 네트워크의 노드를 가리키는 참조를 "
-            "다 확인하지 못했으므로 지우지 않습니다. dry_run=True 로 목록을 보고 "
-            "node_references(direction='used_by') 로 확인한 뒤 delete_node 로 하나씩 지우거나, "
-            "남길 노드를 keep 에 넣으세요."
+            "The scene is large and the reverse-reference scan stopped at its limit. References to "
+            "this network's nodes could not all be checked, so nothing is deleted. List with "
+            "dry_run=True, check with node_references(direction='used_by'), then delete one by one "
+            "with delete_node, or add the nodes to keep."
         )
     seeds = anchors + [child for child in children if child.path() in referenced or child.name() in protected]
 
@@ -243,11 +244,11 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
     if scan_truncated:
         result["scan_truncated"] = True
         result["warning"] = (
-            "씬이 커서 역참조 검사를 끝까지 하지 못했습니다. 목록의 노드 중 다른 곳에서 "
-            "참조하는 것이 있을 수 있습니다. dry_run=False 는 거절됩니다."
+            "The scene is large and the reverse-reference scan did not finish. Some listed nodes "
+            "may be referenced from elsewhere. dry_run=False will be refused."
         )
     if dry_run:
-        result["note"] = "지우지 않았습니다. 목록이 맞으면 dry_run=False 로 다시 부르세요. Undo 로도 되돌릴 수 있습니다."
+        result["note"] = "Nothing was deleted. If the list is right, call again with dry_run=False. Undo can also revert it."
         return result
     for child in doomed:
         child.destroy()

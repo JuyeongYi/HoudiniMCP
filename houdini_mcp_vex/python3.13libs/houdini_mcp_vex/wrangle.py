@@ -1,4 +1,4 @@
-"""wrangle 노드를 만들고, 고치고, 찾고, 진단한다.
+"""Create, update, list and diagnose wrangle nodes (VEX is compile-checked before it enters the scene).
 
 create_wrangle 과 update_wrangle 은 **코드를 씬에 넣기 전에 먼저 컴파일한다.**
 컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다. 모델이 깨진 VEX 를
@@ -45,8 +45,7 @@ def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. list_children 이나 find_nodes 로 "
-            f"경로를 확인하세요."
+            f"No such node: {path}. Check the path with list_children or find_nodes."
         )
     return node
 
@@ -83,9 +82,9 @@ def _require_snippet_parm(node: hou.Node) -> hou.Parm:
     parm = snippet_parm(node)
     if parm is None:
         raise ValueError(
-            f"{node.path()} 는 wrangle 이 아닙니다(타입 {node.type().name()}). "
-            f"VEX 스니펫 파라미터({', '.join(SNIPPET_PARMS)})가 없습니다. "
-            f"list_wrangles 로 씬의 wrangle 을 먼저 찾아 보세요."
+            f"{node.path()} is not a wrangle (type {node.type().name()}). "
+            f"It has no VEX snippet parameter ({', '.join(SNIPPET_PARMS)}). "
+            f"Use list_wrangles to find the wrangles in the scene first."
         )
     return parm
 
@@ -175,7 +174,7 @@ def _reject_on_error(result: dict[str, Any], what: str) -> None:
     if result["ok"]:
         return
     raise ValueError(
-        f"VEX 가 컴파일되지 않아 {what}. 아래를 고쳐서 다시 부르세요.\n"
+        f"The VEX does not compile, so {what}. Fix the errors below and call again.\n"
         f"{format_errors(result)}"
     )
 
@@ -234,63 +233,64 @@ def create_wrangle(
     channel_values: dict[str, Any] | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """wrangle 노드를 만들고 VEX 코드를 넣는다. 넣기 전에 먼저 컴파일해 본다.
+    """Create a wrangle node with VEX code, compile-checking the code first.
 
-    컴파일이 실패하면 노드를 만들지 않고 에러를 줄·열 번호와 함께 돌려준다.
-    깨진 코드가 씬에 남지 않는다.
+    If compilation fails, no node is created and the errors come back with line
+    and column numbers, so broken code never enters the scene.
 
-    만든 뒤에는 쿡해서 결과(점·프리미티브 수, 노드 에러, 쓴 어트리뷰트의
-    min/max/mean)를 함께 돌려준다. 입력을 연결했다면 코드가 읽는 어트리뷰트가
-    실제로 있는지도 대조한다. 네트워크에서 좋은 자리로 옮긴다. 표시 플래그는
-    display=True 일 때만 이 노드로 옮긴다(SOP 만 해당) - 기본은 지금 보이는 노드를
-    그대로 둔다. 만든 직후 뷰포트로 이 노드를 보고 싶으면 display=True 를 준다.
+    After creation the node is cooked and the result is returned (point/prim
+    counts, node errors, min/max/mean of written attributes). With inputs
+    connected, it also checks that the attributes the code reads exist. The
+    node is placed at a good spot in the network. The display flag moves to this
+    node only with display=True (SOP only); by default the currently displayed
+    node is left alone.
 
-    name 은 무엇을 하는지 드러나게 짓는다. attribwrangle1 같은 기본 이름은
-    나중에 그래프를 읽을 수 없게 만든다. 좋은 예: scatter_noise,
-    orient_to_normal.
+    Give name a role-revealing value; defaults like attribwrangle1 make the
+    graph unreadable later. Good: scatter_noise, orient_to_normal.
 
     Args:
-        parent: 부모 네트워크 경로. 예: /obj/geo1
-        code: wrangle 스니펫. `@P.y += 1;` 처럼 `@` 문법을 그대로 쓴다.
-        comment: 이 wrangle 이 무엇을 하는지. 필수. 씬 파일에 저장되므로 영어로
-            쓴다. 예: "Push points up by noise"
-        node_type: 만들 노드 타입. attribwrangle, pointwrangle, volumewrangle,
-            deformationwrangle, popwrangle, geometrywrangle, channelwrangle 등.
-        name: 노드 이름. 역할이 드러나게, 영어로. 생략하면 Houdini 가 정한다.
-        run_over: 도는 요소. "point", "prim", "vertex", "detail". class
-            파라미터가 있는 노드에만 적용된다.
-        group: 처리할 그룹 이름. 생략하면 전부.
-        input_paths: 입력으로 연결할 노드 경로들. 순서대로 0, 1, 2, 3 번
-            입력에 연결한다(최대 4개, 노드 타입이 덜 받으면 연결에서 에러가
-            난다). 두 번째 이후 입력은 코드에서 `@opinput1_P` 처럼 읽는다.
-        attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
-            예: {"myvec": "vector"}
-        create_channel_parms: 코드의 `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/
-            `chramp()` 호출마다 맞는 타입의 스페어 파라미터를 만든다. 기본
-            켜짐 - 안 하면 ch() 는 파라미터가 생기기 전까지 조용히 0 을 읽는다.
-            `ch("../other/amp")` 처럼 다른 노드를 가리키는 경로는 여기서
-            만들지 않는다 - channel_parms.external_refs 로 따로 알린다.
-            같은 이름을 chf("k") 와 chv("k") 처럼 모양이 다른 함수로 읽으면
-            만들지 않고 channel_parms.conflicts 로 알린다.
-        channel_values: 만든(또는 이미 있는) 채널 파라미터의 초기값.
-            예: {"scale": 0.5}. 이름이 없으면 건너뛰고 skipped_values 로,
-            타입이 안 맞으면(예: 벡터 파라미터에 문자열) 예외 없이
-            invalid_values 로 알린다.
-        display: True 면 표시·렌더 플래그를 이 노드로 옮긴다(SOP 만). 기본 False - 지금
-            보이는 노드를 바꾸지 않는다.
+        parent: Parent network path, e.g. /obj/geo1.
+        code: Wrangle snippet, using `@` syntax as is: `@P.y += 1;`.
+        comment: What this wrangle does. Required. Stored in the scene, so write
+            it in English, e.g. "Push points up by noise".
+        node_type: Node type to create: attribwrangle, pointwrangle,
+            volumewrangle, deformationwrangle, popwrangle, geometrywrangle,
+            channelwrangle, etc.
+        name: Node name, in English, revealing the role. Houdini picks one if omitted.
+        run_over: Element class it runs over: "point", "prim", "vertex" or
+            "detail". Applies only to nodes with a class parameter.
+        group: Group to process. Omit for all.
+        input_paths: Node paths to connect as inputs 0, 1, 2, 3 in order (max 4;
+            connecting fails if the node type accepts fewer). Read inputs after
+            the first in code as `@opinput1_P`.
+        attrib_types: Types for attributes written without a prefix,
+            e.g. {"myvec": "vector"}.
+        create_channel_parms: Create a spare parameter of the matching type for
+            each `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/`chramp()` call. Default
+            True; without it ch() silently reads 0 until the parameter exists.
+            Paths to other nodes like `ch("../other/amp")` are not created;
+            they are reported in channel_parms.external_refs. A name read by
+            functions of different shapes (chf("k") and chv("k")) is not
+            created and is reported in channel_parms.conflicts.
+        channel_values: Initial values for the created (or existing) channel
+            parameters, e.g. {"scale": 0.5}. Unknown names go to
+            skipped_values; wrongly typed values (e.g. a string for a vector
+            parm) go to invalid_values without raising.
+        display: True moves the display and render flags to this node (SOP
+            only). Default False leaves the currently displayed node alone.
     """
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 wrangle 이 무엇을 하는지 적어 주세요."
+            "comment is empty. Describe what this wrangle does."
         )
     if run_over not in RUN_OVER_INDEX:
         raise ValueError(
-            f"run_over 는 {', '.join(sorted(RUN_OVER_INDEX))} 중 하나여야 합니다: "
+            f"run_over must be one of {', '.join(sorted(RUN_OVER_INDEX))}: "
             f"{run_over!r}"
         )
     if input_paths and len(input_paths) > MAX_INPUTS:
         raise ValueError(
-            f"입력은 최대 {MAX_INPUTS}개입니다: {len(input_paths)}개를 받았습니다."
+            f"At most {MAX_INPUTS} inputs are allowed: got {len(input_paths)}."
         )
 
     parent_node = _require(parent)
@@ -298,23 +298,23 @@ def create_wrangle(
     # 노드가 씬에 남지 않게.
     input_nodes = [_require(ref) for ref in (input_paths or [])]
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
-    _reject_on_error(result, "노드를 만들지 않았습니다")
+    _reject_on_error(result, "no node was created")
 
     try:
         node = parent_node.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{parent} 안에 {node_type!r} 노드를 만들지 못했습니다. 그 네트워크에서 "
-            f"쓸 수 있는 타입인지 확인하세요. SOP 라면 attribwrangle, DOP 라면 "
-            f"geometrywrangle 입니다. ({exc})"
+            f"Could not create a {node_type!r} node in {parent}. Check that the type "
+            f"is usable in that network: attribwrangle for SOP, geometrywrangle "
+            f"for DOP. ({exc})"
         ) from exc
 
     parm = snippet_parm(node)
     if parm is None:
         node.destroy()
         raise ValueError(
-            f"{node_type!r} 에는 VEX 스니펫 파라미터가 없습니다. wrangle 계열 노드 "
-            f"타입을 고르세요: attribwrangle, pointwrangle, volumewrangle, "
+            f"{node_type!r} has no VEX snippet parameter. Pick a wrangle node "
+            f"type: attribwrangle, pointwrangle, volumewrangle, "
             f"deformationwrangle, popwrangle, geometrywrangle, channelwrangle."
         )
 
@@ -329,8 +329,7 @@ def create_wrangle(
             group_parm = node.parm("group")
             if group_parm is None:
                 raise ValueError(
-                    f"{node_type!r} 에는 group 파라미터가 없습니다. group 을 빼고 다시 "
-                    f"부르세요."
+                    f"{node_type!r} has no group parameter. Call again without group."
                 )
             group_parm.set(group)
 
@@ -339,8 +338,8 @@ def create_wrangle(
                 node.setInput(index, upstream)
             except hou.OperationFailed as exc:
                 raise ValueError(
-                    f"{index} 번 입력으로 {ref} 를 연결하지 못했습니다. "
-                    f"{node_type!r} 가 입력을 {index + 1}개 이상 받는지 확인하세요. "
+                    f"Could not connect {ref} to input {index}. "
+                    f"Check that {node_type!r} accepts at least {index + 1} inputs. "
                     f"({exc})"
                 ) from exc
 
@@ -384,33 +383,33 @@ def update_wrangle(
     create_channel_parms: bool = True,
     channel_values: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """wrangle 의 VEX 코드를 갈아 끼운다. 넣기 전에 먼저 컴파일해 본다.
+    """Replace the VEX code of a wrangle, compile-checking the new code first.
 
-    컴파일이 실패하면 기존 코드를 그대로 두고 에러만 돌려준다. 고치려다 더
-    망가지는 일이 없다.
+    If compilation fails, the existing code is kept and only the errors are
+    returned, so a failed edit never makes things worse.
 
     Args:
-        path: wrangle 노드 경로.
-        code: 새 스니펫.
-        comment: 코멘트도 함께 바꾼다. 하는 일이 달라졌으면 같이 고친다.
-            씬에 저장되므로 영어로 쓴다.
-        attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입 지정.
-        create_channel_parms: 새 코드의 ch() 계열 호출마다 스페어 파라미터를
-            만든다. 기본 켜짐. create_wrangle 의 같은 인자와 같다.
-        channel_values: 채널 파라미터에 걸 값. 예: {"scale": 0.5}. 타입이
-            안 맞으면 예외 없이 invalid_values 로 알린다.
+        path: Wrangle node path.
+        code: New snippet.
+        comment: Also replace the comment; update it when what the node does
+            has changed. Stored in the scene, so write it in English.
+        attrib_types: Types for attributes written without a prefix.
+        create_channel_parms: Create spare parameters for each ch()-family call
+            in the new code. Default True. Same as in create_wrangle.
+        channel_values: Values to set on channel parameters, e.g. {"scale": 0.5}.
+            Wrongly typed values go to invalid_values without raising.
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
     # 코드를 바꾸기 전에 검사한다 - 바꾼 뒤 실패하면 씬만 바뀐 채 에러가 난다.
     if comment is not None and not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 바꾸지 않으려면 comment 를 빼고, 바꾸려면 "
-            "이 wrangle 이 하는 일을 영어로 적어 주세요."
+            "comment is empty. Omit comment to keep the current one, or describe "
+            "what this wrangle does (in English) to replace it."
         )
 
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
-    _reject_on_error(result, "코드를 바꾸지 않았습니다")
+    _reject_on_error(result, "the code was not changed")
 
     previous = parm.evalAsString()
     parm.set(code)
@@ -469,19 +468,19 @@ def _report(
         if missing:
             report["missing_channel_parms"] = missing
             report["channel_hint"] = (
-                "ch() 가 가리키는 파라미터가 노드에 없습니다. 0 으로 읽히므로 "
-                "에러는 나지 않습니다. create_channel_parms=True 로 다시 부르거나 "
-                "(충돌 때문에 안 만들어졌다면 channel_parms.conflicts 를 보세요), "
-                "값을 코드에 직접 쓰세요."
+                "A parameter referenced by ch() does not exist on the node. It reads "
+                "as 0, so there is no error. Call again with create_channel_parms=True "
+                "(if it was not created because of a conflict, see channel_parms.conflicts), "
+                "or write the value in the code."
             )
         external = _unresolved_external_refs(node, ch_calls)
         if external:
             report["unresolved_channel_refs"] = external
             report["external_ref_hint"] = (
-                "ch() 가 다른 노드의 파라미터를 가리키는데 찾을 수 없거나 "
-                "이름이 유효하지 않습니다. create_channel_parms 로는 고칠 수 "
-                "없습니다 - 이 노드에 파라미터를 만들어도 다른 노드를 가리키는 "
-                "참조는 풀리지 않습니다. 경로와 파라미터 이름을 확인하세요."
+                "ch() points to another node's parameter that cannot be found, or "
+                "the name is invalid. create_channel_parms cannot fix this: a "
+                "parameter created on this node does not resolve a reference to "
+                "another node. Check the path and parameter name."
             )
 
     code = parm.evalAsString()
@@ -502,15 +501,15 @@ def _report(
 
 @tool()
 def list_wrangles(root: str = "/obj", depth: int = 3, contains: str | None = None) -> dict[str, Any]:
-    """범위 안의 wrangle 과 그 코드를 훑는다.
+    """Scan wrangles under a root and preview their code.
 
-    씬에 VEX 가 어디에 얼마나 들어 있는지 먼저 본다. 코드는 앞부분만 보여 주고,
-    전체가 필요하면 diagnose_wrangle 로 하나씩 본다.
+    Use it to see where and how much VEX the scene holds. Only the start of
+    each code is shown; use diagnose_wrangle for the full code of one node.
 
     Args:
-        root: 훑기 시작할 경로.
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
-        contains: 코드에 이 문자열이 든 것만. 예: "@Cd"
+        root: Path to start scanning from.
+        depth: How many levels of subnetworks to descend into.
+        contains: Keep only wrangles whose code contains this string, e.g. "@Cd".
     """
     scope = _require(root)
     found: list[dict[str, Any]] = []
@@ -552,16 +551,16 @@ def list_wrangles(root: str = "/obj", depth: int = 3, contains: str | None = Non
 
 @tool()
 def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
-    """wrangle 하나를 컴파일 에러·쿡 에러·어트리뷰트 세 방향에서 본다.
+    """Diagnose one wrangle from three angles: compile errors, cook errors and attributes.
 
-    셋을 한 번에 보는 것이 핵심이다. 컴파일은 통과하는데 결과가 안 나오는
-    wrangle 은 대개 없는 어트리뷰트를 읽고 있거나 ch() 가 가리키는 파라미터가
-    없다. 둘 다 에러가 아니라서 노드는 조용히 0 을 읽는다.
+    Seeing all three at once is the point. A wrangle that compiles but produces
+    nothing usually reads a missing attribute or a ch() parameter that does not
+    exist. Neither is an error; the node silently reads 0.
 
     Args:
-        path: wrangle 노드 경로.
-        cook: 노드를 쿡해서 실제 에러와 쓴 어트리뷰트의 통계도 볼지. 무거우면
-            False 로 둔다.
+        path: Wrangle node path.
+        cook: Also cook the node to see real errors and statistics of written
+            attributes. Set False if cooking is heavy.
     """
     node = _require(path)
     parm = _require_snippet_parm(node)
@@ -627,35 +626,32 @@ def _diagnosis(report: dict[str, Any]) -> str:
         return compile_result["summary"]
     cooked = report.get("cook", {})
     if cooked.get("errors"):
-        return f"컴파일은 되는데 쿡에서 막힙니다: {cooked['errors'][0]}"
+        return f"It compiles but the cook fails: {cooked['errors'][0]}"
     missing = report.get("cross_check", {}).get("missing") or []
     if missing:
         names = ", ".join(entry["name"] for entry in missing)
         return (
-            f"입력에 없는 어트리뷰트를 읽습니다: {names}. 0 으로 읽히므로 에러는 "
-            f"나지 않지만 결과가 비어 보일 수 있습니다."
+            f"Reads attributes missing from the input: {names}. They read as 0, so there is no "
+            f"error, but the result may look empty."
         )
     if report.get("missing_channel_parms"):
         names = ", ".join(entry["name"] for entry in report["missing_channel_parms"])
         return (
-            f"ch() 가 가리키는 파라미터가 노드에 없습니다: {names}. 0 으로 "
-            f"읽힙니다. create_wrangle/update_wrangle 을 create_channel_parms=True 로 "
-            f"다시 부르세요."
+            f"Parameters referenced by ch() do not exist on the node: {names}. They read "
+            f"as 0. Call create_wrangle/update_wrangle again with create_channel_parms=True."
         )
     if report.get("unresolved_channel_refs"):
         names = ", ".join(entry["name"] for entry in report["unresolved_channel_refs"])
         return (
-            f"ch() 가 가리키는 다른 노드의 파라미터를 찾을 수 없습니다: {names}. "
-            f"0 으로 읽힙니다. create_channel_parms 로는 고칠 수 없습니다(다른 "
-            f"노드에 파라미터를 만들어 줄 수 없습니다) - 경로와 파라미터 이름을 "
-            f"확인하세요."
+            f"Parameters on other nodes referenced by ch() cannot be found: {names}. "
+            f"They read as 0. create_channel_parms cannot fix this (it cannot create "
+            f"parameters on other nodes); check the path and parameter name."
         )
     mismatched = report.get("cross_check", {}).get("type_mismatch") or []
     if mismatched:
         first = mismatched[0]
         return (
-            f"타입이 어긋납니다: {first['name']} 은 입력에서 "
-            f"{first['geometry_type']} 인데 코드는 {first['snippet_type']} 로 "
-            f"읽습니다. 접두사를 맞추세요."
+            f"Type mismatch: {first['name']} is {first['geometry_type']} on the input "
+            f"but the code reads it as {first['snippet_type']}. Fix the prefix."
         )
-    return "컴파일·쿡·어트리뷰트 모두 문제 없습니다."
+    return "No problems in compile, cook or attributes."

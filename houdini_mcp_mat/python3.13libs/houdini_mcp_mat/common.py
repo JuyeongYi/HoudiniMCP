@@ -1,4 +1,4 @@
-"""팩 안에서 공유하는 헬퍼. 툴은 없다.
+"""Helpers shared inside the pack. No tools.
 
 머티리얼 노드를 찾고, 셰이더 그래프를 걷고, 경로를 펼치는 일을 여기 모은다.
 모듈마다 같은 것을 다시 쓰지 않기 위해서다.
@@ -31,7 +31,7 @@ KIND_PRINCIPLED = "principled"
 def require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -40,9 +40,9 @@ def require_vop(path: str) -> hou.VopNode:
     node = require_node(path)
     if not isinstance(node, hou.VopNode):
         raise ValueError(
-            f"{path} 는 VOP(셰이더) 노드가 아닙니다. "
-            f"이 노드는 {node.type().category().name()} 입니다. "
-            f"머티리얼이나 셰이더 노드 경로를 주세요. 예: /mat/wood_mtlx"
+            f"{path} is not a VOP (shader) node; it is a "
+            f"{node.type().category().name()} node. "
+            f"Pass a material or shader node path, e.g. /mat/wood_mtlx"
         )
     return node
 
@@ -53,11 +53,11 @@ def require_material(path: str) -> hou.VopNode:
     if not node.isMaterialFlagSet():
         parent = node.parent()
         hint = (
-            f" 이 노드가 속한 머티리얼은 {parent.path()} 인 것 같습니다."
+            f" The material containing this node appears to be {parent.path()}."
             if isinstance(parent, hou.VopNode) and parent.isMaterialFlagSet()
-            else " list_materials 로 씬의 머티리얼 목록을 먼저 보세요."
+            else " Call list_materials first to see the materials in the scene."
         )
-        raise ValueError(f"{path} 에는 머티리얼 플래그가 없습니다.{hint}")
+        raise ValueError(f"{path} has no material flag.{hint}")
     return node
 
 
@@ -66,9 +66,9 @@ def vop_container(path: str) -> hou.Node:
     node = require_node(path)
     if node.childTypeCategory() != hou.vopNodeTypeCategory():
         raise ValueError(
-            f"{path} 안에는 셰이더 노드를 만들 수 없습니다. "
-            f"이 네트워크는 {node.childTypeCategory().name()} 를 담습니다. "
-            f"/mat, matnet, 또는 materiallibrary LOP 안을 주세요."
+            f"Cannot create shader nodes inside {path}; this network holds "
+            f"{node.childTypeCategory().name()} nodes. "
+            f"Pass /mat, a matnet, or a materiallibrary LOP."
         )
     return node
 
@@ -233,8 +233,8 @@ def effective_node(node: hou.Node) -> hou.Node:
 def require_comment(comment: str, subject: str) -> str:
     if not comment or not comment.strip():
         raise ValueError(
-            f"comment 가 비어 있습니다. {subject} 이 무엇을 위한 것인지 적어 주세요. "
-            f"씬 파일에 저장되므로 영어로 씁니다."
+            f"comment is empty. State what {subject} is for. "
+            f"It is stored in the scene file, so write it in English."
         )
     return comment.strip()
 
@@ -248,7 +248,7 @@ def _voptoolutils():
         import voptoolutils
     except Exception as exc:  # noqa: BLE001 - Houdini 설치가 이상한 경우
         raise RuntimeError(
-            f"voptoolutils 를 읽지 못했습니다. Houdini 설치가 온전한지 확인하세요. ({exc})"
+            f"Could not import voptoolutils. Check that the Houdini installation is intact. ({exc})"
         ) from exc
     return voptoolutils
 
@@ -268,16 +268,16 @@ def build_material(container: hou.Node, name: str, kind: str) -> hou.VopNode:
         setup = getattr(utils, "_setupUsdPreviewBuilderSubnet", None)
         if setup is None:
             raise RuntimeError(
-                "voptoolutils 에 USD Preview 빌더 조립 함수가 없습니다. "
-                "kind='materialx' 를 쓰세요."
+                "voptoolutils has no USD Preview builder function. "
+                "Use kind='materialx'."
             )
         return setup(destination_node=container, name=name)
 
     setup = getattr(utils, "_setupMtlXBuilderSubnet", None)
     if setup is None:
         raise RuntimeError(
-            "voptoolutils 에 MaterialX 빌더 조립 함수가 없습니다. "
-            "Houdini 버전이 22.0 인지 확인하세요."
+            "voptoolutils has no MaterialX builder function. "
+            "Check that Houdini is version 22.0."
         )
     if kind == KIND_KARMA:
         return setup(
@@ -302,13 +302,13 @@ def lop_stage(path: str):
     node = require_node(path)
     if not isinstance(node, hou.LopNode):
         raise ValueError(
-            f"{path} 는 LOP 노드가 아닙니다 ({node.type().category().name()}). "
-            f"/stage 안의 노드 경로를 주세요."
+            f"{path} is not a LOP node ({node.type().category().name()}). "
+            f"Pass a node path under /stage."
         )
     stage = node.stage()
     if stage is None:
         raise ValueError(
-            f"{path} 의 스테이지를 읽지 못했습니다. 노드가 쿡되지 않았을 수 있습니다. "
-            f"디스플레이 플래그를 켜고 다시 시도하세요."
+            f"Could not read the stage of {path}; the node may not have cooked. "
+            f"Turn on its display flag and retry."
         )
     return stage

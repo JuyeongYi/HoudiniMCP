@@ -1,4 +1,4 @@
-"""임포트·익스포트 툴 팩 — 씬과 디스크 사이를 오간다.
+"""Import/export pack: moves data between the scene and disk (native geometry, USD, Alembic, FBX, glTF, loading files).
 
     export       네이티브 지오메트리 내보내기(Geometry ROP)와 포맷 안내
     usd          USD 내보내기. /stage 의 USD ROP 으로 쓰고 pxr 로 다시 연다

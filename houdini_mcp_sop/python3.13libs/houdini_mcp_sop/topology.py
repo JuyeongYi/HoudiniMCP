@@ -1,4 +1,4 @@
-"""토폴로지를 바꾸는 툴 — 변환·삼각화·리메시·감면·트랜스폼·삭제.
+"""Tools that change topology: convert, triangulate, remesh, reduce, transform, delete.
 
 polyedit 와 같은 규약이다. 전후 통계를 비교해 돌려준다. 감면처럼 "얼마나
 줄었나"가 곧 결과인 작업은 비교가 없으면 툴이 무의미하다.
@@ -61,21 +61,22 @@ def convert_geometry(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """프리미티브 타입을 바꾼다(Convert SOP).
+    """Convert primitive types (Convert SOP).
 
-    Primitive 구면·튜브를 폴리곤으로 풀거나, 폴리곤을 VDB/볼륨으로 바꿀 때 쓴다.
-    바뀐 뒤 프림 종류별 개수를 돌려주므로 실제로 변환됐는지 바로 보인다.
+    Use it to turn Primitive spheres/tubes into polygons. Returns per-type prim
+    counts after conversion, so you can see whether it actually converted.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 바꾸는지. 필수. 영어로.
-        to_type: 바꿀 타입. poly / polySoup / mesh / nurbCurve / nurbSurf /
-            bezCurve / bezSurf / volume / vdb 등(Convert SOP 토큰).
-        from_type: 바꿀 대상 타입. all 이면 전부. sphere / tube 는 Primitive 구·튜브.
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: convert_sphere_to_poly
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What is converted and why, in English.
+        to_type: Target type: poly / polySoup / mesh / nurbCurve / nurbSurf /
+            bezCurve / bezSurf / volume / vdb etc. (Convert SOP tokens).
+        from_type: Source type to convert. all means everything; sphere / tube are
+            Primitive spheres/tubes.
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role, e.g. convert_sphere_to_poly
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -87,9 +88,9 @@ def convert_geometry(
     result = report(node, before)
     if result["after"]["prim_types"] == before["prim_types"]:
         result.setdefault("notes", []).append(
-            f"프림 종류가 그대로입니다. Convert SOP 이 {from_type} -> {to_type} 변환을 "
-            f"하지 못한 것입니다. 폴리곤을 VDB/볼륨으로 만들려면 Convert 가 아니라 "
-            f"vdbfrompolygons 나 isooffset 노드를 create_node 로 만드세요."
+            f"Prim types are unchanged: the Convert SOP could not do {from_type} -> "
+            f"{to_type}. To turn polygons into a VDB/volume, do not use Convert; "
+            f"create a vdbfrompolygons or isooffset node with create_node."
         )
     return result
 
@@ -106,20 +107,20 @@ def triangulate(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """폴리곤을 삼각형(또는 지정한 변 수 이하)으로 쪼갠다(Divide SOP).
+    """Split polygons into triangles (or into polygons of at most a given side count) (Divide SOP).
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 삼각화하는지. 필수. 영어로.
-        max_sides: 폴리곤 한 개의 최대 변 수. 3 이면 완전 삼각화.
-        avoid_slivers: 가늘고 긴 삼각형이 나오지 않게 할지.
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: triangulate_for_export
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What is triangulated and why, in English.
+        max_sides: Maximum sides per polygon. 3 means full triangulation.
+        avoid_slivers: Avoid thin, elongated triangles.
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role, e.g. triangulate_for_export
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     if max_sides < 3:
-        raise ValueError(f"max_sides 는 3 이상이어야 합니다: {max_sides}")
+        raise ValueError(f"max_sides must be at least 3: {max_sides}")
 
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -156,21 +157,21 @@ def remesh_geometry(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """삼각형 크기를 고르게 다시 짠다(Remesh SOP).
+    """Rebuild the mesh with even triangle size (Remesh SOP).
 
-    입력의 평균 에지 길이를 함께 돌려주므로, target_size 를 얼마로 줄지
-    다음 호출에서 근거를 갖고 정할 수 있다.
+    Also returns the average edge length before/after (`average_edge_length`), so
+    the next call can choose target_size on evidence.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 리메시하는지. 필수. 영어로.
-        target_size: 목표 에지 길이. 작을수록 촘촘하고 무겁다.
-        iterations: 반복 횟수. 클수록 고르지만 느리다.
-        smoothing: 스무딩 정도 0~1. 크면 형태가 뭉개진다.
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: remesh_rock_surface
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What is remeshed and why, in English.
+        target_size: Target edge length. Smaller is denser and heavier.
+        iterations: Iteration count. Higher is more even but slower.
+        smoothing: Smoothing amount 0 to 1. High values blur the shape.
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role, e.g. remesh_rock_surface
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -212,24 +213,25 @@ def reduce_polygons(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """폴리곤 수를 줄인다(PolyReduce SOP).
+    """Reduce the polygon count (PolyReduce SOP).
 
-    실제로 얼마나 줄었는지(요청 대비 결과)를 돌려준다. PolyReduce 는 요청한
-    수치에 정확히 맞추지 못할 때가 있으므로 결과를 봐야 한다.
+    Returns how much it actually reduced versus the request (`reduction`);
+    PolyReduce sometimes cannot hit the requested number exactly, so check it.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 줄이는지. 필수. 영어로.
-        target: mode 가 percent 계열이면 퍼센트(0~100), count 계열이면 개수.
+        path: Input SOP path.
+        comment: Required. What is reduced and why, in English.
+        target: Percent (0 to 100) when mode is a percent mode, a count when it is
+            a count mode.
         mode: poly_percent / pt_percent / poly_count / pt_count.
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: reduce_rock_lod1
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role, e.g. reduce_rock_lod1
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     if mode not in _REDUCE_TARGETS:
         raise ValueError(
-            f"mode {mode!r} 는 모릅니다. 쓸 수 있는 값: {', '.join(_REDUCE_TARGETS)}"
+            f"Unknown mode {mode!r}. Valid values: {', '.join(_REDUCE_TARGETS)}"
         )
 
     source, geo = geometry_at(path)
@@ -270,29 +272,29 @@ def transform_geometry(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """지오메트리(또는 그 일부)를 옮기고 돌리고 키운다(Transform SOP).
+    """Move, rotate and scale geometry, or part of it (Transform SOP).
 
-    오브젝트 레벨 트랜스폼과 다르다. 여기서 거는 것은 SOP 안 **점 좌표 자체**다
-    (지오메트리를 굽는다). 바운딩 박스가 전후로 어떻게 변했는지 돌려주므로
-    방향이 맞는지 바로 보인다. 헷갈리기 쉬운 이웃 둘:
+    Unlike an object-level transform, this changes the **point positions
+    themselves** inside the SOP (bakes the geometry). Returns the bounding box
+    before/after so you can see whether the direction is right. Two easily
+    confused neighbours:
 
-    - **OBJ 노드**(`/obj/geo1` 같은) 자체를 옮기려면(점은 그대로, 노드의 변환
-      행렬만 바뀐다) `houdini_mcp_base` 의 `set_transform`.
-    - **USD 스테이지의 프림**을 옮기려면(xformOp) `houdini_mcp_lop` 의
-      `set_prim_transform`.
+    - To move an **OBJ node** (e.g. `/obj/geo1`) itself, leaving points alone and
+      changing only the node's transform matrix, use `set_transform`.
+    - To move a **prim on a USD stage** (xformOp), use `set_prim_transform` (lop package).
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 옮기는지. 필수. 영어로.
-        translate: 이동 (x,y,z).
-        rotate: 회전 (rx,ry,rz) 도 단위.
-        scale: 배율 (sx,sy,sz).
-        pivot: 회전·배율의 기준점 (x,y,z).
-        group: 대상 패턴. 비우면 전부.
+        path: Input SOP path.
+        comment: Required. What is moved and why, in English.
+        translate: Translation (x,y,z).
+        rotate: Rotation (rx,ry,rz) in degrees.
+        scale: Scale factors (sx,sy,sz).
+        pivot: Pivot point for rotation and scale (x,y,z).
+        group: Target pattern. Empty means all.
         group_type: guess / point / prim / edge / breakpoint.
-        name: 노드 이름. 역할이 드러나게. 예: place_tower_northwest
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        name: Node name that shows its role, e.g. place_tower_northwest
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -333,21 +335,22 @@ def delete_geometry(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """그룹이나 패턴에 걸린 것을 지운다(Blast SOP).
+    """Delete what a group or pattern selects (Blast SOP).
 
-    keep_selected=True 면 반대로 걸린 것만 남긴다. 지운 뒤 몇 개가 남았는지
-    돌려주므로 패턴이 의도대로 잡혔는지 바로 보인다.
+    With keep_selected=True the selection is kept instead and the rest is deleted.
+    Returns how many remain, so you can see whether the pattern selected what you
+    intended.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 지우는지. 필수. 영어로.
-        group: 지울 대상 그룹 이름 또는 패턴. 예: "@name=debris*", "0-5"
+        path: Input SOP path.
+        comment: Required. What is deleted and why, in English.
+        group: Group name or pattern to delete, e.g. "@name=debris*", "0-5"
         group_type: guess / point / prim / edge / breakpoint.
-        keep_selected: True 면 걸린 것만 남기고 나머지를 지운다.
-        delete_unused_points: 프림을 지운 뒤 남은 외톨이 점도 지울지.
-        name: 노드 이름. 역할이 드러나게. 예: remove_inner_faces
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        keep_selected: If True, keep only the selection and delete the rest.
+        delete_unused_points: Also delete points left unused after deleting prims.
+        name: Node name that shows its role, e.g. remove_inner_faces
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)

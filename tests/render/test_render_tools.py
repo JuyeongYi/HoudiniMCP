@@ -229,8 +229,8 @@ class RenderToolsTest(unittest.TestCase):
 
     def test_image_info_judges_texture_usage(self) -> None:
         warnings = " ".join(self.result["usage_normal"])
-        self.assertIn("채널이 1", warnings)
-        self.assertIn("8비트", warnings)
+        self.assertIn("1 channel", warnings)
+        self.assertIn("8-bit", warnings)
 
     def test_image_info_counts_udim_tiles(self) -> None:
         udim = self.result["udim"]

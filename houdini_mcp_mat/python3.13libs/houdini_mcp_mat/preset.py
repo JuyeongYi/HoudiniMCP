@@ -1,4 +1,4 @@
-"""머티리얼을 파일로 저장하고 다시 읽는 툴. 포맷은 **MaterialX 문서**다.
+"""Save materials to MaterialX (.mtlx) documents and load them back (save_material, list_material_presets, load_material).
 
 자체 JSON 포맷을 쓰지 않는다. 자체 포맷으로 저장한 프리셋은 이 MCP 서버
 밖에서는 아무도 읽지 못한다. MaterialX 로 저장하면 Blender, Maya, USD,
@@ -61,7 +61,7 @@ def _materialx():
         import MaterialX as mx
     except Exception as exc:  # noqa: BLE001 - 번들이 깨진 경우
         raise RuntimeError(
-            f"MaterialX 를 읽지 못했습니다. Houdini 설치가 온전한지 확인하세요. ({exc})"
+            f"Could not import MaterialX. Check that the Houdini installation is intact. ({exc})"
         ) from exc
     return mx
 
@@ -71,7 +71,7 @@ def _vop2mtlx():
         import vop2mtlx
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(
-            f"vop2mtlx 를 읽지 못했습니다. Houdini 설치가 온전한지 확인하세요. ({exc})"
+            f"Could not import vop2mtlx. Check that the Houdini installation is intact. ({exc})"
         ) from exc
     return vop2mtlx
 
@@ -86,22 +86,22 @@ def _target_file(file: str) -> Path:
 
 @tool()
 def save_material(material: str, file: str) -> dict[str, Any]:
-    """머티리얼을 MaterialX 문서(.mtlx)로 저장하고, 저장한 것을 다시 읽어 검증한다.
+    """Save a material as a MaterialX document (.mtlx), then reread and validate the saved file.
 
-    저장만 하고 끝내지 않는다. 쓴 파일을 MaterialX 라이브러리로 다시 읽어
-    유효한지 확인하고, 문서에 노드가 몇 개 들어갔는지 돌려준다.
+    Does not stop at saving: the written file is read back with the MaterialX
+    library to check it is valid, and the number of nodes in the document is returned.
 
-    MaterialX 로 내보낼 수 있는 것은 MaterialX 계열 머티리얼뿐이다. Karma
-    Material Builder 는 kma_material_properties 때문에 내보낼 수 없다
-    (실측 확인). 그 경우 어느 노드가 막고 있는지 알려 준다.
+    Only MaterialX-family materials can be exported. The Karma Material Builder
+    cannot, because of kma_material_properties; in that case the error names the
+    blocking nodes.
 
-    ROP 규칙의 예외다: .mtlx 를 쓰는 ROP 이 없어 셸프의 "Save MaterialX" 와 같은
-    vop2mtlx.saveShaderNetwork 로 직접 쓴다(2026-09-28 결정).
+    Writes directly with vop2mtlx.saveShaderNetwork (same as the shelf "Save
+    MaterialX"), since no ROP writes .mtlx.
 
     Args:
-        material: 머티리얼 노드 경로. 예: /mat/wall_stone
-        file: 저장할 경로. 확장자가 없으면 .mtlx 를 붙인다.
-            예: $HIP/materials/wall_stone.mtlx
+        material: Material node path, e.g. /mat/wall_stone.
+        file: Path to save to. .mtlx is appended if there is no extension.
+            e.g. $HIP/materials/wall_stone.mtlx.
     """
     mx = _materialx()
     vop2mtlx = _vop2mtlx()
@@ -114,10 +114,10 @@ def save_material(material: str, file: str) -> dict[str, Any]:
             if child.renderMask() not in ("mtlx", "")
         ]
         raise ValueError(
-            f"{material} 는 MaterialX 로 내보낼 수 없습니다. MaterialX 가 아닌 "
-            f"노드가 섞여 있습니다{': ' + ', '.join(offenders) if offenders else ''}. "
-            f"kind='materialx' 로 만든 머티리얼만 내보낼 수 있습니다. "
-            f"validate_material 로 무엇이 막고 있는지 볼 수 있습니다."
+            f"{material} cannot be exported as MaterialX: non-MaterialX nodes are "
+            f"mixed in{': ' + ', '.join(offenders) if offenders else ''}. "
+            f"Only materials created with kind='materialx' can be exported. "
+            f"validate_material shows what is blocking it."
         )
 
     path = _target_file(file)
@@ -125,8 +125,8 @@ def save_material(material: str, file: str) -> dict[str, Any]:
     vop2mtlx.saveShaderNetwork(str(path), node)
     if not path.is_file():
         raise ValueError(
-            f"MaterialX 문서를 쓰지 못했습니다: {path}. "
-            f"그래프의 출력이 연결돼 있는지 validate_material 로 확인하세요."
+            f"Could not write the MaterialX document: {path}. "
+            f"Check with validate_material that the graph outputs are connected."
         )
 
     document = mx.createDocument()
@@ -153,17 +153,17 @@ def save_material(material: str, file: str) -> dict[str, Any]:
 
 @tool()
 def list_material_presets(directory: str = "$HIP/materials") -> dict[str, Any]:
-    """디렉토리의 MaterialX(.mtlx) 문서를 나열한다. 안에 무엇이 들었는지까지.
+    """List the MaterialX (.mtlx) documents in a directory, including what each contains.
 
-    노드 타입의 파라미터 프리셋(Houdini 의 Save Preset)이 아니다. 그것은 base 의
-    `list_node_presets` 가 본다. 이 툴은 save_material 로 저장한 머티리얼 파일을
-    load_material 로 되살리기 전에 고르는 용도다.
+    These are not node-type parameter presets (Houdini's Save Preset); base
+    `list_node_presets` covers those. Use this tool to choose a material file saved
+    with save_material before restoring it with load_material.
 
-    파일 이름만 주지 않는다. 각 문서를 열어 노드그래프 이름, 노드 수, 출력을
-    읽고 유효한지 검증한다.
+    Returns more than file names: each document is opened to read its nodegraph
+    names, node count and outputs, and to validate it.
 
     Args:
-        directory: 훑을 디렉토리. 예: $HIP/materials
+        directory: Directory to scan, e.g. $HIP/materials.
     """
     mx = _materialx()
     root = paths.to_path(directory)
@@ -173,8 +173,8 @@ def list_material_presets(directory: str = "$HIP/materials") -> dict[str, Any]:
             "count": 0,
             "presets": [],
             "hint": (
-                f"디렉토리가 없습니다: {root.as_posix()}. "
-                f"save_material 로 저장하면 만들어집니다."
+                f"Directory not found: {root.as_posix()}. "
+                f"It is created when you save with save_material."
             ),
         }
 
@@ -255,7 +255,7 @@ def _set_input_value(node: hou.VopNode, name: str, value: Any) -> str | None:
         if parm_tuple is not None and len(parm_tuple) == 1:
             parm_tuple.set((converted,))
             return None
-    return f"{node.name()}.{name}: 대응하는 파라미터를 찾지 못했습니다."
+    return f"{node.name()}.{name}: no matching parameter found."
 
 
 def _connector_for(material: hou.VopNode, output_name: str) -> hou.VopNode | None:
@@ -279,8 +279,8 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
         vop_type = _vop_type_for(category)
         if vop_type is None:
             warnings.append(
-                f"MaterialX 노드 {mx_node.getName()!r}(카테고리 {category!r})에 "
-                f"대응하는 VOP 노드 타입이 없어 건너뜁니다."
+                f"MaterialX node {mx_node.getName()!r} (category {category!r}) has "
+                f"no matching VOP node type and was skipped."
             )
             continue
         node = material.createNode(vop_type, node_name=mx_node.getName())
@@ -307,8 +307,8 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
                 source = created.get(source_name)
                 if source is None:
                     warnings.append(
-                        f"{mx_node.getName()}.{name} 의 입력 노드 {source_name!r} 를 "
-                        f"만들지 못해 연결을 건너뜁니다."
+                        f"Input node {source_name!r} of {mx_node.getName()}.{name} was "
+                        f"not created, so the connection was skipped."
                     )
                     continue
                 output = mx_input.getOutputString() or "out"
@@ -334,8 +334,8 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
         )
         if source is None or connector is None:
             warnings.append(
-                f"출력 {mx_output.getName()!r}(타입 {mx_output.getType()!r})을 "
-                f"머티리얼 출력에 잇지 못했습니다."
+                f"Could not connect output {mx_output.getName()!r} "
+                f"(type {mx_output.getType()!r}) to a material output."
             )
             continue
         connector.setInput(0, source)
@@ -349,30 +349,32 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
 def load_material(
     file: str, parent: str, name: str, comment: str, nodegraph: str = ""
 ) -> dict[str, Any]:
-    """MaterialX 문서를 읽어 머티리얼로 세운다. save_material 의 반대다.
+    """Read a MaterialX document and build it as a material. The inverse of save_material.
 
-    Houdini 에는 MaterialX 문서를 VOP 그래프로 되돌리는 경로가 없다(실측
-    확인 — vop2mtlx 는 내보내기만, mtlx2hda 는 노드 정의를 HDA 로 만드는 것이다).
-    그래서 문서의 노드를 대응하는 mtlx VOP 노드로 세우고 값과 연결을 복원한다.
+    Houdini has no built-in way to turn a MaterialX document back into a VOP graph
+    (vop2mtlx only exports; mtlx2hda makes node definitions into an HDA), so this
+    builds the document's nodes as the matching mtlx VOP nodes and restores values
+    and connections.
 
-    대응하는 VOP 노드 타입이 없는 것은 건너뛰고 warnings 에 담는다. 조용히
-    빠뜨리지 않는다. 읽은 뒤에는 validate_material 로 확인한다.
+    Nodes with no matching VOP node type are skipped and listed in warnings, never
+    dropped silently. Verify the result afterwards with validate_material.
 
     Args:
-        file: 읽을 MaterialX 문서. 예: $HIP/materials/wall_stone.mtlx
-        parent: 머티리얼을 만들 네트워크. 예: /mat
-        name: 만들 머티리얼 이름. 역할이 드러나게. 영어로.
-        comment: 이 머티리얼이 무엇인지. 필수. 영어로.
-        nodegraph: 문서에 노드그래프가 여럿일 때 고를 이름. 비우면 첫 번째.
+        file: MaterialX document to read, e.g. $HIP/materials/wall_stone.mtlx.
+        parent: Network to create the material in, e.g. /mat.
+        name: Name for the new material, in English and showing its role.
+        comment: What this material is. Required, in English.
+        nodegraph: Nodegraph name to pick when the document has several.
+            Empty means the first.
     """
     mx = _materialx()
-    comment = require_comment(comment, "이 머티리얼")
+    comment = require_comment(comment, "this material")
 
     path = paths.to_path(file)
     if not path.is_file():
         raise ValueError(
-            f"MaterialX 문서가 없습니다: {path}. "
-            f"list_material_presets 로 디렉토리의 프리셋을 먼저 보세요."
+            f"MaterialX document not found: {path}. "
+            f"Call list_material_presets first to see the presets in the directory."
         )
 
     document = mx.createDocument()
@@ -382,15 +384,15 @@ def load_material(
     graphs = document.getNodeGraphs()
     if not graphs:
         raise ValueError(
-            f"{path} 에 노드그래프가 없습니다. save_material 로 저장한 문서이거나 "
-            f"nodegraph 를 담은 MaterialX 문서여야 합니다."
+            f"{path} has no nodegraph. It must be a document saved with "
+            f"save_material or a MaterialX document that contains a nodegraph."
         )
     if nodegraph:
         selected = [graph for graph in graphs if graph.getName() == nodegraph]
         if not selected:
             raise ValueError(
-                f"{nodegraph!r} 이라는 노드그래프가 없습니다. "
-                f"있는 것: {', '.join(graph.getName() for graph in graphs)}"
+                f"No nodegraph named {nodegraph!r}. "
+                f"Available: {', '.join(graph.getName() for graph in graphs)}"
             )
         graph = selected[0]
     else:
@@ -421,5 +423,5 @@ def load_material(
         "nodes_in_document": len(graph.getNodes()),
         "outputs": built["outputs"],
         "warnings": built["warnings"],
-        "next": "validate_material 로 복원 결과를 확인하세요.",
+        "next": "Verify the restored result with validate_material.",
     }

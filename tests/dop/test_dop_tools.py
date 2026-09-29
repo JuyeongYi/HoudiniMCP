@@ -124,8 +124,8 @@ class DopToolsTest(unittest.TestCase):
 
     # --- RBD ------------------------------------------------------------
     def test_validate_flags_missing_solver_then_ground(self) -> None:
-        self.assertTrue(any("솔버" in m for m in self.result["validate_empty"]))
-        self.assertTrue(any("충돌체" in m for m in self.result["validate_no_ground"]))
+        self.assertTrue(any("solver" in m for m in self.result["validate_empty"]))
+        self.assertTrue(any("collider" in m for m in self.result["validate_no_ground"]))
         self.assertTrue(self.result["rbd_validate_ok"])
 
     def test_rbd_falls(self) -> None:
@@ -189,8 +189,8 @@ class DopToolsTest(unittest.TestCase):
         self.assertTrue(any(t.startswith("dopimportfield") for t in self.result["pyro_add"]["import_types"]))
 
     def test_pyro_source_is_wired_and_feeds_density(self) -> None:
-        self.assertTrue(any("소스가 없습니다" in m for m in self.result["pyro_warn_before"]))
-        self.assertFalse(any("소스가 없습니다" in m for m in self.result["pyro_warn_after"]))
+        self.assertTrue(any("has no source" in m for m in self.result["pyro_warn_before"]))
+        self.assertFalse(any("has no source" in m for m in self.result["pyro_warn_after"]))
         source = self.result["pyro_source"]
         self.assertIn("Sourcing", source["label"])
         self.assertIn(["density", "density", "scalar", "add"], source["fields"])
@@ -232,7 +232,7 @@ class DopToolsTest(unittest.TestCase):
         points = self.result["pop_points"]
         self.assertGreater(points["end"], points["start"])
         # POP 에는 낮출 해상도 파라미터가 없다 - 전체 해상도로 돌았다고 알려야 한다.
-        self.assertIn("해상도를 낮출 파라미터를 찾지 못해", self.result["pop_verdict"])
+        self.assertIn("No resolution parameter was found to lower", self.result["pop_verdict"])
 
     # --- 진단 -------------------------------------------------------------
     def test_pair_and_readback_diagnosis(self) -> None:
@@ -240,7 +240,7 @@ class DopToolsTest(unittest.TestCase):
         self.assertTrue(any("DOP Import(fetch)" in m for m in self.result["diag_warnings"]))
 
     def test_errors_tell_what_to_do(self) -> None:
-        self.assertIn("DOP 네트워크가 아닙니다", self.result["sop_solver_message"])
+        self.assertIn("is not a DOP network", self.result["sop_solver_message"])
         self.assertIn("dopnet", self.result["sop_solver_message"])
         self.assertIn("flipobject", self.result["flipfluid_message"])
 

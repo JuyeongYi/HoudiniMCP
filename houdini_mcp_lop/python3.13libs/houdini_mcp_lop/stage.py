@@ -1,4 +1,4 @@
-"""컴포지션이 끝난 USD 스테이지를 조회하는 툴들.
+"""Read-only queries on the composed USD stage: summary, hierarchy, search, prim details.
 
 읽기 전용이다. 전부 `hou.LopNode.stage()` 가 주는 `pxr.Usd.Stage` 를 본다.
 LOP 노드의 파라미터는 보지 않는다 - 파라미터는 컴포지션 이전의 지시문이지
@@ -53,15 +53,14 @@ def _predicate(include_inactive: bool, include_unloaded: bool):
 
 @tool()
 def stage_info(lop: str = DEFAULT_LOP, frame: float | None = None) -> dict[str, Any]:
-    """스테이지 요약 - 프림 수, 타입별 분포, 레이어 수, up axis, 단위, 시간 범위.
+    """Summarize the stage: prim count, per-type distribution, layer count, up axis, units, time range.
 
-    스테이지를 처음 볼 때 여기서 시작한다. 어떤 타입이 몇 개 있는지 알면
-    find_prims 로 무엇을 찾을지 정할 수 있다.
+    Start here when looking at a stage for the first time; knowing which types exist
+    tells you what to search for with find_prims.
 
     Args:
-        lop: LOP 노드 경로. LOP 네트워크(기본값 /stage)를 주면 디스플레이
-            노드의 스테이지를 본다.
-        frame: 이 프레임에서 쿡한 스테이지를 본다. 생략하면 현재 프레임.
+        lop: LOP node path. A LOP network (default /stage) uses its display node's stage.
+        frame: Inspect the stage cooked at this frame. Omit for the current frame.
     """
     from pxr import UsdGeom
 
@@ -100,18 +99,18 @@ def list_prims(
     include_inactive: bool = False,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """계층을 깊이·개수 제한을 두고 훑는다.
+    """Walk the prim hierarchy with depth and count limits.
 
-    씬 그래프의 모양을 파악할 때 쓴다. 제한에 걸리면 `truncated` 가 True 가
-    되므로, 그때는 root 를 더 깊은 곳으로 옮겨 가며 나눠 본다.
+    Use it to learn the shape of the scene graph. When a limit is hit, `truncated` is
+    True; move root deeper and look in pieces.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        root: 순회를 시작할 프림 경로. "/" 는 스테이지 전체.
-        depth: root 아래로 몇 단계까지 내려갈지. 1 이면 바로 아래 자식만.
-        limit: 돌려줄 프림 수 상한. 스테이지는 크므로 반드시 건다.
-        include_inactive: True 면 비활성 프림도 포함한다.
-        frame: 이 프레임에서 쿡한 스테이지를 본다.
+        lop: LOP node or LOP network path.
+        root: Prim path to start from. "/" is the whole stage.
+        depth: How many levels to descend below root. 1 returns only immediate children.
+        limit: Maximum number of prims returned. Stages are large, so always set it.
+        include_inactive: True also includes inactive prims.
+        frame: Inspect the stage cooked at this frame.
     """
     from pxr import Usd
 
@@ -154,23 +153,23 @@ def find_prims(
     limit: int = 200,
     traversal: Traversal = "default",
 ) -> dict[str, Any]:
-    """Houdini 의 프림 패턴으로 프림을 찾는다.
+    """Find prims with a Houdini prim pattern.
 
-    `hou.LopSelectionRule` 을 쓴다. 와일드카드뿐 아니라 술어도 된다.
+    Uses `hou.LopSelectionRule`; besides wildcards, predicates work too.
 
-        /world/**                   /world 아래 전부
-        %type:Sphere                Sphere 타입 전부
-        %type:UsdLuxDistantLight    디스턴트 라이트 전부
-        /world/lights/*             한 단계만
-        %kind:component             kind 로
-        /world/** & %type:Mesh      교집합
+        /world/**                   everything under /world
+        %type:Sphere                all Sphere prims
+        %type:UsdLuxDistantLight    all distant lights
+        /world/lights/*             one level only
+        %kind:component             by kind
+        /world/** & %type:Mesh      intersection
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        pattern: 프림 패턴. 예: "/world/**", "%type:Mesh", "/world/** & %kind:component"
-        limit: 돌려줄 프림 수 상한.
-        traversal: 순회 조건. "default"(활성·정의·로드됨), "all"(비활성 포함 전부),
-            "defined", "active", "loaded" 중 하나.
+        lop: LOP node or LOP network path.
+        pattern: Prim pattern, e.g. "/world/**", "%type:Mesh", "/world/** & %kind:component".
+        limit: Maximum number of prims returned.
+        traversal: Traversal condition: "default" (active, defined, loaded), "all"
+            (everything including inactive), "defined", "active" or "loaded".
     """
     node = resolve_lop(lop)
     stage = stage_of(node)
@@ -184,8 +183,8 @@ def find_prims(
     }
     if traversal not in demands:
         raise ValueError(
-            f"traversal 값이 잘못됐습니다: {traversal!r}. "
-            f"{', '.join(sorted(demands))} 중 하나를 주세요."
+            f"Invalid traversal: {traversal!r}. "
+            f"Use one of: {', '.join(sorted(demands))}."
         )
 
     rule = hou.LopSelectionRule()
@@ -196,8 +195,8 @@ def find_prims(
         paths = rule.expandedPaths(node)
     except hou.Error as exc:
         raise ValueError(
-            f"패턴을 풀지 못했습니다: {pattern!r} ({exc}). "
-            f"'/world/**' 이나 '%type:Sphere' 같은 형태인지 확인하세요."
+            f"Could not expand the pattern: {pattern!r} ({exc}). "
+            f"Check that it looks like '/world/**' or '%type:Sphere'."
         ) from exc
 
     error = rule.lastError()
@@ -221,19 +220,19 @@ def prim_info(
     include_attributes: bool = True,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """프림 하나의 전부 - 타입, 스키마, 가시성, 바운드, 머티리얼 바인딩, 배리언트.
+    """Show everything about one prim: type, schemas, visibility, bounds, material binding, variants.
 
-    컴포지션이 끝난 뒤의 상태다. 값이 어디서 왔는지 알고 싶으면 prim_origin 을
-    쓴다. 배리언트 셋은 `variant_sets` 에 선택지와 현재 선택이 함께 나온다 -
-    바꾸려면 set_variant. PointInstancer 면 `instancer` 에 프로토타입과 인스턴스
-    수가 붙는다. 타입·API 스키마가 정의하는 속성 전체는 usd_schema_info 로 본다.
+    This is the state after composition; use prim_origin to see where values come from.
+    Variant sets appear in `variant_sets` with choices and the current selection (change
+    with set_variant). A PointInstancer adds `instancer` with prototypes and instance
+    count. For all properties a type or API schema defines, use usd_schema_info.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로. 예: /world/ball
-        include_attributes: True 면 어트리뷰트 이름과 값이 있는지 여부를 함께
-            준다. 값 자체는 get_usd_attribute 로 읽는다.
-        frame: 이 프레임에서 쿡한 스테이지를 본다.
+        lop: LOP node or LOP network path.
+        primpath: Prim path, e.g. /world/ball.
+        include_attributes: True also lists attribute names and whether they have
+            values. Read the values with get_usd_attribute.
+        frame: Inspect the stage cooked at this frame.
     """
     from pxr import Usd, UsdGeom, UsdShade
 
@@ -327,16 +326,16 @@ def prim_stats(
     geometry_counts: bool = True,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """프림 아래의 통계 - 타입별 개수, 지오메트리 양, kind, 페이로드 로드 상태.
+    """Statistics under a prim: per-type counts, geometry amounts, kinds, payload load state.
 
-    Houdini 가 C++ 쪽에서 한 번에 세 준다. 파이썬으로 순회하는 것보다 훨씬
-    빠르고, 점·폴리곤 수까지 나온다.
+    Houdini counts them in one pass on the C++ side, much faster than iterating in
+    Python, and includes point and polygon counts.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 통계를 낼 프림 경로. "/" 면 스테이지 전체.
-        geometry_counts: True 면 점·폴리곤 수까지 센다. 무거우면 끈다.
-        frame: 이 프레임에서 쿡한 스테이지를 본다.
+        lop: LOP node or LOP network path.
+        primpath: Prim to compute statistics for. "/" is the whole stage.
+        geometry_counts: True also counts points and polygons. Turn off if it is slow.
+        frame: Inspect the stage cooked at this frame.
     """
     node = resolve_lop(lop)
     kwargs: dict[str, Any] = {

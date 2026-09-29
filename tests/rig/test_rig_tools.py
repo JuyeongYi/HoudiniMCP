@@ -395,7 +395,7 @@ class RigToolsTest(unittest.TestCase):
 
     def test_fbx_character_import_retarget_export(self) -> None:
         if not self.result["fbx_samples"]:
-            self.assertIn("파일이 없습니다", self.result["import_missing_message"])
+            self.assertIn("file not found", self.result["import_missing_message"])
             self.skipTest("SideFX 샘플 FBX 가 설치돼 있지 않습니다.")
         electra = self.result["import_electra"]
         self.assertEqual(electra["missing"], [])

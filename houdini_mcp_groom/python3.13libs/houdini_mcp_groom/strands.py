@@ -1,4 +1,4 @@
-"""스트랜드(가이드·헤어 커브) 통계.
+"""Strand (guide / hair curve) statistics.
 
 커브 수, 길이 분포, 커브당 점 수, 폭 어트리뷰트 범위, 루트 퍼짐, 이상치를 한 번에
 돌려준다. 가닥마다의 길이·NaN 검사는 VEX(attribvop 동사)가 하고, 파이썬은 numpy 로
@@ -62,7 +62,7 @@ def _width_report(geo, names: Sequence[str]) -> dict[str, Any]:
     """폭 어트리뷰트별 범위. 점·프림 어느 쪽에 있든 찾는다."""
     report: dict[str, Any] = {}
     for name in names:
-        check_attrib_name(name, "폭 어트리뷰트")
+        check_attrib_name(name, "width attribute")
         for owner, find, read in (
             ("point", geo.findPointAttrib, point_floats),
             ("prim", geo.findPrimAttrib, prim_floats),
@@ -73,7 +73,7 @@ def _width_report(geo, names: Sequence[str]) -> dict[str, Any]:
             if attrib.dataType().name() != "Float" or attrib.size() != 1:
                 report[name] = {
                     "owner": owner,
-                    "skipped": f"float 스칼라가 아닙니다 ({attrib.dataType().name()}[{attrib.size()}])",
+                    "skipped": f"not a float scalar ({attrib.dataType().name()}[{attrib.size()}])",
                 }
                 break
             values = read(geo, name)
@@ -94,24 +94,26 @@ def strand_stats(
     group: str | None = None,
     width_attribs: Sequence[str] = DEFAULT_WIDTH_ATTRIBS,
 ) -> dict[str, Any]:
-    """가이드·헤어 커브의 수, 길이 분포, 점 수, 폭 범위, 루트 퍼짐, 이상치를 요약한다.
+    """Summarize guide/hair curves: count, length distribution, points per curve, width range, root spread, anomalies.
 
-    그룸 체인 중간이나 헤어 카드 입력을 검사할 때 쓴다. 길이 0 가닥, NaN 좌표,
-    점이 하나뿐인 가닥을 번호와 함께 집어낸다. 커브가 아닌 프림(두상 메시 등)이
-    섞여 있으면 따로 센다. 계산은 VEX 가 하고 씬에 노드를 만들지 않는다.
+    Use it to check a groom chain midway or hair-card input. Zero-length strands, NaN
+    coordinates and single-point strands are reported with their prim numbers. Non-curve
+    prims (e.g. a head mesh) are counted separately. Computed in VEX; no node is created
+    in the scene.
 
     Args:
-        path: 커브를 내는 SOP 노드 경로. 예: /obj/groom/guide_groom
-        output: 몇 번째 출력을 볼지. 그룸 노드는 0=Guides, 1=Skin, 2=Skin VDB.
-        group: 이 프림 그룹의 가닥만 본다. 생략하면 전부.
-        width_attribs: 폭·두께로 볼 float 어트리뷰트 이름들(점 또는 프림).
-            없는 이름은 건너뛴다. group 과 무관하게 지오메트리 전체 기준이다.
+        path: Path of the SOP that outputs the curves, e.g. /obj/groom/guide_groom.
+        output: Which output to read. Groom nodes: 0=Guides, 1=Skin, 2=Skin VDB.
+        group: Only inspect strands in this prim group. Default: all.
+        width_attribs: Names of float attributes to treat as width/thickness (point or
+            prim). Missing names are skipped. Always measured over the whole geometry,
+            regardless of group.
     """
     _, geo = geometry_at(path, output)
     if geo.primCount() == 0:
         raise ValueError(
-            f"{path} 의 출력 {output} 에 프림이 없습니다. 커브를 내는 노드인지, "
-            f"그룸 노드라면 output=0(Guides) 인지 확인하세요."
+            f"Output {output} of {path} has no prims. Check that the node outputs curves; "
+            f"for a groom node use output=0 (Guides)."
         )
 
     measured = run_vex(_STRAND_VEX, [geo], "prim", group)
@@ -121,8 +123,8 @@ def strand_stats(
     ).any():
         groups = [g.name() for g in geo.primGroups()]
         raise ValueError(
-            f"group '{group}' 에 든 프림이 없습니다. 있는 프림 그룹: {groups or '없음'}. "
-            f"그룹 이름을 확인하거나 group 을 비우세요."
+            f"Prim group '{group}' has no prims. Existing prim groups: {groups or 'none'}. "
+            f"Check the group name or leave group empty."
         )
     prim_numbers = numpy.nonzero(selected)[0]
     is_curve = prim_ints(measured, "__hair_curve")[selected] == 1
@@ -170,12 +172,12 @@ def strand_stats(
     }
     if result["curves"] == 0:
         result["hint"] = (
-            "커브가 하나도 없습니다. 메시나 점만 있는 출력입니다. 그룸 노드라면 "
-            "output=0(Guides) 을, Hair Gen 이면 출력 0(Hair Curves) 을 보세요."
+            "No curves: this output holds only meshes or points. For a groom node use "
+            "output=0 (Guides); for Hair Gen use output 0 (Hair Curves)."
         )
     elif not clean:
         result["hint"] = (
-            "이상치가 있습니다. samples 의 프림 번호를 확인하고, 길이 0·점 하나 가닥은 "
-            "Blast 나 Guide Process(delete)로 지우세요."
+            "Anomalies found. Check the prim numbers in samples and delete zero-length "
+            "and single-point strands with Blast or Guide Process (delete)."
         )
     return result

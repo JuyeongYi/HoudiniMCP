@@ -1,4 +1,4 @@
-"""`hou.ParmTemplate` 을 만들고 읽는 공통 헬퍼. 툴 모듈이 아니다.
+"""Shared helper that builds and reads `hou.ParmTemplate`. Not a tool module.
 
 스페어 파라미터를 붙이는 일(`parmedit`)과 HDA 인터페이스를 짜는 일
 (`houdini_mcp_hda`)은 같은 것을 필요로 한다 - 타입 이름을 받아 알맞은
@@ -22,15 +22,15 @@ import hou
 
 # 툴에서 받는 종류 이름 -> 설명. 에러 메시지에 그대로 쓴다.
 KINDS: dict[str, str] = {
-    "float": "실수. size 로 벡터가 된다 (3 이면 tx/ty/tz 처럼 성분이 셋)",
-    "int": "정수",
-    "string": "문자열. string_type 으로 파일/노드 경로가 된다",
-    "toggle": "체크박스. default 는 True/False",
-    "menu": "고정 메뉴. menu_items 가 필요하다",
-    "button": "누르면 script_callback 이 도는 버튼",
-    "ramp_float": "값 램프",
-    "ramp_color": "색 램프",
-    "separator": "구분선. 값이 없다",
+    "float": "float. size makes it a vector (size 3 gives three components, like tx/ty/tz)",
+    "int": "integer",
+    "string": "string. string_type makes it a file or node path",
+    "toggle": "checkbox. default is True/False",
+    "menu": "fixed menu. Requires menu_items",
+    "button": "button that runs script_callback when pressed",
+    "ramp_float": "float ramp",
+    "ramp_color": "color ramp",
+    "separator": "separator line. Has no value",
 }
 
 STRING_TYPES = {
@@ -44,8 +44,8 @@ STRING_TYPES = {
 def _kind_error(kind: str) -> ValueError:
     lines = [f"  {name:<12} {desc}" for name, desc in KINDS.items()]
     return ValueError(
-        f"쓸 수 없는 파라미터 종류입니다: {kind!r}\n"
-        + "쓸 수 있는 것:\n"
+        f"Unsupported parameter kind: {kind!r}\n"
+        + "Supported kinds:\n"
         + "\n".join(lines)
     )
 
@@ -62,8 +62,8 @@ def _as_tuple(default: Any, size: int, cast) -> tuple:
         values = list(default)
         if len(values) != size:
             raise ValueError(
-                f"default 가 {len(values)}개인데 size 는 {size} 입니다. "
-                f"성분 수를 맞추거나 값을 하나만 주세요(모든 성분에 같은 값이 들어갑니다)."
+                f"default has {len(values)} values but size is {size}. "
+                f"Match the component count, or pass a single value (it fills every component)."
             )
         return tuple(cast(v) for v in values)
     return tuple(cast(default) for _ in range(size))
@@ -106,9 +106,9 @@ def build_parm_template(
     if kind not in KINDS:
         raise _kind_error(kind)
     if not name or not name.strip():
-        raise ValueError("name 이 비어 있습니다. 식에서 쓸 내부 이름을 주세요.")
+        raise ValueError("name is empty. Give the internal name that expressions will use.")
     if size < 1:
-        raise ValueError(f"size 는 1 이상이어야 합니다: {size}")
+        raise ValueError(f"size must be at least 1: {size}")
 
     # 모든 서브클래스가 공통으로 받는 것만 여기 모은다.
     common: dict[str, Any] = {}
@@ -137,7 +137,7 @@ def build_parm_template(
     if kind == "menu":
         if not menu_items:
             raise ValueError(
-                "menu 종류는 menu_items 가 필요합니다. 고를 값들을 목록으로 주세요."
+                "kind menu requires menu_items. Pass the selectable values as a list."
             )
         return hou.MenuParmTemplate(
             name,
@@ -151,7 +151,7 @@ def build_parm_template(
     if kind == "string":
         if string_type not in STRING_TYPES:
             raise ValueError(
-                f"string_type 은 {', '.join(STRING_TYPES)} 중 하나여야 합니다: "
+                f"string_type must be one of {', '.join(STRING_TYPES)}: "
                 f"{string_type!r}"
             )
         return hou.StringParmTemplate(

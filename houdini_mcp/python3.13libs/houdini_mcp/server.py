@@ -292,11 +292,11 @@ class HoudiniMCPServer:
         # 제어되지 않으며, 클라이언트의 요청은 먼저 뜬 쪽으로 간다.
         if port_in_use(self.host, self.port):
             _warn(
-                f"포트 {self.host}:{self.port} 를 이미 다른 프로세스가 쓰고 있어 "
-                f"이 Houdini 인스턴스에서는 MCP 서버를 실행하지 않습니다. "
-                f"먼저 실행된 Houdini 가 MCP 요청을 처리합니다. "
-                f"이 인스턴스를 따로 붙이려면 HOUDINI_MCP_PORT 를 다르게 주고 "
-                f"다시 시작하세요."
+                f"Port {self.host}:{self.port} is already in use by another process, "
+                f"so this Houdini instance does not run the MCP server. "
+                f"The Houdini that started first handles MCP requests. "
+                f"To attach this instance separately, set a different "
+                f"HOUDINI_MCP_PORT and restart."
             )
             return
 

@@ -1,4 +1,4 @@
-"""컬러 매니지먼트 툴. 목록을 하드코딩하지 않고 OCIO 설정에서 읽는다.
+"""Colour management: list OCIO colour spaces and set them on texture nodes, read live from the OCIO config.
 
 Houdini 22.0.368 은 PyOpenColorIO 2.5.0 을 번들하고 있다(실측 확인). 기본
 설정은 ACES CG Config 다. 컬러스페이스 이름을 문자열로 넘겨받아 그대로 거는
@@ -30,8 +30,8 @@ def _ocio():
         import PyOpenColorIO as ocio
     except Exception as exc:  # noqa: BLE001 - 번들이 깨진 경우
         raise RuntimeError(
-            f"PyOpenColorIO 를 읽지 못했습니다. Houdini 설치가 온전한지 "
-            f"확인하세요. ({exc})"
+            f"Could not import PyOpenColorIO. Check that the Houdini "
+            f"installation is intact. ({exc})"
         ) from exc
     return ocio
 
@@ -61,8 +61,8 @@ def _find_colorspace_parm(node: hou.VopNode, parm: str) -> hou.Parm:
     if target is None:
         looked = parm or ", ".join(COLORSPACE_PARMS)
         raise ValueError(
-            f"{node.path()} 에 컬러스페이스 파라미터가 없습니다. 찾아본 이름: {looked}. "
-            f"list_parms 로 파라미터 이름을 확인하고 parm 으로 주세요."
+            f"{node.path()} has no colour space parameter. Names tried: {looked}. "
+            f"Find the parameter name with list_parms and pass it as parm."
         )
     return target
 
@@ -96,7 +96,7 @@ def _parm_menu(path: str, parm: str) -> dict[str, Any]:
         return {
             "node": None,
             "values": [],
-            "note": "mtlximage 의 기본 메뉴를 읽지 못했습니다. path 로 텍스처 노드를 주세요.",
+            "note": "Could not read the default mtlximage menu. Pass a texture node as path.",
         }
     return {
         "node": None,
@@ -104,29 +104,29 @@ def _parm_menu(path: str, parm: str) -> dict[str, Any]:
         "parm": template.name(),
         "values": list(template.menuItems()),
         "labels": list(template.menuLabels()),
-        "note": "mtlximage 의 기본 메뉴입니다. 다른 노드는 path 로 주세요.",
+        "note": "This is the default mtlximage menu. For other nodes pass path.",
     }
 
 
 @tool()
 def list_color_spaces(pattern: str = "", path: str = "", parm: str = "") -> dict[str, Any]:
-    """쓸 수 있는 컬러스페이스 - OCIO 설정과, 텍스처 파라미터 메뉴가 받는 값.
+    """List available colour spaces: the OCIO config, and the values a texture parameter menu accepts.
 
-    하드코딩된 목록이 아니다. 지금 Houdini 가 쓰고 있는 OCIO 설정을 열어
-    컬러스페이스, 별칭, 롤(role), 디스플레이를 읽는다.
+    Not a hardcoded list: it opens the OCIO config Houdini is using now and reads
+    colour spaces, aliases, roles and displays.
 
-    셰이더 파라미터에 실제로 넣을 값은 parm_menu 를 본다. filecolorspace 메뉴는
-    OCIO 의 표시 이름이 아니라 **별칭**(srgb_texture 등)을 쓰고, 메뉴에 없는 값은
-    조용히 무시된다. path 를 주면 그 노드의 메뉴를, 비우면 mtlximage 의 기본
-    메뉴를 준다. 값을 거는 것은 set_color_space 다.
+    For the value to put on a shader parameter, read parm_menu in the result. The
+    filecolorspace menu uses **aliases** (srgb_texture etc.), not OCIO display
+    names, and values not in the menu are silently ignored. With path, returns that
+    node's menu; without, the default mtlximage menu. Use set_color_space to apply a value.
 
     Args:
-        pattern: OCIO 컬러스페이스 이름이나 별칭에 이 문자열이 든 것만. 비우면 전부.
-            parm_menu 에도 같은 필터를 건다.
-        path: 텍스처 노드 경로. 주면 그 노드의 컬러스페이스 메뉴와 현재 값을 준다.
-            예: /mat/wall_stone/base_color_tex
-        parm: 컬러스페이스 파라미터 이름. 비우면 filecolorspace, colorspace,
-            ocio_colorspace 를 차례로 찾는다.
+        pattern: Only colour spaces whose name or alias contains this string.
+            Empty means all. The same filter applies to parm_menu.
+        path: Texture node path; if given, returns that node's colour space menu
+            and current value. e.g. /mat/wall_stone/base_color_tex.
+        parm: Colour space parameter name. If empty, tries filecolorspace,
+            colorspace, ocio_colorspace in order.
     """
     ocio = _ocio()
     config = ocio.GetCurrentConfig()
@@ -167,16 +167,17 @@ def list_color_spaces(pattern: str = "", path: str = "", parm: str = "") -> dict
 @tool()
 @undoable("Set color space")
 def set_color_space(path: str, colorspace: str, parm: str = "") -> dict[str, Any]:
-    """텍스처 노드의 컬러스페이스를 건다. 메뉴에 없는 값이면 거절한다.
+    """Set the colour space of a texture node. Rejects values not in the parameter menu.
 
-    문자열을 그대로 넣지 않는다. 파라미터 메뉴에 있는 값인지 확인하고, 없으면
-    비슷한 것을 알려 준다. 조용히 무시돼 렌더가 틀어지는 것을 막기 위해서다.
+    The string is not set blindly: it is checked against the parameter menu, and
+    similar values are suggested if it is missing. This avoids a value being
+    silently ignored and the render coming out wrong.
 
     Args:
-        path: 텍스처 노드 경로. 예: /mat/wall_stone/base_color_tex
-        colorspace: 걸 값. 메뉴의 값(별칭)이어야 한다. 예: srgb_texture,
-            lin_rec709, Raw. 쓸 수 있는 값은 list_color_spaces(path=...) 의 parm_menu.
-        parm: 파라미터 이름. 비우면 filecolorspace 등을 자동으로 찾는다.
+        path: Texture node path, e.g. /mat/wall_stone/base_color_tex.
+        colorspace: Value to set; must be a menu value (alias), e.g. srgb_texture,
+            lin_rec709, Raw. Available values: parm_menu of list_color_spaces(path=...).
+        parm: Parameter name. If empty, filecolorspace etc. is found automatically.
     """
     node = require_vop(path)
     target = _find_colorspace_parm(node, parm)
@@ -185,10 +186,10 @@ def set_color_space(path: str, colorspace: str, parm: str = "") -> dict[str, Any
     if values and colorspace not in values:
         lowered = colorspace.lower()
         close = [value for value in values if lowered in value.lower()]
-        hint = f" 비슷한 것: {', '.join(close[:8])}" if close else ""
+        hint = f" Similar: {', '.join(close[:8])}." if close else ""
         raise ValueError(
-            f"{colorspace!r} 은 {node.path()} 의 {target.name()} 메뉴에 없습니다.{hint} "
-            f"list_color_spaces(path={node.path()!r}) 로 쓸 수 있는 값을 보세요."
+            f"{colorspace!r} is not in the {target.name()} menu of {node.path()}.{hint} "
+            f"See the available values with list_color_spaces(path={node.path()!r})."
         )
 
     previous = target.eval()

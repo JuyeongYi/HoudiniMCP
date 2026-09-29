@@ -112,7 +112,7 @@ class VideoTest(unittest.TestCase):
         # start/end 없이 주면 있는 파일만 쓴다. EXR 은 5번이 빠진 11장이 긴 쪽이다.
         # 빠진 프레임을 채우는 것은 start/end 를 준 sequence_video 가 확인한다.
         self.assertEqual(entry["video"]["frames"], 11)
-        self.assertTrue(any("길이" in w for w in entry["warnings"]))
+        self.assertTrue(any("Lengths differ" in w for w in entry["warnings"]))
 
     def test_compare_vertical_size(self) -> None:
         entry = self.result["compare_vertical"]
@@ -128,7 +128,7 @@ class VideoTest(unittest.TestCase):
         self.assertIn(".mp4", self.result["extension_error"])
 
     def test_not_sequence(self) -> None:
-        self.assertIn("프레임 토큰", self.result["not_sequence_error"])
+        self.assertIn("frame sequence", self.result["not_sequence_error"])
 
     def test_missing_env_exits_early(self) -> None:
         """FFMPEG_BIN_PATH 가 없으면 설정 방법을 알리고 아무것도 쓰지 않는다."""

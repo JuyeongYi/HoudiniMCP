@@ -1,4 +1,4 @@
-"""파라미터에 값을 거는 공통 엔진. 툴이 없으므로 TOOL_MODULES 에 넣지 않는다.
+"""Shared engine that sets parameter values. Has no tools, so it is not listed in TOOL_MODULES.
 
 `set_parms` 와 `create_node(parms=...)` 가 함께 쓴다. 전에는 값을 그대로
 `parm.set()` 에 넘겨서 Houdini 원문 예외('Invalid menu item')가 모델에게 그대로
@@ -90,10 +90,10 @@ def not_found(node: hou.Node, name: str) -> ValueError:
     close = suggest(name, names)
     by_label = [labels[label] for label in suggest(name.lower(), labels)]
     hints = list(dict.fromkeys(close + by_label))[:5]
-    listed = f" 비슷한 것: {', '.join(hints)}." if hints else ""
+    listed = f" Similar: {', '.join(hints)}." if hints else ""
     return ValueError(
-        f"{node.path()} 에 그런 파라미터가 없습니다: {name}.{listed} "
-        f"list_parms(path={node.path()!r}, search={name!r}) 로 이름·라벨을 찾아보세요."
+        f"{node.path()} has no parameter {name!r}.{listed} "
+        f"Search names and labels with list_parms(path={node.path()!r}, search={name!r})."
     )
 
 
@@ -124,7 +124,7 @@ def _menu_listing(items: list[str], labels: list[str]) -> str:
         f"{item}({labels[i]})" if i < len(labels) and labels[i] and labels[i] != item else item
         for i, item in enumerate(items[:MAX_LISTED_MENU])
     ]
-    more = f" 외 {len(items) - MAX_LISTED_MENU}개" if len(items) > MAX_LISTED_MENU else ""
+    more = f" and {len(items) - MAX_LISTED_MENU} more" if len(items) > MAX_LISTED_MENU else ""
     return ", ".join(pairs) + more
 
 
@@ -148,8 +148,8 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
                 return value
             else:
                 raise ValueError(
-                    f"{parm.path()} 에 {value!r} 는 없는 메뉴 값입니다. 쓸 수 있는 값: "
-                    f"{_menu_listing(items, labels)}. 토큰이나 0부터 센 정수 인덱스를 주세요."
+                    f"{parm.path()}: {value!r} is not a menu value. Valid values: "
+                    f"{_menu_listing(items, labels)}. Pass a token or a 0-based integer index."
                 )
         # 메뉴가 달린 정수 파라미터는 토큰을 받지 않고 인덱스를 저장한다(실측:
         # 토큰이 '2','5','9' 인 메뉴에 1 을 걸면 1 로 읽힌다). 인덱스로 건다.
@@ -165,8 +165,8 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
             return items[value]
         if strict and not in_range:
             raise ValueError(
-                f"{parm.path()} 메뉴 인덱스 {value} 가 범위를 벗어났습니다(0~{len(items) - 1}). "
-                f"쓸 수 있는 값: {_menu_listing(items, labels)}"
+                f"{parm.path()}: menu index {value} is out of range (0-{len(items) - 1}). "
+                f"Valid values: {_menu_listing(items, labels)}"
             )
         if kind == "String":
             return str(value)
@@ -186,14 +186,14 @@ def _animated(parm: hou.Parm) -> str | None:
     # 식이라고 부르는 것은 식을 직접 건 시간 무관한 키 하나일 때뿐이다.
     key = keys[0]
     if len(keys) > 1 or key.time() != 0.0:
-        return f"키프레임 {len(keys)}개"
+        return f"{len(keys)} keyframe(s)"
     try:
         expression = key.expression()
     except hou.OperationFailed:
-        return f"키프레임 {len(keys)}개"
+        return f"{len(keys)} keyframe(s)"
     if _INTERPOLATION.match(expression.strip()):
-        return f"키프레임 {len(keys)}개"
-    return f"식 {expression!r}"
+        return f"{len(keys)} keyframe(s)"
+    return f"expression {expression!r}"
 
 
 def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
@@ -208,21 +208,21 @@ def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
             components = [p.name() for p in target]
             if not isinstance(value, (list, tuple)):
                 raise ValueError(
-                    f"{name!r} 은 성분 {len(target)}개짜리 벡터입니다. 리스트로 통째로 주거나 "
-                    f"성분 이름으로 거세요: {', '.join(components)}"
+                    f"{name!r} is a vector with {len(target)} components. Pass a list of values, or "
+                    f"set the components by name: {', '.join(components)}"
                 )
             if len(value) != len(target):
                 raise ValueError(
-                    f"{name!r} 은 성분이 {len(target)}개({', '.join(components)})인데 값이 "
-                    f"{len(value)}개입니다."
+                    f"{name!r} has {len(target)} components ({', '.join(components)}) but got "
+                    f"{len(value)} value(s)."
                 )
             plan = _Plan(name, target, tuple(value))
             for parm in target:
                 reason = _animated(parm)
                 if reason:
                     plan.warnings.append(
-                        f"{parm.name()} 에 {reason} 가 걸려 있어 값이 무시될 수 있습니다. "
-                        f"clear_expression 으로 떼고 다시 거세요."
+                        f"{parm.name()} has {reason}, so the value may be ignored. "
+                        f"Remove it with clear_expression, then set the value again."
                     )
             return plan
 
@@ -231,31 +231,31 @@ def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
     kind = _template_type(template)
     if kind == "Button":
         raise ValueError(
-            f"{parm.path()} 는 버튼입니다. 값을 거는 것이 아니라 누릅니다: "
+            f"{parm.path()} is a button. Press it instead of setting a value: "
             f"press_button(path={node.path()!r}, name={parm.name()!r})"
         )
     if kind == "Ramp":
         raise ValueError(
-            f"{parm.path()} 는 램프입니다. set_ramp(path={node.path()!r}, name={parm.name()!r}, "
-            f"keys=[{{'pos': 0, 'value': 0}}, {{'pos': 1, 'value': 1}}]) 로 거세요."
+            f"{parm.path()} is a ramp. Use set_ramp(path={node.path()!r}, name={parm.name()!r}, "
+            f"keys=[{{'pos': 0, 'value': 0}}, {{'pos': 1, 'value': 1}}])."
         )
     if isinstance(value, (list, tuple)):
         tuple_parm = parm.tuple()
         if tuple_parm is not None and len(tuple_parm) == len(value) and len(value) > 1:
             return _plan_one(node, tuple_parm.name(), list(value))
-        raise ValueError(f"{parm.path()} 는 값 하나를 받습니다. 리스트가 아니라 값 하나를 주세요.")
+        raise ValueError(f"{parm.path()} takes a single value. Pass one value, not a list.")
 
     plan = _Plan(parm.name(), parm, _resolve_menu(parm, value))
     reason = _animated(parm)
     if reason:
         plan.warnings.append(
-            f"{parm.name()} 에 {reason} 가 걸려 있어 값이 무시될 수 있습니다. clear_expression 으로 "
-            f"떼고 다시 거세요."
+            f"{parm.name()} has {reason}, so the value may be ignored. Remove it with "
+            f"clear_expression, then set the value again."
         )
     if parm.isLocked():
         raise ValueError(
-            f"{parm.path()} 는 잠겨 있습니다. lock_parm(path={node.path()!r}, names=[{parm.name()!r}], "
-            f"locked=False) 로 풀고 다시 거세요."
+            f"{parm.path()} is locked. Unlock it with lock_parm(path={node.path()!r}, names=[{parm.name()!r}], "
+            f"locked=False), then set the value again."
         )
     return plan
 
@@ -306,10 +306,10 @@ def apply_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
         try:
             _set(plan)
         except (hou.Error, TypeError, ValueError) as exc:
-            done = ", ".join(a["name"] for a in applied) or "없음"
+            done = ", ".join(a["name"] for a in applied) or "none"
             raise ValueError(
-                f"{node.path()} 의 {plan.name} 을 걸지 못했습니다({exc}). 이미 건 것: {done}. "
-                f"parm_info 로 넣을 수 있는 값을 확인하세요."
+                f"Could not set {plan.name} on {node.path()} ({exc}). Already set: {done}. "
+                f"Check the accepted values with parm_info."
             ) from exc
         applied.append({"name": plan.name, "value": _evaluated(plan.target)})
         warnings.extend(plan.warnings)

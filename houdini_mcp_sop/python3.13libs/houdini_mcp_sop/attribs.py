@@ -1,4 +1,4 @@
-"""어트리뷰트를 만들고 내보내는 툴.
+"""Tools that create and export attributes.
 
 분포 통계(`attrib_stats`)는 base 의 geometry 모듈로 옮겼다 — 컨텍스트를 가리지
 않는 조회이기 때문이다. 여기는 SOP 노드를 만들어 어트리뷰트를 심는 것과,
@@ -52,32 +52,34 @@ def export_attribute(
     file_path: str,
     owner: Literal["point", "prim", "vertex"] = "point",
 ) -> dict[str, Any]:
-    """어트리뷰트 값 전체를 .npy 파일로 쓰고 경로를 돌려준다(분석용 덤프, 원본 배열).
+    """Write all values of an attribute to a .npy file and return its path (analysis dump of the raw array).
 
-    통계나 몇 개 샘플로는 부족하고 **원본 배열 전체**가 필요할 때만 쓴다. MCP
-    응답으로 점 10만 개를 실어 보내면 모델 컨텍스트만 태우므로, 값은 파일로 나가고
-    여기서는 모양과 경로만 돌려준다. 원하는 것이 아래 둘 중 하나면 이 툴이 아니다.
+    Use it only when statistics or a few samples are not enough and you need the
+    **entire raw array**. Sending 100k points through an MCP response only burns
+    model context, so the values go to a file and only the shape and path come
+    back. If what you want is one of these two, this is not the tool:
 
-    - **분포(최소/최대/평균/표준편차 등)만 알면 된다** → base 의 `attrib_stats`.
-      값을 하나도 파일로 내리지 않고 통계만 즉시 돌려준다.
-    - **몇 개 값만 눈으로 보면 된다(샘플)** → base 의 `attribute_values`. 개수를
-      지정해 응답에 바로 실어 준다.
+    - **Only the distribution (min/max/mean/stddev ...)**: `attrib_stats`, which
+      returns statistics immediately without writing any values to a file.
+    - **Just a few values to look at (samples)**: `attribute_values`, which returns
+      the requested number of values in the response.
 
-    분석용 덤프, 에셋 출력은 base write_cache — .npy 를 쓰는 ROP 이 없어 ROP 규칙의
-    예외로 둔 것이다. 지오메트리를 파일로 남기려면 이 툴이 아니라 base 의
-    write_cache 로 ROP 을 거쳐 쓰세요.
+    This is an analysis dump; no ROP writes .npy, so it is an exception to the
+    rule that output goes through ROPs. To save geometry as an asset or cache file,
+    do not use this tool; use `write_cache`, which goes through a ROP.
 
     Args:
-        path: SOP 노드 경로.
-        name: 어트리뷰트 이름.
-        file_path: 저장할 .npy 경로. 확장자가 없으면 붙여 준다. $HIP 같은 변수를
-            그대로 쓴다.
-        owner: point / prim / vertex. detail 은 값이 하나뿐이라 받지 않는다.
+        path: SOP node path.
+        name: Attribute name.
+        file_path: Destination .npy path. The extension is added if missing.
+            Variables such as $HIP are used as-is.
+        owner: point / prim / vertex. detail is not accepted because it holds a
+            single value.
     """
     if owner not in ("point", "prim", "vertex"):
         raise ValueError(
-            f"owner {owner!r} 는 쓸 수 없습니다. 쓸 수 있는 값: point, prim, vertex. "
-            f"detail 어트리뷰트는 값이 하나뿐이라 base 의 attribute_values 로 바로 읽으세요."
+            f"owner {owner!r} is not valid. Valid values: point, prim, vertex. "
+            f"A detail attribute holds a single value; read it directly with attribute_values."
         )
 
     _, geo = geometry_at(path)
@@ -117,21 +119,22 @@ def add_normals(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """노멀을 만든다(Normal SOP). 이미 있으면 덮어쓰기 전에 알려 준다.
+    """Create normals (Normal SOP). Notes when N already exists and will be overwritten.
 
-    Normal SOP 의 22.0 기본값은 vertex 노멀이다. 여기 기본값은 point 로
-    두었다 — 뒤 공정(copytopoints 의 방향, 익스트루드)이 점 노멀을 본다.
+    The 22.0 default of the Normal SOP is vertex normals; the default here is
+    point, because downstream steps (copytopoints orientation, extrude) read point
+    normals.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 왜 노멀이 필요한지. 필수. 영어로.
-        owner: point / vertex / prim / detail. 어디에 N 을 달지.
-        cusp_angle: 이 각도(도)보다 크게 꺾이면 날카롭게 유지한다.
-        weighting: angle(꼭짓점 각도) / area(면적) / uniform(균등).
-        group: 대상 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: smooth_wall_normals
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. Why normals are needed, in English.
+        owner: point / vertex / prim / detail. Where to put N.
+        cusp_angle: Angles sharper than this (degrees) stay hard.
+        weighting: angle (corner angle) / area / uniform.
+        group: Target pattern. Empty means all.
+        name: Node name that shows its role, e.g. smooth_wall_normals
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -152,7 +155,7 @@ def add_normals(
     result["existing_normals"] = existing
     if existing.get(owner):
         result["notes"] = [
-            f"{path} 에 이미 {owner} 어트리뷰트 N 이 있었습니다. 이 노드가 덮어씁니다."
+            f"{path} already had a {owner} attribute N. This node overwrites it."
         ]
     return result
 
@@ -171,36 +174,37 @@ def create_attribute(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """어트리뷰트를 만들어 상수 값을 채운다(AttribCreate SOP).
+    """Create an attribute filled with a constant value (AttribCreate SOP).
 
-    detail 어트리뷰트로 메타데이터를 남기거나, copytopoints 가 볼 pscale(float),
-    orient(vector4 쿼터니언), up(vector) 같은 것을 심을 때 쓴다. 값이 요소마다
-    달라야 하면 이 툴이 아니라 VEX 로 쓰세요 — houdini_mcp_vex 팩의
-    create_wrangle 이 그 툴이다.
+    Use it to leave metadata in a detail attribute, or to plant what copytopoints
+    reads: pscale (float), orient (vector4 quaternion), up (vector). If the value
+    must differ per element, do not use this tool; write it in VEX with
+    create_wrangle (vex package).
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 이 어트리뷰트가 왜 필요한지. 필수. 영어로.
-        attrib_name: 만들 어트리뷰트 이름. 예: pscale, orient, variant, lod
+        path: Input SOP path.
+        comment: Required. Why this attribute is needed, in English.
+        attrib_name: Name of the attribute to create, e.g. pscale, orient, variant, lod
         owner: point / prim / vertex / detail.
-        attrib_type: float / int / vector(3) / vector4(쿼터니언, orient 용) / string.
-        value: 채울 값. float/int 는 숫자 하나, vector 는 값 3개, vector4 는
-            값 4개 (x, y, z, w), string 은 문자열. vector4 를 생략하면 항등
-            쿼터니언 (0, 0, 0, 1).
-        group: 대상 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: set_merlon_scale
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        attrib_type: float / int / vector (3 values) / vector4 (quaternion, for
+            orient) / string.
+        value: Value to fill. One number for float/int, 3 values for vector, 4
+            values (x, y, z, w) for vector4, a string for string. If omitted for
+            vector4, the identity quaternion (0, 0, 0, 1) is used.
+        group: Target pattern. Empty means all.
+        name: Node name that shows its role, e.g. set_merlon_scale
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     if owner not in OWNERS:
-        raise ValueError(f"owner 는 {', '.join(OWNERS)} 중 하나여야 합니다: {owner!r}")
+        raise ValueError(f"owner must be one of {', '.join(OWNERS)}: got {owner!r}")
     if attrib_type not in _ATTRIB_TYPES:
         raise ValueError(
-            f"attrib_type {attrib_type!r} 는 모릅니다. "
-            f"쓸 수 있는 값: {', '.join(_ATTRIB_TYPES)}"
+            f"Unknown attrib_type {attrib_type!r}. "
+            f"Valid values: {', '.join(_ATTRIB_TYPES)}"
         )
     if not attrib_name or not attrib_name.strip():
-        raise ValueError("attrib_name 이 비어 있습니다. 예: pscale, orient")
+        raise ValueError("attrib_name is empty. E.g. pscale, orient")
     # 노드를 만들기 전에 값을 검사한다. 만든 뒤에 틀리면 반쯤 된 노드가 남는다.
     components = _components(attrib_type, value)
 
@@ -247,8 +251,8 @@ def _components(
         return list(_QUATERNION_IDENTITY) if attrib_type == "vector4" else []
     if isinstance(value, str):
         raise ValueError(
-            f"attrib_type={attrib_type!r} 에 문자열 {value!r} 를 줬습니다. 숫자를 주거나 "
-            f"attrib_type='string' 을 쓰세요."
+            f"Got the string {value!r} for attrib_type={attrib_type!r}. Pass numbers, or "
+            f"use attrib_type='string'."
         )
     if isinstance(value, (list, tuple)):
         values = [float(v) for v in value]
@@ -256,7 +260,7 @@ def _components(
         values = [float(value)] * (3 if attrib_type == "vector" else 1)
     if len(values) != size:
         raise ValueError(
-            f"attrib_type={attrib_type!r} 에는 값 {size}개가 필요합니다. 받은 것: {value}"
-            + (" — orient 는 (x, y, z, w) 쿼터니언입니다." if attrib_type == "vector4" else "")
+            f"attrib_type={attrib_type!r} needs {size} value(s); got {value}"
+            + (" (orient is an (x, y, z, w) quaternion.)" if attrib_type == "vector4" else "")
         )
     return values

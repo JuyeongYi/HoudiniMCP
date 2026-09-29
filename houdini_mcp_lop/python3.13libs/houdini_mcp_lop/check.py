@@ -1,4 +1,4 @@
-"""스테이지 검증 - 렌더를 걸기 전에 무엇이 빠졌는지 찾는다.
+"""Stage validation: find what is missing before rendering.
 
 USD 에서 가장 흔한 실수들을 한 번에 훑는다. 전부 컴포지션이 끝난 스테이지에서
 확인하므로, "노드 파라미터는 맞는데 결과가 이상하다"는 경우를 잡을 수 있다.
@@ -41,16 +41,16 @@ def validate_stage(
     lop: str = DEFAULT_LOP,
     check_materials: bool = True,
 ) -> dict[str, Any]:
-    """스테이지를 훑어 흔한 문제를 찾는다 - 깨진 에셋 경로, 빈 프림, 바인딩 누락.
+    """Scan the stage for common problems: unresolved asset paths, empty prims, missing bindings, no lights.
 
-    렌더를 걸기 전이나 결과가 비어 나올 때 여기서 시작한다. 각 항목에 고치는
-    방법이 붙어 있다. 카메라·렌더 설정·실제 렌더 점검은 여기서 하지 않는다 -
-    이 결과의 `next` 가 가리키는 houdini_mcp_render 의 validate_render 가 그 일이다.
+    Start here before rendering or when the output comes out empty. Each issue has
+    severity (error/warning/info), a message and a fix. Cameras, render settings and
+    render readiness are not checked here; use validate_render (render package).
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        check_materials: 머티리얼 바인딩이 없는 지오메트리를 찾는다.
-            머티리얼 자체를 만들고 고치는 것은 houdini_mcp_mat 의 일이다.
+        lop: LOP node or LOP network path.
+        check_materials: Also report geometry with no material binding. Creating and
+            fixing materials is done with the mat package tools.
     """
     from pxr import Usd, UsdGeom, UsdLux, UsdRender, UsdShade
 
@@ -126,8 +126,8 @@ def validate_stage(
             _issue(
                 "error",
                 "cook_error",
-                f"{node.path()} 가 쿡 에러를 내고 있습니다.",
-                "에러 메시지를 읽고 해당 노드를 고치세요. 아래 errors 를 봅니다.",
+                f"{node.path()} has cook errors.",
+                "Read the error messages (see errors below) and fix that node.",
                 list(node.errors()),
             )
         )
@@ -137,9 +137,9 @@ def validate_stage(
             _issue(
                 "error",
                 "unresolved_asset",
-                "풀리지 않는 에셋 경로가 있습니다. 텍스처나 레퍼런스가 조용히 빠집니다.",
-                "파일이 실제로 있는지 확인하고, 상대 경로면 레이어 기준으로 맞는지 "
-                "보세요. prim_origin 으로 어느 레이어가 그 경로를 썼는지 찾습니다.",
+                "Some asset paths do not resolve; textures or references silently drop out.",
+                "Check that the file exists and, for relative paths, that it is correct "
+                "relative to the layer. Use prim_origin to find which layer authored the path.",
                 unresolved,
             )
         )
@@ -149,10 +149,10 @@ def validate_stage(
             _issue(
                 "warning",
                 "no_default_prim",
-                "defaultPrim 이 없습니다. 이 스테이지를 다른 씬이 레퍼런스로 "
-                "끌어갈 때 어느 프림을 쓸지 알 수 없습니다.",
-                "configurelayer LOP 의 Default Primitive 를 설정하거나, "
-                "에셋으로 쓸 최상위 프림을 정하세요.",
+                "No defaultPrim is set. When another scene references this stage, it "
+                "cannot tell which prim to use.",
+                "Set Default Primitive on a configurelayer LOP, or decide which "
+                "top-level prim serves as the asset.",
                 [],
             )
         )
@@ -162,8 +162,8 @@ def validate_stage(
             _issue(
                 "warning",
                 "empty_prim",
-                "자식도 값도 없는 빈 프림이 있습니다.",
-                "만들다 만 것인지 확인하세요. 의도한 그룹이면 무시해도 됩니다.",
+                "Some prims are empty (no children and no authored values).",
+                "Check whether they were left unfinished. Ignore them if they are intentional groups.",
                 empty,
             )
         )
@@ -173,10 +173,9 @@ def validate_stage(
             _issue(
                 "warning",
                 "no_extent",
-                "extent 가 없는 지오메트리가 있습니다. 뷰포트 프레이밍과 바운드 "
-                "컬링이 어긋납니다.",
-                "설정하려면 UsdGeom 계열 LOP 이 extent 를 계산하게 두거나 "
-                "set_usd_attribute 로 extent 를 직접 거세요.",
+                "Some geometry has no extent, which breaks viewport framing and bound culling.",
+                "Let a UsdGeom-related LOP compute the extent, or set it directly "
+                "with set_usd_attribute.",
                 no_extent,
             )
         )
@@ -186,9 +185,8 @@ def validate_stage(
             _issue(
                 "warning",
                 "unbound_geometry",
-                "머티리얼이 바인딩되지 않은 지오메트리가 있습니다. 렌더러 기본 "
-                "셰이더로 나옵니다.",
-                "houdini_mcp_mat 의 툴로 머티리얼을 만들고 바인딩하세요.",
+                "Some geometry has no material bound; it renders with the renderer's default shader.",
+                "Create and bind a material with the mat package tools.",
                 unbound,
             )
         )
@@ -198,10 +196,10 @@ def validate_stage(
             _issue(
                 "warning",
                 "no_lights",
-                "라이트가 하나도 없습니다. 대부분의 렌더러에서 검은 화면이 나옵니다.",
-                "검증용이면 create_light_rig(target=..., camera=...) 로 대상·카메라 "
-                "기준 3점 조명과 환경 돔을 한 번에 만들고, 최종 조명은 "
-                "create_light 로 하나씩 만드세요.",
+                "There are no lights; most renderers produce a black image.",
+                "For a quick check, use create_light_rig(target=..., camera=...) to make "
+                "a 3-point rig plus an environment dome in one call; for final lighting, "
+                "build lights one at a time with create_light.",
                 [],
             )
         )
@@ -211,8 +209,8 @@ def validate_stage(
             _issue(
                 "info",
                 "invisible",
-                "보이지 않게 설정된 프림이 있습니다.",
-                "의도한 것이 아니면 visibility 어트리뷰트를 inherited 로 되돌리세요.",
+                "Some prims are set invisible.",
+                "If unintended, set the visibility attribute back to inherited.",
                 invisible,
             )
         )
@@ -222,9 +220,9 @@ def validate_stage(
             _issue(
                 "info",
                 "inactive",
-                "비활성 프림이 있습니다. 자식까지 통째로 스테이지에서 빠집니다.",
-                "의도한 것이 아니면 set_prim_active(active=True) 로 다시 켜거나, "
-                "prim_origin 으로 어느 노드가 끄는지 찾으세요.",
+                "Some prims are inactive; they drop out of the stage together with their children.",
+                "If unintended, re-enable with set_prim_active(active=True), or find "
+                "which node deactivates them with prim_origin.",
                 inactive,
             )
         )
@@ -245,7 +243,7 @@ def validate_stage(
         "errors": list(node.errors()),
         "warnings": list(node.warnings()),
         "next": (
-            "카메라·렌더 설정·실제 렌더 가능 여부는 houdini_mcp_render 의 "
-            f"validate_render('{node.path()}') 로 확인하세요."
+            "For cameras, render settings and render readiness, run "
+            f"validate_render('{node.path()}') (render package)."
         ),
     }

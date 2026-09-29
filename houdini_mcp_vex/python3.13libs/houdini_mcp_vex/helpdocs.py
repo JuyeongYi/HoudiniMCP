@@ -1,4 +1,4 @@
-'''설치본 도움말 zip 에서 함수 요약·인자 이름을 뽑는다. 툴은 없다.
+'''Extracts function summaries and argument names from the installed help zips. No tools.
 
 vcc 의 `--list-context-json` 은 함수 시그니처를 주지만 **이름도 요약도 없다**
 (실측: `args` 는 `"const float"` 처럼 타입 문자열뿐이다 - reference.py 의

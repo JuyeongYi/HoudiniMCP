@@ -1,4 +1,4 @@
-"""컴포지션 아크 - 레퍼런스, 페이로드, 서브레이어, 배리언트, 인헤릿.
+"""Composition arcs: references, payloads, sublayers, variants, inherits.
 
 읽기는 `Usd.PrimCompositionQuery` 로 한다. 쓰기는 각 아크에 해당하는 LOP 노드를
 만든다 - `reference`, `sublayer`, `setvariant`. 아크를 스테이지에 직접 박지 않는
@@ -41,20 +41,18 @@ def composition_arcs(
     arc_types: list[ArcType] | None = None,
     include_ancestral: bool = True,
 ) -> dict[str, Any]:
-    """이 프림에 걸린 컴포지션 아크 전부 - 무엇이 어디서 끌려왔는가.
+    """List every composition arc on a prim: what was pulled in, and from where.
 
-    `Usd.PrimCompositionQuery` 를 쓴다. 노드 파라미터로는 절대 알 수 없는
-    정보다 - 상위 프림에 걸린 레퍼런스가 자식까지 끌고 오는(ancestral) 경우가
-    특히 그렇다.
+    Uses `Usd.PrimCompositionQuery`. This information is not available from node
+    parameters, notably arcs on an ancestor prim that bring in their children (ancestral).
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로.
-        arc_types: 이 종류만 본다. reference, payload, variant, inherit,
-            specialize, relocate, root 중에서. 예: ["reference", "variant"].
-            생략하면 전부.
-        include_ancestral: False 면 상위에서 상속된 아크를 뺀다. 이 프림에
-            직접 걸린 것만 보고 싶을 때.
+        lop: LOP node or LOP network path.
+        primpath: Prim path.
+        arc_types: Only these arc types, from reference, payload, variant, inherit,
+            specialize, relocate, root. E.g. ["reference", "variant"]. Omit for all.
+        include_ancestral: False drops arcs inherited from ancestors, leaving only
+            those authored directly on this prim.
     """
     from pxr import Usd
 
@@ -93,18 +91,18 @@ def set_variant(
     comment: str,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """배리언트를 고른다. `setvariant` LOP 을 끼워 넣는다.
+    """Select a variant by inserting a `setvariant` LOP.
 
-    어떤 배리언트 셋과 선택지가 있는지는 prim_info 의 `variant_sets` 로 본다.
-    고른 뒤 스테이지를 다시 읽어 실제 선택과 프림 수 변화를 함께 돌려준다.
+    Find the available variant sets and choices in `variant_sets` from prim_info. After
+    selecting, the stage is re-read and the actual selection and prim count change are returned.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        primpath: 배리언트 셋을 가진 프림 경로.
-        variant_set: 배리언트 셋 이름.
-        variant: 고를 배리언트 이름.
-        comment: 왜 이 배리언트인지. 노드 코멘트로 남는다. 영어로 쓴다.
-        node_name: 만들 노드 이름. 생략하면 배리언트 이름에서 짓는다.
+        lop: Input LOP node path.
+        primpath: Prim that owns the variant set.
+        variant_set: Variant set name.
+        variant: Variant to select.
+        comment: Why this variant. Stored as the node comment (English).
+        node_name: Name of the created node. Omit to derive it from the variant set name.
     """
     node = resolve_lop(lop)
     prim = prim_at(stage_of(node), primpath)
@@ -112,14 +110,14 @@ def set_variant(
     variant_sets = prim.GetVariantSets()
     if variant_set not in variant_sets.GetNames():
         raise ValueError(
-            f"{primpath} 에 {variant_set!r} 배리언트 셋이 없습니다. "
-            f"있는 것: {', '.join(variant_sets.GetNames()) or '(없음)'}"
+            f"{primpath} has no variant set {variant_set!r}. "
+            f"Available: {', '.join(variant_sets.GetNames()) or '(none)'}"
         )
     choices = variant_sets.GetVariantSet(variant_set).GetVariantNames()
     if variant not in choices:
         raise ValueError(
-            f"{variant_set!r} 에 {variant!r} 배리언트가 없습니다. "
-            f"고를 수 있는 것: {', '.join(choices)}"
+            f"Variant set {variant_set!r} has no variant {variant!r}. "
+            f"Choices: {', '.join(choices)}"
         )
 
     created, _ = insert_lop(
@@ -156,34 +154,34 @@ def add_reference(
     create_prims: bool = True,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """레퍼런스·페이로드·인헤릿·스페셜라이즈를 건다. `reference` LOP 을 끼워 넣는다.
+    """Add a reference, payload, inherit or specialize arc by inserting a `reference` LOP.
 
-    아크에는 두 갈래가 있다.
+    Two kinds of arc:
 
-        file / payload            외부 USD 파일을 끌어온다. file_path 가 필요하다.
-        prim / inherit / specialize  같은 스테이지 안의 프림을 끌어온다.
-                                  source_prim 이 필요하고 file_path 는 쓰지 않는다.
+        file / payload               pull in an external USD file; needs file_path.
+        prim / inherit / specialize  pull in a prim of the same stage; needs source_prim
+                                     and does not use file_path.
 
-    건 뒤에 실제로 무엇이 들어왔는지 - 프림 수와 바로 아래 자식들 - 을 함께
-    돌려준다. 값이 어디서 왔는지는 prim_origin 으로 확인한다.
+    The result reports what actually came in: prim counts and the immediate children.
+    Use prim_origin to see where values come from.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        primpath: 아크를 걸 프림 경로. 예: /world/props/chair
-        comment: 이 아크가 무엇인지. 노드 코멘트로 남는다. 영어로 쓴다.
-        file_path: 끌어올 USD 파일 경로. file / payload 에만 쓴다.
-        reference_type: "file"(레퍼런스), "payload"(지연 로드),
-            "prim"(같은 스테이지 안의 프림), "inherit", "specialize".
-        source_prim: file / payload 면 파일 안에서 끌어올 프림 경로(생략하면
-            defaultPrim). prim / inherit / specialize 면 같은 스테이지 안의
-            원본 프림 경로이며 반드시 필요하다.
-        create_prims: 대상 프림이 없으면 만든다.
-        node_name: 만들 노드 이름. 생략하면 대상 프림 이름에서 짓는다.
+        lop: Input LOP node path.
+        primpath: Prim to author the arc on, e.g. /world/props/chair.
+        comment: What this arc is. Stored as the node comment (English).
+        file_path: USD file to pull in. Only for file / payload.
+        reference_type: "file" (reference), "payload" (deferred load), "prim" (a prim in
+            the same stage), "inherit" or "specialize".
+        source_prim: For file / payload, the prim to pull from the file (defaults to the
+            file's defaultPrim). For prim / inherit / specialize, the source prim path in
+            the same stage (required).
+        create_prims: Create the target prim if it does not exist.
+        node_name: Name of the created node. Omit to derive it from the target prim name.
     """
     if reference_type not in REF_TYPES:
         raise ValueError(
-            f"reference_type 이 잘못됐습니다: {reference_type!r}. "
-            f"{', '.join(REF_TYPES)} 중 하나를 주세요."
+            f"Invalid reference_type: {reference_type!r}. "
+            f"Use one of: {', '.join(REF_TYPES)}."
         )
 
     node = resolve_lop(lop)
@@ -192,25 +190,24 @@ def add_reference(
     if from_file:
         if not file_path:
             raise ValueError(
-                f"reference_type={reference_type!r} 에는 file_path 가 필요합니다. "
-                f"같은 스테이지 안의 프림을 끌어오려면 reference_type 을 "
-                f"'prim' / 'inherit' / 'specialize' 로 하고 source_prim 을 주세요."
+                f"reference_type={reference_type!r} requires file_path. "
+                f"To pull in a prim from the same stage, set reference_type to "
+                f"'prim' / 'inherit' / 'specialize' and pass source_prim."
             )
         # 없는 파일을 걸면 조용히 빈 프림이 되므로 여기서 미리 잡는다.
         try:
             paths.require_file(file_path)
         except ValueError as exc:
             raise ValueError(
-                f"{exc} USD 파일 경로(.usd/.usda/.usdc/.usdz)를 확인하세요. "
-                f"$HIP 같은 Houdini 변수를 써도 됩니다."
+                f"{exc} Check the USD file path (.usd/.usda/.usdc/.usdz). "
+                f"Houdini variables such as $HIP are allowed."
             ) from exc
     else:
         if not source_prim:
             raise ValueError(
-                f"reference_type={reference_type!r} 에는 source_prim 이 "
-                f"필요합니다. 같은 스테이지 안에서 끌어올 원본 프림 경로를 "
-                f"주세요. 외부 파일을 끌어오려면 reference_type 을 'file' 이나 "
-                f"'payload' 로 하고 file_path 를 주세요."
+                f"reference_type={reference_type!r} requires source_prim: the "
+                f"source prim path in the same stage. To pull in an external file, "
+                f"set reference_type to 'file' or 'payload' and pass file_path."
             )
         prim_at(stage_of(node), source_prim)
 
@@ -252,17 +249,17 @@ def add_sublayer(
     comment: str,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """USD 파일을 서브레이어로 깐다. `sublayer` LOP 을 끼워 넣는다.
+    """Add a USD file as a sublayer by inserting a `sublayer` LOP.
 
-    레퍼런스와 다르다. 서브레이어는 파일 전체를 루트 레이어 스택에 통째로 얹는다
-    - 프림 경로가 그대로 살아 있고, 씬 전체를 합칠 때 쓴다. 특정 프림 아래로
-    끌어오려면 add_reference 를 쓴다.
+    Unlike a reference, a sublayer stacks the whole file onto the root layer stack, so
+    prim paths stay as authored; use it to merge entire scenes. To bring content under a
+    specific prim, use add_reference.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        file_path: 깔 USD 파일 경로.
-        comment: 이 레이어가 무엇인지. 노드 코멘트로 남는다. 영어로 쓴다.
-        node_name: 만들 노드 이름. 생략하면 파일 이름에서 짓는다.
+        lop: Input LOP node path.
+        file_path: USD file to add.
+        comment: What this layer is. Stored as the node comment (English).
+        node_name: Name of the created node. Omit to derive it from the file name.
     """
     node = resolve_lop(lop)
 
@@ -270,7 +267,7 @@ def add_sublayer(
         expanded = paths.require_file(file_path)
     except ValueError as exc:
         raise ValueError(
-            f"{exc} USD 파일 경로(.usd/.usda/.usdc/.usdz)를 확인하세요."
+            f"{exc} Check the USD file path (.usd/.usda/.usdc/.usdz)."
         ) from exc
 
     stem = expanded.stem or "layer"

@@ -1,4 +1,4 @@
-"""시뮬레이션 네트워크를 짓는 툴 — dopnet, 오브젝트, 힘, 그리고 레시피 표 조회.
+"""Build the simulation network: dopnet, objects, forces, and the recipe table lookup.
 
 기존 구현의 `setup_pyro_sim()` 같은 매크로는 노드 열 개를 만들고 경로 하나만
 돌려준다. 무엇을 왜 만들었는지 모르면 모델은 고칠 수 없다. 여기서는 만든
@@ -168,30 +168,29 @@ def create_dopnet(
     substeps: int | None = None,
     cache_size_mb: int | None = None,
 ) -> dict[str, Any]:
-    """빈 DOP 네트워크를 만들고 중력·머지·출력을 이어 돌려준다.
+    """Create an empty DOP network wired as solver_merge -> gravity -> output (display).
 
-    셸프의 "Create New Simulation" 과 같은 구조지만 만든 노드마다 역할을 붙여
-    돌려준다. 구조는 `<solver_merge> -> gravity -> output(display)` 이고, 솔버는
-    `add_dop_object` 가 solver_merge 로 물린다. 어떤 오브젝트 타입이 어떤 솔버와
-    짝인지는 `dop_recipes` 로 먼저 볼 수 있다.
+    Same structure as the shelf's "Create New Simulation", but every created node is
+    returned with its role. Solvers are hung on solver_merge by `add_dop_object`; see
+    `dop_recipes` for which object type pairs with which solver.
 
     Args:
-        parent: dopnet 을 담을 네트워크. 보통 /obj.
-        name: dopnet 이름. 무엇을 시뮬하는지 드러나게. 예: castle_collapse_sim.
-        comment: 이 시뮬이 무엇을 위한 것인지. 필수. 씬에 저장되므로 영어로.
-        gravity: 중력 가속도 Y 성분. 0 이면 중력 노드를 만들지 않는다.
-        start_frame: 시뮬 시작 프레임. 생략하면 dopnet 기본값(1).
-        substeps: 프레임당 서브스텝. 생략하면 1. 관통이 생기면 올린다.
-        cache_size_mb: 시뮬 메모리 캐시 상한(MB). 생략하면 기본값(5000).
+        parent: Network that will hold the dopnet, normally /obj.
+        name: dopnet name that says what is simulated, e.g. castle_collapse_sim.
+        comment: Required. What this simulation is for, in English (stored in the scene).
+        gravity: Gravity acceleration, Y component. 0 skips the gravity node.
+        start_frame: Simulation start frame. Omit for the dopnet default (1).
+        substeps: Substeps per frame. Omit for 1; raise it if objects tunnel through each other.
+        cache_size_mb: Simulation memory cache limit in MB. Omit for the default (5000).
     """
     require_comment(comment)
     container = hou.node(parent)
     if container is None:
-        raise ValueError(f"그런 네트워크가 없습니다: {parent}. DOP 네트워크는 보통 /obj 아래에 만듭니다.")
+        raise ValueError(f"No such network: {parent}. A DOP network is normally created under /obj.")
     if container.childTypeCategory() != hou.objNodeTypeCategory():
         raise ValueError(
-            f"{parent} 안에는 dopnet 을 만들 수 없습니다 "
-            f"(자식 카테고리: {container.childTypeCategory().name()}). /obj 를 주세요."
+            f"Cannot create a dopnet inside {parent} "
+            f"(child category: {container.childTypeCategory().name()}). Pass /obj."
         )
 
     dopnet = container.createNode("dopnet", node_name=name)
@@ -228,42 +227,43 @@ def create_dopnet(
         "created": created,
         "chain": [node.path() for node in chain_nodes(dopnet)],
         "next_steps": [
-            "dop_recipes() 로 오브젝트 타입과 솔버·소스·되읽기 방식을 확인하세요",
-            f"add_dop_object('{dopnet.path()}', '<object_type>', '<comment>', source_object=...) "
-            f"로 시뮬할 것을 넣으세요. 충돌체는 object_type='staticobject'",
-            f"validate_simulation('{dopnet.path()}') 로 빠진 것을 확인한 뒤 "
-            f"test_simulation 으로 몇 프레임 돌려 보세요",
+            "Check object types and their solver/source/readback with dop_recipes()",
+            f"Add what to simulate with add_dop_object('{dopnet.path()}', '<object_type>', "
+            f"'<comment>', source_object=...). Colliders use object_type='staticobject'",
+            f"Check for gaps with validate_simulation('{dopnet.path()}'), then run a few "
+            f"frames with test_simulation",
         ],
     }
 
 
 @tool()
 def dop_recipes(object_type: str | None = None) -> dict[str, Any]:
-    """DOP 오브젝트 타입별 레시피 표 — 솔버 짝, 소스를 받는 파라미터, 소스 노드, 되읽기 방식.
+    """Recipe table per DOP object type: solver pairing, source parms, source node, readback method.
 
-    `add_dop_object` 와 `add_sim_source` 가 이 표를 그대로 따른다. 틀리고 나서
-    배우지 말고 먼저 본다. `exists` 는 이 Houdini 설치본에 그 타입이 실제로 있는지다
-    (doptoolutils 표에는 설치본에 없는 이름도 있다).
+    `add_dop_object` and `add_sim_source` follow this table exactly, so read it before
+    building. `exists` says whether the type is actually present in this Houdini install
+    (the doptoolutils table lists names that are not).
 
-    열의 뜻:
-    - solver / alt_solvers: 붙는 솔버와, 대신 붙여도 되는 솔버.
-    - source_parms: 원본 SOP 경로를 거는 오브젝트 파라미터. 비어 있으면 소스가
-      오브젝트가 아니라 `add_sim_source` 로 들어간다(스모크·POP).
-    - sim_source: add_sim_source 가 만드는 소스 노드와 솔버 입력 라벨.
-    - readback: fetch(DOP Import), fields(DOP Import Fields), none(되읽지 않음).
-    - force_input: POP·가스 힘을 무는 솔버 입력 라벨. 없으면 힘은 출력 체인에 둔다.
+    Columns:
+    - solver / alt_solvers: the solver it attaches to, and acceptable alternatives.
+    - source_parms: object parms that take the source SOP path. Empty means the source
+      goes in through `add_sim_source` instead (smoke, POP).
+    - sim_source: source node that add_sim_source creates, and the solver input label.
+    - readback: fetch (DOP Import), fields (DOP Import Fields), none (not read back).
+    - force_input: solver input label that takes POP/gas forces. None means forces go
+      on the output chain.
 
     Args:
-        object_type: 한 타입만 볼 때. 예: smokeobject, flipobject, vellumobject.
-            생략하면 전부.
+        object_type: Show one type only, e.g. smokeobject, flipobject, vellumobject.
+            Omit for all.
     """
     table = recipes()
     if object_type is not None:
         row = table.get(object_type)
         if row is None:
             raise ValueError(
-                f"{object_type!r} 는 레시피 표에 없습니다. 있는 타입: {', '.join(sorted(table))}. "
-                f"표에 없는 타입도 add_dop_object(solver_type=...) 로 넣을 수 있습니다."
+                f"{object_type!r} is not in the recipe table. Known types: {', '.join(sorted(table))}. "
+                f"Types outside the table can still be added with add_dop_object(solver_type=...)."
             )
         table = {object_type: row}
     rows = []
@@ -280,13 +280,13 @@ def dop_recipes(object_type: str | None = None) -> dict[str, Any]:
         "count": len(rows),
         "recipes": rows,
         "notes": [
-            "Pyro: smokeobject_sparse(자동 리사이즈) 또는 smokeobject + pyrosolver. "
-            "소스는 add_sim_source 로 Volume Source 를 Sourcing 입력에 문다",
-            "FLIP: flipobject(soppath=flipsource SOP 출력) + flipsolver::2.0. "
-            "계속 흘리려면 add_sim_source 로 surface 를 min 으로 소싱한다",
-            "Vellum: vellumobject 는 soppath 가 없다 — 지오메트리는 displaysoppath, "
-            "제약은 constraintsoppath(add_dop_object 의 constraints_sop)",
-            "POP: popobject + popsolver::2.0, 입자는 add_sim_source 의 POP Source 가 낸다",
+            "Pyro: smokeobject_sparse (auto-resize) or smokeobject + pyrosolver. "
+            "Wire a Volume Source into the Sourcing input with add_sim_source",
+            "FLIP: flipobject (soppath = flipsource SOP output) + flipsolver::2.0. "
+            "To keep emitting, source surface with op min through add_sim_source",
+            "Vellum: vellumobject has no soppath - geometry goes in displaysoppath, "
+            "constraints in constraintsoppath (constraints_sop of add_dop_object)",
+            "POP: popobject + popsolver::2.0; particles come from the POP Source made by add_sim_source",
         ],
     }
 
@@ -304,37 +304,40 @@ def add_dop_object(
     constraints_sop: str | None = None,
     create_import: bool = True,
 ) -> dict[str, Any]:
-    """오브젝트를 시뮬에 편입시키고 솔버·되읽기까지 이은 뒤, 만든 것을 전부 설명해 돌려준다.
+    """Add an object to the simulation, wire its solver and readback, and describe everything created.
 
-    타입별로 무엇을 하는지는 `dop_recipes` 의 표를 따른다.
+    Behaviour per type follows the `dop_recipes` table.
 
-    1. 소스 파라미터가 있는 타입(강체·충돌체·천·FLIP·Vellum 등)은 원본 오브젝트
-       안에 `TO_DOPS` 널을 두고 그 경로를 건다(soppath, Vellum 은 displaysoppath).
-    2. 짝이 되는 솔버를 찾거나 만들어 잇는다. 오브젝트를 합치는 솔버면 merge 를 거친다.
-    3. 솔버를 dopnet 의 solver_merge 에 문다.
-    4. 결과를 되읽는 SOP 을 만든다: 지오메트리를 가진 오브젝트는 DOP Import(fetch),
-       스모크·파이로 컨테이너는 DOP Import Fields. 충돌체는 만들지 않는다.
+    1. Types with source parms (rigid, collider, cloth, FLIP, Vellum ...) get a `TO_DOPS`
+       null placed inside the source object, and its path is set (soppath; Vellum uses
+       displaysoppath).
+    2. The paired solver is found or created and wired; solvers that merge objects go
+       through a merge node.
+    3. The solver is plugged into the dopnet's solver_merge.
+    4. A readback SOP is created: DOP Import (fetch) for objects with geometry, DOP Import
+       Fields for smoke/pyro containers. None for colliders.
 
-    스모크 컨테이너와 POP 오브젝트는 소스를 오브젝트가 아니라 `add_sim_source` 로
-    받는다. 그래서 source_object 는 선택이고, 주면 되읽기 SOP 을 그 안에 둔다.
+    Smoke containers and POP objects take their source through `add_sim_source`, not the
+    object, so source_object is optional for them; if given, the readback SOP goes there.
 
     Args:
-        dopnet: DOP 네트워크 경로. 예: /obj/castle_collapse_sim.
-        object_type: DOP 오브젝트 타입. dop_recipes 의 object_type 중 하나.
-            rbdobject(강체), staticobject(충돌체), rbdpackedobject(패킹된 조각),
-            smokeobject_sparse(파이로), flipobject(FLIP), vellumobject(벨럼),
-            popobject(파티클) 등.
-        comment: 이 오브젝트가 시뮬에서 무슨 역할인지. 필수. 영어로.
-            예: "Tower blocks, active rigid bodies".
-        source_object: 시뮬에 넣을 /obj 아래 geo 노드. 예: /obj/falling_box.
-            소스 파라미터가 있는 타입에는 필수. FLIP 이면 flipsource SOP 을,
-            Vellum 이면 Vellum Constraints 의 지오메트리 출력을 디스플레이로 둔 geo.
-        name: DOP 노드 이름. 역할이 드러나게. 예: tower_blocks_rbd.
-        solver_type: 표와 다른 솔버를 쓸 때만. 예: bulletrbdsolver, smokesolver::2.0.
-        parms: DOP 오브젝트 노드에 걸 파라미터. 예: {"divsize": 0.05}. 벡터는 리스트.
-        constraints_sop: vellumobject 전용. Vellum Constraints 의 제약 출력 SOP 경로
-            (constraintsoppath 에 건다). 예: /obj/flag/OUT_constraints.
-        create_import: 결과를 SOP 으로 되읽는 노드를 만들지. 충돌체는 자동으로 끈다.
+        dopnet: DOP network path, e.g. /obj/castle_collapse_sim.
+        object_type: DOP object type, one of the object_type values in dop_recipes:
+            rbdobject (rigid body), staticobject (collider), rbdpackedobject (packed
+            pieces), smokeobject_sparse (pyro), flipobject (FLIP), vellumobject (Vellum),
+            popobject (particles), etc.
+        comment: Required. The role of this object in the sim, in English,
+            e.g. "Tower blocks, active rigid bodies".
+        source_object: geo node under /obj to feed in, e.g. /obj/falling_box. Required for
+            types with source parms. For FLIP, a geo displaying the flipsource SOP; for
+            Vellum, a geo displaying the geometry output of Vellum Constraints.
+        name: DOP node name that shows its role, e.g. tower_blocks_rbd.
+        solver_type: Only to override the table's solver, e.g. bulletrbdsolver, smokesolver::2.0.
+        parms: Parameters to set on the DOP object node, e.g. {"divsize": 0.05}. Vectors as lists.
+        constraints_sop: vellumobject only. Path of the constraints output SOP of Vellum
+            Constraints (set on constraintsoppath), e.g. /obj/flag/OUT_constraints.
+        create_import: Whether to create the node that reads results back into SOPs.
+            Automatically off for colliders.
     """
     require_comment(comment)
     net = require_dopnet(dopnet)
@@ -343,14 +346,14 @@ def add_dop_object(
     recipe = table.get(object_type)
     if recipe is None and solver_type is None:
         raise ValueError(
-            f"{object_type!r} 에 어떤 솔버가 붙는지 모릅니다. solver_type 을 함께 주거나, "
-            f"아는 타입을 쓰세요: {', '.join(sorted(table))}. dop_recipes() 로 표를 볼 수 있습니다."
+            f"Unknown solver pairing for {object_type!r}. Pass solver_type too, "
+            f"or use a known type: {', '.join(sorted(table))}. See dop_recipes() for the table."
         )
     if not dop_type_exists(object_type):
-        hint = " FLIP 은 flipobject 입니다." if object_type == "flipfluidobject" else ""
+        hint = " FLIP is flipobject." if object_type == "flipfluidobject" else ""
         raise ValueError(
-            f"{object_type!r} 는 이 Houdini 설치본에 없는 DOP 타입입니다.{hint} "
-            f"dop_recipes() 에서 exists=True 인 타입을 쓰세요."
+            f"{object_type!r} is not a DOP type in this Houdini install.{hint} "
+            f"Use a type with exists=True in dop_recipes()."
         )
     chosen_solver = solver_type or recipe["solver"]
     merge_objects = True if recipe is None else recipe["merge_objects"]
@@ -358,7 +361,7 @@ def add_dop_object(
     source_parms = ["soppath"] if recipe is None else recipe["source_parms"]
     readback = "fetch" if recipe is None else recipe["readback"]
     if constraints_sop is not None and object_type != "vellumobject":
-        raise ValueError("constraints_sop 은 vellumobject 에만 씁니다. 다른 타입이면 빼고 부르세요.")
+        raise ValueError("constraints_sop applies to vellumobject only. Omit it for other types.")
 
     source = require_source_object(source_object) if source_object else None
     created: list[dict[str, Any]] = []
@@ -372,8 +375,8 @@ def add_dop_object(
         if source is None:
             dop_object.destroy()
             raise ValueError(
-                f"{object_type} 는 {', '.join(live_source_parms)} 로 원본 지오메트리를 받습니다. "
-                f"source_object 에 /obj 아래 geo 경로를 주세요."
+                f"{object_type} takes its source geometry through {', '.join(live_source_parms)}. "
+                f"Pass a geo path under /obj as source_object."
             )
         null, made_null = _to_dops_null(source)
         if made_null:
@@ -409,8 +412,8 @@ def add_dop_object(
     top = solver_merge(net)
     if top is None:
         raise ValueError(
-            f"{net.path()} 에 솔버를 모을 merge 노드가 없습니다. create_dopnet 으로 만든 "
-            f"네트워크가 아니라면 merge 를 직접 만들어 출력에 이은 뒤 다시 부르세요."
+            f"{net.path()} has no merge node to collect solvers. If it was not made by "
+            f"create_dopnet, create a merge, wire it to the output, and call again."
         )
     if solver.path() not in [n.path() for n in top.inputs() if n is not None]:
         top.setNextInput(solver)
@@ -432,27 +435,27 @@ def add_dop_object(
     next_steps = []
     if recipe and recipe["sim_source"]:
         next_steps.append(
-            f"add_sim_source('{net.path()}', '<source SOP>', '{dop_object.name()}', ...) 로 "
-            f"{recipe['sim_source']['node_type']} 를 {solver.name()} 의 "
-            f"'{recipe['sim_source']['solver_input']}' 입력에 무세요"
+            f"Wire a {recipe['sim_source']['node_type']} into the "
+            f"'{recipe['sim_source']['solver_input']}' input of {solver.name()} with "
+            f"add_sim_source('{net.path()}', '<source SOP>', '{dop_object.name()}', ...)"
         )
     if object_type == "vellumobject" and constraints_sop is None:
         next_steps.append(
-            "constraints_sop 을 주지 않았습니다. Vellum Constraints 의 두 번째 출력(제약)을 널로 "
-            "빼서 constraintsoppath 에 걸지 않으면 천이 제약 없이 흩어집니다"
+            "constraints_sop was not given. Unless the second output (constraints) of Vellum "
+            "Constraints is nulled out and set on constraintsoppath, the cloth falls apart with no constraints"
         )
     if live_source_parms == [] and source_parms and "soppath" in source_parms:
         next_steps.append(
-            f"{object_type} 에는 soppath 가 없습니다. list_parms 로 소스를 받는 파라미터를 확인해 직접 거세요"
+            f"{object_type} has no soppath. Find the source-taking parameter with list_parms and set it yourself"
         )
     if is_passive:
-        next_steps.append("정적 오브젝트는 결과를 되읽을 것이 없어 되읽기 노드를 만들지 않았습니다")
+        next_steps.append("Passive objects have nothing to read back, so no readback node was created")
     next_steps += [
-        f"validate_simulation('{net.path()}') 로 빠진 연결과 솔버 짝을 확인하세요",
-        f"test_simulation('{net.path()}', 1, 10) 으로 저해상도 시험 주행을 하세요",
+        f"Check for missing connections and solver pairing with validate_simulation('{net.path()}')",
+        f"Do a low-resolution trial run with test_simulation('{net.path()}', 1, 10)",
     ]
     if import_node is not None:
-        next_steps.append(f"결과는 {import_node.path()} 에서 geometry_stats 로 봅니다")
+        next_steps.append(f"Inspect the result with geometry_stats on {import_node.path()}")
 
     return {
         "dopnet": net.path(),
@@ -474,10 +477,10 @@ def _pick_force_solver(net: hou.Node, target_solver: str | None, force_type: str
     candidates = [s for s in solver_nodes(net) if base_name(s.type().name()) in FORCE_INPUTS]
     if len(candidates) == 1:
         return candidates[0]
-    listed = ", ".join(s.path() for s in candidates) or "(없음)"
+    listed = ", ".join(s.path() for s in candidates) or "(none)"
     raise ValueError(
-        f"{force_type} 는 솔버 입력에 무는 힘입니다. target_solver 로 솔버를 고르세요. "
-        f"힘 입력이 있는 솔버: {listed}. 솔버가 없으면 add_dop_object 로 먼저 만드세요."
+        f"{force_type} is a force wired into a solver input. Choose the solver with target_solver. "
+        f"Solvers with force inputs: {listed}. If there is no solver, create one first with add_dop_object."
     )
 
 
@@ -492,28 +495,31 @@ def add_dop_force(
     affect_objects: str | None = None,
     target_solver: str | None = None,
 ) -> dict[str, Any]:
-    """힘 노드를 알맞은 자리에 끼워 넣고 무엇이 바뀌었는지 돌려준다.
+    """Insert a force node in the right place and report what changed.
 
-    자리는 힘의 종류가 정한다.
+    The force type decides where it goes.
 
-    - DOP 힘(gravity, windforce, drag, fan, uniformforce ...)은 솔버 뒤 출력 체인에
-      놓여 모든 오브젝트에 데이터로 붙는다. create_dopnet 의 중력과 같은 자리다.
-    - POP 힘(popforce, popwind, popdrag ...)과 가스 마이크로솔버(gas*)는 솔버의
-      입력에 문다: popsolver 는 소스 뒤 체인, vellumsolver 는 Particle Forces,
-      flipsolver 는 Particle Velocity, pyrosolver 는 Velocity Update(sparse 는 Forces).
-      솔버가 여럿이면 target_solver 로 고른다.
+    - DOP forces (gravity, windforce, drag, fan, uniformforce ...) go on the output
+      chain after the solvers and attach as data to every object, like the gravity made
+      by create_dopnet.
+    - POP forces (popforce, popwind, popdrag ...) and gas microsolvers (gas*) plug into a
+      solver input: popsolver takes them chained after the sources, vellumsolver on
+      Particle Forces, flipsolver on Particle Velocity, pyrosolver on Velocity Update
+      (Forces for sparse). With several solvers, pick one with target_solver.
 
     Args:
-        dopnet: DOP 네트워크 경로.
-        force_type: 힘 노드 타입. DOP 힘: gravity, windforce, drag, fan, pointforce,
-            vortexforce, magnetforce, uniformforce. POP 힘: popforce, popwind, popdrag,
-            popattract. 가스: gasturbulence 등. list_node_types('Dop', 'pop*') 로 찾는다.
-        comment: 이 힘이 무엇을 하는지. 필수. 영어로. 예: "Side wind pushing the smoke east".
-        name: 노드 이름. 예: side_wind.
-        parms: 힘 노드 파라미터. 벡터는 리스트나 성분 이름으로. 예: {"wind": [3, 0, 0]}
-            (popwind), {"forcex": 5.0}. 이름이 틀리면 가까운 이름과 성분을 알려 준다.
-        affect_objects: 출력 체인 힘이 받을 오브젝트 이름 패턴. 생략하면 전부. 예: "tower_*".
-        target_solver: POP·가스 힘을 물 솔버 경로. 솔버 입력 힘에만 쓴다.
+        dopnet: DOP network path.
+        force_type: Force node type. DOP forces: gravity, windforce, drag, fan, pointforce,
+            vortexforce, magnetforce, uniformforce. POP forces: popforce, popwind, popdrag,
+            popattract. Gas: gasturbulence etc. Find types with list_node_types('Dop', 'pop*').
+        comment: Required. What this force does, in English, e.g. "Side wind pushing the smoke east".
+        name: Node name, e.g. side_wind.
+        parms: Force node parameters. Vectors as a list or by component name, e.g.
+            {"wind": [3, 0, 0]} (popwind), {"forcex": 5.0}. A wrong name returns close
+            names and components.
+        affect_objects: Object-name pattern the output-chain force affects. Omit for all,
+            e.g. "tower_*".
+        target_solver: Path of the solver a POP/gas force plugs into. Only for solver-input forces.
     """
     require_comment(comment)
     net = require_dopnet(dopnet)
@@ -526,9 +532,9 @@ def add_dop_force(
         if index is None:
             labels = ", ".join(f"{i}:{label}" for i, label in enumerate(solver.inputLabels()))
             raise ValueError(
-                f"{solver.path()}({solver.type().name()}) 에는 {force_type} 를 물 입력을 모릅니다. "
-                f"입력 라벨: {labels}. POP 힘은 popsolver/vellumsolver/flipsolver 에, "
-                f"DOP 힘은 target_solver 없이 출력 체인에 넣으세요."
+                f"No known input on {solver.path()} ({solver.type().name()}) for {force_type}. "
+                f"Input labels: {labels}. POP forces go on popsolver/vellumsolver/flipsolver; "
+                f"DOP forces go on the output chain without target_solver."
             )
         force = create_in(net, force_type, name, comment)
         applied = set_parms_or_discard(force, parms) if parms else {}
@@ -541,21 +547,21 @@ def add_dop_force(
             "solver_inputs": input_summary(solver),
             "chain": [node.path() for node in chain_nodes(net)],
             "next_steps": [
-                f"list_parms('{force.path()}') 로 세기를 조절할 파라미터를 확인하세요",
-                f"test_simulation('{net.path()}', 1, 10) 으로 힘이 먹었는지 확인하세요",
+                f"Find the strength parameters with list_parms('{force.path()}')",
+                f"Confirm the force has an effect with test_simulation('{net.path()}', 1, 10)",
             ],
         }
 
     output = net.displayNode()
     if output is None:
         raise ValueError(
-            f"{net.path()} 에 출력 노드가 없습니다. 시뮬 체인의 끝(디스플레이 플래그가 켜진 노드)을 먼저 만드세요."
+            f"{net.path()} has no output node. Create the end of the sim chain (a node with the display flag) first."
         )
     upstream = output.inputs()
     tail = upstream[0] if upstream and upstream[0] is not None else None
     if tail is None:
         raise ValueError(
-            f"{output.path()} 에 입력이 연결돼 있지 않습니다. 먼저 add_dop_object 로 솔버를 이은 뒤 힘을 추가하세요."
+            f"{output.path()} has no input connected. Wire a solver first with add_dop_object, then add the force."
         )
 
     force = create_in(net, force_type, name, comment)
@@ -577,7 +583,7 @@ def add_dop_force(
         "inserted_between": [tail.path(), output.path()],
         "chain": [node.path() for node in chain_nodes(net)],
         "next_steps": [
-            f"list_parms('{force.path()}') 로 세기를 조절할 파라미터를 확인하세요",
-            f"test_simulation('{net.path()}', 1, 10) 으로 힘이 먹었는지 확인하세요",
+            f"Find the strength parameters with list_parms('{force.path()}')",
+            f"Confirm the force has an effect with test_simulation('{net.path()}', 1, 10)",
         ],
     }

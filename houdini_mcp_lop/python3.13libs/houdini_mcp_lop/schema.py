@@ -1,4 +1,4 @@
-"""USD 스키마 조회 - 프림 타입과 API 스키마, 그리고 그것이 정의하는 속성.
+"""USD schema lookup: prim types and API schemas, and the properties they define.
 
 스테이지를 보지 않는다. 설치본의 `Usd.SchemaRegistry` 를 본다. 그래서 스테이지에
 아직 없는 타입(만들려는 라이트, 적용하려는 API)의 속성 이름·타입·기본값을 미리
@@ -62,25 +62,25 @@ def usd_schema_info(
     property_query: str | None = None,
     limit: int = MAX_PROPERTIES,
 ) -> dict[str, Any]:
-    """USD 프림 타입·API 스키마 목록과, 스키마 하나가 정의하는 속성(이름·타입·기본값).
+    """List USD prim types / API schemas, or show the properties (name, type, default) one schema defines.
 
-    `name` 을 주지 않으면 목록이다 - `query` 로 이름을 거른다(예: "Light",
-    "Camera", "Shaping"). `name` 을 주면 그 스키마의 속성 전부를 준다. 각 속성에
-    USD 타입(set_usd_attribute 의 type_name 에 그대로 넣는다)과 LOP 파라미터
-    이름(`lop_parm`, `hou.text.encode` 로 인코딩한 것)이 붙는다.
+    Without `name`, returns a list filtered by `query` (e.g. "Light", "Camera",
+    "Shaping"). With `name`, returns all properties of that schema. Each property has
+    its USD type (pass it as type_name to set_usd_attribute) and its LOP parameter name
+    (`lop_parm`, encoded with `hou.text.encode`).
 
-    스키마 이름(SphereLight)과 TfType 이름(UsdLuxSphereLight) 둘 다 받는다. 프림
-    패턴에는 `%type:<type_name>` 으로 쓴다.
+    Accepts both schema names (SphereLight) and TfType names (UsdLuxSphereLight). In
+    prim patterns use `%type:<type_name>`.
 
     Args:
-        name: 자세히 볼 스키마. 예: "SphereLight", "UsdGeomCamera", "ShapingAPI".
-            생략하면 목록을 준다.
-        query: 목록에서 이름에 이 글자가 든 것만(대소문자 무시). name 이 있으면
-            쓰지 않는다.
-        kind: 목록 거르기. "all", "typed"(프림 타입), "api"(API 스키마).
-        property_query: name 을 줄 때, 속성 이름에 이 글자가 든 것만.
-            예: "shadow", "intensity".
-        limit: 돌려줄 스키마 수 또는 속성 수 상한.
+        name: Schema to inspect, e.g. "SphereLight", "UsdGeomCamera", "ShapingAPI".
+            Omit to get the list.
+        query: List only names containing this text (case-insensitive). Ignored when
+            name is given.
+        kind: List filter: "all", "typed" (prim types) or "api" (API schemas).
+        property_query: With name, only properties whose name contains this text,
+            e.g. "shadow", "intensity".
+        limit: Maximum number of schemas or properties returned.
     """
     if not name:
         needle = (query or "").lower()
@@ -106,9 +106,9 @@ def usd_schema_info(
     entry = find_schema(name)
     if entry is None:
         raise ValueError(
-            f"그런 USD 스키마가 없습니다: {name!r}. 가까운 것: "
-            f"{', '.join(close_schema_names(name)) or '(없음)'}. "
-            f"usd_schema_info(query=...) 로 목록을 먼저 보세요."
+            f"No such USD schema: {name!r}. Closest: "
+            f"{', '.join(close_schema_names(name)) or '(none)'}. "
+            f"List schemas first with usd_schema_info(query=...)."
         )
 
     result: dict[str, Any] = {
@@ -131,8 +131,8 @@ def usd_schema_info(
             and Tf.Type.FindByName(e["type_name"]).IsA(Tf.Type.FindByName(entry["type_name"]))
         )
         result["note"] = (
-            "추상 타입이거나 적용하지 않는 API 라 속성 정의가 없습니다. "
-            "아래 구체 타입 중 하나를 name 으로 주세요."
+            "This is an abstract type or a non-applied API, so it has no property "
+            "definitions. Pass one of the concrete types below as name."
         )
         result["concrete_derived"] = derived[:limit]
         return result
@@ -141,8 +141,8 @@ def usd_schema_info(
     result["builtin_api_schemas"] = list(definition.GetAppliedAPISchemas())
     if entry["multiple_apply"]:
         result["note"] = (
-            "여러 번 적용하는 API 입니다. 속성 이름의 __INSTANCE_NAME__ 자리에 "
-            "인스턴스 이름이 들어갑니다(예: collection:lightLink:includes)."
+            "This is a multiple-apply API. The instance name replaces __INSTANCE_NAME__ "
+            "in property names (e.g. collection:lightLink:includes)."
         )
 
     names = list(definition.GetPropertyNames())

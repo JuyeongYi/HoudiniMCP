@@ -1,4 +1,4 @@
-"""뷰포트를 보고 다루는 툴들.
+"""Viewport capture and control tools.
 
 `viewport_snapshot` 이 핵심이다. 씬을 만든 뒤 결과를 눈으로 확인할 수
 있어야 고칠 근거가 생긴다.
@@ -36,12 +36,12 @@ def _scene_viewer() -> hou.SceneViewer:
     """
     if not hou.isUIAvailable():
         raise RuntimeError(
-            "UI 가 없는 세션이라 뷰포트를 다룰 수 없습니다. "
-            "Houdini 를 GUI 로 실행하세요."
+            "No UI in this session, so the viewport is unavailable. "
+            "Run Houdini with the GUI."
         )
     viewer = toolutils.sceneViewer(must_be_current=False)
     if viewer is None:
-        raise RuntimeError("씬 뷰어를 찾지 못했습니다. 씬 뷰 패널을 하나 열어 주세요.")
+        raise RuntimeError("No scene viewer found. Open a Scene View pane.")
     return viewer
 
 
@@ -52,23 +52,22 @@ def viewport_snapshot(
     frame: float | None = None,
     crop_to_camera: bool = False,
 ) -> Any:
-    """현재 뷰포트를 캡처해서 그림으로 돌려준다.
+    """Capture the current viewport and return it as an image.
 
-    만든 결과가 실제로 어떻게 생겼는지 확인할 때 쓴다. 노드를 만들거나 고친 뒤
-    이 툴로 보고, 이상하면 다시 고치면 된다.
+    Use it after creating or editing nodes to check what the result actually looks like.
 
     Args:
-        width: 가로 픽셀.
-        height: 세로 픽셀.
-        frame: 캡처할 프레임. 생략하면 현재 프레임.
-        crop_to_camera: 카메라 마스크 바깥을 잘라낸다. 카메라를 보고 있을 때만
-            의미가 있다.
+        width: Width in pixels.
+        height: Height in pixels.
+        frame: Frame to capture. Defaults to the current frame.
+        crop_to_camera: Crop away everything outside the camera mask. Only meaningful
+            while looking through a camera.
     """
     if width < 1 or height < 1:
-        raise ValueError(f"해상도가 잘못됐습니다: {width}x{height}")
+        raise ValueError(f"Invalid resolution: {width}x{height}. Width and height must be at least 1.")
     if width > MAX_SIDE or height > MAX_SIDE:
         raise ValueError(
-            f"해상도가 너무 큽니다: {width}x{height}. 한 변을 {MAX_SIDE} 이하로 주세요."
+            f"Resolution too large: {width}x{height}. Keep each side at {MAX_SIDE} or below."
         )
 
     viewer = _scene_viewer()
@@ -89,37 +88,36 @@ def viewport_sequence(
     tile_width: int = 480,
     tile_height: int = 270,
 ) -> Any:
-    """여러 프레임을 한 장에 모아 캡처한다. 시간에 따라 무엇이 일어나는지 볼 때.
+    """Capture several frames into one contact-sheet image, to see what happens over time.
 
-    시뮬레이션처럼 프레임마다 달라지는 결과는 한 프레임으로 판단할 수 없다 -
-    부딪히기 전부터 무너지고 있는지 같은 것은 여러 프레임을 나란히 봐야 보인다.
-    칸마다 왼쪽 위에 프레임 번호를 적는다. 끝나면 사용자의 현재 프레임으로
-    되돌린다.
+    Results that change per frame (simulations) cannot be judged from one frame; you
+    need frames side by side. Each tile is labelled with its frame number in the top
+    left. The user's current frame is restored afterwards.
 
-    시뮬레이션은 앞 프레임부터 차례로 계산되므로, 뒤 프레임을 처음 캡처할 때는
-    그만큼 오래 걸린다.
+    Simulations cook from the earliest frame onward, so the first capture of a late
+    frame is slow.
 
     Args:
-        frames: 캡처할 프레임들. 최대 16개. 예: [1, 12, 20, 24, 36, 48]
-        columns: 한 줄에 놓을 칸 수.
-        tile_width: 칸 하나의 가로 픽셀.
-        tile_height: 칸 하나의 세로 픽셀.
+        frames: Frames to capture, at most 16. Example: [1, 12, 20, 24, 36, 48]
+        columns: Tiles per row.
+        tile_width: Width of one tile in pixels.
+        tile_height: Height of one tile in pixels.
     """
     if not frames:
-        raise ValueError("frames 가 비어 있습니다. 예: [1, 12, 24, 48]")
+        raise ValueError("frames is empty. Example: [1, 12, 24, 48]")
     if len(frames) > MAX_SEQUENCE_FRAMES:
         raise ValueError(
-            f"프레임이 {len(frames)}개입니다. 최대 {MAX_SEQUENCE_FRAMES}개까지 한 장에 "
-            f"모읍니다. 간격을 넓혀 고르세요."
+            f"{len(frames)} frames given; at most {MAX_SEQUENCE_FRAMES} fit on one sheet. "
+            f"Pick fewer frames with wider spacing."
         )
     if columns < 1:
-        raise ValueError(f"columns 는 1 이상이어야 합니다: {columns}")
+        raise ValueError(f"columns must be at least 1: {columns}")
     rows = -(-len(frames) // columns)
     sheet_w, sheet_h = tile_width * min(columns, len(frames)), tile_height * rows
     if min(tile_width, tile_height) < 16 or max(sheet_w, sheet_h) > MAX_SIDE:
         raise ValueError(
-            f"칸 {tile_width}x{tile_height} 로는 전체가 {sheet_w}x{sheet_h} 입니다. "
-            f"칸은 16 이상, 전체 한 변은 {MAX_SIDE} 이하가 되게 주세요."
+            f"Tiles of {tile_width}x{tile_height} give a {sheet_w}x{sheet_h} sheet. "
+            f"Keep each tile side at 16 or more and each sheet side at {MAX_SIDE} or below."
         )
 
     import OpenImageIO as oiio
@@ -146,7 +144,7 @@ def viewport_sequence(
                 oiio.ImageBufAlgo.paste(sheet, col * tile_width, row * tile_height, 0, 0, tile)
             output = Path(tmp) / "sequence.png"
             if not sheet.write(str(output)):
-                raise RuntimeError(f"모은 이미지를 쓰지 못했습니다: {sheet.geterror()}")
+                raise RuntimeError(f"Could not write the combined image: {sheet.geterror()}")
             data = output.read_bytes()
     finally:
         hou.setFrame(original)
@@ -197,8 +195,8 @@ def _flipbook_frame(
     written = _find_output(output)
     if written is None:
         raise RuntimeError(
-            "캡처 파일이 만들어지지 않았습니다. 뷰포트가 그릴 수 있는 상태인지 "
-            "확인하세요."
+            "The capture file was not created. Check that the viewport is in a "
+            "drawable state."
         )
     return written
 
@@ -217,15 +215,15 @@ def _find_output(expected: Path) -> Path | None:
 
 @tool()
 def frame_node(path: str | None = None) -> dict[str, Any]:
-    """뷰포트를 특정 노드의 지오메트리에, 또는 path 를 비우면 씬 전체에 맞춘다.
+    """Frame the viewport on a node's geometry, or on the whole scene when path is empty.
 
-    캡처 전에 부르면 만든 것이 화면 밖에 있는 일을 막을 수 있다. SOP 이면 그
-    지오메트리, OBJ 이면 표시 SOP 의 지오메트리에 오브젝트 변환을 곱한 월드
-    바운딩 박스에 맞춘다.
+    Call it before a capture so the result is not off screen. For a SOP it fits that
+    geometry; for an OBJ it fits the display SOP's geometry times the object transform
+    (world bounding box).
 
     Args:
-        path: SOP 또는 OBJ 노드 경로. 예: /obj/castle/castle_wall, /obj/castle.
-            생략하면 씬 전체(Frame All)에 맞춘다.
+        path: SOP or OBJ node path. Example: /obj/castle/castle_wall, /obj/castle.
+            Omit to frame the whole scene (Frame All).
     """
     if path is None or path == "":
         viewport = _scene_viewer().curViewport()
@@ -234,7 +232,7 @@ def frame_node(path: str | None = None) -> dict[str, Any]:
 
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}. 씬 전체에 맞추려면 path 를 비우세요.")
+        raise ValueError(f"No such node: {path}. Leave path empty to frame the whole scene.")
 
     bbox = _world_bbox(node)
     viewport = _scene_viewer().curViewport()
@@ -251,8 +249,8 @@ def _world_bbox(node: hou.Node) -> hou.BoundingBox:
         sop = display() if display is not None else None
         if sop is None or getattr(sop, "geometry", None) is None:
             raise ValueError(
-                f"{node.path()} ({node.type().category().name()}) 에는 지오메트리가 없습니다. "
-                f"SOP 이나 표시 SOP 이 있는 OBJ 경로를 주세요. 전체를 맞추려면 frame_node() 를 path 없이 부르세요."
+                f"{node.path()} ({node.type().category().name()}) has no geometry. "
+                f"Pass a SOP, or an OBJ that has a display SOP. To frame everything, call frame_node() without path."
             )
     else:
         # SOP 이면 변환을 가진 가장 가까운 조상(OBJ)의 월드 변환을 쓴다.
@@ -261,7 +259,7 @@ def _world_bbox(node: hou.Node) -> hou.BoundingBox:
             obj = obj.parent()
     geo = sop.geometry()
     if geo is None:
-        raise ValueError(f"{sop.path()} 의 지오메트리를 읽지 못했습니다. cook_node 로 먼저 쿡해 보세요.")
+        raise ValueError(f"Could not read geometry of {sop.path()}. Cook it first with cook_node.")
     bbox = geo.boundingBox()
     transform = getattr(obj, "worldTransform", None) if obj is not None else None
     if transform is not None and bbox.isValid():
@@ -289,10 +287,10 @@ def _transformed(bbox: hou.BoundingBox, matrix: hou.Matrix4) -> hou.BoundingBox:
 
 @tool()
 def viewport_info() -> dict[str, Any]:
-    """현재 뷰포트의 이름, 크기, 카메라 상태, 지금 시점(피벗·거리·방위각·고도).
+    """Current viewport name, size, camera state and view (target, distance, azimuth, elevation).
 
-    view 는 set_view 에 그대로 되돌려 줄 수 있는 모양이다. 캡처하려고 시점을 바꾸기
-    전에 읽어 두면 끝나고 사용자의 시점으로 되돌릴 수 있다.
+    The view dict can be passed straight back to set_view. Read it before changing the
+    view for a capture so you can restore the user's view afterwards.
     """
     viewer = _scene_viewer()
     viewport = viewer.curViewport()
@@ -360,21 +358,21 @@ SHADING = {
 
 @tool()
 def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str, Any]:
-    """뷰포트를 카메라로 본다. 렌더가 실제로 무엇을 담는지 확인할 때 쓴다.
+    """Look through a camera in the viewport, to check what a render will actually contain.
 
-    OBJ 카메라 노드(/obj/shot_cam)와, LOP 스테이지를 보고 있을 때는 USD 카메라 프림
-    경로(/cameras/shot_cam)를 받는다. path 를 생략하면 자유 시점으로 돌아간다.
-    카메라가 아니면 씬의 카메라 목록을 알려 준다.
+    Accepts an OBJ camera node (/obj/shot_cam) or, while viewing a LOP stage, a USD
+    camera prim path (/cameras/shot_cam). Omit path to return to the free view. If path
+    is not a camera, the error lists the scene's cameras.
 
     Args:
-        path: 카메라 노드 경로 또는 USD 카메라 프림 경로. 예: /obj/shot_cam, /cameras/shot_cam
-        lock: True 면 뷰를 카메라에 잠가 실수로 시점이 움직이지 않게 한다.
+        path: Camera node path or USD camera prim path. Example: /obj/shot_cam, /cameras/shot_cam
+        lock: True locks the view to the camera so it cannot be moved by accident.
     """
     viewer = _scene_viewer()
     viewport = viewer.curViewport()
     if path is None:
         viewport.useDefaultCamera()
-        return {"camera": None, "note": "자유 시점으로 돌아갔습니다."}
+        return {"camera": None, "note": "Returned to the free view."}
 
     camera = hou.node(path)
     if camera is None and viewer.isViewingSceneGraph():
@@ -383,24 +381,24 @@ def set_viewport_camera(path: str | None = None, lock: bool = False) -> dict[str
         usd_cams = _stage_cameras(viewer)
         if usd_cams is not None and path not in usd_cams:
             raise ValueError(
-                f"{path}: 스테이지에 그런 USD 카메라 프림이 없습니다. 스테이지의 카메라: "
-                f"{', '.join(usd_cams) or '(없음 - houdini_mcp_lop 의 create_camera 로 만드세요)'}."
+                f"{path}: no such USD camera prim on the stage. Stage cameras: "
+                f"{', '.join(usd_cams) or '(none - create one with create_camera (lop package))'}."
             )
         try:
             viewport.setCamera(path)
         except (hou.Error, TypeError) as exc:
             raise ValueError(
-                f"USD 카메라 프림 {path} 로 보지 못했습니다({exc}). 스테이지에 그 프림이 있는지 "
-                f"stage_info 등으로 확인하세요."
+                f"Could not view through USD camera prim {path} ({exc}). Check that the prim exists "
+                f"on the stage, e.g. with stage_info (lop package)."
             ) from exc
         viewport.lockCameraToView(lock)
         return {"camera": path, "usd_prim": True, "locked": lock}
     if camera is None or not camera.type().name().startswith("cam"):
         cams = _scene_cameras()
-        what = "그런 노드가 없습니다" if camera is None else f"카메라가 아닙니다({camera.type().name()})"
+        what = "no such node" if camera is None else f"not a camera ({camera.type().name()})"
         raise ValueError(
-            f"{path}: {what}. 씬의 카메라: {', '.join(cams) or '(없음 - create_node 로 cam 을 만드세요)'}. "
-            f"USD 카메라 프림은 LOP 스테이지를 띄운 뷰어에서만 받습니다 - set_current_network(\"/stage\") 로 먼저 스테이지를 띄우세요."
+            f"{path}: {what}. Scene cameras: {', '.join(cams) or '(none - create a cam with create_node)'}. "
+            f"USD camera prims only work in a viewer showing a LOP stage - call set_current_network(\"/stage\") first."
         )
 
     viewport.setCamera(camera)
@@ -442,20 +440,20 @@ Shading = Literal[
 
 @tool()
 def set_viewport_direction(direction: Direction = "persp") -> dict[str, Any]:
-    """뷰포트를 정해진 직교 방향(top/front/...)이나 persp·uv 뷰로 바꾼다. 자유 각도는 set_view.
+    """Switch the viewport to a fixed direction (top/front/...) or the persp or uv view. For free angles use set_view.
 
-    직교 뷰와 UV 뷰 전용이다. "3/4 각도에서 내려다보기" 같은 임의의 방위각·고도는
-    `set_view(azimuth, elevation)` 가 잡는다.
+    Only for orthographic and UV views; arbitrary azimuth/elevation such as a
+    three-quarter view is `set_view(azimuth, elevation)`.
 
-    배치가 맞는지는 top 에서, 높이가 맞는지는 front 에서 봐야 안다. 방향을
-    바꾸고 `frame_node()` 로 맞춘 뒤 `viewport_snapshot` 을 찍는 것이 보통이다.
+    Check layout from top and heights from front. Typical flow: set the direction,
+    `frame_node()`, then `viewport_snapshot`.
 
     Args:
         direction: top / bottom / front / back / left / right / persp / uv
     """
     if direction not in DIRECTIONS:
         raise ValueError(
-            f"direction 은 {', '.join(DIRECTIONS)} 중 하나여야 합니다: {direction!r}"
+            f"direction must be one of {', '.join(DIRECTIONS)}: {direction!r}"
         )
     viewport = _scene_viewer().curViewport()
     viewport.changeType(DIRECTIONS[direction])
@@ -488,30 +486,31 @@ def set_viewport_display(
     vertex_normals: bool | None = None,
     backfaces: bool | None = None,
 ) -> dict[str, Any]:
-    """뷰포트가 지오메트리를 어떻게 그릴지 정한다. 셰이딩과 번호·노멀·백페이스 표시.
+    """Set how the viewport draws geometry: shading, numbers, normals and backfaces.
 
-    형태만 볼 때는 `smooth`, 토폴로지를 볼 때는 `wire` 나 `smooth_wire`, 아주 무거운
-    씬은 `bbox` 가 빠르다. 노멀이 뒤집혔는지(point_normals/prim_normals, backfaces),
-    점 순서가 맞는지(point_numbers) 를 스냅샷으로 확인할 때 켠다. 준 것만 바뀐다.
+    Use `smooth` to judge form, `wire` or `smooth_wire` for topology, `bbox` for very
+    heavy scenes. Turn on normals (point_normals/prim_normals, backfaces) or point_numbers
+    to check for flipped normals or point order in a snapshot. Only the arguments you pass
+    change.
 
-    ghost_others 를 켜면 지금 작업 중인 오브젝트 말고는 반투명으로 그린다.
+    ghost_others draws everything except the object being worked on as translucent.
 
     Args:
         shading: wire / wire_ghost / hidden_line / hidden_line_ghost / flat / flat_wire /
-            smooth / smooth_wire / bbox. 생략하면 그대로.
-        ghost_others: 작업 중이 아닌 오브젝트를 반투명으로.
-        point_numbers: 포인트 번호 표시.
-        prim_numbers: 프리미티브 번호 표시.
-        vertex_numbers: 버텍스 번호 표시.
-        point_markers: 포인트 마커 표시.
-        point_normals: 포인트 노멀 표시.
-        prim_normals: 프리미티브(면) 노멀 표시.
-        vertex_normals: 버텍스 노멀 표시.
-        backfaces: 뒷면을 다른 색으로 표시(뒤집힌 면 찾기).
+            smooth / smooth_wire / bbox. Omit to leave unchanged.
+        ghost_others: Draw non-active objects translucent.
+        point_numbers: Show point numbers.
+        prim_numbers: Show primitive numbers.
+        vertex_numbers: Show vertex numbers.
+        point_markers: Show point markers.
+        point_normals: Show point normals.
+        prim_normals: Show primitive (face) normals.
+        vertex_normals: Show vertex normals.
+        backfaces: Show back faces in a different colour (find flipped faces).
     """
     if shading is not None and shading not in SHADING:
         raise ValueError(
-            f"shading 은 {', '.join(SHADING)} 중 하나여야 합니다: {shading!r}"
+            f"shading must be one of {', '.join(SHADING)}: {shading!r}"
         )
     settings = _scene_viewer().curViewport().settings()
     display_sets = [
@@ -542,7 +541,7 @@ def set_viewport_display(
             getattr(display_set, _MARKERS[key])(bool(value))
         changed[key] = bool(value)
     if not changed:
-        raise ValueError("바꿀 것을 적어도 하나 주세요. 예: shading='smooth_wire', point_numbers=True")
+        raise ValueError("Pass at least one setting to change. Example: shading='smooth_wire', point_numbers=True")
     return {"changed": changed, "applied_to": ["scene_objects", "display_model"]}
 
 
@@ -596,21 +595,21 @@ def set_view(
     distance: float | None = None,
     target: str | list[float] | None = None,
 ) -> dict[str, Any]:
-    """자유 시점을 각도·거리·바라볼 대상으로 정한다. 카메라 노드를 만들지 않는다.
+    """Set the free view by angles, distance and target. Creates no camera node.
 
-    직교 뷰(top/front 등)나 UV 뷰로 바꾸는 것은 `set_viewport_direction` 이다.
+    For orthographic views (top/front) or the UV view use `set_viewport_direction`.
 
-    "3/4 각도에서 위로 내려다보기" 같은 확인 시점을 씬을 오염시키지 않고 잡는다.
-    viewport_info 의 view 를 그대로 주면 사용자가 보던 시점으로 되돌아간다.
+    Sets up a checking view such as a three-quarter look from above without polluting the
+    scene. Passing the view from viewport_info restores the user's original view.
 
     Args:
-        azimuth: 위에서 봤을 때의 방위각(도). 0 은 +Z 쪽(앞)에서, 90 은 +X 쪽에서 본다.
-        elevation: 고도(도). 양수면 위에서 내려다본다. -89~89.
-        distance: 대상까지의 거리. 생략하면 대상의 크기로 정한다.
-        target: 바라볼 노드 경로(SOP/OBJ) 또는 [x, y, z]. 생략하면 지금 피벗.
+        azimuth: Azimuth in degrees seen from above. 0 looks from +Z (front), 90 from +X.
+        elevation: Elevation in degrees, -89 to 89. Positive looks down from above.
+        distance: Distance to the target. Omit to derive it from the target's size.
+        target: Node path (SOP/OBJ) to look at, or [x, y, z]. Omit to keep the current pivot.
     """
     if not -89.0 <= elevation <= 89.0:
-        raise ValueError(f"elevation 은 -89~89 도여야 합니다: {elevation}")
+        raise ValueError(f"elevation must be between -89 and 89 degrees: {elevation}")
     viewport = _scene_viewer().curViewport()
     if viewport.camera() is not None:
         viewport.useDefaultCamera()
@@ -620,13 +619,13 @@ def set_view(
     if isinstance(target, str):
         node = hou.node(target)
         if node is None:
-            raise ValueError(f"그런 노드가 없습니다: {target}")
+            raise ValueError(f"No such node: {target}")
         bbox = _world_bbox(node)
         pivot = hou.Vector3(bbox.center())
         size = max(bbox.sizevec())
     elif target is not None:
         if len(target) != 3:
-            raise ValueError(f"target 은 노드 경로나 [x, y, z] 여야 합니다: {target}")
+            raise ValueError(f"target must be a node path or [x, y, z]: {target}")
         pivot = hou.Vector3(target)
     else:
         current = _current_view(viewport)
@@ -634,7 +633,7 @@ def set_view(
     if distance is None:
         distance = max(size * 2.0, 0.1) if size else max(_current_view(viewport).get("distance") or 0.0, 1.0)
     if distance <= 0:
-        raise ValueError(f"distance 는 0보다 커야 합니다: {distance}")
+        raise ValueError(f"distance must be greater than 0: {distance}")
 
     # 뷰포트 카메라의 rotation 은 방향 행렬의 전치, translation 은 피벗을 포함한다
     # (_current_view 의 설명과 같은 실측).
@@ -651,27 +650,25 @@ def set_view(
 
 @tool()
 def set_viewport_renderer(name: str | None = None) -> dict[str, Any]:
-    """뷰포트용 Hydra 렌더러를 바꾼다. 이름을 생략하면 고를 수 있는 것을 알려 준다.
+    """Switch the viewport's Hydra renderer. Omit name to list the available ones.
 
-    뷰포트(`viewer.hydraRenderers()`) 전용이다. husk 최종 렌더에 쓸 수 있는 델리게이트
-    목록은 houdini_mcp_render 의 `list_renderers` 가 준다 - 둘의 목록은 출처가 다르다.
+    Viewport only (`viewer.hydraRenderers()`). For the delegates usable in a final husk
+    render use `list_renderers` (render package); the two lists come from different sources.
 
-    기본은 Houdini GL 이다. Karma XPU 로 바꾸면 실제 렌더에 가까운 그림을
-    볼 수 있지만 훨씬 느리다 - 캡처 한 장을 위해 몇 초에서 몇 분이 걸린다.
-    최종 확인이 필요할 때만 바꾸고, 끝나면 되돌린다.
+    The default is Houdini GL. Karma XPU looks closer to a real render but is much slower
+    (seconds to minutes per capture). Switch only for a final check, then switch back.
 
-    LOP 스테이지(/stage 등)를 보고 있을 때만 쓸 수 있다. /obj 를 보는 뷰어에는
-    Hydra 렌더러가 없다.
+    Works only while viewing a LOP stage (/stage etc.); a viewer on /obj has no Hydra renderer.
 
     Args:
-        name: 렌더러 이름. 생략하면 지금 것과 고를 수 있는 것만 돌려준다.
+        name: Renderer name. Omit to just return the current and available renderers.
     """
     viewer = _scene_viewer()
     if not viewer.isViewingSceneGraph():
         raise ValueError(
-            f"뷰어가 {viewer.pwd().path()} 를 보고 있어 Hydra 렌더러가 없습니다. "
-            f"렌더러는 LOP 스테이지를 볼 때만 바뀝니다 - set_current_network('/stage') 로 "
-            f"LOP 네트워크를 띄운 뒤 다시 부르세요."
+            f"The viewer is showing {viewer.pwd().path()}, which has no Hydra renderer. "
+            f"The renderer can only change while viewing a LOP stage - open the LOP network "
+            f"with set_current_network('/stage') and call again."
         )
     available = list(viewer.hydraRenderers())
     if name is None:
@@ -679,7 +676,7 @@ def set_viewport_renderer(name: str | None = None) -> dict[str, Any]:
 
     if name not in available:
         raise ValueError(
-            f"그런 렌더러가 없습니다: {name!r}. 쓸 수 있는 것: {', '.join(available)}"
+            f"No such renderer: {name!r}. Available: {', '.join(available)}"
         )
     viewer.setHydraRenderer(name)
     return {"current": viewer.currentHydraRenderer(), "available": available}
@@ -690,14 +687,14 @@ def set_viewport_renderer(name: str | None = None) -> dict[str, Any]:
 
 @tool()
 def list_panes() -> dict[str, Any]:
-    """지금 열려 있는 패널 탭들. 사용자가 무엇을 보고 있는지 알 수 있다.
+    """List the open pane tabs, to see what the user is looking at.
 
-    네트워크 에디터가 어느 네트워크를 열고 있는지도 함께 주므로,
-    "이거 고쳐 줘" 처럼 대상이 생략된 요청의 맥락을 잡는 데 쓴다.
+    Includes which network each network editor has open, so use it to find the context
+    of requests with an omitted target such as "fix this".
     """
     if not hou.isUIAvailable():
         raise RuntimeError(
-            "UI 가 없는 세션이라 패널을 볼 수 없습니다. Houdini 를 GUI 로 실행하세요."
+            "No UI in this session, so panes are unavailable. Run Houdini with the GUI."
         )
     tabs = []
     for tab in hou.ui.paneTabs():
@@ -718,29 +715,29 @@ def list_panes() -> dict[str, Any]:
 
 @tool()
 def set_current_network(path: str) -> dict[str, Any]:
-    """네트워크 에디터가 보는 네트워크를 바꾼다.
+    """Change which network the network editors show.
 
-    작업한 곳을 사용자에게 열어 보여줄 때 쓴다. `set_selection` 과 함께 쓰면
-    "여기 이것들을 만들었습니다" 가 화면에 그대로 뜬다.
+    Use it to show the user where you worked. Combined with `set_selection`, the nodes you
+    created are highlighted on screen.
 
     Args:
-        path: 열 네트워크 경로. 예: /obj/castle
+        path: Network path to open. Example: /obj/castle
     """
     if not hou.isUIAvailable():
         raise RuntimeError(
-            "UI 가 없는 세션이라 네트워크 에디터를 다룰 수 없습니다. "
-            "Houdini 를 GUI 로 실행하세요."
+            "No UI in this session, so network editors are unavailable. "
+            "Run Houdini with the GUI."
         )
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
 
     editors = [
         tab for tab in hou.ui.paneTabs() if tab.type() == hou.paneTabType.NetworkEditor
     ]
     if not editors:
         raise RuntimeError(
-            "열려 있는 네트워크 에디터가 없습니다. 네트워크 뷰 패널을 하나 열어 주세요."
+            "No network editor is open. Open a Network View pane."
         )
 
     changed = []

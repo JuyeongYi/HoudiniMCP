@@ -1,4 +1,4 @@
-"""렌더 결과 이미지를 읽는 툴들.
+"""Read render result images: pixel stats, AOVs, previews, comparison and sequence checks.
 
 기존 Houdini MCP 구현 다섯 중 렌더 결과를 열어 보는 곳은 한 곳도 없다. 렌더를
 걸고 `{"status": "done"}` 을 돌려주면, 새까만 프레임이 나와도 모델은 성공한
@@ -37,7 +37,7 @@ def _udim_target(path: str) -> tuple[Path, dict[str, Any]]:
     """UDIM 경로면 실제 타일을 세고 첫 타일을 돌려준다."""
     token = paths.UDIM_TOKENS.search(paths.to_parm(path))
     if token is None:
-        raise ValueError(f"UDIM 토큰이 없는 경로입니다: {path}")
+        raise ValueError(f"Path has no UDIM token: {path}")
     tiles, _ = paths.resolve_files(path)
     info: dict[str, Any] = {
         "udim": True,
@@ -47,8 +47,8 @@ def _udim_target(path: str) -> tuple[Path, dict[str, Any]]:
     }
     if not tiles:
         raise ValueError(
-            f"UDIM 타일이 한 장도 없습니다: {paths.sequence_glob(path)}. 경로와 타일 번호"
-            f"(1001 부터)를 확인하세요."
+            f"No UDIM tiles found: {paths.sequence_glob(path)}. Check the path and "
+            f"the tile numbers (from 1001)."
         )
     info["inspected_tile"] = tiles[0].as_posix()
     return tiles[0], info
@@ -62,28 +62,34 @@ def image_info(
     stats: bool = True,
     usage: Literal["color", "scalar", "normal"] | None = None,
 ) -> dict[str, Any]:
-    """이미지·텍스처를 열어 해상도·채널·AOV·비트뎁스와 채널별 픽셀 통계를 낸다.
+    """Open an image or texture and report resolution, channels, AOVs, bit depth and per-channel pixel statistics.
 
-    렌더가 끝난 뒤 반드시 부른다. 채널마다 min/max/평균/표준편차와 NaN·Inf 개수를
-    내고, "전부 검다", "알파가 비었다", "NaN 이 있다" 같은 진단을 `diagnosis` 에 담는다.
+    Always call this after a render finishes. For each channel it reports
+    min/max/mean/stddev and NaN/Inf counts, and puts diagnoses such as "all
+    black", "alpha is empty" or "contains NaN" in `diagnosis`.
 
-    `aovs` 는 파일에 **실제로 들어간** AOV(서브이미지) 목록이다. `render_settings`
-    (쓰기로 한 것)와 다르면 RenderVar 가 델리게이트에 전달되지 않은 것이다. 다른 AOV 의
-    통계는 `subimage` 번호를 바꿔 다시 부른다. 목록만 필요하면 `stats=False` 로 가볍게.
+    `aovs` lists the AOVs (subimages) **actually present** in the file. If it
+    differs from `render_settings` (what was meant to be written), a RenderVar
+    did not reach the delegate. For the statistics of another AOV, call again
+    with a different `subimage`. If you only need the list, use `stats=False`
+    to keep it light.
 
-    텍스처로 쓸 파일이면 `usage` 를 준다. 노멀맵 채널 부족, 스칼라 맵에 sRGB,
-    8비트 노멀 같은 용도 불일치를 `usage_warnings` 로 알려 준다. 경로에 `<UDIM>` 이
-    있으면 실제 타일을 세고 첫 타일을 연다.
+    For a file used as a texture, pass `usage`: mismatches such as too few
+    channels for a normal map, sRGB on a scalar map, or an 8-bit normal map are
+    reported in `usage_warnings`. If the path has `<UDIM>`, the actual tiles are
+    counted and the first tile is opened.
 
     Args:
-        path: 이미지 경로. $HIP/$F4 같은 Houdini 변수와 <UDIM> 토큰을 써도 된다.
-        frame: 경로에 $F 가 있을 때 풀어 넣을 프레임.
-        subimage: 볼 서브이미지(AOV) 번호. `aovs[].index`.
-        stats: 픽셀 통계와 진단을 낼지. False 면 헤더와 AOV 목록만(큰 파일에서 빠르다).
-        usage: 텍스처 용도 - color / scalar / normal. 주면 용도에 맞는 파일인지 판정한다.
+        path: Image path. Houdini variables like $HIP/$F4 and the <UDIM> token are allowed.
+        frame: Frame to substitute when the path contains $F.
+        subimage: Subimage (AOV) number to inspect; see `aovs[].index`.
+        stats: Whether to compute pixel statistics and diagnosis. If False, only the
+            header and AOV list (faster on big files).
+        usage: Texture purpose: color / scalar / normal. If given, checks that the
+            file suits it.
     """
     if usage is not None and usage not in USAGES:
-        raise ValueError(f"usage 는 {', '.join(USAGES)} 중 하나입니다: {usage!r}")
+        raise ValueError(f"usage must be one of {', '.join(USAGES)}: {usage!r}")
     extra: dict[str, Any] = {}
     if paths.UDIM_TOKENS.search(paths.to_parm(path)):
         resolved, extra = _udim_target(path)
@@ -105,24 +111,24 @@ def image_preview(
     subimage: int = 0,
     exposure: float = 0.0,
 ) -> Any:
-    """렌더된 이미지를 썸네일로 줄여 그림으로 돌려준다. 눈으로 확인할 때.
+    """Return a rendered image shrunk to a thumbnail as a picture, for checking by eye.
 
-    EXR 처럼 씬 리니어인 이미지는 sRGB 로 옮겨서 준다. 그냥 8비트로 줄이면
-    실제보다 훨씬 어둡게 보여서 잘못된 판단을 하게 된다.
+    Scene-linear images such as EXR are converted to sRGB first; simply reducing
+    to 8-bit would look much darker than the real image and mislead you.
 
-    숫자로 먼저 보는 편이 낫다 - `image_info` 가 평균이 0 이라고 말해 주면
-    썸네일을 볼 필요도 없다. 이 툴은 구도나 형태를 확인할 때 쓴다.
+    Look at the numbers first: if `image_info` says the mean is 0, there is no
+    need to view a thumbnail. Use this tool to check composition or shapes.
 
     Args:
-        path: 이미지 경로.
-        width: 썸네일 가로 픽셀. 세로는 비율대로.
-        frame: 경로에 $F 가 있을 때 풀어 넣을 프레임.
-        subimage: 볼 서브이미지(AOV) 번호.
-        exposure: 스톱 단위 노출 보정. 어두운 렌더를 볼 때 +2 처럼.
+        path: Image path.
+        width: Thumbnail width in pixels. Height follows the aspect ratio.
+        frame: Frame to substitute when the path contains $F.
+        subimage: Subimage (AOV) number to view.
+        exposure: Exposure compensation in stops, e.g. +2 to view a dark render.
     """
     if width < 8 or width > MAX_PREVIEW_WIDTH:
         raise ValueError(
-            f"width 는 8 이상 {MAX_PREVIEW_WIDTH} 이하여야 합니다: {width}"
+            f"width must be between 8 and {MAX_PREVIEW_WIDTH}: {width}"
         )
     resolved = paths.require_file(path, frame)
     from ._image import thumbnail_png
@@ -140,34 +146,35 @@ def compare_images(
     fail_threshold: float = 0.01,
     warn_threshold: float = 0.001,
 ) -> dict[str, Any]:
-    """두 렌더를 픽셀 단위로 비교한다. 고친 것이 정말 달라졌는지 확인할 때.
+    """Compare two renders pixel by pixel, to check that a change really made a difference.
 
-    파라미터를 바꾸고 다시 렌더했는데 아무것도 안 변했다면 그 파라미터는
-    이 렌더에 영향이 없다는 뜻이다. 반대로 바뀌면 안 되는 것이 바뀌었는지도
-    여기서 잡는다. 가장 크게 다른 픽셀의 좌표와 채널까지 알려 준다.
+    If you changed a parameter and re-rendered and nothing changed, that
+    parameter has no effect on this render. Conversely, this also catches things
+    that should not have changed. Reports the coordinates and channel of the
+    pixel that differs most.
 
     Args:
-        a: 첫 번째 이미지 경로.
-        b: 두 번째 이미지 경로.
-        frame: 두 경로에 $F 가 있을 때 풀어 넣을 프레임.
-        fail_threshold: 이 값보다 큰 차이를 '실패 픽셀'로 센다.
-        warn_threshold: 이 값보다 큰 차이를 '경고 픽셀'로 센다.
+        a: Path of the first image.
+        b: Path of the second image.
+        frame: Frame to substitute when the paths contain $F.
+        fail_threshold: Differences above this value count as "failed pixels".
+        warn_threshold: Differences above this value count as "warned pixels".
     """
     left = paths.require_file(a, frame)
     right = paths.require_file(b, frame)
     result = compare(left, right, fail_threshold, warn_threshold)
     if result["identical"]:
-        result["verdict"] = "두 이미지가 완전히 같습니다. 바꾼 것이 렌더에 반영되지 않았습니다."
+        result["verdict"] = "The two images are identical. The change did not affect the render."
     elif result["failed_pixels"] == 0:
         result["verdict"] = (
-            f"차이가 임계값({fail_threshold}) 아래입니다. "
-            f"RMS {result['rms_error']} - 사실상 같은 그림입니다."
+            f"The difference is below the threshold ({fail_threshold}). "
+            f"RMS {result['rms_error']} - effectively the same picture."
         )
     else:
         result["verdict"] = (
-            f"픽셀 {result['failed_pixels']}개"
-            f"({result['failed_fraction'] * 100:.2f}%)가 임계값을 넘습니다. "
-            f"가장 큰 차이는 {result['max_error_at']} 에서 {result['max_error']}."
+            f"{result['failed_pixels']} pixel(s) "
+            f"({result['failed_fraction'] * 100:.2f}%) exceed the threshold. "
+            f"The largest difference is {result['max_error']} at {result['max_error_at']}."
         )
     return result
 
@@ -176,36 +183,37 @@ def compare_images(
 def image_sequence_report(
     path: str, start: float, end: float, inc: float = 1.0
 ) -> dict[str, Any]:
-    """렌더한 시퀀스 전체를 훑어 빠진 프레임·검은 프레임·깜빡임을 찾는다.
+    """Scan a whole rendered sequence for missing frames, black frames and flicker.
 
-    시퀀스 렌더가 끝나고 한 장씩 열어 보는 대신 한 번에 본다. 프레임마다
-    파일이 있는지 보고, 있으면 색 채널 평균을 내서 셋을 잡는다.
+    Use it once a sequence render finishes, instead of opening frames one by one.
+    Checks whether each frame's file exists and, if so, computes the colour
+    channel mean to catch three things:
 
-    - 파일이 없는 프레임 (렌더가 거기서 죽었다)
-    - 완전히 검은 프레임 (그 프레임만 라이트나 지오메트리가 빠졌다)
-    - 이웃 대비 밝기가 2배 이상 튀는 프레임 (깜빡임)
+    - frames with no file (the render died there)
+    - completely black frames (lights or geometry dropped out on that frame only)
+    - frames whose brightness jumps 2x or more against their neighbour (flicker)
 
     Args:
-        path: $F4 같은 프레임 변수가 든 경로. 예: $HIP/render/beauty.$F4.exr
-        start: 시작 프레임.
-        end: 끝 프레임.
-        inc: 프레임 증가폭.
+        path: Path containing a frame variable like $F4, e.g. $HIP/render/beauty.$F4.exr.
+        start: Start frame.
+        end: End frame.
+        inc: Frame step.
     """
     if inc <= 0:
-        raise ValueError(f"inc 는 0보다 커야 합니다: {inc}")
+        raise ValueError(f"inc must be greater than 0: {inc}")
     frames: list[float] = []
     current = float(start)
     while current <= float(end) + 1e-6 and len(frames) < MAX_SEQUENCE_FRAMES:
         frames.append(round(current, 4))
         current += float(inc)
     if not frames:
-        raise ValueError(f"프레임 범위가 비어 있습니다: {start}~{end} (inc={inc})")
+        raise ValueError(f"Frame range is empty: {start}~{end} (inc={inc})")
 
     first = paths.to_path(path, frames[0])
     if str(first) == str(paths.to_path(path, frames[-1])) and len(frames) > 1:
         raise ValueError(
-            f"경로에 프레임 변수가 없습니다: {path}. $F4 나 $F 를 넣으세요. "
-            f"예: {first.parent.as_posix()}/{first.stem}.$F4{first.suffix}"
+            f"Path has no frame variable: {path}. Add $F4 or $F, "
+            f"e.g. {first.parent.as_posix()}/{first.stem}.$F4{first.suffix}"
         )
 
     entries: list[dict[str, Any]] = []
@@ -245,17 +253,17 @@ def image_sequence_report(
     resolutions = {tuple(e["resolution"]) for e in entries if "resolution" in e}
     summary: list[str] = []
     if missing:
-        summary.append(f"파일이 없는 프레임 {len(missing)}개: {missing[:10]}")
+        summary.append(f"{len(missing)} frame(s) with no file: {missing[:10]}")
     if black:
-        summary.append(f"완전히 검은 프레임 {len(black)}개: {black[:10]}")
+        summary.append(f"{len(black)} completely black frame(s): {black[:10]}")
     if broken:
-        summary.append(f"열지 못한 프레임 {len(broken)}개: {broken[:10]}")
+        summary.append(f"{len(broken)} frame(s) that could not be opened: {broken[:10]}")
     if len(resolutions) > 1:
-        summary.append(f"해상도가 섞여 있습니다: {sorted(resolutions)}")
+        summary.append(f"Mixed resolutions: {sorted(resolutions)}")
     if flicker:
-        summary.append(f"밝기가 튀는 구간 {len(flicker)}곳")
+        summary.append(f"{len(flicker)} brightness jump(s)")
     if not summary:
-        summary.append(f"{len(frames)}프레임 모두 정상입니다.")
+        summary.append(f"All {len(frames)} frames look fine.")
 
     return {
         "pattern": path,

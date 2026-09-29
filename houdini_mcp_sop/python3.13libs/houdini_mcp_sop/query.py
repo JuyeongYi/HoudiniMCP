@@ -1,4 +1,4 @@
-"""지오메트리에 질문하는 툴 — 근접·레이·볼륨.
+"""Tools that query geometry: nearest, ray, volume.
 
 프림 인트린식 조회(`prim_intrinsics`)는 base 의 geometry 모듈로 옮겼다 —
 컨텍스트를 가리지 않는 조회이기 때문이다.
@@ -44,24 +44,24 @@ def nearest_point(
     max_radius: float | None = None,
     point_group: str | None = None,
 ) -> dict[str, Any]:
-    """주어진 위치에 가장 가까운 포인트를 찾는다.
+    """Find the points nearest to a given position.
 
-    hou.Geometry 의 가속 구조를 쓴다. 포인트를 전부 순회하지 않으므로 점이
-    많아도 빠르다.
+    Uses the acceleration structure of hou.Geometry; it does not iterate over all
+    points, so it stays fast with many points.
 
     Args:
-        path: SOP 노드 경로.
-        position: 기준 위치 (x,y,z).
-        count: 몇 개를 찾을지. 최대 100.
-        max_radius: 이 반경 밖은 보지 않는다. 생략하면 제한 없음.
-        point_group: 이 그룹 안에서만 찾는다. 그룹 이름 또는 패턴.
+        path: SOP node path.
+        position: Reference position (x,y,z).
+        count: How many points to find. Maximum 100.
+        max_radius: Ignore points beyond this radius. Omit for no limit.
+        point_group: Search only inside this group (name or pattern).
     """
     if not 1 <= count <= MAX_NEAREST:
-        raise ValueError(f"count 는 1 이상 {MAX_NEAREST} 이하여야 합니다: {count}")
+        raise ValueError(f"count must be between 1 and {MAX_NEAREST}: {count}")
 
     _, geo = geometry_at(path)
     if geo.pointCount() == 0:
-        raise ValueError(f"{path} 에 포인트가 없습니다. 입력 지오메트리를 확인하세요.")
+        raise ValueError(f"{path} has no points. Check the input geometry.")
 
     origin = vec3(position, (0.0, 0.0, 0.0))
     radius = 1e18 if max_radius is None else float(max_radius)
@@ -85,17 +85,18 @@ def nearest_point(
 
 @tool()
 def nearest_prim(path: str, position: Sequence[float]) -> dict[str, Any]:
-    """주어진 위치에 가장 가까운 프리미티브와 그 위의 최근접 점을 찾는다.
+    """Find the primitive nearest to a given position and the closest point on it.
 
-    표면 위 좌표(u, v)까지 돌려준다. 어떤 면에 무엇을 붙일지 정할 때 쓴다.
+    Also returns the surface coordinates (u, v). Use it to decide what to attach to
+    which face.
 
     Args:
-        path: SOP 노드 경로.
-        position: 기준 위치 (x,y,z).
+        path: SOP node path.
+        position: Reference position (x,y,z).
     """
     _, geo = geometry_at(path)
     if geo.primCount() == 0:
-        raise ValueError(f"{path} 에 프리미티브가 없습니다. 입력 지오메트리를 확인하세요.")
+        raise ValueError(f"{path} has no primitives. Check the input geometry.")
 
     origin = vec3(position, (0.0, 0.0, 0.0))
     prim, distance, u, v = geo.nearestPrim(origin)
@@ -125,22 +126,22 @@ def ray_intersect(
     direction: Sequence[float],
     max_distance: float | None = None,
 ) -> dict[str, Any]:
-    """지오메트리에 레이를 쏴서 맞는 지점을 찾는다.
+    """Cast a ray at the geometry and find where it hits.
 
-    "이 점에서 아래로 쏘면 바닥이 어디인가" 같은 질문에 쓴다. 배치할 높이를
-    정할 때 유용하다.
+    Use it for questions like "where is the ground if I shoot down from this
+    point", e.g. to decide a placement height.
 
     Args:
-        path: SOP 노드 경로.
-        origin: 레이 시작점 (x,y,z).
-        direction: 레이 방향 (x,y,z). 정규화하지 않아도 된다.
-        max_distance: 이 거리까지만 본다. 생략하면 제한 없음.
+        path: SOP node path.
+        origin: Ray start point (x,y,z).
+        direction: Ray direction (x,y,z). Need not be normalized.
+        max_distance: Only look this far. Omit for no limit.
     """
     _, geo = geometry_at(path)
     start = hou.Vector3(vec3(origin, (0.0, 0.0, 0.0)))
     ray = hou.Vector3(vec3(direction, (0.0, -1.0, 0.0)))
     if ray.length() == 0.0:
-        raise ValueError("direction 이 영벡터입니다. 방향을 주세요. 예: [0, -1, 0]")
+        raise ValueError("direction is a zero vector. Pass a direction, e.g. [0, -1, 0]")
 
     hit_position, hit_normal, hit_uvw = hou.Vector3(), hou.Vector3(), hou.Vector3()
     prim_number = geo.intersect(
@@ -174,27 +175,27 @@ def ray_intersect(
 
 @tool()
 def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
-    """볼륨/VDB 프리미티브의 해상도·복셀 크기·값 범위를 돌려준다.
+    """Return resolution, voxel size and value range of volume/VDB primitives.
 
-    복셀 값 자체는 돌려주지 않는다. 32^3 만 해도 32768개라 응답으로 낼 것이
-    아니다. 값의 범위와 평균만으로 대부분의 판단이 된다.
+    Voxel values themselves are not returned: even 32^3 is 32768 values, too many
+    for a response. The value range and average are enough for most decisions.
 
-    SOP 지오메트리 안의 볼륨/VDB 프리미티브(`hou.Volume`/`hou.VDB`)를 읽는다 —
-    DOP Import SOP 로 시뮬에서 꺼내 온 필드도 SOP 쪽에 놓인 뒤라면 이 툴로 본다.
-    DOP 네트워크 **안에서 도는** 필드(아직 SOP 로 안 나온 것)는 이 툴이 못 보고
-    `houdini_mcp_dop` 의 `field_stats` 를 쓴다.
+    Reads volume/VDB primitives (`hou.Volume`/`hou.VDB`) in SOP geometry. A field
+    pulled out of a simulation with a DOP Import SOP can be inspected here once it
+    sits on the SOP side. Fields still living **inside** a DOP network (not yet
+    brought out to SOPs) are not visible to this tool; use `field_stats` (dop package).
 
     Args:
-        path: SOP 노드 경로.
-        prim_number: 볼 프리미티브 번호. 생략하면 볼륨 프림 전부를 돌려준다.
+        path: SOP node path.
+        prim_number: Primitive number to inspect. Omit to return all volume prims.
     """
     _, geo = geometry_at(path)
     if prim_number is not None and not 0 <= prim_number < geo.primCount():
         raise ValueError(
-            f"prim_number {prim_number} 가 범위를 벗어났습니다. "
-            f"{path} 의 프리미티브는 {geo.primCount()}개입니다"
-            f"{f' (0 ~ {geo.primCount() - 1})' if geo.primCount() else ''}. "
-            f"prim_number 를 생략하면 볼륨 프림을 전부 돌려줍니다."
+            f"prim_number {prim_number} is out of range. "
+            f"{path} has {geo.primCount()} primitive(s)"
+            f"{f' (0 to {geo.primCount() - 1})' if geo.primCount() else ''}. "
+            f"Omit prim_number to return all volume prims."
         )
     candidates = (
         [geo.prim(prim_number)]
@@ -203,14 +204,14 @@ def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
     )
     if prim_number is not None and not isinstance(candidates[0], (hou.Volume, hou.VDB)):
         raise ValueError(
-            f"{path} 의 프리미티브 {prim_number} 는 "
-            f"{candidates[0].type().name()} 이라 볼륨이 아닙니다. "
-            f"geometry_stats 의 prim_types 로 볼륨이 몇 번인지 확인하세요."
+            f"Primitive {prim_number} of {path} is "
+            f"{candidates[0].type().name()}, not a volume. "
+            f"Find which prims are volumes with prim_types from geometry_stats."
         )
     if not candidates:
         raise ValueError(
-            f"{path} 에 볼륨이나 VDB 프리미티브가 없습니다. "
-            f"convert_geometry 로 vdb 로 바꾸거나 볼륨을 만드는 노드를 먼저 놓으세요."
+            f"{path} has no volume or VDB primitives. "
+            f"Convert to vdb with convert_geometry, or add a node that creates a volume first."
         )
 
     return {

@@ -1,7 +1,6 @@
-"""DOP 공통 툴 팩 — 시뮬레이션을 짓고, 돌려 보고, 무슨 일이 일어났는지 안다.
+"""Solver-agnostic DOP tools: build a dopnet simulation, run it, and inspect what happened. Works on dopnet DOPs only; SOP-level solvers (Pyro/Vellum/FLIP/RBD Bullet Solver SOP) are not supported.
 
-시뮬레이션은 dopnet 기반 DOP 으로만 다룬다. SOP 레벨 솔버(Pyro/Vellum/FLIP/RBD
-Bullet Solver SOP)는 지원하지 않는다. 솔버별 전문(파이로 형상 제어, FLIP 화이트워터
+시뮬레이션은 dopnet 기반 DOP 으로만 다룬다. 솔버별 전문(파이로 형상 제어, FLIP 화이트워터
 ·메시화, RBD 프랙처)은 하위 팩의 일이고, 여기는 솔버를 가리지 않는 공통 층이다.
 
     setup    dopnet 생성, 오브젝트 편입, 힘 추가, 레시피 표 조회

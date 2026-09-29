@@ -1,4 +1,4 @@
-"""레이어 스택과 **값의 출처**.
+"""Layer stack and value provenance (which layer and LOP node authored a value).
 
 `prim_origin` 이 이 팩의 핵심이다. USD 에서 "이 값이 왜 이 값인가"는 컴포지션
 결과이지 한 군데를 읽어서 알 수 있는 것이 아니다. 서브레이어·레퍼런스·배리언트가
@@ -41,18 +41,17 @@ def _arc_index(prim) -> dict[tuple[str, str], dict[str, Any]]:
 
 @tool()
 def layer_stack(lop: str = DEFAULT_LOP, include_session: bool = False) -> dict[str, Any]:
-    """스테이지의 루트 레이어 스택 - 어떤 레이어가 어떤 순서로 겹쳐 있는가.
+    """List the stage's root layer stack: which layers are stacked, in what order.
 
-    Houdini 의 LOP 스테이지는 레이어가 거의 다 익명이라 identifier 만 보면
-    주소값뿐이다. 그래서 `husd` 가 붙여 주는 이름과 그 레이어를 만든 LOP 노드를
-    함께 준다.
+    Layers in a LOP stage are mostly anonymous, so identifiers are just addresses; the
+    label given by `husd` and the LOP node that created each layer are included too.
 
-    앞에 오는 것이 강하다(먼저 이긴다).
+    Earlier entries are stronger (win first).
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        include_session: True 면 세션 레이어(뷰포트 오버라이드, 솔로, 가시성
-            토글 등)도 함께 준다. 보통은 볼 필요가 없다.
+        lop: LOP node or LOP network path.
+        include_session: True also lists session layers (viewport overrides, solo,
+            visibility toggles). Usually not needed.
     """
     import husd
 
@@ -98,18 +97,18 @@ def layer_contents(
     primpath: str | None = None,
     max_chars: int = MAX_LAYER_CHARS,
 ) -> dict[str, Any]:
-    """레이어의 실제 내용을 USDA 텍스트로 본다.
+    """Show a layer's own contents as USDA text.
 
-    컴포지션 결과가 아니라 그 레이어가 **혼자 무엇을 말하고 있는지** 본다.
-    "이 노드가 대체 뭘 쓴 거지"를 확인할 때 가장 빠르다.
+    Shows what the layer says by itself, not the composed result. The fastest way to
+    check what a node actually authored.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        identifier: 레이어 identifier. layer_stack 이나 prim_origin 이 돌려준
-            것을 그대로 넣는다. 비우면 그 LOP 노드의 active layer(편집 레이어가
-            없는 노드면 루트 레이어).
-        primpath: 이 프림 스펙만 본다. 생략하면 레이어 전체.
-        max_chars: 돌려줄 텍스트 길이 상한.
+        lop: LOP node or LOP network path.
+        identifier: Layer identifier, exactly as returned by layer_stack or prim_origin.
+            Empty uses the LOP node's active layer (the root layer for nodes with no
+            editable layer).
+        primpath: Only this prim spec. Omit for the whole layer.
+        max_chars: Maximum length of the returned text.
     """
     from pxr import Sdf
 
@@ -121,9 +120,9 @@ def layer_contents(
         if layer is None:
             known = [entry.layer.identifier for entry in _all_layers(stage)]
             raise ValueError(
-                f"그런 레이어가 열려 있지 않습니다: {identifier!r}. "
-                f"layer_stack 이 돌려준 identifier 를 그대로 쓰세요. "
-                f"지금 열린 것: {', '.join(known[:10])}"
+                f"No such open layer: {identifier!r}. "
+                f"Use an identifier exactly as returned by layer_stack. "
+                f"Currently open: {', '.join(known[:10])}"
             )
     else:
         # sublayer 처럼 편집 레이어가 없는 노드는 activeLayer() 가 None 이다.
@@ -133,8 +132,8 @@ def layer_contents(
         spec = layer.GetPrimAtPath(primpath)
         if spec is None:
             raise ValueError(
-                f"이 레이어에는 {primpath} 에 대한 의견이 없습니다. "
-                f"prim_origin 으로 어느 레이어가 그 프림을 말하는지 먼저 봅니다."
+                f"This layer has no opinion on {primpath}. "
+                f"Use prim_origin first to find which layer speaks about that prim."
             )
         # Sdf.PrimSpec 에는 ExportToString 이 없다. 임시 레이어로 복사해 뽑는다.
         # CopySpec 은 대상에 부모 스펙이 먼저 있어야 하므로 경로를 만들어 둔다.
@@ -173,22 +172,21 @@ def prim_origin(
     attribute: str | None = None,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """이 프림(또는 어트리뷰트) 값이 **어느 레이어의 어느 아크에서 왔는가**.
+    """Trace which layer and composition arc a prim's (or attribute's) value comes from.
 
-    USD 디버깅의 핵심이다. 값이 예상과 다를 때 노드 파라미터를 아무리 봐도
-    답이 안 나오는 이유는, 최종 값이 여러 레이어의 의견 중 가장 강한 것이기
-    때문이다. 여기서는 그 의견들을 **강한 순서대로** 전부 보여 준다.
+    The core USD debugging tool. When a value is not what you expect, node parameters
+    cannot explain it because the final value is the strongest of several layers'
+    opinions. This lists all opinions, strongest first.
 
-    각 의견에는 그것을 담은 레이어, 그 레이어를 만든 LOP 노드, 그리고 그
-    레이어를 끌어온 컴포지션 아크(reference / payload / variant / inherit /
-    sublayer)가 붙는다.
+    Each opinion carries its layer, the LOP node that created that layer, and the
+    composition arc (reference / payload / variant / inherit / sublayer) that brought it in.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로.
-        attribute: 어트리뷰트 이름을 주면 그 어트리뷰트의 의견 스택을 본다.
-            생략하면 프림 자체의 스펙 스택.
-        frame: 어트리뷰트 의견을 이 시각 기준으로 본다.
+        lop: LOP node or LOP network path.
+        primpath: Prim path.
+        attribute: Attribute name to see that attribute's opinion stack. Omit for the
+            prim's own spec stack.
+        frame: Evaluate attribute opinions at this time.
     """
     from pxr import Usd
 
@@ -206,8 +204,8 @@ def prim_origin(
                 a.GetName() for a in prim.GetAttributes() if a.HasAuthoredValue()
             ]
             raise ValueError(
-                f"{primpath} 에 그런 어트리뷰트가 없습니다: {attribute!r}. "
-                f"값이 걸린 것: {', '.join(authored[:20]) or '(없음)'}"
+                f"No such attribute on {primpath}: {attribute!r}. "
+                f"Authored attributes: {', '.join(authored[:20]) or '(none)'}"
             )
         time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
         for rank, spec in enumerate(attr.GetPropertyStack(time)):

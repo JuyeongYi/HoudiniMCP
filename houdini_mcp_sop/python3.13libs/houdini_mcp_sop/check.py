@@ -1,4 +1,4 @@
-"""이미 있는 SOP 을 검사하는 툴 — 메시 유효성, 쿡 전후 비교.
+"""Tools that inspect existing SOPs: mesh validity, before/after cook comparison.
 
 이 팩의 조작 툴은 자기가 만든 노드만 전후를 비교해 준다. base 의
 create_node 나 사람이 만든 노드는 그 리포트가 없다. 여기 툴은 **어떤 SOP
@@ -26,22 +26,22 @@ def _output_geometry(node: hou.SopNode, output: int) -> hou.Geometry:
     outputs = max(1, node.type().maxNumOutputs())
     if not 0 <= output < outputs:
         raise ValueError(
-            f"{node.path()} 의 출력은 {outputs}개입니다 (0 ~ {outputs - 1}). "
-            f"output 을 그 범위에서 주세요."
+            f"{node.path()} has {outputs} output(s) (0 to {outputs - 1}). "
+            f"Pass an output within that range."
         )
     try:
         node.cook(force=True)
     except hou.Error as exc:
         detail = " ".join(node.errors()) or str(exc)
         raise ValueError(
-            f"{node.path()} 쿡에 실패했습니다: {detail} sop_report 로 에러와 입력을 "
-            f"확인하고 파라미터를 고친 뒤 다시 부르세요."
+            f"{node.path()} failed to cook: {detail} Check the errors and inputs with "
+            f"sop_report, fix the parameters, then call again."
         ) from exc
     geo = node.geometry(output) if output else node.geometry()
     if geo is None:
         raise ValueError(
-            f"{node.path()} 의 {output}번 출력에서 지오메트리를 읽지 못했습니다. "
-            f"입력이 연결돼 있는지 확인하세요."
+            f"Could not read geometry from output {output} of {node.path()}. "
+            f"Check that its inputs are connected."
         )
     return geo
 
@@ -50,24 +50,25 @@ def _output_geometry(node: hou.SopNode, output: int) -> hou.Geometry:
 def mesh_report(
     path: str, tolerance: float = DEFAULT_TOLERANCE, output: int = 0
 ) -> dict[str, Any]:
-    """메시가 온전한지 검사한다 — 열린 에지·비다양체·뒤집힌 면·퇴화 프림·겹친 점.
+    """Check mesh integrity: open edges, non-manifold edges, flipped faces, degenerate prims, coincident points.
 
-    읽기 전용이다. 씬에 노드를 만들지 않고 지오메트리 사본에 SOP verb 를 돌려
-    계산한다. 불리언 전에 입체가 닫혔는지, 구멍을 메운 뒤 정말 메워졌는지,
-    익스포트 전에 메시가 깨끗한지 확인할 때 쓴다.
+    Read-only: creates no nodes; runs SOP verbs on a copy of the geometry. Use it
+    before a boolean to confirm a solid is closed, after filling holes to confirm
+    they are filled, and before export to confirm the mesh is clean.
 
-    에지 검사는 닫힌 폴리곤만 본다. 커브·볼륨·패킹 프림은 skipped_prims 로 센다.
-    문제 에지는 samples 에 "p3-7" 모양으로 몇 개 준다 — create_group 의 pattern 이나
-    bevel 의 group 에 그대로 넣을 수 있다.
+    Edge checks look at closed polygons only; curves, volumes and packed prims are
+    counted in skipped_prims. Problem edges are sampled in `samples` as "p3-7",
+    usable directly as the pattern of create_group or the group of bevel.
+    `notes` says what to do about each problem found.
 
     Args:
-        path: 검사할 SOP 노드 경로.
-        tolerance: 이 거리 안의 점은 겹친 것으로 본다. 면적이 tolerance² 이하인
-            면은 퇴화로 본다.
-        output: 다중 출력 SOP 의 몇 번 출력을 볼지. 보통 0.
+        path: SOP node path to check.
+        tolerance: Points closer than this count as coincident; faces with area
+            <= tolerance^2 count as degenerate. Must be > 0.
+        output: Which output of a multi-output SOP to inspect. Usually 0.
     """
     if tolerance <= 0.0:
-        raise ValueError(f"tolerance 는 0 보다 커야 합니다: {tolerance}")
+        raise ValueError(f"tolerance must be greater than 0: {tolerance}")
     node = require_sop(path)
     geo = _output_geometry(node, output)
     metrics = mesh_metrics(geo, tolerance)
@@ -89,20 +90,21 @@ def mesh_report(
 def sop_report(
     path: str, compare_to: str | None = None, output: int = 0
 ) -> dict[str, Any]:
-    """기존 SOP 을 다시 쿡해서 입력 대비 전후를 비교한다.
+    """Re-cook an existing SOP and compare it before/after against its input.
 
-    이 팩의 조작 툴이 돌려주는 전후 리포트를, 아무 SOP 에나 낸다. base 의
-    create_node 로 만든 노드나 사람이 만든 노드, 파라미터를 바꾼 뒤의 노드를
-    검증할 때 쓴다. 점·프림·정점 수의 변화, 바운딩 박스, 추가·삭제된 어트리뷰트와
-    그룹, 쿡 에러·경고를 준다. 쿡이 실패해도 예외 대신 errors 를 담아 돌려준다.
+    Produces, for any SOP, the same before/after report this pack's editing tools
+    return. Use it to verify nodes made with create_node, nodes made by a person,
+    or a node after changing its parameters. Reports point/prim/vertex count
+    changes, bounding box, added/removed attributes and groups, and cook errors and
+    warnings. If the cook fails, errors are returned in the result instead of raising.
 
-    before 는 compare_to 를 주면 그 노드, 아니면 첫 입력이다. 입력이 없는 생성
-    노드면 before 는 null 이다.
+    `before` is the compare_to node if given, otherwise the first input. For a
+    generator with no input, `before` is null.
 
     Args:
-        path: 볼 SOP 노드 경로.
-        compare_to: 비교 기준 SOP 경로. 생략하면 path 의 첫 입력.
-        output: 다중 출력 SOP 의 몇 번 출력을 볼지. 보통 0.
+        path: SOP node path to inspect.
+        compare_to: SOP path to compare against. Defaults to the first input of path.
+        output: Which output of a multi-output SOP to inspect. Usually 0.
     """
     node = require_sop(path)
     reference = _reference(node, compare_to)
@@ -126,9 +128,9 @@ def sop_report(
                 "errors": list(node.errors()) or [str(exc)],
                 "warnings": list(node.warnings()),
                 "notes": [
-                    "쿡이 실패했습니다. errors 를 보고 set_parms 로 파라미터를 고치거나 "
-                    "입력 연결을 확인한 뒤 sop_report 를 다시 부르세요. 노드를 새로 "
-                    "만들지 마세요."
+                    "The cook failed. Read errors, fix parameters with set_parms or check "
+                    "the input connections, then call sop_report again. Do not create "
+                    "a new node."
                 ],
             }
         )
@@ -161,12 +163,12 @@ def sop_report(
     if not node.isDisplayFlagSet():
         display = node.parent().displayNode() if hasattr(node.parent(), "displayNode") else None
         notes.append(
-            f"{node.name()} 에 디스플레이 플래그가 없습니다"
-            f"{f' (지금은 {display.name()})' if display is not None else ''}. "
-            f"뷰포트로 확인하려면 set_flags 로 디스플레이를 옮기세요."
+            f"{node.name()} does not have the display flag"
+            f"{f' (currently on {display.name()})' if display is not None else ''}. "
+            f"To see it in the viewport, move the display flag with set_flags."
         )
     if after["points"] == 0:
-        notes.append("결과에 점이 없습니다. 그룹 패턴이나 입력을 확인하세요.")
+        notes.append("The result has no points. Check the group pattern or the inputs.")
     if notes:
         result["notes"] = notes
     return result

@@ -1,4 +1,4 @@
-"""시뮬 결과를 .sim 파일로 굽고, 되읽고, 상태를 보는 툴.
+"""Bake the simulation to .sim files through a Dynamics ROP, read it back, and check cache status.
 
 DOP 캐시는 SOP 캐시와 다르다. 지오메트리 한 프레임이 아니라 **시뮬 상태 전체**
 (오브젝트, 필드, 컨스트레인트, 솔버 내부 상태)를 담는다. 그래서 파일 하나에서
@@ -104,50 +104,50 @@ def write_sim_cache(
     speed_limit: float = 1.0e5,
     background: bool = False,
 ) -> dict[str, Any]:
-    """시뮬을 /out 의 Dynamics ROP 으로 프레임 범위만큼 .sim 파일로 굽는다.
+    """Bake the simulation to .sim files for a frame range through a Dynamics ROP in /out.
 
-    ROP 은 `<dopnet 이름>_sim_rop` 으로 만들거나 다시 쓰고 씬에 남긴다. 굽기 전에
-    시뮬을 초기화하므로(initsim) 메모리에 남아 있던 옛 결과가 섞이지 않는다.
+    The ROP is created (or reused) as `<dopnet name>_sim_rop` and stays in the scene. The
+    sim is initialized before baking (initsim), so stale results in memory never mix in.
 
-    - 앞창(background=False): ROP 을 돌리며 프레임마다 쿡 시간·메모리·발산 징후를
-      `test_simulation` 과 같은 모양으로 모아 돌려준다. 20분을 구운 뒤에 프레임 3에서
-      터졌다는 걸 아는 일이 없어야 한다. 메인 스레드 120초 제한이 있으니 긴 범위는
-      먼저 짧게 시험한다.
-    - 백그라운드(background=True): 같은 ROP 을 별도 hython 프로세스에서 굽고 바로
-      돌아온다. **사용자의 .hip 은 저장하지 않는다** - 지금 세션의 스냅숏(사본)을
-      떠서 그 프로세스에 읽히고, 저장하지 않은 변경도 이 세션에는 그대로 남는다.
-      스냅숏을 뜨려면 씬이 한 번은 저장된 경로를 가지고 있어야 하므로(디스크에
-      쓴 적 없는 씬은 스냅숏이 안 된다) 한 번도 저장하지 않은 씬은 거절한다. 진행은
-      잡 파일 규약으로 `job_status(job)` 가 본다. 프레임별 리포트는 없다.
+    - Foreground (background=False): runs the ROP and returns per-frame cook time, memory
+      and divergence signs in the same shape as `test_simulation`, so you never learn
+      after 20 minutes that it blew up at frame 3. The main thread has a 120 s limit, so
+      try a short range first for long jobs.
+    - Background (background=True): bakes the same ROP in a separate hython process and
+      returns immediately. **The user's .hip is not saved**: a snapshot copy of the current
+      session is written for that process, and unsaved changes stay in this session. A
+      scene that was never saved is refused (no path to snapshot). Follow progress with
+      `job_status(job)`. There is no per-frame report.
 
-    구운 캐시를 시뮬에 다시 물리려면 `load_sim_cache` 를 쓴다.
+    To hook the baked cache back into the sim, use `load_sim_cache`.
 
     Args:
-        dopnet: DOP 네트워크 경로.
-        directory: .sim 파일을 담을 디렉토리. $HIP 같은 변수를 그대로 쓴다 - ROP 에
-            원문으로 걸려 씬을 옮겨도 풀린다. 없으면 ROP 이 만든다.
-        start: 시작 프레임.
-        end: 끝 프레임. 처음에는 start 와 가깝게 1~2 프레임으로 시험한다.
-        comment: ROP 에 달 코멘트. 필수. 씬에 저장되므로 영어로.
-            예: "Bake tower collapse, frames 1-120".
-        filename: 파일 이름 패턴. 생략하면 "<dopnet 이름>.$SF.sim". 프레임 자리에
-            $SF(시뮬 프레임)나 $F 를 넣어야 한다.
-        compress: .sim 파일을 압축할지. 끄면 커지지만 읽기가 조금 빠르다.
-        deep_fields: 앞창 리포트에 필드 히스토그램까지 넣을지.
-        speed_limit: 앞창 리포트에서 점·강체 속도가 이 값을 넘으면 발산으로 표시한다.
-        background: True 면 별도 프로세스에서 굽고 완료를 기다리지 않는다.
+        dopnet: DOP network path.
+        directory: Directory for the .sim files. Variables such as $HIP are kept verbatim
+            on the ROP so they still resolve if the scene moves. The ROP creates it if missing.
+        start: Start frame.
+        end: End frame. First try 1-2 frames, close to start.
+        comment: Required. Comment for the ROP, in English (stored in the scene),
+            e.g. "Bake tower collapse, frames 1-120".
+        filename: File-name pattern. Omit for "<dopnet name>.$SF.sim". It must contain
+            $SF (simulation frame) or $F for the frame number.
+        compress: Compress the .sim files. Off makes them bigger but reads slightly faster.
+        deep_fields: Include field histograms in the foreground report.
+        speed_limit: In the foreground report, point/rigid-body speeds above this value
+            are flagged as divergence.
+        background: True bakes in a separate process and does not wait for completion.
     """
     net = require_dopnet(dopnet)
     require_comment(comment)
     if end < start:
-        raise ValueError(f"end({end}) 가 start({start}) 보다 앞섭니다. 시뮬은 앞으로만 굽습니다.")
+        raise ValueError(f"end ({end}) is before start ({start}). A simulation can only be baked forward.")
     _paths.require_resolved(directory)
 
     pattern = _paths.to_parm(filename or f"{net.name()}.$SF.sim")
     if not _paths.FRAME_TOKENS.search(pattern):
         raise ValueError(
-            f"filename 에 프레임 번호 자리가 없습니다: {pattern!r}. "
-            f"'{net.name()}.$SF.sim' 처럼 $SF 를 넣으세요. 없으면 한 파일만 덮어씁니다."
+            f"filename has no frame-number token: {pattern!r}. "
+            f"Include $SF, like '{net.name()}.$SF.sim'; otherwise a single file is overwritten."
         )
     full_pattern = str(PurePosixPath(_paths.to_parm(directory)) / pattern)
 
@@ -174,16 +174,16 @@ def write_sim_cache(
 
     if background:
         job = _rop.launch(
-            driver, f"{net.path()} 시뮬 캐시", "sim",
+            driver, f"{net.path()} sim cache", "sim",
             (float(start), float(end), 1.0), [full_pattern],
         )
         return {
             **base,
             "job": job,
             "next_steps": [
-                f"job_status('{job['job']}') 로 진행을 봅니다",
-                f"끝나면 sim_cache_status('{net.path()}') 로 파일 수를, "
-                f"load_sim_cache('{net.path()}', ...) 로 되읽기를 겁니다",
+                f"Follow progress with job_status('{job['job']}')",
+                f"When done, count files with sim_cache_status('{net.path()}') and hook up "
+                f"the readback with load_sim_cache('{net.path()}', ...)",
             ],
         }
 
@@ -204,12 +204,12 @@ def write_sim_cache(
     }
     if len(written) < expected:
         result["warning"] = (
-            f"{expected} 프레임을 구웠는데 이 패턴의 파일은 {len(written)} 개뿐입니다. "
-            f"first_error_frame 과 디스크 공간을 확인하세요."
+            f"Baked {expected} frames but only {len(written)} files match this pattern. "
+            f"Check first_error_frame and disk space."
         )
     result["next_steps"] = [
-        f"load_sim_cache('{net.path()}', '<comment>') 로 구운 캐시를 시뮬에 다시 물립니다",
-        f"sim_cache_status('{net.path()}') 로 어떤 파일이 디스크에 있는지 봅니다",
+        f"Hook the baked cache back into the sim with load_sim_cache('{net.path()}', '<comment>')",
+        f"See which files are on disk with sim_cache_status('{net.path()}')",
     ]
     return result
 
@@ -222,19 +222,19 @@ def load_sim_cache(
     pattern: str | None = None,
     enable: bool = True,
 ) -> dict[str, Any]:
-    """구운 .sim 캐시를 시뮬에 되읽게 하거나(enable=True) 되읽기를 끈다(enable=False).
+    """Make the sim read a baked .sim cache (enable=True) or turn the readback off (enable=False).
 
-    체인 끝에 File DOP(`sim_cache`)을 두고 read 모드로 건다. 있으면 다시 쓴다.
-    그러면 플레이바를 움직일 때 시뮬을 다시 풀지 않고 파일을 읽는다. 끄면 mode 를
-    none 으로 돌려 다시 푼다. File DOP 의 mode 는 토큰을 받지 않는 메뉴라 이 툴이
-    인덱스로 건다 - set_parms 로 'read' 를 걸면 실패한다.
+    Places a File DOP (`sim_cache`) at the end of the chain in read mode, reusing it if
+    present. Scrubbing the playbar then reads files instead of re-solving. Turning it off
+    sets mode to none so the sim solves again. The File DOP's mode menu does not accept
+    tokens, so this tool sets it by index; setting 'read' with set_parms fails.
 
     Args:
-        dopnet: DOP 네트워크 경로.
-        comment: File DOP 에 달 코멘트. 필수. 영어로. 예: "Read baked tower collapse".
-        pattern: 읽을 파일 패턴. 생략하면 이 dopnet 의 Dynamics ROP(write_sim_cache 가
-            만든 것)의 dopoutput 원문을 쓴다. 예: $HIP/sim/tower.$SF.sim.
-        enable: False 면 읽기를 끄고(mode=none) 시뮬을 다시 풀게 한다.
+        dopnet: DOP network path.
+        comment: Required. Comment for the File DOP, in English, e.g. "Read baked tower collapse".
+        pattern: File pattern to read. Omit to use the dopoutput text of this dopnet's
+            Dynamics ROP (the one write_sim_cache made), e.g. $HIP/sim/tower.$SF.sim.
+        enable: False turns reading off (mode=none) and makes the sim solve again.
     """
     net = require_dopnet(dopnet)
     require_comment(comment)
@@ -243,7 +243,7 @@ def load_sim_cache(
 
     if not enable:
         if node is None:
-            raise ValueError(f"{net.path()} 에 {CACHE_NODE} File DOP 이 없어 끌 것이 없습니다.")
+            raise ValueError(f"{net.path()} has no {CACHE_NODE} File DOP, so there is nothing to turn off.")
         set_menu(node, "mode", "none")
         node.setComment(comment.strip())
         net.parm("resimulate").pressButton()
@@ -253,15 +253,15 @@ def load_sim_cache(
         rops = _sim_rops(net)
         if not rops:
             raise ValueError(
-                f"{net.path()} 를 굽는 Dynamics ROP 이 없어 패턴을 모릅니다. write_sim_cache 로 "
-                f"먼저 굽거나 pattern 에 .sim 파일 패턴을 주세요."
+                f"No Dynamics ROP bakes {net.path()}, so the pattern is unknown. Bake with "
+                f"write_sim_cache first, or pass a .sim file pattern as pattern."
             )
         pattern = rops[0].parm("dopoutput").unexpandedString()
     files = _written(pattern)
     if not files:
         raise ValueError(
-            f"{pattern} 에 맞는 .sim 파일이 없습니다. 백그라운드로 굽는 중이면 job_status 로 "
-            f"끝났는지 보고, 아니면 sim_cache_status 로 경로를 확인하세요."
+            f"No .sim files match {pattern}. If a background bake is running, check job_status "
+            f"for completion; otherwise verify the path with sim_cache_status."
         )
 
     if node is None:
@@ -269,7 +269,7 @@ def load_sim_cache(
         upstream = output.inputs() if output is not None else ()
         tail = upstream[0] if upstream and upstream[0] is not None else None
         if tail is None:
-            raise ValueError(f"{net.path()} 의 출력에 입력이 없습니다. 시뮬 체인을 먼저 만드세요.")
+            raise ValueError(f"The output of {net.path()} has no input. Build the sim chain first.")
         node = create_in(net, "file", CACHE_NODE, comment)
         node.setFirstInput(tail)
         output.setInput(0, node)
@@ -288,33 +288,33 @@ def load_sim_cache(
         "files_on_disk": len(files),
         "created": created,
         "next_steps": [
-            f"step_simulation('{net.path()}', 3) 로 캐시에서 읽히는지 봅니다 — 쿡 시간이 짧아야 합니다",
-            f"다시 풀려면 load_sim_cache('{net.path()}', '<comment>', enable=False)",
+            f"Check it reads from the cache with step_simulation('{net.path()}', 3) - cook times should be short",
+            f"To solve again, call load_sim_cache('{net.path()}', '<comment>', enable=False)",
         ],
     }
 
 
 @tool()
 def sim_cache_status(dopnet: str, start: int | None = None, end: int | None = None) -> dict[str, Any]:
-    """이 시뮬의 캐시 상태 — 메모리 캐시, Dynamics ROP 출력, File DOP 의 .sim 파일.
+    """Cache status of this simulation: memory cache, Dynamics ROP output, and File DOP .sim files.
 
-    - **메모리 캐시**: dopnet 의 cacheenabled / cachemaxsize / cachetodisk 와 지금
-      쓰는 바이트. 상한에 닿으면 앞 프레임부터 버려진다.
-    - **디스크 캐시**: 이 dopnet 을 굽는 /out 의 Dynamics ROP 과 dopnet 안 File DOP 이
-      가리키는 패턴에서 프레임 변수를 와일드카드로 바꿔 디렉토리를 훑는다. `$SF` 가
-      시뮬 프레임이라 파일 이름을 계산해 맞히지 않는다(실측).
+    - **Memory cache**: the dopnet's cacheenabled / cachemaxsize / cachetodisk and the
+      bytes in use. At the limit, the earliest frames are dropped first.
+    - **Disk cache**: takes the patterns of the /out Dynamics ROP that bakes this dopnet
+      and of File DOPs inside it, replaces frame variables with wildcards, and scans the
+      directory. `$SF` is the simulation frame, so file names are not computed.
 
     Args:
-        dopnet: DOP 네트워크 경로.
-        start: 확인할 시작 프레임. 생략하면 플레이바 시작.
-        end: 확인할 끝 프레임. 생략하면 플레이바 끝.
+        dopnet: DOP network path.
+        start: First frame to check. Omit for the playbar start.
+        end: Last frame to check. Omit for the playbar end.
     """
     net = require_dopnet(dopnet)
     playbar = [int(v) for v in hou.playbar.frameRange()]
     first = playbar[0] if start is None else start
     last = playbar[1] if end is None else end
     if last < first:
-        raise ValueError(f"end({last}) 가 start({first}) 보다 앞섭니다.")
+        raise ValueError(f"end ({last}) is before start ({first}).")
 
     memory: dict[str, Any] = {
         "enabled": bool(net.evalParm("cacheenabled")),
@@ -359,8 +359,8 @@ def sim_cache_status(dopnet: str, start: int | None = None, end: int | None = No
             entry["rop_range"] = [node.evalParm("f1"), node.evalParm("f2")]
         if len(files) != expected:
             entry["note"] = (
-                f"확인한 범위({first}~{last})는 {expected} 프레임인데 파일은 {len(files)} 개입니다. "
-                f"다른 범위를 구웠거나, 아직 굽는 중이거나(job_status), File DOP 이 서브스텝마다 쓴 것입니다."
+                f"The checked range ({first}-{last}) is {expected} frames but there are {len(files)} files. "
+                f"Either another range was baked, a bake is still running (job_status), or the File DOP wrote per substep."
             )
         disk.append(entry)
 
@@ -371,5 +371,5 @@ def sim_cache_status(dopnet: str, start: int | None = None, end: int | None = No
         "disk_caches": disk,
     }
     if not disk:
-        result["hint"] = f"{net.path()} 에는 디스크 캐시가 없습니다. write_sim_cache 로 구우면 생깁니다."
+        result["hint"] = f"{net.path()} has no disk cache. Bake one with write_sim_cache."
     return result

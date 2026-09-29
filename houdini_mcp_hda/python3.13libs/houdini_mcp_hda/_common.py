@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Helpers shared across the whole pack; no tools here.
 
 네 가지를 모아 뒀다.
 
@@ -60,8 +60,8 @@ def require_definition(target: str) -> hou.HDADefinition:
     """
     if not target or not target.strip():
         raise ValueError(
-            "target 이 비어 있습니다. HDA 인스턴스의 노드 경로(/obj/geo1/brick_maker) "
-            "나 노드 타입 이름(Sop/ns::brick_maker::1.0)을 주세요."
+            "target is empty. Pass an HDA instance node path (/obj/geo1/brick_maker) "
+            "or a node type name (Sop/ns::brick_maker::1.0)."
         )
     target = target.strip()
 
@@ -69,14 +69,14 @@ def require_definition(target: str) -> hou.HDADefinition:
         node = hou.node(target)
         if node is None:
             raise ValueError(
-                f"그런 노드가 없습니다: {target}. "
-                f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+                f"No such node: {target}. "
+                f"Check the parent network with list_children first."
             )
         definition = node.type().definition()
         if definition is None:
             raise ValueError(
-                f"{target} 는 {node.type().name()} 타입이라 HDA 가 아닙니다. "
-                f"디지털 에셋 인스턴스의 경로를 주거나, create_hda 로 먼저 구우세요."
+                f"{target} is a {node.type().name()} node, not an HDA. "
+                f"Pass the path of a digital asset instance, or bake one first with create_hda."
             )
         return definition
 
@@ -84,8 +84,8 @@ def require_definition(target: str) -> hou.HDADefinition:
     definition = node_type.definition()
     if definition is None:
         raise ValueError(
-            f"{node_type.name()} 는 HDA 가 아니라 내장 노드 타입입니다. "
-            f"list_installed_hdas 로 설치된 에셋 목록을 확인하세요."
+            f"{node_type.name()} is a built-in node type, not an HDA. "
+            f"List installed assets with list_installed_hdas."
         )
     return definition
 
@@ -102,8 +102,8 @@ def resolve_node_type(name: str) -> hou.NodeType:
         types = categories[head].nodeTypes()
         if tail not in types:
             raise ValueError(
-                f"{head} 카테고리에 {tail!r} 노드 타입이 없습니다. "
-                f"list_installed_hdas 로 설치된 에셋 이름을 확인하세요."
+                f"No node type {tail!r} in category {head}. "
+                f"Check installed asset names with list_installed_hdas."
             )
         return types[tail]
 
@@ -115,14 +115,14 @@ def resolve_node_type(name: str) -> hou.NodeType:
     ]
     if not found:
         raise ValueError(
-            f"그런 노드 타입이 없습니다: {name!r}. "
-            f"카테고리를 붙여 보세요(Sop/{name}). 설치된 에셋은 "
-            f"list_installed_hdas 로 확인합니다."
+            f"No such node type: {name!r}. "
+            f"Try prefixing the category (Sop/{name}). List installed assets "
+            f"with list_installed_hdas."
         )
     if len(found) > 1:
         where = ", ".join(f"{t.category().name()}/{t.name()}" for t in found)
         raise ValueError(
-            f"{name!r} 이 여러 카테고리에 있습니다. 카테고리를 붙여 주세요: {where}"
+            f"{name!r} exists in several categories. Prefix the category: {where}"
         )
     return found[0]
 
@@ -132,8 +132,8 @@ def require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No such node: {path}. "
+            f"Check the parent network with list_children first."
         )
     return node
 
@@ -144,8 +144,8 @@ def require_hda_instance(path: str) -> tuple[hou.Node, hou.HDADefinition]:
     definition = node.type().definition()
     if definition is None:
         raise ValueError(
-            f"{path} 는 {node.type().name()} 타입이라 HDA 가 아닙니다. "
-            f"디지털 에셋 인스턴스의 경로를 주거나 create_hda 로 먼저 구우세요."
+            f"{path} is a {node.type().name()} node, not an HDA. "
+            f"Pass the path of a digital asset instance, or bake one first with create_hda."
         )
     return node, definition
 
@@ -164,13 +164,13 @@ def compose_type_name(
     """성분으로 전체 타입 이름을 만든다. 문자열을 이어 붙이지 않는다."""
     if not name or not name.strip():
         raise ValueError(
-            "name 이 비어 있습니다. 에셋이 무엇을 하는지 드러나는 이름을 주세요. "
-            "brick_maker, merlon_array 처럼."
+            "name is empty. Give a name that shows what the asset does, "
+            "like brick_maker or merlon_array."
         )
     if "::" in name:
         raise ValueError(
-            f"name 에 `::` 를 넣지 마세요: {name!r}. "
-            f"namespace 와 version 을 따로 주면 여기서 조립합니다."
+            f"Do not put `::` in name: {name!r}. "
+            f"Pass namespace and version separately; they are assembled for you."
         )
     return hou.hda.fullNodeTypeNameFromComponents(
         "", (namespace or "").strip(), name.strip(), (version or "").strip()
@@ -194,15 +194,15 @@ def persist(definition: hou.HDADefinition, template_node: hou.Node | None = None
     path = definition.libraryFilePath()
     if not definition.isInstalled():
         raise ValueError(
-            f"{definition.nodeTypeName()} 정의가 설치돼 있지 않아 저장하면 섹션이 "
-            f"사라집니다. install_hda 로 {path} 를 먼저 설치하세요."
+            f"Definition {definition.nodeTypeName()} is not installed; saving would "
+            f"drop its sections. Install {path} first with install_hda."
         )
     try:
         definition.save(path, template_node=template_node, create_backup=False)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{path} 에 정의를 저장하지 못했습니다: {exc} "
-            f"파일이 읽기 전용인지, 디렉토리가 있는지 확인하세요."
+            f"Could not save the definition to {path}: {exc} "
+            f"Check that the file is not read-only and the directory exists."
         ) from exc
     return path
 
@@ -210,15 +210,15 @@ def persist(definition: hou.HDADefinition, template_node: hou.Node | None = None
 def require_hda_file(file_path: str, must_exist: bool = True) -> Path:
     """.hda 파일 경로를 Path 로. 문자열을 손으로 조립하지 않는다."""
     if not file_path or not file_path.strip():
-        raise ValueError("file_path 가 비어 있습니다. .hda 파일 경로를 주세요.")
+        raise ValueError("file_path is empty. Pass an .hda file path.")
     if not must_exist:
         # 쓸 자리다. 풀리지 않는 변수가 있으면 엉뚱한 곳에 에셋을 굽는다.
         paths.require_resolved(file_path)
     path = paths.to_path(file_path)
     if must_exist and not path.is_file():
         raise ValueError(
-            f"그런 파일이 없습니다: {path}. "
-            f"경로를 확인하거나 create_hda 로 먼저 에셋을 구우세요."
+            f"No such file: {path}. "
+            f"Check the path, or bake the asset first with create_hda."
         )
     return path
 
@@ -226,12 +226,12 @@ def require_hda_file(file_path: str, must_exist: bool = True) -> Path:
 def require_directory(directory: str, must_exist: bool = True) -> Path:
     """디렉토리 경로를 Path 로."""
     if not directory or not directory.strip():
-        raise ValueError("directory 가 비어 있습니다. 디렉토리 경로를 주세요.")
+        raise ValueError("directory is empty. Pass a directory path.")
     path = paths.to_path(directory)
     if must_exist and not path.is_dir():
         raise ValueError(
-            f"그런 디렉토리가 없습니다: {path}. "
-            f"expand_hda 로 먼저 펼쳤는지 확인하세요."
+            f"No such directory: {path}. "
+            f"Check that you expanded it first with expand_hda."
         )
     return path
 
@@ -356,13 +356,13 @@ def make_container(category: str) -> tuple[hou.Node, hou.Node | None]:
     """
     if category not in CONTAINERS:
         raise ValueError(
-            f"{category} 카테고리의 에셋은 인스턴스화 검증을 할 수 없습니다. "
-            f"할 수 있는 것: {', '.join(sorted(CONTAINERS))}"
+            f"Assets in category {category} cannot be validated by instantiation. "
+            f"Supported categories: {', '.join(sorted(CONTAINERS))}"
         )
     root_path, container_type = CONTAINERS[category]
     root = hou.node(root_path)
     if root is None:
-        raise ValueError(f"{root_path} 네트워크를 찾지 못했습니다.")
+        raise ValueError(f"Network {root_path} not found.")
     if container_type is None:
         return root, None
     container = root.createNode(container_type, node_name=f"{TEMP_PREFIX}_{category.lower()}")
@@ -378,6 +378,6 @@ def set_comment(node: hou.Node, comment: str) -> None:
 def require_comment(comment: str) -> None:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 에셋이 무엇을 하는지 영어로 적어 주세요. "
-            "Builds one crenellated wall segment 처럼 구체적으로."
+            "comment is empty. Say what this asset does, in English and specifically "
+            "(e.g. 'Builds one crenellated wall segment')."
         )

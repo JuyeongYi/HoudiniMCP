@@ -1,4 +1,4 @@
-"""TypeSafe(System One) 호출 게이트와 공통 헬퍼. 툴은 없다.
+"""TypeSafe (System One) call gate and shared helpers (no tools).
 
 이 팩만 외부 API 를 쓴다. 그래서 두 가지를 꼭 지킨다.
 
@@ -43,10 +43,10 @@ ENV_VERBOSE = "HOUDINI_MCP_TYPESAFE_VERBOSE"
 """1 이면 그 로그를 그대로 둔다. 통신을 들여다봐야 할 때만 쓴다."""
 
 SETUP = (
-    f"{ENV_ENABLE}=1 과 {ENV_KEY} 를 Houdini 환경에 넣고 다시 띄우세요. "
-    f"packages/houdini_mcp_jev_judge.json.example 를 packages/houdini_mcp_jev_judge.json 으로 복사해 키를 "
-    f"적으면 됩니다(그 파일은 git 에 올라가지 않습니다). 키는 console.typesafe.ai "
-    f"에서 만듭니다."
+    f"Set {ENV_ENABLE}=1 and {ENV_KEY} in the Houdini environment and restart Houdini. "
+    f"Copy packages/houdini_mcp_jev_judge.json.example to packages/houdini_mcp_jev_judge.json "
+    f"and fill in the key (that file is not committed to git). Create a key at "
+    f"console.typesafe.ai."
 )
 
 
@@ -76,15 +76,15 @@ def enabled() -> bool:
 def require_client() -> Any:
     """설정과 SDK 를 확인하고 클라이언트 클래스를 돌려준다."""
     if not enabled():
-        raise ValueError(f"TypeSafe 판정이 꺼져 있습니다. {SETUP}")
+        raise ValueError(f"TypeSafe judgment is disabled. {SETUP}")
     if not os.environ.get(ENV_KEY, "").strip():
-        raise ValueError(f"{ENV_KEY} 가 비어 있습니다. {SETUP}")
+        raise ValueError(f"{ENV_KEY} is empty. {SETUP}")
     try:
         import typesafe_sdk
     except ImportError as exc:
         raise ValueError(
-            f"typesafe-sdk 가 Houdini 의 파이썬에 없습니다 ({exc}). "
-            f'"$HFS/bin/hython" -m pip install typesafe-sdk 로 설치하세요.'
+            f"typesafe-sdk is not installed in Houdini's Python ({exc}). "
+            f'Install it with "$HFS/bin/hython" -m pip install typesafe-sdk.'
         ) from exc
     quiet_http_logs()
     return typesafe_sdk
@@ -112,8 +112,8 @@ def ask(state: Any, questions: dict[str, Any], model: str | None = None) -> dict
             response = client.system_one(state=state, questions=questions)
     except Exception as exc:  # noqa: BLE001 - SDK 예외 종류가 많다. 메시지를 그대로 전한다
         raise ValueError(
-            f"TypeSafe 호출이 실패했습니다: {type(exc).__name__}: {exc}. "
-            f"키와 네트워크를 확인하세요."
+            f"TypeSafe call failed: {type(exc).__name__}: {exc}. "
+            f"Check the API key and the network."
         ) from exc
     answers = {key: _answer_dict(value) for key, value in response.answers.items()}
     usage = getattr(response, "usage", None)

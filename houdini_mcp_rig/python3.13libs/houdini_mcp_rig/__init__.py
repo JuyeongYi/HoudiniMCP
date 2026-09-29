@@ -1,4 +1,4 @@
-"""리깅 툴 팩 — 스켈레톤 · 스킨 웨이트 · APEX 리그 그래프 · 캐릭터 FBX · 모션 · 리타깃 · 리그 검증.
+"""Rigging tools: skeletons, skin weights, APEX rig graphs, character FBX, motion clips, retargeting, rig validation.
 
     skeleton   조인트를 만들고 계층을 읽고 포즈를 건다(kinefx::rigpose)
     skin       스킨 웨이트를 만들고 numpy 로 분석하고 고치고 디폼한다

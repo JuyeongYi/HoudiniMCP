@@ -154,7 +154,7 @@ class AdapterLogTest(unittest.TestCase):
 
     def test_failed_records_original_error_type(self) -> None:
         def boom(**_kwargs):
-            raise ValueError("'t' 은 벡터 파라미터입니다")
+            raise ValueError("'t' is a vector parameter")
 
         with _LogDir() as log:
             with self.assertRaises(ValueError):
@@ -197,8 +197,8 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify("Unknown tool: judge_render"), (REASON_UNKNOWN, []))
 
     def test_adapter_tool_error_is_not_a_rejection(self) -> None:
-        self.assertIsNone(classify("Error executing tool set_parms: ValueError: 't' 은 벡터 파라미터입니다"))
-        self.assertIsNone(classify("Error executing tool run_python: MainThreadTimeout: 메인 스레드가 120.0초 안에"))
+        self.assertIsNone(classify("Error executing tool set_parms: ValueError: 't' is a vector parameter"))
+        self.assertIsNone(classify("Error executing tool run_python: MainThreadTimeout: Houdini's main thread did not run 'x' within 120.0 s"))
 
 
 class ObserverTest(unittest.TestCase):

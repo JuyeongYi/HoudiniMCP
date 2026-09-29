@@ -114,11 +114,11 @@ class JudgeGateTest(unittest.TestCase):
 
     def test_question_shape_validated(self) -> None:
         """틀린 질문 모양은 네트워크로 나가기 전에 걸리고, 어느 툴을 쓸지 알려 준다."""
-        self.assertIn("질문", self.result["empty_question_rejected"])
+        self.assertIn("question", self.result["empty_question_rejected"])
         self.assertIn("16", self.result["too_many_questions_rejected"])
         self.assertIn("ask_noul", self.result["single_option_rejected"])
         self.assertIn("ask_choice", self.result["single_level_rejected"])
-        self.assertIn("설명", self.result["unexplained_option_rejected"])
+        self.assertIn("description", self.result["unexplained_option_rejected"])
 
 
 if __name__ == "__main__":

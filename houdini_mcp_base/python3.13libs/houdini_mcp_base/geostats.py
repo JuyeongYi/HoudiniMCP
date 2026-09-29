@@ -1,4 +1,4 @@
-"""지오메트리 분석 - 분포 통계, 그룹 멤버, 프림 인트린식, 시간에 따른 추이.
+"""Geometry analysis: attribute distribution stats, group members, prim intrinsics, change over time.
 
 geometry 모듈이 "몇 개, 어디, 무엇이 있나" 를 본다면 여기는 "어떻게 퍼져 있나,
 시간에 따라 어떻게 변하나" 를 본다. SOP 전용이 아니라 SOP 결과가 있는 모든 곳
@@ -62,8 +62,8 @@ def _find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
         existing = [a.name() for a in getattr(geo, f"{owner}Attribs")()]
     if attrib is None:
         raise ValueError(
-            f"{owner} 어트리뷰트 {name!r} 가 없습니다. 이 지오메트리의 {owner} 어트리뷰트: "
-            f"{', '.join(existing) or '(없음)'}. list_attributes 로 전체를 보세요."
+            f"No {owner} attribute {name!r}. {owner} attributes on this geometry: "
+            f"{', '.join(existing) or '(none)'}. Use list_attributes to see all of them."
         )
     return attrib
 
@@ -73,7 +73,7 @@ def _array(geo: hou.Geometry, owner: str, attrib: hou.Attrib) -> numpy.ndarray:
     data_type = attrib.dataType()
     name = attrib.name()
     if attrib.isArrayType():
-        raise ValueError(f"{name!r} 는 배열 어트리뷰트라 분포를 낼 수 없습니다. attribute_values 로 보세요.")
+        raise ValueError(f"{name!r} is an array attribute, so no distribution can be computed. Use attribute_values.")
     if data_type == hou.attribData.Float:
         raw = getattr(geo, _BULK[owner][1])(name, hou.numericData.Float32)
         array = numpy.frombuffer(raw, dtype=numpy.float32)
@@ -82,8 +82,8 @@ def _array(geo: hou.Geometry, owner: str, attrib: hou.Attrib) -> numpy.ndarray:
         array = numpy.frombuffer(raw, dtype=numpy.int32)
     else:
         raise ValueError(
-            f"{name!r} 는 {str(data_type).rsplit('.', 1)[-1]} 어트리뷰트라 통계를 낼 수 "
-            f"없습니다. 수치(Float/Int) 어트리뷰트를 주세요. 문자열 값은 attribute_values 로 봅니다."
+            f"{name!r} is a {str(data_type).rsplit('.', 1)[-1]} attribute, so no statistics can be "
+            f"computed. Pass a numeric (Float/Int) attribute. Read string values with attribute_values."
         )
     size = attrib.size()
     return array.reshape(-1, max(size, 1))
@@ -149,21 +149,21 @@ def attrib_stats(
     output: int = 0,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """어트리뷰트 전체의 분포를 통계로 돌려준다. min/max/mean/std, 분위수, 히스토그램, NaN 수.
+    """Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count.
 
-    성분이 여럿인 어트리뷰트(P, N, Cd, v)는 크기(L2 노름) 통계도 함께 낸다. 값 몇 개를
-    직접 보려면 attribute_values 를 쓴다.
+    Multi-component attributes (P, N, Cd, v) also get statistics of their magnitude (L2 norm).
+    To look at a few raw values use attribute_values.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        name: 어트리뷰트 이름. 예: P, N, Cd, pscale, v
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        name: Attribute name. E.g. P, N, Cd, pscale, v
         owner: point / prim / vertex / detail.
-        bins: 히스토그램 구간 수. 최대 64.
-        output: 읽을 출력 포트 번호. 기본 0. RBD 솔버의 제약처럼 1번 출력에 있는 것을 볼 때.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        bins: Number of histogram bins. Max 64.
+        output: Output port to read. Default 0. Use 1 for data on the second output, e.g. an RBD solver's constraints.
+        frame: Cook and read this frame. Default: current frame.
     """
     if not 1 <= bins <= MAX_BINS:
-        raise ValueError(f"bins 는 1 이상 {MAX_BINS} 이하여야 합니다: {bins}")
+        raise ValueError(f"bins must be between 1 and {MAX_BINS}: {bins}")
     node, geo = resolve_geometry(path, output, frame)
     attrib = _find_attrib(geo, owner, name)
     base = {
@@ -215,22 +215,22 @@ def group_members(
     output: int = 0,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """그룹에 무엇이 들었는지 돌려준다. 연속된 번호는 "12-340" 처럼 범위로 접는다.
+    """List a group's members. Consecutive indices are folded into ranges like "12-340".
 
-    그룹 이름과 멤버 수만 보려면 list_groups 가 가볍다.
+    To see only group names and member counts, list_groups is lighter.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        group_name: 그룹 이름.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        group_name: Group name.
         group_type: point / prim / edge / vertex.
-        max_ranges: 돌려줄 범위 개수 상한. 최대 100.
-        output: 읽을 출력 포트 번호. 기본 0.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        max_ranges: Max number of ranges returned. Max 100.
+        output: Output port to read. Default 0.
+        frame: Cook and read this frame. Default: current frame.
     """
     if group_type not in _GROUP_TYPES:
-        raise ValueError(f"group_type 은 {', '.join(_GROUP_TYPES)} 중 하나입니다: {group_type!r}")
+        raise ValueError(f"group_type must be one of {', '.join(_GROUP_TYPES)}: {group_type!r}")
     if not 1 <= max_ranges <= MAX_RANGES:
-        raise ValueError(f"max_ranges 는 1 이상 {MAX_RANGES} 이하여야 합니다: {max_ranges}")
+        raise ValueError(f"max_ranges must be between 1 and {MAX_RANGES}: {max_ranges}")
 
     _node, geo = resolve_geometry(path, output, frame)
     list_attr, find_attr = _GROUP_TYPES[group_type]
@@ -241,10 +241,10 @@ def group_members(
             kind for kind, (_l, finder) in _GROUP_TYPES.items()
             if kind != group_type and getattr(geo, finder)(group_name) is not None
         ]
-        hint = f" {', '.join(others)} 그룹으로는 있습니다 - group_type 을 바꾸세요." if others else ""
+        hint = f" It exists as a {', '.join(others)} group - change group_type." if others else ""
         raise ValueError(
-            f"{path} 에 {group_type} 그룹 {group_name!r} 가 없습니다.{hint} "
-            f"있는 {group_type} 그룹: {', '.join(available) or '(없음)'}"
+            f"{path} has no {group_type} group {group_name!r}.{hint} "
+            f"Available {group_type} groups: {', '.join(available) or '(none)'}"
         )
 
     if group_type == "edge":
@@ -285,24 +285,24 @@ def prim_intrinsics(
     output: int = 0,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """프리미티브의 인트린식을 읽는다 - 면적, 부피, 패킹된 지오메트리의 트랜스폼 같은 것.
+    """Read a primitive's intrinsics: area, volume, packed-geometry transform and the like.
 
-    인트린식은 어트리뷰트가 아니라 프림 자체가 들고 있는 값이다(measuredarea,
-    measuredvolume, packedfulltransform, typename ...). 어트리뷰트 목록만 봐서는 보이지 않는다.
+    Intrinsics are values the primitive itself holds, not attributes (measuredarea,
+    measuredvolume, packedfulltransform, typename ...), so list_attributes does not show them.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        prim_number: 볼 프리미티브 번호.
-        names: 읽을 인트린식 이름들. 생략하면 전부(최대 60개).
-        output: 읽을 출력 포트 번호. 기본 0.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        prim_number: Index of the primitive to inspect.
+        names: Intrinsic names to read. Default: all (up to 60).
+        output: Output port to read. Default 0.
+        frame: Cook and read this frame. Default: current frame.
     """
     _node, geo = resolve_geometry(path, output, frame)
     count = geo.primCount()
     if not 0 <= prim_number < count:
         raise ValueError(
-            f"prim_number {prim_number} 가 범위를 벗어났습니다. {path} 의 프리미티브는 {count}개입니다"
-            + (f" (0 ~ {count - 1})." if count else ".")
+            f"prim_number {prim_number} is out of range. {path} has {count} primitives"
+            + (f" (valid 0 to {count - 1})." if count else ".")
         )
     prim = geo.prim(prim_number)
     available = list(prim.intrinsicNames())
@@ -317,7 +317,7 @@ def prim_intrinsics(
         try:
             values[key] = jsonable(prim.intrinsicValue(key))
         except hou.Error as exc:
-            values[key] = f"<읽지 못함: {exc}>"
+            values[key] = f"<unreadable: {exc}>"
 
     result: dict[str, Any] = {
         "path": path,
@@ -388,26 +388,26 @@ def geometry_over_time(
     attribs: list[str] | None = None,
     output: int = 0,
 ) -> dict[str, Any]:
-    """여러 프레임에서 요소 수·바운딩 박스·어트리뷰트 범위·NaN 추이를 한 번에 본다.
+    """Track element counts, bounding box, attribute ranges and NaNs across several frames at once.
 
-    애니메이션이나 SOP 레벨 시뮬레이션 결과가 시간에 따라 제대로 가는지 수치로 볼 때
-    쓴다 - 점 수가 갑자기 늘거나, 바운딩 박스가 폭발하거나, 속도(v)에 NaN 이 생기는
-    프레임을 찾는다. 사용자의 현재 프레임은 바꾸지 않는다. 시뮬은 앞 프레임부터 계산
-    되므로 처음에는 오래 걸린다. 눈으로는 viewport_sequence 로 본다.
+    Use it to check numerically that an animation or SOP-level simulation behaves over time:
+    it flags frames where the point count jumps, the bounding box explodes, or velocity (v)
+    gets NaNs. The user's current frame is not changed. Simulations cook from the earlier
+    frames, so the first call can be slow. To look at it visually use viewport_sequence.
 
-    어트리뷰트는 포인트 먼저, 없으면 프림에서 찾는다. 벡터는 크기(L2)로 줄인다.
-    볼륨 프림이 있으면 앞의 4개의 값 범위도 준다.
+    Attributes are looked up on points first, then on primitives. Vectors are reduced to
+    their magnitude (L2). If volume primitives exist, the value ranges of the first 4 are included.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        frames: 볼 프레임들. 최대 48개. 예: [1, 12, 24, 48]
-        attribs: 범위를 볼 어트리뷰트. 기본 ["v"](있으면). 예: ["v", "pscale", "density"]
-        output: 읽을 출력 포트 번호. 기본 0.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        frames: Frames to inspect. Max 48. E.g. [1, 12, 24, 48]
+        attribs: Attributes whose ranges to report. Default ["v"] (if present). E.g. ["v", "pscale", "density"]
+        output: Output port to read. Default 0.
     """
     if not frames:
-        raise ValueError("frames 가 비어 있습니다. 예: [1, 12, 24]")
+        raise ValueError("frames is empty. E.g. [1, 12, 24]")
     if len(frames) > MAX_FRAMES:
-        raise ValueError(f"프레임이 {len(frames)}개입니다. 최대 {MAX_FRAMES}개로 간격을 넓혀 고르세요.")
+        raise ValueError(f"{len(frames)} frames given. Max is {MAX_FRAMES}; pick frames at a wider interval.")
     wanted = list(attribs) if attribs is not None else ["v"]
     rows = []
     for frame in frames:
@@ -417,18 +417,18 @@ def geometry_over_time(
     flags: list[str] = []
     for previous, current in zip(rows, rows[1:]):
         if previous["points"] and current["points"] > previous["points"] * 4:
-            flags.append(f"프레임 {current['frame']:g} 에서 점 수가 {previous['points']} -> {current['points']} 로 급증")
+            flags.append(f"Frame {current['frame']:g}: point count jumped {previous['points']} -> {current['points']}")
         size_prev = previous["bbox"]["size"]
         size_now = current["bbox"]["size"]
         if size_prev and size_now and max(size_prev) > 0 and max(size_now) > max(size_prev) * 10:
-            flags.append(f"프레임 {current['frame']:g} 에서 바운딩 박스가 10배 넘게 커짐(폭발 의심)")
+            flags.append(f"Frame {current['frame']:g}: bounding box grew more than 10x (possible explosion)")
     for row in rows:
         for name in wanted:
             value = row.get(name)
             if isinstance(value, dict) and value.get("nan"):
-                flags.append(f"프레임 {row['frame']:g} 의 {name} 에 NaN {value['nan']}개")
+                flags.append(f"Frame {row['frame']:g}: {name} has {value['nan']} NaN values")
             if isinstance(value, dict) and value.get("max") is not None and not math.isfinite(value["max"]):
-                flags.append(f"프레임 {row['frame']:g} 의 {name} 에 무한대 값")
+                flags.append(f"Frame {row['frame']:g}: {name} has infinite values")
     return {
         "path": path,
         "read_from": node.path(),

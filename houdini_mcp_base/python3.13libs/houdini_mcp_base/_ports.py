@@ -1,4 +1,4 @@
-"""노드 입출력 포트 - 이름·라벨·데이터 타입·연결을 한 모양으로 읽고, 이름으로 번호를 푼다. 툴이 아니다.
+"""Node input/output ports: reads name, label, data type and connections in one shape and resolves names to indexes. Not a tool module.
 
 node_info / node_type_info / network_graph / connect_nodes / disconnect_input 이 함께 쓴다.
 포트는 네트워크 종류를 가리지 않는다. 데이터 타입은 VOP·COP(Copernicus) 노드에만 있다
@@ -104,12 +104,12 @@ def ports(node: hou.Node, connections: bool = True) -> dict[str, Any]:
 
     result: dict[str, Any] = {"typed": typed, "inputs": inputs, "outputs": outputs}
     if count > MAX_PORTS or len(out_names) > MAX_PORTS:
-        result["truncated"] = f"포트가 {MAX_PORTS}개를 넘어 앞의 {MAX_PORTS}개만 실었습니다."
+        result["truncated"] = f"More than {MAX_PORTS} ports; only the first {MAX_PORTS} are listed."
     if not typed and node.type().category().name() == "Cop":
         result["note"] = (
-            f"{node.type().name()} 는 Cop 카테고리지만 이미지 COP 이 아니라 {type(node).__name__} 입니다"
-            f"(copnet 안에 두는 ROP 등). 타입이 붙은 이미지 포트가 없어 data_type 이 없습니다. "
-            f"COP 결과를 파일로 굽는 것은 houdini_mcp_cop 의 export_cop_layers 를 쓰세요."
+            f"{node.type().name()} is in the Cop category but is a {type(node).__name__}, not an image COP "
+            f"(e.g. a ROP placed in a copnet). It has no typed image ports, so no data_type. "
+            f"To bake COP results to files use export_cop_layers (cop package)."
         )
     return result
 
@@ -118,7 +118,7 @@ def resolve_input(node: hou.Node, port: int | str) -> int:
     """입력 번호나 이름(또는 라벨)을 번호로. 없으면 무엇이 있는지 알려 준다."""
     if isinstance(port, int):
         if port < 0:
-            raise ValueError(f"입력 번호는 0 이상이어야 합니다: {port}")
+            raise ValueError(f"Input index must be 0 or greater: {port}")
         return port
     if isinstance(port, str) and port.strip().lstrip("-").isdigit():
         return resolve_input(node, int(port))
@@ -131,11 +131,11 @@ def resolve_input(node: hou.Node, port: int | str) -> int:
         if label.lower() == lowered:
             return index
     close = [n for n in names if lowered in n.lower()][:8]
-    hint = f" 비슷한 것: {', '.join(close)}." if close else ""
+    hint = f" Similar: {', '.join(close)}." if close else ""
     raise ValueError(
-        f"{node.path()} 에 {port!r} 이라는 입력이 없습니다.{hint} "
-        f"있는 입력: {', '.join(names[:MAX_PORTS]) or '(없음)'}. "
-        f"node_info(path={node.path()!r}) 의 ports 로 이름·타입을 먼저 보세요."
+        f"{node.path()} has no input named {port!r}.{hint} "
+        f"Available inputs: {', '.join(names[:MAX_PORTS]) or '(none)'}. "
+        f"Check names and types with `ports` in node_info(path={node.path()!r})."
     )
 
 
@@ -143,7 +143,7 @@ def resolve_output(node: hou.Node, port: int | str) -> int:
     """출력 번호나 이름(또는 라벨)을 번호로."""
     if isinstance(port, int):
         if port < 0:
-            raise ValueError(f"출력 번호는 0 이상이어야 합니다: {port}")
+            raise ValueError(f"Output index must be 0 or greater: {port}")
         return port
     if isinstance(port, str) and port.strip().lstrip("-").isdigit():
         return resolve_output(node, int(port))
@@ -156,8 +156,8 @@ def resolve_output(node: hou.Node, port: int | str) -> int:
         if label.lower() == lowered:
             return index
     raise ValueError(
-        f"{node.path()} 에 {port!r} 이라는 출력이 없습니다. "
-        f"쓸 수 있는 출력: {', '.join(names) or '(없음)'}. MaterialX 노드는 대개 'out' 이다."
+        f"{node.path()} has no output named {port!r}. "
+        f"Available outputs: {', '.join(names) or '(none)'}. MaterialX nodes usually use 'out'."
     )
 
 
@@ -196,16 +196,16 @@ def mismatch_message(target: hou.Node, to_input: str, source: hou.Node, from_out
     """타입이 맞지 않아 잇지 않았을 때 다음에 무엇을 할지."""
     if target.type().category().name() == "Cop":
         fix = (
-            "source 의 다른 출력 중 타입이 맞는 것을 output_index 로 고르거나(node_info 의 ports), "
-            "사이에 변환 COP(예: idtomono, monotorgb, mono, channelsplit)을 넣으세요."
+            "Pick a source output of a matching type with output_index (see `ports` in node_info), "
+            "or insert a conversion COP between them (e.g. idtomono, monotorgb, mono, channelsplit)."
         )
     else:
         fix = (
-            "타입이 맞는 출력을 고르거나, 사이에 변환 노드(mtlxconvert, mtlxseparate3c, "
-            "mtlxcombine3 등)를 넣으세요."
+            "Pick an output of a matching type, or insert a conversion node between them "
+            "(mtlxconvert, mtlxseparate3c, mtlxcombine3, etc.)."
         )
     return (
-        f"{source.path()} 의 출력 {from_output!r}({check['from_type']}) 는 {target.path()} 의 입력 "
-        f"{to_input!r}({check['to_type']}) 에 이을 수 없습니다 - Houdini 가 변환하지 못하는 조합이라 "
-        f"이으면 쿡 에러가 납니다. 잇지 않았습니다. {fix}"
+        f"Output {from_output!r} ({check['from_type']}) of {source.path()} cannot connect to input "
+        f"{to_input!r} ({check['to_type']}) of {target.path()} - Houdini cannot convert this combination, "
+        f"so it would cook with an error. Not connected. {fix}"
     )

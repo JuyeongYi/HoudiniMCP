@@ -208,7 +208,7 @@ class HdaToolsTest(unittest.TestCase):
         )
 
     def test_validate_hda_notes_missing_required_input(self) -> None:
-        self.assertIn("입력", self.result["validate_no_input_note"])
+        self.assertIn("input", self.result["validate_no_input_note"])
 
     def test_validate_hda_wires_test_input_directly(self) -> None:
         wired = self.result["validate_test_input_wired"]
@@ -250,7 +250,7 @@ class HdaToolsTest(unittest.TestCase):
     def test_collapse_to_subnet_rejects_taken_name(self) -> None:
         message = self.result["collapse_clash_message"]
         self.assertIn("wall_builder", message)
-        self.assertIn("이미", message)
+        self.assertIn("already", message)
 
     def test_promote_parm_relocks_instance(self) -> None:
         self.assertTrue(self.result["promote_relocked"])

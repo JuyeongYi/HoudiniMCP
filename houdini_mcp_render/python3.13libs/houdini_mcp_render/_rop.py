@@ -1,4 +1,4 @@
-"""렌더 ROP 을 만들고 백그라운드 hython 으로 돌리는 헬퍼. 툴은 없다.
+"""Helpers that create render ROPs and run them in a background hython. No tools.
 
 houdini_mcp_base 의 rop 모듈(`ensure_rop` / `set_range` / `launch`)에서 필요한 부분을
 복사해 렌더용으로 고쳤다(팩 독립 원칙). 디스크로 나가는 렌더는 ROP 으로 만든다 -
@@ -87,8 +87,8 @@ def ensure_rop(parent: hou.Node, node_type: str, name: str, comment: str) -> hou
     if existing is not None:
         if existing.type().name() != node_type:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. {node_type} 이 "
-                f"아니라서 다시 쓸 수 없습니다. rop_name 을 다른 것으로 주세요."
+                f"{existing.path()} is a {existing.type().name()}, not a {node_type}, "
+                f"so it cannot be reused. Pass a different rop_name."
             )
         rop = existing
     else:
@@ -114,15 +114,15 @@ def set_range(rop: hou.RopNode, frame_range: list[float] | None) -> tuple[float,
         return current, current, 1.0
     if len(frame_range) > 3:
         raise ValueError(
-            f"frame_range 는 [시작], [시작, 끝] 또는 [시작, 끝, 증가폭] 입니다: {frame_range}"
+            f"frame_range must be [start], [start, end] or [start, end, step]: {frame_range}"
         )
     start = float(frame_range[0])
     end = float(frame_range[1]) if len(frame_range) > 1 else start
     step = float(frame_range[2]) if len(frame_range) > 2 else 1.0
     if end < start:
-        raise ValueError(f"끝 프레임({end:g})이 시작({start:g})보다 앞입니다.")
+        raise ValueError(f"End frame ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"증가폭은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     if trange is not None:
         trange.set(1)
     for parm_name, value in zip(FRAME_PARMS, (start, end, step)):
@@ -174,9 +174,10 @@ def require_saved_scene() -> str:
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
-            "씬을 한 번도 저장하지 않아 백그라운드로 렌더할 수 없습니다. 백그라운드 "
-            "프로세스는 디스크의 씬을 읽고, $HIP 이 어디인지도 씬 경로로 정해집니다. "
-            "save_scene 으로 한 번 저장한 뒤 다시 부르세요."
+            "The scene has never been saved, so it cannot be rendered in the "
+            "background. The background process reads the scene from disk, and $HIP "
+            "is also defined by the scene path. Save it once with save_scene, then "
+            "call again."
         )
     return path
 
@@ -252,8 +253,8 @@ def read_job(job_id: str) -> dict[str, Any]:
             p.stem for p in JOBS_DIR.glob(f"{PACK}-*.json")
         ) if JOBS_DIR.is_dir() else []
         raise ValueError(
-            f"그런 렌더 잡이 없습니다: {job_id}. 이 팩의 잡: {', '.join(known[-10:]) or '없음'}. "
-            f"job_status() 를 인자 없이 부르면 전부 볼 수 있습니다."
+            f"No such render job: {job_id}. Jobs of this pack: {', '.join(known[-10:]) or 'none'}. "
+            f"Call job_status() without arguments to see them all."
         )
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -313,7 +314,7 @@ def launch(
         )
     except OSError as exc:
         handle.close()
-        raise ValueError(f"{hython} 을 띄우지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not launch {hython}: {exc}") from exc
     handle.close()  # 자식이 핸들을 물려받았다. 부모 쪽은 닫는다.
 
     record = {

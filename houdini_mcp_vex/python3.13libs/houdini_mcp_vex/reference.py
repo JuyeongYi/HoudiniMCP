@@ -1,4 +1,4 @@
-"""VEX 언어 자체의 레퍼런스 - 컨텍스트, 전역 변수, 함수 시그니처.
+"""VEX/HScript language reference: contexts, globals, function signatures and docs.
 
 시그니처는 전부 `vcc` 에서 받아온다. 문서를 긁거나 헤더를 파싱하지 않는다.
 vcc 의 `--list-context-json` 이 컨텍스트별로 전역 변수와 함수 시그니처를
@@ -53,15 +53,15 @@ def _doc_brief(doc: helpdocs.FunctionDoc) -> dict[str, Any]:
 
 @tool()
 def list_vex_contexts(context: str | None = None) -> dict[str, Any]:
-    """VEX 컨텍스트 목록. 하나를 지정하면 그 컨텍스트의 전역 변수까지 준다.
+    """List VEX contexts; with one context, also list its global variables.
 
-    컨텍스트는 VEX 코드가 어디서 도는지다. wrangle 스니펫은 전부 cvex 고,
-    셰이더는 surface/displace 같은 것들이다. 전역 변수는 그 컨텍스트가 코드에
-    그냥 넣어 주는 값이라 선언 없이 쓴다.
+    A context is where VEX code runs. Wrangle snippets are all cvex; shaders
+    use surface/displace and the like. Globals are values the context injects
+    into the code, used without declaration.
 
     Args:
-        context: 전역 변수를 볼 컨텍스트. 예: sop, cvex, surface.
-            생략하면 목록만 준다.
+        context: Context whose globals to list, e.g. sop, cvex, surface.
+            Omit to list contexts only.
     """
     known = compiler.contexts()
     by_vcc_name = {_vcc_name(c): c for c in hou.vexContexts()}
@@ -81,8 +81,8 @@ def list_vex_contexts(context: str | None = None) -> dict[str, Any]:
     result: dict[str, Any] = {"contexts": entries, "count": len(entries)}
     if context is None:
         result["hint"] = (
-            "wrangle 스니펫을 검증할 때는 context 를 건드리지 않습니다 - 전부 "
-            "cvex 입니다."
+            "Leave context alone when validating wrangle snippets - they are "
+            "all cvex."
         )
         return result
 
@@ -109,40 +109,38 @@ def vex_function_info(
     context: str | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """VEX 함수를 찾는다. 이름을 알면 name, 목적만 알면 query 로 찾는다.
+    """Look up VEX functions by name or by purpose. Check signatures before writing code.
 
-    이름을 알면(정확하지 않아도 된다) 인자를 몇 개 받는지, 어떤 타입으로
-    오버로드돼 있는지 확인하고 나서 코드를 쓴다. 추측해서 쓰고 컴파일 에러를
-    보는 것보다 빠르다. 이름을 정확히 맞히면 vcc 의 타입 시그니처(정확하지만
-    인자 이름이 없다)와 설치본 도움말의 요약·이름 있는 사용례(`named_usages`,
-    vcc 가 안 주는 정보)를 함께 준다.
+    With name (partial is fine): shows the overloads and argument counts, which
+    is faster than guessing and reading compile errors. An exact name returns
+    the vcc type signatures (accurate, but without argument names) plus the
+    installed help's summary and named usages (`named_usages`, which vcc does
+    not provide).
 
-    이름을 모르고 목적만 안다면 query 를 준다 - 설치본 함수 도움말(요약·태그·
-    그룹·인자 이름)을 뒤진다. 이름 자체가 걸리는 것을 먼저, 그다음 낱말이
-    전부 걸리는 것을, 그다음 일부만 걸리는 것을 준다(순서·구문은 안 본다).
-    정확한 시그니처가 필요하면 찾은 이름으로 다시 name 을 줘서 부른다.
-    (2026-09 정리: 이전엔 이 둘이 `vex_function_info`/`search_vex_functions`
-    로 나뉜 툴이었다. `expression_function_info` 와 같은 모양으로 하나로
-    합쳤다.)
+    With query (purpose only): searches the installed function help (summary,
+    tags, group, argument names). Name matches come first, then entries
+    matching all words, then partial matches (word order and phrasing are
+    ignored). For the exact signature, call again with name set to the found
+    function.
 
     Args:
-        name: 함수 이름. 일부만 줘도 된다. query 대신 준다. 예: "noise", "pcopen", "prim"
-        query: 목적으로 찾을 때. name 대신 준다. 영어 낱말이 가장 잘 걸린다 -
-            도움말이 영어다. 예: "point cloud", "ray intersect", "curl noise".
-        context: name 조회에서는 어느 컨텍스트에서 쓸 수 있는지 볼지 - 생략하면
-            "cvex"(wrangle 스니펫은 전부 이것). 셰이더 소스를 볼 때만 "surface"
-            등으로 바꾼다. query 검색에서는 그 컨텍스트에서 실제로 쓸 수 있는
-            함수만 남긴다 - 생략하면 모든 컨텍스트에서 찾는다(wrangle 은 전부
-            cvex 이므로 보통 생략해도 된다).
-        offset: query 로 찾을 때 결과가 많으면 이어서 볼 시작 위치.
+        name: Function name; partial is fine. Use instead of query. E.g. "noise", "pcopen", "prim".
+        query: Search by purpose. Use instead of name. English words match best
+            because the help is in English. E.g. "point cloud", "ray intersect", "curl noise".
+        context: With name: the context to check availability in; default
+            "cvex" (all wrangle snippets); change to "surface" etc. only for
+            shader source. With query: keeps only functions usable in that
+            context; default searches all contexts (usually leave it unset
+            for wrangles).
+        offset: Start position to continue a query with many results.
     """
     if not (name and name.strip()) and not (query and query.strip()):
         raise ValueError(
-            "name 이나 query 중 하나는 주어야 합니다. 정확한(또는 일부) 이름을 알면 "
-            "name, 목적만 안다면 query 를 쓰세요."
+            "Give either name or query. Use name if you know the (partial) "
+            "name, query if you only know the purpose."
         )
     if offset < 0:
-        raise ValueError(f"offset 은 0 이상이어야 합니다: {offset}")
+        raise ValueError(f"offset must be 0 or greater: {offset}")
 
     docs = helpdocs.vex_docs()
 
@@ -187,14 +185,14 @@ def vex_function_info(
                     "read": spec.get("read", False),
                     "write": spec.get("write", False),
                     "note": (
-                        f"{needle} 은 함수가 아니라 {vcc_context} 컨텍스트의 전역 변수입니다. "
-                        f"선언 없이 그대로 씁니다."
+                        f"{needle} is not a function but a global variable of the {vcc_context} context. "
+                        f"Use it as is, without declaring it."
                     ),
                 }
             raise ValueError(
-                f"{vcc_context} 컨텍스트에 {needle!r} 이 들어간 VEX 함수가 없습니다. "
-                f"이름을 아는데 철자가 다를 수 있으면 list_vex_contexts 로 컨텍스트를 "
-                f"확인하고, 목적만 안다면 vex_function_info(query=...) 로 찾아 보세요."
+                f"No VEX function containing {needle!r} in the {vcc_context} context. "
+                f"If the name may be misspelled, check the context with list_vex_contexts; "
+                f"if you only know the purpose, use vex_function_info(query=...)."
             )
 
         trimmed = matches[:MAX_MATCHES]
@@ -205,14 +203,14 @@ def vex_function_info(
             "match_count": len(matches),
             "matches": [_doc_brief(docs[n]) if n in docs else {"name": n} for n in trimmed],
             "truncated": len(matches) > MAX_MATCHES,
-            "hint": "이름을 정확히 주면 시그니처를 돌려줍니다.",
+            "hint": "Give an exact name to get the signatures.",
         }
 
     assert query is not None
     if not docs:
         raise RuntimeError(
-            "VEX 함수 도움말을 읽지 못했습니다. $HFS/houdini/help/vex.zip 이 "
-            "설치본에 있는지 확인하세요."
+            "Could not read the VEX function help. Check that $HFS/houdini/help/vex.zip "
+            "exists in the installation."
         )
 
     matches = helpdocs.search(docs, query)
@@ -229,7 +227,7 @@ def vex_function_info(
         "offset": offset,
         "results": [_doc_brief(doc) for doc in page],
         "has_more": offset + len(page) < total,
-        "hint": "이름을 찾았으면 vex_function_info(name=...) 로 정확한 시그니처를 보세요.",
+        "hint": "Once you have a name, call vex_function_info(name=...) for the exact signatures.",
     }
 
 
@@ -237,34 +235,34 @@ def vex_function_info(
 def expression_function_info(
     name: str | None = None, query: str | None = None, offset: int = 0
 ) -> dict[str, Any]:
-    """HScript 식 함수를 찾는다. set_expression 등 파라미터 식에서 쓰는 함수다.
+    """Look up HScript expression functions, as used in parameter expressions (e.g. set_expression).
 
-    VEX 함수와는 다른 별도 함수 집합이다 - `ch()`, `centroid()`, `clamp()`
-    처럼 파라미터의 식(HScript expression) 안에서만 쓰인다. wrangle 코드
-    안의 `ch()` 는 이것과 별개다(VEX 의 채널 참조 함수이고, vex_function_info
-    로 찾는다).
+    A separate function set from VEX: `ch()`, `centroid()`, `clamp()` and the
+    like work only inside parameter expressions. `ch()` inside wrangle code is
+    different (VEX's channel reference function; look it up with
+    vex_function_info).
 
-    name 을 정확히 알면 그 함수의 사용법을 주고, 모르면 비슷한 이름을 찾아
-    준다. query 를 주면 이름 대신 목적으로 찾는다.
+    With an exact name, returns its usage; otherwise finds similar names. With
+    query, searches by purpose instead of name.
 
     Args:
-        name: 정확한(또는 부분) 함수 이름. 예: "ch", "centroid", "clamp".
-        query: 목적으로 찾을 때. name 대신 준다. 예: "distance", "random".
-        offset: query 로 찾을 때 결과가 많으면 이어서 볼 시작 위치.
+        name: Exact or partial function name, e.g. "ch", "centroid", "clamp".
+        query: Search by purpose. Use instead of name, e.g. "distance", "random".
+        offset: Start position to continue a query with many results.
     """
     if not (name and name.strip()) and not (query and query.strip()):
         raise ValueError(
-            "name 이나 query 중 하나는 주어야 합니다. 정확한 이름을 알면 name, "
-            "목적만 안다면 query 를 쓰세요."
+            "Give either name or query. Use name if you know the exact name, "
+            "query if you only know the purpose."
         )
     if offset < 0:
-        raise ValueError(f"offset 은 0 이상이어야 합니다: {offset}")
+        raise ValueError(f"offset must be 0 or greater: {offset}")
 
     docs = helpdocs.expression_docs()
     if not docs:
         raise RuntimeError(
-            "HScript 식 함수 도움말을 읽지 못했습니다. "
-            "$HFS/houdini/help/expressions.zip 이 설치본에 있는지 확인하세요."
+            "Could not read the HScript expression function help. "
+            "Check that $HFS/houdini/help/expressions.zip exists in the installation."
         )
 
     if name and name.strip():
@@ -281,8 +279,8 @@ def expression_function_info(
         matches = helpdocs.search(docs, needle)
         if not matches:
             raise ValueError(
-                f"그런 HScript 식 함수가 없습니다: {needle!r}. query 로 목적을 "
-                f"찾아 보세요."
+                f"No such HScript expression function: {needle!r}. Try query to "
+                f"search by purpose."
             )
         trimmed = matches[:MAX_MATCHES]
         return {
@@ -291,7 +289,7 @@ def expression_function_info(
             "match_count": len(matches),
             "matches": [_doc_brief(doc) for doc in trimmed],
             "truncated": len(matches) > MAX_MATCHES,
-            "hint": "이름을 정확히 주면 사용법을 돌려줍니다.",
+            "hint": "Give an exact name to get the usage.",
         }
 
     assert query is not None

@@ -1,4 +1,4 @@
-"""네트워크 전체를 훑어 무슨 일이 벌어지고 있는지 알아내는 툴들.
+"""Scan a whole network: overview, cook chain, expensive nodes, scene snapshots and diffs.
 
 `explain_node` 가 노드 하나를 보는 것이라면 여기는 네트워크를 본다. 노드가
 서른 개쯤 되면 하나씩 물어보는 것으로는 전체 그림이 잡히지 않는다.
@@ -34,7 +34,7 @@ _SNAPSHOTS: dict[str, dict[str, Any]] = {}
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -64,23 +64,23 @@ def _flag(node: hou.Node, getter: str) -> bool:
 
 @tool()
 def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
-    """네트워크가 어떻게 생겼는지 한눈에 본다. 씬을 처음 볼 때 부른다.
+    """Get an overview of a network at a glance. Call it when first looking at a scene.
 
-    다음을 함께 준다.
+    Returns:
 
-      - 노드 수와 타입 분포 - 무엇으로 짜여 있는가
-      - 출력 체인 - 결과(display/render 플래그)까지 실제로 이어지는 노드들
-      - 고아 노드 - 아무 데도 이어지지 않아 결과에 기여하지 않는 것들
-      - 문제 노드 - 에러나 경고가 붙은 것들
+      - node count and type distribution: what the network is made of
+      - output chain: nodes actually connected to the result (display/render flag)
+      - orphan nodes: not connected anywhere, so they do not contribute to the result
+      - problem nodes: those with errors or warnings
 
-    고아 노드가 많으면 시행착오의 잔해가 쌓인 것이다. `delete_unused` 로 지울
-    목록을 먼저 보고(dry_run) 치운다. 고아 판정은 입력 연결만 본다 - Object Merge
-    나 식으로 참조되는 노드도 고아로 나올 수 있으니 node_references(direction='used_by')
-    로 확인한다.
+    Many orphans mean leftovers from trial and error. Review the list with `delete_unused`
+    (dry_run) before removing them. Orphan detection only looks at input wires: nodes
+    referenced by Object Merge or expressions can show up as orphans, so confirm with
+    node_references(direction='used_by').
 
     Args:
-        path: 네트워크 경로. 예: /obj, /obj/castle
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
+        path: Network path. E.g. /obj, /obj/castle
+        depth: How many levels of sub-networks to descend into.
     """
     root = _require(path)
 
@@ -134,29 +134,29 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
     }
     if not outputs and root.children():
         result["note"] = (
-            "display 나 render 플래그가 걸린 노드가 없어 결과가 무엇인지 알 수 "
-            "없습니다. set_flags 로 지정하세요."
+            "No node has the display or render flag, so the result cannot be "
+            "determined. Set it with set_flags."
         )
     if len(nodes) >= MAX_NODES:
         result["truncated"] = (
-            f"노드가 {MAX_NODES}개를 넘어 잘렸습니다. depth 를 줄이거나 하위 "
-            f"경로를 지정해서 다시 부르세요."
+            f"Truncated: more than {MAX_NODES} nodes. Reduce depth or pass a "
+            f"sub-path and call again."
         )
     return result
 
 
 @tool()
 def cook_chain(path: str) -> dict[str, Any]:
-    """이 노드가 나오기까지 무엇이 어떤 순서로 쿡되는지 보여 준다.
+    """Show what cooks, and in what order, to produce this node.
 
-    결과가 이상할 때 어디서부터 잘못됐는지 거슬러 올라가는 데 쓴다. 순서는
-    실제 의존 관계로 만든 것이라, 앞에 있는 노드가 먼저 계산된다.
+    Use it to trace back where a wrong result starts. The order follows the real
+    dependencies: earlier nodes are computed first.
 
-    입력 연결만 따라간다. Object Merge 나 파라미터 식으로 거는 간접 참조는
-    `node_references` 로 따로 본다.
+    Only input wires are followed. For indirect references (Object Merge, parameter
+    expressions) use `node_references`.
 
     Args:
-        path: 결과가 될 노드 경로. 예: /obj/castle/OUT
+        path: Path of the node whose result you care about. E.g. /obj/castle/OUT
     """
     target = _require(path)
 
@@ -202,22 +202,21 @@ def cook_chain(path: str) -> dict[str, Any]:
 def find_expensive_nodes(
     root: str = "/", depth: int = 4, top: int = 15
 ) -> dict[str, Any]:
-    """어느 노드가 시간을 잡아먹는지 **실측값으로** 찾는다.
+    """Find which nodes take the most time, using **measured values**.
 
-    `lastCookTime()` 과 `cookCount()` 를 읽는다. 타입이나 이름으로 짐작하지
-    않는다.
+    Reads `lastCookTime()` and `cookCount()`; it never guesses from type or name.
 
-    아직 쿡하지 않은 노드는 시간이 0 이다 - 빠른 것이 아니라 **잰 적이 없는
-    것**이다. 결과의 `never_cooked` 가 그런 노드 수다. 제대로 재려면
-    `cook_node` 로 한 번 돌린 뒤 다시 부른다.
+    A node that has not cooked yet has time 0: it is **not measured**, not fast.
+    `never_cooked` in the result counts them. To measure properly, run `cook_node`
+    once and call again.
 
     Args:
-        root: 훑기 시작할 경로. 기본은 씬 전체(/obj, /out, /stage ...).
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
-        top: 느린 순으로 몇 개까지 보여줄지.
+        root: Path to start scanning from. Default: the whole scene (/obj, /out, /stage ...).
+        depth: How many levels of sub-networks to descend into.
+        top: How many nodes to show, slowest first.
     """
     if top < 1:
-        raise ValueError(f"top 은 1 이상이어야 합니다: {top}")
+        raise ValueError(f"top must be at least 1: {top}")
     scope = _require(root)
 
     measured: list[dict[str, Any]] = []
@@ -264,8 +263,8 @@ def find_expensive_nodes(
     }
     if never:
         result["note"] = (
-            f"{never}개 노드는 쿡된 적이 없어 시간을 잴 수 없었습니다. "
-            f"cook_node 로 돌린 뒤 다시 부르면 실측값이 나옵니다."
+            f"{never} nodes have never cooked, so their time could not be measured. "
+            f"Cook them with cook_node and call again to get measured values."
         )
     return result
 
@@ -286,21 +285,21 @@ def _snapshot(root: hou.Node, depth: int) -> dict[str, dict[str, Any]]:
 
 @tool()
 def scene_snapshot(label: str, root: str = "/obj", depth: int = 3) -> dict[str, Any]:
-    """지금 상태를 떠 둔다. 나중에 `diff_scene` 으로 무엇이 바뀌었는지 본다.
+    """Capture the current state. Later, `diff_scene` shows what changed.
 
-    씬을 여러 번 고치다 보면 내가 무엇을 바꿨는지 잃어버린다. 고치기 전에 한 장
-    떠 두고 고친 뒤 비교하면 된다.
+    After many edits you lose track of what you changed. Take a snapshot before editing
+    and compare afterwards.
 
-    스냅샷은 프로세스 안에서만 산다. 씬 파일에 저장되지 않고 Houdini 를 다시
-    띄우면 사라진다. 같은 label 로 다시 부르면 덮어쓴다.
+    Snapshots live only in the running process: they are not saved in the scene file and
+    disappear when Houdini restarts. Calling again with the same label overwrites it.
 
     Args:
-        label: 이 스냅샷을 부를 이름. 예: "before_bevel"
-        root: 뜰 범위.
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
+        label: Name for this snapshot. E.g. "before_bevel"
+        root: Scope to capture.
+        depth: How many levels of sub-networks to descend into.
     """
     if not label or not label.strip():
-        raise ValueError("label 이 비어 있습니다. 나중에 부를 이름을 주세요.")
+        raise ValueError("label is empty. Give a name to refer to the snapshot later.")
     scope = _require(root)
     state = _snapshot(scope, depth)
 
@@ -320,36 +319,36 @@ def scene_snapshot(label: str, root: str = "/obj", depth: int = 3) -> dict[str, 
 
 @tool()
 def diff_scene(label: str, other: str | None = None) -> dict[str, Any]:
-    """스냅샷과 지금(또는 다른 스냅샷)을 비교한다. 무엇이 바뀌었는지 본다.
+    """Compare a snapshot with the current scene (or another snapshot) to see what changed.
 
-    추가·삭제된 노드, 이름이 바뀐 연결, 값이 달라진 파라미터를 낸다. 고치기
-    전에 `scene_snapshot` 을 먼저 떠 둬야 한다.
+    Reports added and removed nodes, changed connections, and parameters whose values
+    differ. Take a `scene_snapshot` before editing.
 
     Args:
-        label: 기준이 될 스냅샷 이름.
-        other: 비교 대상 스냅샷 이름. 생략하면 지금 씬과 비교한다.
+        label: Name of the baseline snapshot.
+        other: Snapshot to compare against. Default: compare with the current scene.
     """
     before = _SNAPSHOTS.get(label)
     if before is None:
-        stored = ", ".join(sorted(_SNAPSHOTS)) or "없음"
+        stored = ", ".join(sorted(_SNAPSHOTS)) or "none"
         raise ValueError(
-            f"그런 스냅샷이 없습니다: {label!r}. 먼저 scene_snapshot 으로 떠 두세요. "
-            f"지금 있는 것: {stored}"
+            f"No such snapshot: {label!r}. Take one first with scene_snapshot. "
+            f"Existing snapshots: {stored}"
         )
 
     if other is None:
         scope = hou.node(before["root"])
         if scope is None:
             raise ValueError(
-                f"스냅샷을 뜬 경로가 사라졌습니다: {before['root']}. "
-                f"비교할 것이 없습니다."
+                f"The snapshot's root path no longer exists: {before['root']}. "
+                f"Nothing to compare."
             )
         after_state = _snapshot(scope, before["depth"])
-        after_label = "현재"
+        after_label = "current"
     else:
         after = _SNAPSHOTS.get(other)
         if after is None:
-            raise ValueError(f"그런 스냅샷이 없습니다: {other!r}")
+            raise ValueError(f"No such snapshot: {other!r}")
         after_state = after["state"]
         after_label = other
 

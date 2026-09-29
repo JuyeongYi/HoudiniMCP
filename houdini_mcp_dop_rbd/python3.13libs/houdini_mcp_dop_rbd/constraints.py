@@ -1,4 +1,4 @@
-"""RBD 제약(constraint) 지오메트리를 읽는다 - glue/hard/soft 를 실제로 가른다.
+"""Read RBD constraint geometry: tells glue/hard/soft apart, with strength and per-piece counts.
 
 `diagnose.rbd_piece_stats` 가 지금까지 모든 제약을 뭉뚱그려 'glue' 로 세던 것을
 고치는 툴이다(2026-09-28 감사 RBD-01). 제약 하나하나의 **종류**(glue/hard/soft/
@@ -47,48 +47,46 @@ from ._common import (
 
 @tool()
 def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[str, Any]:
-    """RBD 제약 지오메트리를 종류·강도·조각별 연결 수로 요약한다.
+    """Summarize RBD constraint geometry by kind, strength, and per-piece connection count.
 
-    `rbd_piece_stats` 의 constraints 인자는 조각마다 제약이 몇 개 걸렸는지만
-    준다 - 이 툴은 한 걸음 더 들어가 **어떤 종류**(glue/hard/soft/custom)가
-    몇 개인지, 종류에 맞는 파라미터(강도 등)의 분포를 함께 준다. 제약이 전부
-    'glue' 라고 가정하지 않는다 - 실제 constraint_name 어트리뷰트 값을 그대로
-    센다.
+    The constraints argument of `rbd_piece_stats` only gives how many constraints each
+    piece has. This tool goes further: how many constraints of **each kind**
+    (glue/hard/soft/custom) there are, plus the distribution of the parameters for that
+    kind (strength etc.). It never assumes every constraint is 'glue'; it counts the
+    actual constraint_name attribute values.
 
-    RBD Constraint Properties(rbdconstraintproperties) 를 쓴다면 조각을 입력 0,
-    제약 지오메트리(connectadjacentpieces 등의 출력)를 입력 1 에 물리고, **출력
-    1**("Constraint Geometry")을 이 툴의 path/output 으로 주세요. 기본 파라미터
-    만으로도(UI 페인트 없이) constraint_name·strength(glue) 또는 cfm/erp(hard)
-    또는 stiffness/dampingratio(soft) 가 그 출력에 실제로 실립니다.
+    With RBD Constraint Properties (rbdconstraintproperties), wire pieces into input 0
+    and the constraint geometry (e.g. connectadjacentpieces output) into input 1, then
+    pass **output 1** ("Constraint Geometry") as this tool's path/output. Even with
+    default parameters (no UI painting), that output carries constraint_name plus
+    strength (glue), cfm/erp (hard), or stiffness/dampingratio (soft).
 
-    다음을 잡는다.
-    - soft/hard 제약만 있는데 'glue' 로 오해하는 것: 제약 종류별 개수를 그대로
-      보여준다.
-    - 제약 종류 어트리뷰트가 아예 없는 셋업: constraint_name 이 없으면 원인을
-      알려 준다. 프림 "name" 으로 대신 세운 경우(폴백)에는 조각 이름을 제약
-      종류로 오인했을 수 있다고 함께 경고한다 - 이 폴백은 검증되지 않았다.
-    - 종류별 파라미터가 지오메트리에 없는 것과 진짜로 약한 것을 구분: glue
-      제약인데 strength 어트리뷰트가 없으면 - 대부분의 glue 는 RBD Constraint
-      Properties 출력에 strength 를 직접 싣는다 - 정상이 아니라 RBD Constraint
-      Properties 를 거치지 않았을 가능성으로 보고한다.
+    It catches:
+    - Soft/hard-only setups misread as 'glue': the count per constraint kind is shown as is.
+    - Setups with no constraint-kind attribute: if constraint_name is missing, it says why.
+      If prim "name" was used instead (fallback), it also warns that piece names may be
+      mistaken for constraint kinds; this fallback is unverified.
+    - Missing vs genuinely weak kind parameters: a glue constraint with no strength
+      attribute (most glue from RBD Constraint Properties carries strength) is reported as
+      likely not having gone through RBD Constraint Properties, not as normal.
 
-    params_by_type 은 constraint_name 값마다 inferred_type(glue/hard/soft/None)
-    을 함께 준다. rbdconstraintproperties 는 제약 이름을 바꿀 수 있으므로(예:
-    "wall_hard") 이름이 glue/hard/soft 가 아니면 실린 파라미터로 종류를 정한다 -
-    strength→glue, stiffness/dampingratio→soft, cfm/erp→hard. 최상위 strength 는
-    glue 로 판정된 프림만으로 잰다(strength_scope="glue") - 합친 지오메트리의
-    hard/soft 프림에 생기는 기본값 0 이 분포를 끌어내리지 않게 한다.
+    params_by_type gives each constraint_name value an inferred_type (glue/hard/soft/None).
+    rbdconstraintproperties can rename constraints (e.g. "wall_hard"), so when the name is
+    not glue/hard/soft, the kind is decided from the parameters present: strength -> glue,
+    stiffness/dampingratio -> soft, cfm/erp -> hard. The top-level strength is measured
+    over glue-classified prims only (strength_scope="glue"), so the default 0 that hard/soft
+    prims get in merged geometry does not drag the distribution down.
 
-    조각별 연결 수(per_piece)는 point name 이 있어야 나온다. constraint_name 은
-    있어도 point name 이 없는 단계를 줄 수 있다 - 그럴 땐 per_piece 가 None 이고
-    hints 에 어느 단계를 다시 주면 되는지 적힌다. 종류·강도 결과는 그래도 남는다.
+    Per-piece counts (per_piece) need a point name. A stage may have constraint_name but no
+    point name; then per_piece is None and hints says which stage to pass instead. Kind and
+    strength results still stand.
 
     Args:
-        path: 제약을 내는 SOP. 예: rbdconstraintproperties(출력 1),
-            connectadjacentpieces, constraint_name 을 건 wrangle,
-            dopimport(Constraint Network 데이터).
-        output: path 노드의 출력 번호. RBD Constraint Properties 는 1.
-        limit: 조각별 연결 수 목록에 담을 조각 수. 최대 50.
+        path: SOP that outputs the constraints, e.g. rbdconstraintproperties (output 1),
+            connectadjacentpieces, a wrangle that sets constraint_name,
+            dopimport (Constraint Network data).
+        output: Output number of the path node. 1 for RBD Constraint Properties.
+        limit: Number of pieces in the per-piece connection list. Max 50.
     """
     limit = max(1, min(int(limit), MAX_LIMIT))
     node = _require_sop(path)
@@ -96,8 +94,8 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
     total = geo.intrinsicValue("primitivecount")
     if total == 0:
         raise ValueError(
-            f"{path} 의 {output}번 출력에 제약 프림이 없습니다. connectadjacentpieces 나 "
-            f"RBD Constraint Properties 의 제약 출력을 주세요."
+            f"Output {output} of {path} has no constraint prims. Pass connectadjacentpieces "
+            f"or the constraint output of RBD Constraint Properties."
         )
 
     result: dict[str, Any] = {"path": node.path(), "output": output, "constraints": int(total)}
@@ -110,15 +108,15 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
         result["by_type"] = {}
         result["params_by_type"] = {}
         hints.append(
-            "제약 종류 어트리뷰트(constraint_name 또는 name)가 없습니다. Bullet RBD "
-            "Solver 는 constraint_name 이 없으면 쿡 에러를 냅니다 - RBD Constraint "
-            "Properties 의 출력 1(Constraint Geometry)을 거쳤는지 확인하세요."
+            "No constraint-kind attribute (constraint_name or name). The Bullet RBD "
+            "Solver raises a cook error without constraint_name; check that the geometry "
+            "went through output 1 (Constraint Geometry) of RBD Constraint Properties."
         )
     else:
         attrib_name, values, is_fallback = type_found
         by_type: dict[str, int] = {}
         for value in values:
-            key = value if value else "(빈 문자열)"
+            key = value if value else "(empty string)"
             by_type[key] = by_type.get(key, 0) + 1
         result["type_attribute"] = attrib_name
         result["type_attribute_is_fallback"] = is_fallback
@@ -126,25 +124,25 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
         result["params_by_type"] = constraint_param_distributions(geo, attrib_name, values)
         if is_fallback:
             hints.append(
-                f"constraint_name 이 없어 프림 {attrib_name!r} 을 제약 종류로 대신 "
-                f"썼습니다 - 이 폴백은 검증되지 않았습니다. 조각 지오메트리를 그대로 "
-                f"준 경우라면 조각 이름이 제약 종류로 잘못 보일 수 있습니다."
+                f"constraint_name is missing, so prim {attrib_name!r} was used as the "
+                f"constraint kind instead; this fallback is unverified. If you passed piece "
+                f"geometry as is, piece names may show up as bogus constraint kinds."
             )
         if len(by_type) == 1:
             only = next(iter(by_type))
-            hints.append(f"제약이 전부 {attrib_name}={only!r} 하나뿐입니다. 다른 종류를 섞을 계획이었다면 확인하세요.")
+            hints.append(f"All constraints share the single value {attrib_name}={only!r}. Check this if you planned to mix kinds.")
         for type_name, entry in result["params_by_type"].items():
             inferred = entry.get("inferred_type")
             if inferred is None:
                 hints.append(
-                    f"constraint_name={type_name!r} 은 glue/hard/soft 어느 파라미터도 실려 있지 "
-                    f"않아 종류를 정하지 못했습니다(커스텀). 파라미터 분포는 비웠습니다."
+                    f"constraint_name={type_name!r} carries no glue/hard/soft parameters, "
+                    f"so its kind could not be decided (custom). The parameter distribution is left empty."
                 )
             elif inferred == "glue" and not entry.get("strength"):
                 hints.append(
-                    f"glue 제약({type_name!r})인데 strength 어트리뷰트가 지오메트리에 없습니다 - "
-                    "RBD Constraint Properties 출력(1번)에서는 보통 strength 가 실립니다. "
-                    "이 지오메트리가 그 노드를 거치지 않았을 가능성이 있습니다."
+                    f"Glue constraint ({type_name!r}) has no strength attribute in the geometry; "
+                    "output 1 of RBD Constraint Properties normally carries strength. "
+                    "This geometry may not have gone through that node."
                 )
 
     # 최상위 strength 는 glue 프림만으로 잰다. glue 와 hard/soft 를 합친 지오메트리
@@ -180,8 +178,8 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
     except ValueError as exc:
         result["per_piece"] = None
         hints.append(
-            f"조각별 연결 수는 못 읽었습니다: {exc} connectadjacentpieces 의 출력처럼 "
-            f"point name 이 남아 있는 단계에서 이 툴을 다시 부르면 됩니다."
+            f"Could not read per-piece connection counts: {exc} Call this tool again on a stage "
+            f"that still has the point name, like the output of connectadjacentpieces."
         )
     else:
         counts = numpy.array(list(per_piece.values()), dtype=float) if per_piece else numpy.zeros(0)
@@ -192,6 +190,6 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
         }
 
     if not hints:
-        hints.append("제약 구성에서 눈에 띄는 문제는 없습니다.")
+        hints.append("No notable problems in the constraint setup.")
     result["hints"] = hints
     return result

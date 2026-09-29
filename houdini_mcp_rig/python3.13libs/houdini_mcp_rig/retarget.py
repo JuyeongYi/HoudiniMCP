@@ -1,4 +1,4 @@
-"""리타깃 — 한 스켈레톤의 애니메이션을 다른 스켈레톤으로 옮기고 결과를 잰다.
+"""Retarget animation from one skeleton to another and measure the result.
 
 조립은 SideFX 표준 체인을 그대로 쓴다(실측 확인, Houdini 22.0.368):
 
@@ -72,8 +72,8 @@ def _check_names(names: Sequence[str], wanted: Sequence[str], side: str) -> None
     if missing:
         sample = ", ".join(list(names)[:15])
         raise ValueError(
-            f"mapping 의 {side} 조인트 {', '.join(missing[:10])} 가 {side} 스켈레톤에 없습니다. "
-            f"있는 이름 일부: {sample}. list_joints 로 확인하세요."
+            f"mapping {side} joints {', '.join(missing[:10])} are not in the {side} skeleton. "
+            f"Some existing names: {sample}. Check with list_joints."
         )
 
 
@@ -100,8 +100,8 @@ def resolve_mapping(
     순서: 명시한 mapping -> 대상의 mapping 어트리뷰트 -> 같은 이름 -> 정규화한 이름.
     """
     if mapping:
-        _check_names(target.names, list(mapping), "대상")
-        _check_names(source.names, list(mapping.values()), "원본")
+        _check_names(target.names, list(mapping), "target")
+        _check_names(source.names, list(mapping.values()), "source")
         pairs = {t: s for t, s in mapping.items()}
         how = "explicit"
     else:
@@ -128,10 +128,10 @@ def resolve_mapping(
 
 def _no_mapping_error(target: Skeleton, source: Skeleton) -> ValueError:
     return ValueError(
-        f"대상과 원본 사이에 이름이 맞는 조인트가 없습니다. mapping 을 {{대상: 원본}} 으로 "
-        f"주세요. 예: {{\"{target.names[0] if target.count else 'hips'}\": "
+        f"No joint names match between target and source. Pass mapping as "
+        f"{{target: source}}, e.g. {{\"{target.names[0] if target.count else 'hips'}\": "
         f"\"{source.names[0] if source.count else 'Hips'}\"}}. "
-        f"대상 이름 일부: {', '.join(target.names[:12])}. 원본 이름 일부: "
+        f"Some target names: {', '.join(target.names[:12])}. Some source names: "
         f"{', '.join(source.names[:12])}."
     )
 
@@ -151,21 +151,25 @@ def retarget_skeleton(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다.
+    """Build a KineFX retarget chain that moves a source skeleton's animation onto a target skeleton.
 
-    rigmatchpose -> mappoints -> fullbodyik -> null 을 대상 옆에 잇는다. 매핑은
-    mappoints 의 멀티파라미터에 이름으로 적어 두므로 사람이 씬에서 읽고 고칠 수 있다.
-    결과가 맞는지는 retarget_report 로 잰다.
+    Wires rigmatchpose -> mappoints -> fullbodyik -> null next to the target. The joint
+    mapping is written by name into mappoints' multiparm so a person can read and edit
+    it in the scene. Measure the result with retarget_report.
 
     Args:
-        source: 애니메이션이 있는 원본 스켈레톤 SOP. 예: 모캡 FBX 의 animated_pose.
-        target: 옮겨 받을 대상 스켈레톤 SOP. 레스트(바인드) 포즈. 예: capture_pose.
-        comment: 이 리타깃이 무엇인지 영어로. 예: Retarget mocap kicks onto hero
-        mapping: {대상 조인트: 원본 조인트}. 생략하면 같은 이름, 그다음 네임스페이스·
-            대소문자·기호를 무시한 이름으로 짝을 짓는다. 체계가 다르면 반드시 준다.
-        name: 노드 이름 앞머리. 생략하면 retarget. 역할이 드러나게 짓는다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        source: SOP path of the animated source skeleton, e.g. a mocap FBX's animated_pose.
+        target: SOP path of the target skeleton in rest (bind) pose, e.g. capture_pose.
+        comment: What this retarget is, in English. E.g. "Retarget mocap kicks onto hero".
+        mapping: {target joint: source joint}. If omitted, pairs by identical name, then by
+            name ignoring namespace/case/symbols. Required when the naming schemes differ.
+        name: Node name prefix. Default "retarget"; name it by role.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Result node info, chain paths, mapping_source, mapped joints and unmapped names
+        on each side, node_errors, and a `next` call to retarget_report.
     """
     require_comment(comment)
     source_node = require_sop(source)
@@ -252,8 +256,8 @@ def _sample(node: hou.SopNode, frames: numpy.ndarray, count: int) -> tuple[numpy
         geo = node.geometryAtFrame(float(frame))
         if geo is None or geo.pointCount() != count:
             raise ValueError(
-                f"{node.path()} 의 조인트 수가 프레임 {frame:g} 에서 바뀝니다. 토폴로지가 "
-                f"일정한 스켈레톤을 주세요."
+                f"Joint count of {node.path()} changes at frame {frame:g}. Pass a skeleton "
+                f"with constant topology."
             )
         positions.append(point_floats(geo, "P", 3))
         if geo.findPointAttrib(TRANSFORM_ATTRIB) is not None:
@@ -291,23 +295,29 @@ def retarget_report(
     feet: Sequence[str] | None = None,
     contact_tolerance: float = 0.02,
 ) -> dict[str, Any]:
-    """리타깃 결과가 원본 모션을 따라가는지 프레임별로 잰다 — 회전 오차, 루트 이동, 발 미끄러짐.
+    """Measure per frame whether a retargeted result follows the source motion: rotation error, root travel, foot sliding.
 
-    두 리그는 비율과 조인트 축이 달라 위치를 직접 비교하면 의미가 없다. 대신
-    짝지은 조인트마다 기준 프레임(첫 프레임)에서의 **월드 회전 변화**가 원본과 얼마나
-    다른지(도), 키로 정규화한 루트 이동이 얼마나 벌어지는지, 발이 땅에 붙어 있는
-    동안 얼마나 미끄러지는지(원본의 미끄러짐을 키 비율로 환산한 값과 함께)를 준다.
+    The two rigs differ in proportions and joint axes, so comparing positions is
+    meaningless. Instead, per paired joint it reports how far the world-rotation change
+    since the first frame differs from the source (degrees), how far the height-normalized
+    root travel diverges, and how much feet slide while in ground contact (with the
+    source's slide scaled by height ratio for comparison).
 
     Args:
-        source: 원본 애니메이션 스켈레톤 SOP.
-        target: 리타깃된 대상 스켈레톤 SOP. 예: retarget_skeleton 의 <name>_out.
-        mapping: {대상 조인트: 원본 조인트}. 생략하면 대상의 mapping 어트리뷰트
-            (mappoints 가 단 것), 그다음 같은 이름으로 짝짓는다.
-        frame_range: [start, end] 또는 [start, end, step]. 생략하면 원본 clipinfo 범위,
-            없으면 재생 범위. 최대 120 프레임만 고르게 평가한다.
-        feet: 미끄러짐을 잴 대상 조인트 이름들. 생략하면 이름에 foot/ankle/toe/ball
-            이 든 조인트(최대 4개).
-        contact_tolerance: 접지 판정 높이. 대상 키에 대한 비율(0.02 = 2%).
+        source: SOP path of the source animated skeleton.
+        target: SOP path of the retargeted skeleton, e.g. retarget_skeleton's <name>_out.
+        mapping: {target joint: source joint}. If omitted, uses the target's mapping
+            attribute (set by mappoints), then identical names.
+        frame_range: [start, end] or [start, end, step]. Defaults to the source clipinfo
+            range, else the playback range. At most 120 frames are sampled evenly.
+        feet: Target joint names to measure sliding on. Default: joints whose names
+            contain foot/ankle/toe/ball (up to 4).
+        contact_tolerance: Ground-contact height as a fraction of target height
+            (0.02 = 2%).
+
+    Returns:
+        Frames evaluated, mapping info, height ratio, rotation_error_degrees, root drift
+        and per-foot slide (with excess_slide versus the scaled source).
     """
     source_node = require_sop(source)
     target_node = require_sop(target)
@@ -367,7 +377,7 @@ def retarget_report(
         }
     else:
         report["rotation_error_degrees"] = None
-        report["note"] = "한쪽에 transform 어트리뷰트가 없어 회전 오차를 재지 못했습니다."
+        report["note"] = "One side has no transform attribute, so rotation error could not be measured."
 
     depths = target_skeleton.depths()
     root = int(numpy.argmin(numpy.where(depths[ti] < 0, 1 << 20, depths[ti])))
@@ -402,7 +412,7 @@ def _feet_report(
     scale: float,
 ) -> list[dict[str, Any]]:
     if feet:
-        _check_names(target.names, list(feet), "대상")
+        _check_names(target.names, list(feet), "target")
         chosen = [target.names.index(f) for f in feet]
     else:
         chosen = [i for i, n in enumerate(target.names) if FOOT_PATTERN.search(n)][:4]

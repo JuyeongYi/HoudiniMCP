@@ -1,4 +1,4 @@
-"""영상 툴 - 프레임을 영상 하나로 굽고, 두 소스를 나란히 붙여 비교한다.
+"""Video tools: encode frames into a video and compare two sources side by side.
 
     make_video      카메라 OpenGL 렌더·이미지 시퀀스·영상 파일을 영상 하나로
     compare_videos  두 소스를 나란히(또는 위아래로) 붙인 A/B 비교 영상
@@ -64,18 +64,18 @@ LAYOUTS = ("horizontal", "vertical")
 
 def _check_encode_options(fps: float, crf: int) -> None:
     if not 1 <= fps <= 240:
-        raise ValueError(f"fps 는 1~240 이어야 합니다: {fps}")
+        raise ValueError(f"fps must be between 1 and 240: {fps}")
     if not 0 <= crf <= 51:
-        raise ValueError(f"crf 는 0~51 이어야 합니다(낮을수록 고화질, 보통 18~23): {crf}")
+        raise ValueError(f"crf must be between 0 and 51 (lower is higher quality, usually 18-23): {crf}")
 
 
 def _frame_list(start: float, end: float) -> list[float]:
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}).")
     count = int(round(end - start)) + 1
     if count > MAX_FRAMES:
         raise ValueError(
-            f"프레임이 {count}개입니다. 한 번에 {MAX_FRAMES}개까지 받습니다. 범위를 나누세요."
+            f"{count} frames requested; at most {MAX_FRAMES} per call. Split the range."
         )
     return [start + index for index in range(count)]
 
@@ -117,31 +117,31 @@ def _sequence_files(
 ) -> tuple[list[Path], dict[str, Any]]:
     if not paths.has_sequence_token(source):
         raise ValueError(
-            f"{source!r} 는 영상 파일도 프레임 시퀀스도 아닙니다. 영상은 "
-            f"{', '.join(sorted(VIDEO_EXTENSIONS))} 파일로, 시퀀스는 $F4 나 %04d 같은 "
-            f"프레임 토큰이 든 경로로 주세요."
+            f"{source!r} is neither a video file nor a frame sequence. Pass a video as "
+            f"a {', '.join(sorted(VIDEO_EXTENSIONS))} file, or a sequence as a path with a "
+            f"frame token such as $F4 or %04d."
         )
     info: dict[str, Any] = {"source": paths.to_parm(source)}
     if start is None and end is None:
         files, _ = paths.resolve_files(source, limit=MAX_FRAMES + 1)
         if not files:
             raise ValueError(
-                f"시퀀스에 맞는 파일이 없습니다: {Path(paths.sequence_glob(source)).as_posix()}"
+                f"No files match the sequence: {Path(paths.sequence_glob(source)).as_posix()}"
             )
         if len(files) > MAX_FRAMES:
-            raise ValueError(f"파일이 {MAX_FRAMES}개를 넘습니다. start 와 end 로 범위를 좁히세요.")
+            raise ValueError(f"More than {MAX_FRAMES} files. Narrow the range with start and end.")
         files.sort(key=_natural_key)
         info.update({"files": len(files), "first": files[0].name, "last": files[-1].name})
         return files, info
     if start is None or end is None:
-        raise ValueError("start 와 end 는 함께 주세요. 둘 다 생략하면 있는 파일을 전부 씁니다.")
+        raise ValueError("Pass start and end together. Omit both to use every existing file.")
 
     frames = _frame_list(start, end)
     found = [_frame_path(source, frame) for frame in frames]
     exists = [path.is_file() for path in found]
     if not any(exists):
         raise ValueError(
-            f"{start:g}~{end:g} 에 파일이 하나도 없습니다. 첫 프레임 경로: {found[0].as_posix()}"
+            f"No files exist for frames {start:g}-{end:g}. First frame path: {found[0].as_posix()}"
         )
     missing = [frame for frame, ok in zip(frames, exists) if not ok]
     # 빠진 프레임은 바로 앞(맨 앞이 빠졌으면 처음 있는 것) 파일로 채운다.
@@ -190,30 +190,30 @@ def _prepare_opengl_rop(
     cam = hou.node(camera) if camera else None
     # set_viewport_camera 와 같은 판정: 타입 이름이 cam 으로 시작해야 카메라다.
     if cam is None or not cam.type().name().startswith("cam"):
-        cams = ", ".join(viewport._scene_cameras()) or "(없음 - create_node 로 cam 을 만드세요)"
+        cams = ", ".join(viewport._scene_cameras()) or "(none - create a cam with create_node)"
         usd_hint = (
-            "make_video 의 OpenGL 렌더는 OBJ 카메라 노드만 받습니다(USD 카메라 프림 미지원). "
-            "/obj 에 cam 을 만들어 camera 로 주거나, /out 의 opengl ROP 에 loppath·cameraprim 을 "
-            "걸어 run_rop 으로 구운 시퀀스를 source 로 주세요."
+            "make_video's OpenGL render accepts only OBJ camera nodes (USD camera prims are not supported). "
+            "Create a cam under /obj and pass it as camera, or set loppath and cameraprim on an opengl ROP "
+            "in /out, bake it with run_rop, and pass the resulting sequence as source."
         )
         if usd_view:
-            what = f"뷰포트가 USD 카메라 프림 {usd_view} 로 보고 있습니다. {usd_hint}"
+            what = f"The viewport is looking through USD camera prim {usd_view}. {usd_hint}"
         elif not camera:
-            what = "결과물 영상은 카메라로 렌더합니다. camera 에 카메라 경로를 주거나 set_viewport_camera 로 뷰포트를 카메라에 맞춘 뒤 부르세요."
+            what = "The output video is rendered through a camera. Pass a camera path as camera, or point the viewport at a camera with set_viewport_camera and call again."
         elif cam is None:
-            what = f"{camera}: 그런 노드가 없습니다. USD 카메라 프림 경로를 준 것이라면: {usd_hint}"
+            what = f"{camera}: no such node. If that was a USD camera prim path: {usd_hint}"
         else:
-            what = f"{camera}: 카메라가 아닙니다({cam.type().name()}). camera 에 카메라 노드 경로를 주세요."
-        raise ValueError(f"{what} 씬의 카메라: {cams}")
+            what = f"{camera}: not a camera ({cam.type().name()}). Pass a camera node path as camera."
+        raise ValueError(f"{what} Scene cameras: {cams}")
     first, last = hou.playbar.frameRange()
     first = float(first) if start is None else float(start)
     last = float(last) if end is None else float(end)
     frames = _frame_list(first, last)
     if len(frames) > MAX_FOREGROUND_FRAMES:
         raise ValueError(
-            f"프레임이 {len(frames)}개입니다. 앞창 렌더는 {MAX_FOREGROUND_FRAMES}개까지입니다(메인 스레드 "
-            f"120초 제한). 긴 범위는 OpenGL ROP 을 run_rop(background=True) 로 구운 뒤 "
-            f"make_video(source='$HIP/flip/<이름>.$F4.jpg') 로 인코딩하세요."
+            f"{len(frames)} frames requested; a foreground render allows at most {MAX_FOREGROUND_FRAMES} "
+            f"(120 s main-thread limit). For a long range, bake the OpenGL ROP with run_rop(background=True), "
+            f"then encode with make_video(source='$HIP/flip/<name>.$F4.jpg')."
         )
     node = rop.ensure_rop("/out", "opengl", f"{name}_flipbook", f"OpenGL frames for video {name}")
     node.parm("camera").set(cam.path())
@@ -236,11 +236,11 @@ def _render_opengl_range(rop_path: str, frames: list[float]) -> list[Path]:
     try:
         node.render(frame_range=(frames[0], frames[-1], 1.0), verbose=False)
     except hou.OperationFailed as exc:
-        raise ValueError(f"{rop_path} 렌더가 실패했습니다: {exc}") from exc
+        raise ValueError(f"Render of {rop_path} failed: {exc}") from exc
     written = [Path(node.parm("picture").evalAsStringAtFrame(frame)) for frame in frames]
     missing = [p.as_posix() for p in written if not p.is_file()]
     if len(missing) == len(written):
-        raise ValueError(f"{rop_path} 가 파일을 하나도 쓰지 않았습니다. 첫 경로: {missing[0]}")
+        raise ValueError(f"{rop_path} wrote no files. First expected path: {missing[0]}")
     return written
 
 
@@ -309,15 +309,15 @@ def _prepare_source(
     directory.mkdir()
     if source is None:
         if render is None:
-            raise ValueError("소스가 비어 있습니다. 영상 파일이나 프레임 시퀀스 경로를 주세요.")
+            raise ValueError("source is empty. Pass a video file or a frame sequence path.")
         files, info = _render_frames(render)
         return _image_source(ff, files, info, fps, exposure, directory)
 
     if _is_video_file(source):
         if start is not None or end is not None:
             raise ValueError(
-                "영상 파일 소스에는 start/end 를 쓰지 않습니다. 영상 전체를 씁니다. 잘라야 하면 "
-                "원본 프레임 시퀀스를 소스로 주세요."
+                "start/end do not apply to a video file source; the whole video is used. To trim, "
+                "pass the original frame sequence as the source."
             )
         file = run_in_main_thread(paths.require_file, source)
         meta = ffmpeg.probe(ff, file)
@@ -375,7 +375,7 @@ def _encode(
     ]
     ffmpeg.run(ff.ffmpeg, args)
     if not target.is_file():
-        raise RuntimeError(f"ffmpeg 이 끝났지만 파일이 없습니다: {target.as_posix()}")
+        raise RuntimeError(f"ffmpeg finished but the file does not exist: {target.as_posix()}")
     return ffmpeg.probe(ff, target)
 
 
@@ -415,31 +415,32 @@ def make_video(
     crf: int = 18,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """카메라 OpenGL 렌더나 이미지 시퀀스를 영상 하나로 굽고, 다시 읽어 확인한다.
+    """Encode a camera OpenGL render or an image sequence into one video, then re-read it to verify.
 
-    source 를 생략하면 `/out/<output 이름>_flipbook` OpenGL ROP 을 만들거나 다시 써서
-    camera 로 start~end 를 `$HIP/flip/<이름>.$F4.jpg` 에 굽고 그것을 인코딩한다. ROP 이
-    씬에 남으므로 같은 프레임을 사람이 다시 뽑을 수 있다. 시뮬레이션은 앞 프레임부터
-    계산되므로 처음에는 오래 걸린다. 모델이 확인만 하려는 것이면 viewport_sequence 가 낫다.
+    With source omitted, it creates or reuses the OpenGL ROP `/out/<output name>_flipbook`,
+    bakes start-end through camera into `$HIP/flip/<name>.$F4.jpg`, and encodes that. The ROP
+    stays in the scene so a person can re-render the same frames. Simulations cook from the
+    earliest frame, so the first run is slow. For a quick check by the model, viewport_sequence
+    is better.
 
-    `FFMPEG_BIN_PATH` 환경변수(ffmpeg·ffprobe 가 든 bin 디렉토리)가 없으면 아무것도
-    하지 않고 에러를 낸다.
+    Fails without doing anything if the `FFMPEG_BIN_PATH` environment variable (the bin
+    directory holding ffmpeg and ffprobe) is not set.
 
     Args:
-        output: 쓸 영상 경로. .mp4 / .mov / .mkv / .webm. $HIP 같은 변수를 써도 된다.
-        source: 생략하면 camera 로 OpenGL ROP(`/out/<이름>_flipbook`) 렌더를 굽는다. 이미지 시퀀스는 `$HIP/render/beauty.$F4.exr` 나 `.../frame.%04d.png` 처럼 프레임 토큰이 든 경로. 영상 파일(.mp4 등)을 주면 라벨만 입혀 다시 굽는다.
-        start: 시작 프레임. OpenGL 렌더에서 생략하면 플레이바 시작. 시퀀스에서 start/end 를 둘 다 생략하면 있는 파일을 전부 쓴다.
-        end: 끝 프레임(포함).
-        fps: 초당 프레임.
-        width: OpenGL 렌더의 가로 픽셀. 시퀀스는 원본 크기를 쓴다.
-        height: OpenGL 렌더의 세로 픽셀.
-        camera: OpenGL 렌더에 쓸 카메라. 예: /obj/shot_cam. 생략하면 뷰포트가 보고 있는
-            카메라(GUI). 카메라가 없으면 씬의 카메라 목록을 알려 주고 멈춘다.
-        label: 왼쪽 위에 넣을 글자. 예: "flag loop - after relax"
-        font_file: 라벨 폰트(.ttf/.ttc/.otf). 생략하면 영문은 ffmpeg 기본 글꼴, 한글이 있으면 OS 의 한글 글꼴을 찾는다.
-        exposure: EXR·HDR 같은 선형 이미지에 더할 노출(스톱). 다른 이미지에는 쓰지 않는다.
-        crf: 화질. 낮을수록 좋고 파일이 커진다. 18 이면 눈으로 구분하기 어렵다.
-        overwrite: 이미 있는 파일을 덮어쓸 때 True.
+        output: Video path to write: .mp4 / .mov / .mkv / .webm. Variables such as $HIP are allowed.
+        source: Omit to bake an OpenGL ROP (`/out/<name>_flipbook`) render through camera. For an image sequence, a path with a frame token such as `$HIP/render/beauty.$F4.exr` or `.../frame.%04d.png`. A video file (.mp4 etc.) is re-encoded with the label added.
+        start: First frame. For the OpenGL render, defaults to the playbar start. For a sequence, omitting both start and end uses every existing file.
+        end: Last frame (inclusive).
+        fps: Frames per second.
+        width: Width in pixels of the OpenGL render. Sequences keep their original size.
+        height: Height in pixels of the OpenGL render.
+        camera: Camera for the OpenGL render. Example: /obj/shot_cam. Omit to use the camera the
+            viewport is looking through (GUI). If there is no camera, it stops and lists the scene's cameras.
+        label: Text placed in the top left. Example: "flag loop - after relax"
+        font_file: Label font (.ttf/.ttc/.otf). Omit to use ffmpeg's default font for Latin text, or an OS font for Korean text.
+        exposure: Exposure (stops) added to linear images such as EXR/HDR. Ignored for other images.
+        crf: Quality. Lower is better and larger; 18 is visually near-lossless.
+        overwrite: True to overwrite an existing file.
     """
     ff = ffmpeg.require_ffmpeg()
     _check_encode_options(fps, crf)
@@ -450,7 +451,7 @@ def make_video(
     render = None
     if source is None:
         if not (16 <= width <= viewport.MAX_SIDE and 16 <= height <= viewport.MAX_SIDE):
-            raise ValueError(f"해상도는 한 변 16~{viewport.MAX_SIDE} 로 주세요: {width}x{height}")
+            raise ValueError(f"Keep each resolution side between 16 and {viewport.MAX_SIDE}: {width}x{height}")
         name = re.sub(r"[^A-Za-z0-9_]", "_", target.name.split(".")[0]) or "video"
         # ROP 을 만들고 거는 일은 씬을 바꾸므로 Undo 하나로 묶는다(렌더는 Undo 대상이 아니다).
         prepare = undoable("Prepare video ROP")(_prepare_opengl_rop)
@@ -478,9 +479,9 @@ def make_video(
         response["font"] = font.as_posix()
     warnings = []
     if src.info.get("missing_frames"):
-        warnings.append(f"빠진 프레임 {src.info['missing_frames']} 은 앞 프레임으로 채웠습니다.")
+        warnings.append(f"Missing frames {src.info['missing_frames']} were filled with the previous frame.")
     if result.get("frames") and result["frames"] != expected:
-        warnings.append(f"기대한 {expected}프레임과 달리 {result['frames']}프레임이 나왔습니다.")
+        warnings.append(f"Expected {expected} frames but the video has {result['frames']}.")
     if warnings:
         response["warnings"] = warnings
     return response
@@ -503,38 +504,38 @@ def compare_videos(
     crf: int = 18,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """두 소스를 나란히(또는 위아래로) 붙인 A/B 비교 영상을 굽고, 다시 읽어 확인한다.
+    """Encode an A/B comparison video with two sources side by side (or stacked), then re-read it to verify.
 
-    고치기 전과 후를 같은 시간축에서 보려는 것이다. 소스마다 영상 파일이나 이미지
-    시퀀스를 줄 수 있고 둘이 섞여도 된다. 길이가 다르면 짧은 쪽이 마지막 프레임에
-    멈춘 채 긴 쪽이 끝날 때까지 이어진다.
+    Shows before and after on the same timeline. Each source may be a video file or an
+    image sequence, and the two may be mixed. If lengths differ, the shorter one holds
+    its last frame until the longer one ends.
 
-    make_video 로 이미 라벨을 구워 넣은 영상이면 그쪽 label 을 None 으로 준다. 같은
-    자리에 라벨이 겹쳐 읽을 수 없게 된다.
+    If a video already has a label baked in by make_video, pass None as its label here;
+    otherwise the labels overlap in the same spot and become unreadable.
 
-    `FFMPEG_BIN_PATH` 환경변수(ffmpeg·ffprobe 가 든 bin 디렉토리)가 없으면 아무것도
-    하지 않고 에러를 낸다.
+    Fails without doing anything if the `FFMPEG_BIN_PATH` environment variable (the bin
+    directory holding ffmpeg and ffprobe) is not set.
 
     Args:
-        a: 왼쪽(위) 소스. 영상 파일 또는 `$F4`·`%04d` 프레임 토큰이 든 이미지 시퀀스 경로.
-        b: 오른쪽(아래) 소스. 형식은 a 와 같다.
-        output: 쓸 영상 경로. .mp4 / .mov / .mkv / .webm.
-        label_a: a 에 넣을 글자. 빈 문자열이나 None 이면 넣지 않는다. 예: "before"
-        label_b: b 에 넣을 글자. 예: "after relax x80"
-        layout: "horizontal"(나란히) 또는 "vertical"(위아래).
-        start: 이미지 시퀀스 소스의 시작 프레임. 영상 파일 소스에는 쓰지 않는다. 생략하면 있는 파일 전부.
-        end: 이미지 시퀀스 소스의 끝 프레임(포함).
-        fps: 초당 프레임. 이미지 시퀀스를 이 속도로 읽고, 결과도 이 속도로 쓴다.
-        size: horizontal 이면 공통 높이, vertical 이면 공통 너비(픽셀). 생략하면 두 소스 중 작은 쪽.
-        font_file: 라벨 폰트(.ttf/.ttc/.otf). 생략하면 영문은 ffmpeg 기본 글꼴, 한글이 있으면 OS 의 한글 글꼴을 찾는다.
-        exposure: EXR·HDR 같은 선형 이미지 소스에 더할 노출(스톱).
-        crf: 화질. 낮을수록 좋고 파일이 커진다.
-        overwrite: 이미 있는 파일을 덮어쓸 때 True.
+        a: Left (top) source. A video file, or an image sequence path with a `$F4` or `%04d` frame token.
+        b: Right (bottom) source. Same formats as a.
+        output: Video path to write: .mp4 / .mov / .mkv / .webm.
+        label_a: Text for a. Empty string or None adds none. Example: "before"
+        label_b: Text for b. Example: "after relax x80"
+        layout: "horizontal" (side by side) or "vertical" (stacked).
+        start: First frame of image-sequence sources; ignored for video file sources. Omit to use every existing file.
+        end: Last frame (inclusive) of image-sequence sources.
+        fps: Frames per second. Image sequences are read at this rate and the result is written at it.
+        size: Common height for horizontal, common width for vertical (pixels). Defaults to the smaller of the two sources.
+        font_file: Label font (.ttf/.ttc/.otf). Omit to use ffmpeg's default font for Latin text, or an OS font for Korean text.
+        exposure: Exposure (stops) added to linear image sources such as EXR/HDR.
+        crf: Quality. Lower is better and larger.
+        overwrite: True to overwrite an existing file.
     """
     ff = ffmpeg.require_ffmpeg()
     _check_encode_options(fps, crf)
     if layout not in LAYOUTS:
-        raise ValueError(f"layout 은 {', '.join(LAYOUTS)} 중 하나입니다: {layout!r}")
+        raise ValueError(f"layout must be one of {', '.join(LAYOUTS)}: {layout!r}")
     encoder, codec_args = ffmpeg.encode_args(ff, Path(output), crf)
     required = ["fps", "scale", "setsar", "tpad", "hstack" if layout == "horizontal" else "vstack"]
     if label_a or label_b:
@@ -588,14 +589,14 @@ def compare_videos(
     warnings = []
     for key, src in (("a", src_a), ("b", src_b)):
         if src.info.get("missing_frames"):
-            warnings.append(f"{key} 의 빠진 프레임 {src.info['missing_frames']} 은 앞 프레임으로 채웠습니다.")
+            warnings.append(f"Missing frames {src.info['missing_frames']} in {key} were filled with the previous frame.")
     if abs(src_a.duration - src_b.duration) > 0.5 / fps:
         warnings.append(
-            f"길이가 다릅니다(a {src_a.duration:.2f}초, b {src_b.duration:.2f}초). 짧은 쪽은 "
-            f"마지막 프레임에 멈춘 채 이어집니다."
+            f"Lengths differ (a {src_a.duration:.2f} s, b {src_b.duration:.2f} s). The shorter one "
+            f"holds its last frame until the longer one ends."
         )
     if result.get("frames") and result["frames"] != expected:
-        warnings.append(f"기대한 {expected}프레임과 달리 {result['frames']}프레임이 나왔습니다.")
+        warnings.append(f"Expected {expected} frames but the video has {result['frames']}.")
     if warnings:
         response["warnings"] = warnings
     return response

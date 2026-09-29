@@ -1,4 +1,4 @@
-"""UV 를 만들고 품질을 확인하는 툴.
+"""Tools that create UVs and check their quality.
 
 기존 구현들은 uvproject/uvunwrap 노드를 놓고 끝난다. 그런데 UV 는 놓았다고
 된 것이 아니다 — 0~1 밖으로 새거나, 아일랜드가 겹치거나, 늘어나 있으면 텍스처가
@@ -59,8 +59,8 @@ def _uv_array(geo: hou.Geometry, uv_attrib: str) -> tuple[numpy.ndarray, str]:
             continue
         return attrib_array(geo, owner, uv_attrib), owner
     raise ValueError(
-        f"어트리뷰트 {uv_attrib!r} 가 vertex 에도 point 에도 없습니다. "
-        f"uv_project 나 auto_uv 로 UV 를 먼저 만드세요."
+        f"Attribute {uv_attrib!r} exists on neither vertices nor points. "
+        f"Create UVs first with uv_project or auto_uv."
     )
 
 
@@ -137,33 +137,34 @@ def _uv_notes(metrics: dict[str, Any]) -> list[str]:
     outside = metrics.get("outside_unit_square", {})
     if outside.get("count"):
         notes.append(
-            f"UV 의 {outside['fraction']:.1%} 가 0~1 밖에 있습니다. 타일링이 의도가 "
-            f"아니면 auto_uv 로 레이아웃을 다시 잡으세요."
+            f"{outside['fraction']:.1%} of the UVs lie outside 0-1. Unless tiling is "
+            f"intended, redo the layout with auto_uv."
         )
     occupancy = metrics.get("occupancy", {})
     if occupancy.get("reliable") and occupancy.get("fraction", 0.0) < 0.05:
         notes.append(
-            f"UV 가 0~1 공간의 {occupancy['fraction']:.1%} 만 쓰고 있습니다. "
-            f"텍스처 해상도가 낭비됩니다. auto_uv 의 pack_scale 을 키우세요."
+            f"The UVs use only {occupancy['fraction']:.1%} of the 0-1 space, wasting "
+            f"texture resolution. Increase pack_scale in auto_uv."
         )
     return notes
 
 
 @tool()
 def uv_report(path: str, uv_attrib: str = "uv") -> dict[str, Any]:
-    """UV 가 제대로 깔렸는지 확인한다.
+    """Check that UVs are laid out properly.
 
-    UV 바운딩 박스, 0~1 밖으로 나간 비율, 점유 격자 사용률, UV 아일랜드 수를
-    돌려준다. 아일랜드끼리 겹치는지는 재지 않는다 — 겹침이 의심되면
-    auto_uv(method="flatten") 로 다시 배치한다(UVLayout 이 겹치지 않게 놓는다).
-    "uvproject 를 놓았다"와 "UV 가 쓸 만하다"는 다르다.
+    Returns the UV bounding box, the fraction outside 0-1, the occupancy grid usage
+    and the UV island count. Island overlap is not measured; if overlap is
+    suspected, re-lay out with auto_uv(method="flatten") (UVLayout places islands
+    without overlap). "A uvproject was added" does not mean "the UVs are usable".
 
-    점유율은 UV 정점이 닿은 격자 칸만 세므로 실제 면적의 하한이다. 표본이 적으면
-    occupancy.reliable 이 false 로 온다 — 그때는 그 값으로 판단하지 마세요.
+    Occupancy counts only grid cells touched by UV vertices, so it is a lower bound
+    of the real area. With few samples occupancy.reliable is false; do not judge by
+    that value then.
 
     Args:
-        path: SOP 노드 경로.
-        uv_attrib: UV 어트리뷰트 이름. 기본 uv. vertex 에서 먼저 찾고 없으면 point.
+        path: SOP node path.
+        uv_attrib: UV attribute name. Default uv. Looked up on vertices first, then points.
     """
     _, geo = geometry_at(path)
     metrics = _uv_metrics(geo, uv_attrib)
@@ -190,29 +191,32 @@ def uv_project(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """투영으로 UV 를 만든다(UVProject SOP). 만든 뒤 UV 품질까지 확인해 돌려준다.
+    """Create UVs by projection (UVProject SOP); returns UV quality metrics too.
 
-    UVProject 를 그냥 놓기만 하면 투영 기준이 단위 크기라서, 지오메트리가 조금만
-    커도 UV 가 0~1 밖으로 한참 벗어난다. Houdini UI 에서 "Initialize" 를 눌러야
-    맞춰지는 부분인데 그 버튼은 스크립트에서 부를 수 없다. 대신 입력 바운딩 박스로
-    직접 맞춘다(fit_to_bounds) — 실측으로 UV 가 정확히 0~1 에 들어온다.
+    A bare UVProject uses a unit-sized projection frame, so UVs land far outside
+    0-1 as soon as the geometry is a little large. In the Houdini UI you fix that
+    with "Initialize", a button scripts cannot press; instead the frame is fitted
+    to the input bounding box (fit_to_bounds), which measurably puts the UVs
+    exactly in 0-1.
 
-    projection 값이 Houdini UI 라벨과 다르다. "texture" 가 Orthographic 이다.
+    The projection values differ from the Houdini UI labels: "texture" is
+    Orthographic.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇에 왜 UV 를 까는지. 필수. 영어로.
-        projection: texture(정사영) / polar / cylin(원통) / torus / wrap.
-        uv_attrib: 만들 UV 어트리뷰트 이름.
-        fit_to_bounds: 투영 기준을 입력 바운딩 박스에 맞춰 UV 가 0~1 에 들어오게
-            할지. translate/scale 을 직접 주면 그쪽이 이긴다.
-        translate: 투영 기준의 이동 (x,y,z).
-        rotate: 투영 기준의 회전 (rx,ry,rz) 도 단위. 정사영 방향을 이걸로 돌린다.
-        scale: 투영 기준의 배율 (sx,sy,sz).
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. 예: uv_wall_front
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What gets UVs and why, in English.
+        projection: texture (orthographic) / polar / cylin (cylindrical) / torus / wrap.
+        uv_attrib: Name of the UV attribute to create.
+        fit_to_bounds: Fit the projection frame to the input bounding box so the UVs
+            land in 0-1. An explicit translate/scale wins over it.
+        translate: Translation of the projection frame (x,y,z).
+        rotate: Rotation of the projection frame (rx,ry,rz) in degrees; turn the
+            orthographic direction with it.
+        scale: Scale of the projection frame (sx,sy,sz).
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role, e.g. uv_wall_front
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -269,32 +273,32 @@ def auto_uv(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """UV 를 자동으로 펴고 0~1 안에 배치한다. 결과 품질까지 확인해 돌려준다.
+    """Unfold UVs automatically and pack them into 0-1; returns quality metrics too.
 
-    method="flatten" 은 UVFlatten + UVLayout 두 노드를 만든다. 펴기와 배치는
-    별개의 일이라 Houdini 도 노드를 나눠 두었다. 여기서는 한 번의 호출로 둘을
-    만들고 마지막 노드를 돌려준다.
+    method="flatten" creates two nodes, UVFlatten + UVLayout (unfolding and
+    layout are separate jobs, which is why Houdini splits them), in one call, and
+    returns the last node.
 
-    method="unwrap" 은 UVUnwrap 하나다. 육면 투영이라 빠르지만 왜곡이 크다.
-    기계적인 형태에 쓴다.
+    method="unwrap" is a single UVUnwrap. It is a six-sided projection: fast but
+    heavily distorted. Use it for mechanical shapes.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇에 왜 UV 를 까는지. 필수. 영어로.
-        method: flatten(펴기+배치) / unwrap(육면 투영).
-        uv_attrib: 만들 UV 어트리뷰트 이름.
-        pack_scale: 배치 후 전체 배율. 1.0 이면 0~1 을 채운다.
-        padding: 아일랜드 사이 여백. 텍스처 픽셀 수로 준다. UVLayout 은 픽셀을
-            그대로 받고, UVUnwrap 은 UV 비율만 받으므로 1024 로 나눠 넘긴다.
-        group: 대상 프림 패턴. 비우면 전부.
-        name: 노드 이름. 역할이 드러나게. flatten 이면 <name>_flatten 도 생긴다.
-            예: uv_rock_auto
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What gets UVs and why, in English.
+        method: flatten (unfold + layout) / unwrap (six-sided projection).
+        uv_attrib: Name of the UV attribute to create.
+        pack_scale: Overall scale after layout. 1.0 fills 0-1.
+        padding: Gap between islands, in texture pixels. UVLayout takes pixels
+            as-is; UVUnwrap only takes a UV ratio, so the value is divided by 1024.
+        group: Target prim pattern. Empty means all.
+        name: Node name that shows its role. With flatten a <name>_flatten node is
+            also created. E.g. uv_rock_auto
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     if method not in ("flatten", "unwrap"):
         raise ValueError(
-            f"method {method!r} 는 모릅니다. 쓸 수 있는 값: flatten, unwrap"
+            f"Unknown method {method!r}. Valid values: flatten, unwrap"
         )
 
     source, geo = geometry_at(path)

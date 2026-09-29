@@ -1,4 +1,4 @@
-"""그룸 체인의 3스트림(Guides / Skin / Skin VDB) 배선 검증.
+"""Groom-chain 3-stream (Guides / Skin / Skin VDB) wiring validation.
 
 Houdini 그룸 노드(Guide Groom, Guide Process, Hair Clump, Guide Mask, Hair Gen ...)는
 입력과 출력에 같은 스트림을 들고 다닌다. 규칙은 하나다:
@@ -150,8 +150,8 @@ def _check(node: hou.Node) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         # 커브 입력이 상류 그룸 노드의 Skin/VDB 출력에서 왔다.
         status = violation(
             "crossed_output", "error", primary,
-            f"{node.path()} 의 커브 입력({labels[primary]})이 {upstream.path()} 의 "
-            f"출력 {head['output_index']}({head.get('stream')})에 꽂혀 있습니다.",
+            f"The curve input ({labels[primary]}) of {node.path()} is wired to output "
+            f"{head['output_index']} ({head.get('stream')}) of {upstream.path()}.",
             _fix(upstream, 0, node, primary),
         )
         upstream = None
@@ -180,8 +180,8 @@ def _check(node: hou.Node) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             elif not found["connected"]:
                 status = violation(
                     "missing", "warning", index,
-                    f"{upstream.path()} 가 {stream} 를 출력 {expected} 로 내보내는데 "
-                    f"{node.path()} 의 입력 {index}({labels[index]})가 비어 있습니다.",
+                    f"{upstream.path()} emits {stream} on output {expected} but input "
+                    f"{index} ({labels[index]}) of {node.path()} is empty.",
                     _fix(upstream, expected, node, index),
                 )
             elif same and found["output_index"] == expected:
@@ -189,31 +189,31 @@ def _check(node: hou.Node) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             elif same:
                 status = violation(
                     "crossed_output", "error", index,
-                    f"{node.path()} 의 입력 {index}({labels[index]})가 {upstream.path()} 의 "
-                    f"출력 {found['output_index']} 에 꽂혀 있습니다. 출력 {expected} 여야 합니다.",
+                    f"Input {index} ({labels[index]}) of {node.path()} is wired to output "
+                    f"{found['output_index']} of {upstream.path()}; it must be output {expected}.",
                     _fix(upstream, expected, node, index),
                 )
             elif source is not None and source.path() in ancestors:
                 status = violation(
                     "refed_from_upstream", "error", index,
-                    f"{node.path()} 의 {labels[index]} 가 바로 앞 그룸 노드 {upstream.path()} 를 "
-                    f"건너뛰고 더 위의 {source.path()} 에서 옵니다. 중간 노드가 {stream} 에 "
-                    f"준 변경이 사라집니다.",
+                    f"{labels[index]} of {node.path()} skips the preceding groom node "
+                    f"{upstream.path()} and comes from {source.path()} further up, so changes "
+                    f"intermediate nodes made to {stream} are lost.",
                     _fix(upstream, expected, node, index),
                 )
             elif source is not None:
                 status = violation(
                     "foreign_chain", "warning", index,
-                    f"{node.path()} 의 {labels[index]} 가 커브와 다른 체인의 "
-                    f"{source.path()} 에서 옵니다. 의도한 것이 아니면 {upstream.path()} 에서 받으세요.",
+                    f"{labels[index]} of {node.path()} comes from {source.path()} in a "
+                    f"different chain than the curves. Unless intended, take it from {upstream.path()}.",
                     _fix(upstream, expected, node, index),
                 )
             else:
                 status = violation(
                     "refed_from_source", "error", index,
-                    f"{node.path()} 의 {labels[index]} 가 그룸 체인이 아니라 원본 "
-                    f"{found.get('origin')} 에서 다시 들어옵니다. {upstream.path()} 의 출력 "
-                    f"{expected} 를 이어 받으세요.",
+                    f"{labels[index]} of {node.path()} is re-fed from the original "
+                    f"{found.get('origin')} instead of the groom chain. Take output "
+                    f"{expected} of {upstream.path()} instead.",
                     _fix(upstream, expected, node, index),
                 )
         streams.append(_stream_entry(index, labels[index], stream, found, status))
@@ -254,21 +254,23 @@ def _collect(node: hou.Node) -> tuple[str, list[hou.Node]]:
 
 @tool()
 def groom_chain_info(path: str) -> dict[str, Any]:
-    """그룸 체인의 Guides/Skin/Skin VDB 3스트림 배선을 검증하고 위반 지점을 리포트한다.
+    """Validate the Guides/Skin/Skin VDB 3-stream wiring of a groom chain and report violations.
 
-    규칙: 앞 그룸 노드의 출력 0/1/2 를 다음 그룸 노드의 입력 0/1/2 로 그대로 넘긴다.
-    스킨·VDB 를 원본이나 더 위의 그룸 노드에서 다시 끌어오면 중간 노드가 준 변경이
-    사라진다. 사이에 끼인 일반 노드는 입력 0 을 따라 거슬러 올라간다(Switch·Merge 의
-    다른 입력은 보지 않는다). 위반마다 `connect_nodes` 로 고칠 호출을 `fix` 에 준다.
+    Rule: pass outputs 0/1/2 of the previous groom node straight to inputs 0/1/2 of the
+    next one. Re-feeding skin/VDB from the original or from a groom node further up
+    discards changes made by intermediate nodes. Plain nodes in between are followed up
+    through input 0 (other inputs of Switch/Merge are not inspected). Each violation
+    carries a `connect_nodes` call in `fix` that repairs it.
 
     Args:
-        path: 그룸 노드 경로(그 노드와 상류 체인 전체를 본다) 또는 그룸 노드가 든
-            네트워크 경로(/obj/groom 처럼 — 안의 그룸 노드를 전부 본다).
+        path: A groom node path (that node and its whole upstream chain are checked) or
+            the path of a network containing groom nodes (e.g. /obj/groom; all groom
+            nodes inside are checked).
     """
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. list_children 으로 그룸 네트워크를 먼저 확인하세요."
+            f"No node at {path}. Check the groom network with list_children first."
         )
     mode, grooms = _collect(node)
     entries: list[dict[str, Any]] = []
@@ -289,9 +291,9 @@ def groom_chain_info(path: str) -> dict[str, Any]:
     }
     if not grooms:
         result["hint"] = (
-            "그룸 노드(Guides/Skin 입력을 함께 받는 노드)를 찾지 못했습니다. "
-            "그룸 노드 경로나 그것이 든 네트워크(/obj/<groom>)를 주세요."
+            "No groom node (a node taking Guides and Skin inputs together) found. "
+            "Pass a groom node path or the network containing it (/obj/<groom>)."
         )
     elif violations:
-        result["hint"] = "violations 의 fix 호출로 스트림을 바로 앞 그룸 노드에서 이어 받으세요."
+        result["hint"] = "Apply the fix call of each violation so the streams come from the directly preceding groom node."
     return result

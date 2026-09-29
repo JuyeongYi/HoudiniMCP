@@ -1,4 +1,4 @@
-"""RBD 조각과 시뮬을 진단한다 - 무너지면 왜 무너졌는지 수치로 안다.
+"""Diagnose RBD pieces before a sim and read the simulation frame by frame to see why it collapses.
 
 대상은 **dopnet 안의 RBD Bullet Solver DOP 뿐이다**(확정 결정). SOP 레벨
 "RBD Bullet Solver" SOP(rbdbulletsolver)은 안에 DOP 을 통째로 감춰 사용자가
@@ -161,43 +161,44 @@ def rbd_piece_stats(
     output: int = 0,
     limit: int = 10,
 ) -> dict[str, Any]:
-    """RBD 조각을 시뮬 전에 점검한다. 시작하자마자 떨어질 조각을 미리 찾는다.
+    """Check RBD pieces before the sim and find pieces that would fall apart at the start.
 
-    조각마다 **실제 부피**(bbox 가 아니다 - 얇은 판은 bbox 가 크다)와 추정 질량,
-    얇기, 제약이 몇 개 걸렸는지를 재고, 이웃 조각 중심 사이 거리를 준다. 제약
-    개수만 필요하면 여기 constraints 인자로 충분하다 - 제약 **종류**(glue/hard/
-    soft)별 분포나 강도까지 보려면 rbd_constraint_stats 를 쓴다.
+    Per piece it measures the **real volume** (not bbox: thin plates have large bboxes),
+    estimated mass, thinness, and how many constraints attach, and gives the distance
+    between neighbouring piece centers. The constraints argument here is enough for plain
+    constraint counts; for the distribution by constraint **kind** (glue/hard/soft) or
+    strength, use rbd_constraint_stats.
 
-    다음을 잡는다.
-    - 얇은 파편: 부피가 sliver_volume 보다 작은 조각. 무거운 이웃과 붙어 있으면
-      시작 충격에 제약이 통째로 끊겨 떨어진다.
-    - 제약이 하나도 없는 조각: 그냥 쌓여만 있다가 무너진다. 이웃 거리 p99 보다
-      제약 검색 반경이 작으면 생긴다.
-    - name 이 없거나 packed 와 일반 프림이 섞인 조각: 강체로 나뉘지 않는다.
+    It catches:
+    - Thin slivers: pieces with volume below sliver_volume. Attached to a heavy neighbour,
+      their constraints snap on the start impact and they fall.
+    - Pieces with no constraints at all: they just sit stacked and then collapse. Happens
+      when the constraint search radius is smaller than the p99 neighbour distance.
+    - Pieces with no name, or mixing packed and regular prims: they will not split into
+      rigid bodies.
 
-    조각은 packed 프림이든 name 으로 묶인 폴리곤이든 된다.
+    Pieces may be packed prims or polygons grouped by name.
 
     Args:
-        path: 조각을 내는 SOP. 예: rbdmaterialfracture, voronoifracture, assemble
-        constraints: 제약 지오메트리를 내는 SOP. 주면 조각마다 제약 수를 센다.
-            예: connectadjacentpieces
-        constraints_output: constraints 노드의 출력 번호. RBD Constraint
-            Properties 는 1.
-        density: 질량 추정에 쓸 밀도(kg/m³). 조각에 density 가 있으면 그것을 쓴다.
-        sliver_volume: 이보다 부피가 작으면 얇은 파편으로 센다(m³).
-        output: path 노드의 출력 번호.
-        limit: 목록에 담을 조각 수. 최대 50.
+        path: SOP that outputs the pieces, e.g. rbdmaterialfracture, voronoifracture, assemble
+        constraints: SOP that outputs the constraint geometry. If given, constraints per
+            piece are counted, e.g. connectadjacentpieces
+        constraints_output: Output number of the constraints node. 1 for RBD Constraint Properties.
+        density: Density used to estimate mass (kg/m^3). A per-piece density attribute wins.
+        sliver_volume: Pieces below this volume count as slivers (m^3).
+        output: Output number of the path node.
+        limit: Number of pieces in the lists. Max 50.
     """
     if density <= 0:
-        raise ValueError(f"density 는 0보다 커야 합니다: {density}")
+        raise ValueError(f"density must be greater than 0: {density}")
     limit = max(1, min(int(limit), MAX_LIMIT))
     node = _require_sop(path)
     geo = _geometry(node, output)
     pieces = _pieces(geo, path)
     if pieces.extents is None:
         raise ValueError(
-            f"{path} 의 {output}번 출력은 조각마다 점 하나뿐이라 부피를 잴 수 없습니다. "
-            f"조각 모양이 든 출력(보통 0번 Geometry)을 주세요."
+            f"Output {output} of {path} has only one point per piece, so volume cannot be measured. "
+            f"Pass an output that carries the piece shapes (usually output 0, Geometry)."
         )
 
     names = pieces.names
@@ -240,7 +241,7 @@ def rbd_piece_stats(
         # 제약 종류를 실제로 읽는다 - 전부 'glue' 로 가정하지 않는다(2026-09-28
         # 감사 RBD-01). 종류별 세부 분포는 rbd_constraint_stats 몫이다.
         type_found = constraint_type_values(cgeo)
-        type_label = "제약"
+        type_label = "constraints"
         types: list[str] | None = None
         if type_found is not None:
             _, type_values, _ = type_found
@@ -253,8 +254,8 @@ def rbd_piece_stats(
             result["constraints"] = {
                 "path": cnode.path(), "types": types,
                 "error": (
-                    f"조각별 연결 수는 못 읽었습니다: {exc} connectadjacentpieces 의 "
-                    f"출력처럼 point name 이 남아 있는 단계를 constraints 로 주세요."
+                    f"Could not read per-piece connection counts: {exc} Pass a stage that still "
+                    f"has the point name, like the output of connectadjacentpieces, as constraints."
                 ),
             }
         else:
@@ -269,18 +270,18 @@ def rbd_piece_stats(
             }
             if unconstrained:
                 hints.append(
-                    f"{type_label} 가 하나도 없는 조각이 {len(unconstrained)}개입니다. 쌓여만 있다가 "
-                    f"무너집니다. 제약 검색 반경을 이웃 거리 p99({result['nearest_neighbour_m']['p99']}m)"
-                    f" 보다 크게 잡으세요. 종류별 분포는 rbd_constraint_stats('{cnode.path()}', "
-                    f"output={constraints_output}) 로 보세요."
+                    f"{len(unconstrained)} pieces have no {type_label} at all; they will sit stacked "
+                    f"and then collapse. Set the constraint search radius above the p99 neighbour "
+                    f"distance ({result['nearest_neighbour_m']['p99']}m). See the distribution by kind "
+                    f"with rbd_constraint_stats('{cnode.path()}', output={constraints_output})."
                 )
     if slivers.size:
         hints.append(
-            f"부피 {sliver_volume}m³ 미만인 얇은 파편이 {slivers.size}개입니다. 시작 충격에 "
-            f"제약이 통째로 끊겨 떨어지기 쉽습니다. 부피로 골라 지우거나 이웃에 합치세요."
+            f"{slivers.size} thin slivers are below {sliver_volume}m^3. Their constraints tend to "
+            f"snap on the start impact and they fall. Select by volume and delete them, or merge them into neighbours."
         )
     if not hints:
-        hints.append("조각 구성에서 눈에 띄는 문제는 없습니다.")
+        hints.append("No notable problems in the piece setup.")
     result["hints"] = hints
     return result
 
@@ -295,11 +296,11 @@ def _sample_frames(frames: Sequence[float] | None, start: float, end: float) -> 
         picked = sorted({float(f) for f in frames})
     else:
         if end < start:
-            raise ValueError(f"end({end}) 가 start({start}) 보다 앞섭니다.")
+            raise ValueError(f"end ({end}) is before start ({start}).")
         count = min(12, int(end - start) + 1)
         picked = sorted({float(round(v)) for v in numpy.linspace(start, end, count)})
     if len(picked) > MAX_LIMIT:
-        raise ValueError(f"프레임이 {len(picked)}개입니다. {MAX_LIMIT}개 이하로 고르세요.")
+        raise ValueError(f"{len(picked)} frames requested. Pick {MAX_LIMIT} or fewer.")
     return picked
 
 
@@ -337,10 +338,10 @@ def _groups(geo: hou.Geometry, attrib: str) -> dict[str, str]:
         if geo.findPointAttrib(attrib) is not None and geo.findPointAttrib("name") is not None:
             return dict(zip(geo.pointStringAttribValues("name"), geo.pointStringAttribValues(attrib)))
     except hou.OperationFailed as exc:
-        raise ValueError(f"group_by 어트리뷰트 {attrib!r} 는 문자열이어야 합니다: {exc}") from exc
+        raise ValueError(f"The group_by attribute {attrib!r} must be a string: {exc}") from exc
     raise ValueError(
-        f"0번 출력에 조각별 {attrib!r} 문자열 어트리뷰트가 없습니다. 조각을 만든 곳에서 "
-        f"s@{attrib} 를 붙이거나 group_by 를 비우세요."
+        f"Output 0 has no per-piece string attribute {attrib!r}. Add s@{attrib} where the "
+        f"pieces are made, or leave group_by empty."
     )
 
 
@@ -369,53 +370,53 @@ def rbd_sim_report(
     group_by: str = "",
     limit: int = 10,
 ) -> dict[str, Any]:
-    """RBD 시뮬을 프레임별로 읽어 무엇이 언제 움직이고 끊겼는지 돌려준다.
+    """Read an RBD simulation frame by frame: what moves and what breaks, and when.
 
-    dopnet 안의 Bullet RBD Solver DOP 이 낸 결과를 SOP 으로 읽어 온 것을 받는다
-    (dopnet 자체의 진행·발산 확인은 houdini_mcp_dop 의 test_simulation). 조각은
-    packed 프림, name 으로 묶인 폴리곤, name 이 붙은 점 어느 것이든 된다. 폴리곤
-    조각의 위치는 bbox 중심이다. 첫 표본 프레임을 기준 자세로 삼아 조각마다 이동
-    거리를 재고, constraints 를 주면 끊긴 제약 수를 센다. 사용자의 현재 프레임은
-    바꾸지 않는다.
+    Takes the result of a Bullet RBD Solver DOP inside a dopnet, read back as a SOP (for the
+    dopnet's own progress/divergence check use test_simulation (dop package)). Pieces may be
+    packed prims, polygons grouped by name, or points with a name. The position of polygon
+    pieces is the bbox center. The first sampled frame is the rest pose; per-piece
+    displacement is measured against it, and with constraints given, broken constraints are
+    counted. The user's current frame is not changed.
 
-    범용 프레임별 어트리뷰트 통계는 base 의 geometry_over_time 을, RBD 특화 판단
-    (quiet_until 조기 붕괴, 첫 스텝 제약 붕괴, 점 출력 pivot 기준 자세 보정)은 이
-    툴을 쓴다.
+    For generic per-frame attribute statistics use geometry_over_time in base; use this tool
+    for RBD-specific judgments (early collapse via quiet_until, first-step constraint
+    collapse, pivot rest-pose correction for point outputs).
 
-    dopnet·dopimport SOP 은 출력이 하나뿐이라 제약은 따로 가져와야 한다. dopnet
-    옆에 DOP Import SOP 을 하나 더 두고 Import Style=Fetch Geometry, Object
-    Mask=RBD 오브젝트, Geometry Data Path=ConstraintGeometry(Constraint Network
-    DOP 의 데이터 이름)로 두면 프레임마다 남은 제약 프림이 나온다 - 그 경로를
-    constraints 에 준다.
+    dopnet and dopimport SOPs have a single output, so constraints must be fetched
+    separately. Put one more DOP Import SOP next to the dopnet with Import Style=Fetch
+    Geometry, Object Mask=the RBD object, Geometry Data Path=ConstraintGeometry (the data
+    name on the Constraint Network DOP); it outputs the remaining constraint prims per frame.
+    Pass that path as constraints.
 
-    무너지는 원인을 찾을 때 이렇게 쓴다.
-    - quiet_until 에 충돌 프레임을 주면, 그 전에 움직인 조각을 이름·이동 방향과
-      함께 알려 준다. "부딪히기 전부터 무너진다" 를 수치로 잡는다.
-    - 첫 두 표본 사이에 제약이 크게 끊기면 시작 충격 문제로 알린다. 그때는
-      rbd_piece_stats 로 얇은 파편과 제약 없는 조각을, rbd_constraint_stats 로
-      제약 종류별 분포를 본다.
+    Ways to hunt the cause of a collapse:
+    - Give quiet_until the impact frame; pieces that moved before it are listed with name
+      and direction, turning "collapses before anything hits it" into numbers.
+    - If constraints break heavily between the first two samples, it is reported as a
+      start-impact problem. Then use rbd_piece_stats for slivers and unconstrained pieces
+      and rbd_constraint_stats for the distribution by constraint kind.
 
     Args:
-        path: 시뮬 결과 조각을 내는 SOP. 예: dopimport, SOP 레벨 dopnet 노드
-        frames: 볼 프레임들. 생략하면 start~end 를 12개쯤으로 나눈다.
-        start: frames 를 생략했을 때 시작 프레임.
-        end: frames 를 생략했을 때 끝 프레임.
-        exclude: 통계에서 뺄 조각 이름 패턴. 공백으로 여러 개. 예: "projectile".
-            빠진 조각은 위치만 따로 보여 준다.
-        quiet_until: 이 프레임까지는 조각이 가만히 있어야 한다(보통 충돌 직전).
-        constraints: 제약 지오메트리를 프레임별로 내는 SOP. 예: Geometry Data Path
-            =ConstraintGeometry 로 둔 dopimport. 생략하면 path 노드의 다른 출력 중
-            라벨에 Constraint 가 든 것을 찾고, 없으면 제약은 세지 않는다.
-        constraints_output: 제약을 읽을 출력 번호. constraints 를 주면 그 노드의
-            포트(생략 시 0), 아니면 path 노드의 포트다.
-        moved_threshold: 이보다 많이 움직이면 "움직였다" 로 센다(m).
-        output: 조각을 읽을 출력 번호. dopimport·dopnet 은 0 뿐이다. 조각마다 점
-            하나만 보면 가장 빠르다 - DOP Import 를 Import Style=Create Points to
-            Represent Objects 로 두고 그 경로를 path 로 준다.
-        group_by: 조각별 문자열 어트리뷰트 이름. 주면 프레임마다 그 값별로 움직인 수를
-            나눠 준다(0번 출력에서 읽는다). 예: "part" - 지붕만 떨어지는지 벽도
-            밀리는지 가른다.
-        limit: 목록에 담을 조각 수. 최대 50.
+        path: SOP that outputs the simulated pieces, e.g. dopimport, or a SOP-level dopnet node
+        frames: Frames to look at. Omit to split start..end into about 12.
+        start: Start frame when frames is omitted.
+        end: End frame when frames is omitted.
+        exclude: Space-separated piece-name patterns to leave out of the statistics,
+            e.g. "projectile". Excluded pieces still show their positions.
+        quiet_until: Pieces must stay still up to this frame (usually just before impact).
+        constraints: SOP that outputs the constraint geometry per frame, e.g. a dopimport with
+            Geometry Data Path=ConstraintGeometry. If omitted, looks for another output of the
+            path node whose label contains Constraint; if none, constraints are not counted.
+        constraints_output: Output number to read constraints from. With constraints given,
+            the port of that node (default 0); otherwise a port of the path node.
+        moved_threshold: Pieces displaced more than this count as moved (m).
+        output: Output number to read pieces from. dopimport/dopnet have only 0. One point per
+            piece is fastest: set DOP Import to Import Style=Create Points to Represent
+            Objects and pass that as path.
+        group_by: Name of a per-piece string attribute. If given, moved counts are split by
+            its value each frame (read from output 0), e.g. "part" to tell whether only the
+            roof falls or the walls get pushed too.
+        limit: Number of pieces in the lists. Max 50.
     """
     limit = max(1, min(int(limit), MAX_LIMIT))
     node = _require_sop(path)
@@ -529,28 +530,28 @@ def rbd_sim_report(
         lost = first_constraints - rows[1]["constraints"]
         if lost / first_constraints > START_BREAK_WARN:
             span = (
-                f"프레임 {rows[0]['frame']:g} → {rows[1]['frame']:g} 사이에 제약 "
-                f"{first_constraints}개 중 {lost}개({lost / first_constraints:.0%})가 끊겼습니다. "
+                f"Between frames {rows[0]['frame']:g} and {rows[1]['frame']:g}, {lost} of "
+                f"{first_constraints} constraints ({lost / first_constraints:.0%}) broke. "
             )
             if rows[1]["moved"]:
                 warnings.append(
-                    span + f"조각 {rows[1]['moved']}개도 움직였습니다. 아무것도 부딪히기 전이라면 "
-                    f"시작 충격입니다 - rbd_piece_stats 로 얇은 파편과 제약 없는 조각을 보세요."
+                    span + f"{rows[1]['moved']} pieces also moved. If nothing has hit yet, this is a "
+                    f"start impact; check slivers and unconstrained pieces with rbd_piece_stats."
                 )
             else:
                 # 성 씬 실측: 강도 3e6 에서 32% 가 끊겼지만 이동은 0.036m 였다. 조각을
                 # 지워도 끊김은 남으므로 파편 탓으로 안내하면 틀린 곳을 고치게 된다.
                 warnings.append(
-                    span + f"다만 {moved_threshold}m 넘게 움직인 조각은 없어 형태는 그대로입니다. "
-                    f"맞붙은 조각의 첫 스텝 접촉 충격으로 보입니다. 충돌 뒤 파괴가 약하다면 "
-                    f"남은 제약이 적어진 탓일 수 있으니 broken 추이를 함께 보세요."
+                    span + f"However, no piece moved more than {moved_threshold}m, so the shape is intact. "
+                    f"This looks like first-step contact impact between touching pieces. If destruction "
+                    f"after the impact is weak, fewer remaining constraints may be the cause; watch the broken trend too."
                 )
     if quiet_until is not None:
         result["moved_before_quiet_until"] = quiet_movers
         if quiet_movers:
             warnings.append(
-                f"프레임 {quiet_until:g} 까지 가만히 있어야 할 조각 중 {len(quiet_movers)}개 이상이 "
-                f"{moved_threshold}m 넘게 움직였습니다. moved_before_quiet_until 에 이름과 방향이 있습니다."
+                f"{len(quiet_movers)} or more pieces that should stay still until frame {quiet_until:g} "
+                f"moved more than {moved_threshold}m. Names and directions are in moved_before_quiet_until."
             )
     order = sorted(last_disp.items(), key=lambda item: -float(numpy.linalg.norm(item[1])))
     result["top_movers_last_frame"] = [
@@ -558,5 +559,5 @@ def rbd_sim_report(
          "direction": [round(float(x), 2) for x in v]}
         for n, v in order[:limit]
     ]
-    result["warnings"] = warnings or ["눈에 띄는 문제는 없습니다."]
+    result["warnings"] = warnings or ["No notable problems."]
     return result

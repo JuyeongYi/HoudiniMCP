@@ -1,9 +1,9 @@
-"""렌더를 걸고, 진행 상황을 알고, 결과 이미지를 실제로 읽어 확인하는 팩.
+"""Render tools: configure Karma render settings, validate, render in the background, and read the result images.
 
-이 팩의 존재 이유는 마지막 한 줄이다. 렌더를 걸어 놓고 "끝났습니다" 로
-돌려주면 새까만 프레임이 나와도 알 수 없다. 여기의 툴은 렌더가 끝나면
-OpenImageIO 로 픽셀을 읽어 채널별 통계를 내고, 검거나 NaN 이 섞였으면
-그렇다고 말한다.
+The point of the pack is the last step. A render that just returns "done" cannot
+tell you a frame came out black. These tools read the pixels back with
+OpenImageIO when the render finishes, report per-channel statistics, and say so
+if the image is black or contains NaN.
 
 모듈 구성:
 

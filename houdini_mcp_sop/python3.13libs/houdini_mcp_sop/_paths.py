@@ -1,4 +1,4 @@
-"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""Path helpers. No tools; not listed in TOOL_MODULES.
 
 `houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사해 왔다. 팩은 서로
 독립이라 다른 팩을 import 하지 않는다(코드 중복은 허용한다). 규칙의 근거와
@@ -80,8 +80,8 @@ def require_resolved(raw: str | Path) -> None:
     if names:
         listed = ", ".join(f"${name}" for name in names)
         raise ValueError(
-            f"경로를 풀 수 없습니다: {to_parm(raw)}. {listed} 가 비어 있어 경로에서 "
-            f"사라졌습니다. 변수 이름을 확인하세요."
+            f"Cannot resolve path: {to_parm(raw)}. {listed} expanded to an empty string "
+            f"and vanished from the path. Check the variable names."
         )
 
 
@@ -91,8 +91,8 @@ def ensure_parent(target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ValueError(
-            f"출력 디렉토리를 만들지 못했습니다: {target.parent.as_posix()} ({exc}) "
-            f"쓸 수 있는 경로인지 확인하세요."
+            f"Could not create the output directory: {target.parent.as_posix()} ({exc}) "
+            f"Check that the path is writable."
         ) from exc
 
 

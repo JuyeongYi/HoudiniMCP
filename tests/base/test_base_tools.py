@@ -150,9 +150,9 @@ class BaseToolsTest(unittest.TestCase):
     def test_create_node_is_atomic(self) -> None:
         self.assertEqual(self.result["create_bad_parm_left_nodes"], 0)
         self.assertIn("sizex", self.result["create_bad_parm"])
-        self.assertIn("노드를 만들지 않았습니다", self.result["create_bad_parm"])
+        self.assertIn("node not created", self.result["create_bad_parm"])
         # 표시 플래그가 없는 ROP 에 display=True 를 줘도 노드가 남지 않는다.
-        self.assertIn("표시 플래그", self.result["create_display_no_flag"])
+        self.assertIn("has no display flag", self.result["create_display_no_flag"])
         self.assertFalse(self.result["create_display_left"])
 
     def test_bad_type_suggests(self) -> None:
@@ -168,8 +168,8 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("list_parms", self.result["bad_name_message"])
         self.assertEqual(self.result["string_menu_index"], "beta")
         self.assertEqual(self.result["int_menu_token"], "mesh")
-        self.assertIn("범위", self.result["int_menu_out_of_range"])
-        self.assertIn("키프레임", self.result["keyframe_warning"])
+        self.assertIn("out of range", self.result["int_menu_out_of_range"])
+        self.assertIn("keyframe", self.result["keyframe_warning"])
         self.assertNotIn("bezier", self.result["keyframe_warning"])
 
     def test_buttons_and_ramps_are_routed(self) -> None:
@@ -179,7 +179,7 @@ class BaseToolsTest(unittest.TestCase):
         keys = self.result["set_ramp"]["keys"]
         self.assertEqual(len(keys), 3)
         self.assertEqual(keys[1]["interp"], "constant")
-        self.assertIn("버튼", self.result["press_not_button"])
+        self.assertIn("not a button", self.result["press_not_button"])
 
     def test_parm_discovery(self) -> None:
         self.assertEqual(self.result["list_parms_search"], ["sizex", "sizey", "sizez"])
@@ -201,7 +201,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["vop_converted"]["converted"])
 
     def test_typed_mismatch_is_refused(self) -> None:
-        self.assertIn("잇지 않았습니다", self.result["vop_mismatch"])
+        self.assertIn("Not connected", self.result["vop_mismatch"])
         self.assertIn("mtlxconvert", self.result["vop_mismatch"])
         self.assertFalse(self.result["vop_mismatch_left_wire"])
         self.assertIn("ID", self.result["cop_mismatch"])
@@ -279,10 +279,10 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["leftover_removed"])
         self.assertTrue(self.result["relative_kept"])
         self.assertTrue(self.result["relative_survived"])
-        self.assertIn("플래그", self.result["delete_unused_flagless"])
+        self.assertIn("no display/render flags", self.result["delete_unused_flagless"])
         self.assertNotIn("scan_truncated", dry)
         self.assertTrue(self.result["delete_unused_capped_flag"])
-        self.assertIn("상한", self.result["delete_unused_capped"])
+        self.assertIn("stopped at its limit", self.result["delete_unused_capped"])
 
     # ---- 발견 ------------------------------------------------------------
 
@@ -307,7 +307,7 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_run_rop_refuses_expression_range(self) -> None:
         self.assertIn("frame_range", self.result["rop_range_refused"])
-        self.assertIn("1~2", self.result["rop_range_refused"])
+        self.assertIn("1-2", self.result["rop_range_refused"])
 
     def test_run_rop_inspects_outputs(self) -> None:
         outputs = self.result["run_rop"]["outputs"]
@@ -333,7 +333,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["write_cache"], 2)
         # file_path 를 생략하면 실제로 쓰는 sopoutput 경로를 본다.
         self.assertEqual(self.result["write_cache_default"], 1)
-        self.assertIn(self.result["cache_status_default"], ("최신", "있음"))
+        self.assertIn(self.result["cache_status_default"], ("up_to_date", "present"))
         self.assertEqual(self.result["clear_cache_default"], 1)
         self.assertEqual(self.result["filecache_fragments_listed"], [])
 
@@ -347,7 +347,7 @@ class BaseToolsTest(unittest.TestCase):
         message = self.result.get("make_video_not_camera")
         if message is None:
             self.skipTest("ffmpeg 이 없어 make_video 를 돌리지 않았습니다.")
-        self.assertIn("카메라가 아닙니다", message)
+        self.assertIn("not a camera", message)
         self.assertIn("video_cam", message)
 
     def test_make_video_uses_opengl_rop(self) -> None:

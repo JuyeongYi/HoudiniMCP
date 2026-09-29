@@ -1,4 +1,4 @@
-"""리그가 맞는지 검증한다.
+"""Validate that a rig is correct: hierarchy, names, joint orientation, skin weights, bind pose.
 
 조사한 기존 MCP 구현 다섯 중 **리그를 검증하는 것이 하나도 없다.** 전부 만들기만
 하고, 맞는지는 사람이 뷰포트에서 보고 판단해야 한다. 리깅에서 가장 값비싼 실수는
@@ -72,8 +72,8 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "no_joints",
                 ERROR,
-                "조인트가 하나도 없습니다.",
-                "create_skeleton 으로 조인트를 만들거나, 스켈레톤을 내는 노드를 주세요.",
+                "There are no joints.",
+                "Create joints with create_skeleton, or pass a node that outputs a skeleton.",
             )
         ]
 
@@ -83,10 +83,10 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "no_root",
                 ERROR,
-                "루트 조인트가 없습니다. 모든 조인트가 부모를 갖고 있어 계층이 닫혀 "
-                "있습니다.",
-                "부모 관계가 고리를 이루고 있습니다. list_joints 로 parent 를 훑어 "
-                "고리를 끊으세요.",
+                "There is no root joint. Every joint has a parent, so the hierarchy "
+                "is closed.",
+                "The parent links form a loop. Scan the parents with list_joints and "
+                "break the loop.",
             )
         )
     elif len(roots) > 1:
@@ -94,9 +94,9 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "multiple_roots",
                 WARNING,
-                f"루트가 {len(roots)}개입니다. 보통 캐릭터 하나에 루트는 하나입니다.",
-                "떨어진 조각을 루트에 잇거나, 여러 캐릭터가 섞여 있는지 확인하세요. "
-                "의도한 것이면 무시해도 됩니다.",
+                f"There are {len(roots)} roots. A character normally has one.",
+                "Connect stray pieces to the root, or check whether several characters "
+                "are mixed. Ignore if intended.",
                 joints=_names(skeleton, roots),
                 count=len(roots),
             )
@@ -110,9 +110,9 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "orphan_joints",
                 ERROR,
-                f"부모 번호가 범위 밖인 조인트가 {out_of_range.size}개 있습니다.",
-                "스켈레톤 지오메트리가 손상됐습니다. kinefx::rigdoctor 를 다시 "
-                "태우거나 create_skeleton 으로 다시 만드세요.",
+                f"{out_of_range.size} joints have an out-of-range parent index.",
+                "The skeleton geometry is corrupt. Run it through kinefx::rigdoctor "
+                "again or rebuild it with create_skeleton.",
                 joints=_names(skeleton, out_of_range),
                 count=int(out_of_range.size),
             )
@@ -124,9 +124,9 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "self_parented",
                 ERROR,
-                f"자기 자신을 부모로 가리키는 조인트가 {self_parent.size}개 있습니다.",
-                "그 조인트의 부모를 다시 지정하세요. 자기 참조는 포즈 계산을 "
-                "무한 루프에 빠뜨립니다.",
+                f"{self_parent.size} joints are their own parent.",
+                "Reassign their parents. A self-reference sends pose evaluation into "
+                "an infinite loop.",
                 joints=_names(skeleton, self_parent),
                 count=int(self_parent.size),
             )
@@ -138,10 +138,10 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "hierarchy_cycle",
                 ERROR,
-                f"루트에서 닿지 않는 조인트가 {unreachable.size}개 있습니다. "
-                f"부모 관계에 고리가 있습니다.",
-                "joint_info 의 chain_to_root 로 어디서 고리가 닫히는지 보고, "
-                "그 부모 연결을 끊으세요.",
+                f"{unreachable.size} joints are unreachable from the root. "
+                f"The parent links contain a loop.",
+                "Use chain_to_root from joint_info to see where the loop closes, "
+                "then break that parent link.",
                 joints=_names(skeleton, unreachable),
                 count=int(unreachable.size),
             )
@@ -160,9 +160,9 @@ def _check_names(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "empty_joint_names",
                 ERROR,
-                f"이름이 빈 조인트가 {len(empty)}개 있습니다.",
-                "캡처와 리타깃이 이름으로 조인트를 찾습니다. 이름 없는 조인트는 "
-                "어디에도 붙지 못합니다. 이름을 지어 주세요.",
+                f"{len(empty)} joints have an empty name.",
+                "Capture and retargeting find joints by name; an unnamed joint binds "
+                "to nothing. Give them names.",
                 indices=[int(i) for i in empty[:MAX_NAMED]],
                 count=len(empty),
             )
@@ -178,9 +178,9 @@ def _check_names(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "duplicate_joint_names",
                 ERROR,
-                f"이름이 겹치는 조인트가 {len(duplicated)}종 있습니다.",
-                "이름으로 조인트를 찾는 모든 단계(캡처·리타깃·컨트롤)가 엉뚱한 "
-                "조인트를 집게 됩니다. 이름을 유일하게 바꾸세요.",
+                f"{len(duplicated)} joint names are duplicated.",
+                "Every step that finds joints by name (capture, retarget, controls) "
+                "will pick the wrong joint. Make the names unique.",
                 joints=duplicated[:MAX_NAMED],
                 count=len(duplicated),
             )
@@ -196,9 +196,9 @@ def _check_names(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "generic_joint_names",
                 INFO,
-                f"joint1 같은 기본 이름이 {len(generic)}개 있습니다.",
-                "hips, spine, upper_arm_L 처럼 역할이 드러나는 이름을 쓰세요. "
-                "나중에 이 리그를 여는 사람이 이름만 보고 알아야 합니다.",
+                f"{len(generic)} joints have default names like joint1.",
+                "Use role names such as hips, spine, upper_arm_L so whoever opens "
+                "this rig later can tell from the name alone.",
                 joints=generic[:MAX_NAMED],
                 count=len(generic),
             )
@@ -213,9 +213,9 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "missing_transform",
                 ERROR,
-                "조인트 방향 어트리뷰트 transform 이 없습니다.",
-                "kinefx::rigdoctor 의 Initialize Transforms 를 켜서 다시 태우세요. "
-                "transform 없이는 포즈도 캡처도 방향을 알 수 없습니다.",
+                "The joint orientation attribute transform is missing.",
+                "Turn on Initialize Transforms in kinefx::rigdoctor and re-run. "
+                "Without transform, posing and capture cannot know joint orientation.",
             )
         ]
 
@@ -229,10 +229,10 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "degenerate_transform",
                 ERROR,
-                f"행렬식이 0에 가까운 조인트가 {degenerate.size}개 있습니다. "
-                f"축이 무너져 방향을 잃었습니다.",
-                "그 조인트의 transform 을 다시 초기화하세요 — kinefx::rigdoctor 의 "
-                "Initialize Transforms 를 켜고 다시 태웁니다.",
+                f"{degenerate.size} joints have a near-zero determinant. "
+                f"Their axes have collapsed and lost orientation.",
+                "Reinitialize their transform: turn on Initialize Transforms in "
+                "kinefx::rigdoctor and re-run.",
                 joints=_names(skeleton, degenerate),
                 count=int(degenerate.size),
             )
@@ -244,11 +244,10 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "mirrored_transform",
                 WARNING,
-                f"행렬식이 음수인 조인트가 {mirrored.size}개 있습니다. 축이 뒤집혀 "
-                f"있습니다.",
-                "좌우 대칭 리그를 미러링할 때 흔히 생깁니다. "
-                "kinefx::orientjoints 로 방향을 다시 잡거나, 미러 쪽 회전이 "
-                "반대로 도는지 pose_joints 로 확인하세요.",
+                f"{mirrored.size} joints have a negative determinant: their axes are flipped.",
+                "Common when mirroring a symmetric rig. Reorient with "
+                "kinefx::orientjoints, or check with pose_joints whether the mirrored "
+                "side rotates the opposite way.",
                 joints=_names(skeleton, mirrored),
                 count=int(mirrored.size),
             )
@@ -263,10 +262,10 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "scaled_transform",
                 WARNING,
-                f"축 길이가 1이 아닌 조인트가 {scaled.size}개 있습니다. 회전에 "
-                f"스케일이 섞여 있습니다.",
-                "스키닝이 조인트 스케일을 그대로 물려받아 메시가 늘어납니다. "
-                "joint_info 로 axis_lengths 를 보고 스케일을 1로 돌리세요.",
+                f"{scaled.size} joints have axis lengths other than 1: scale is mixed "
+                f"into the rotation.",
+                "Skinning inherits the joint scale and stretches the mesh. Check "
+                "axis_lengths with joint_info and reset the scale to 1.",
                 joints=_names(skeleton, scaled),
                 count=int(scaled.size),
             )
@@ -280,9 +279,9 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
             _issue(
                 "nonuniform_scale",
                 WARNING,
-                f"축마다 길이가 다른 조인트가 {nonuniform.size}개 있습니다.",
-                "비균등 스케일은 자식 조인트로 내려가면서 전단(shear)을 만듭니다. "
-                "스케일을 균등하게 맞추세요.",
+                f"{nonuniform.size} joints have different lengths per axis.",
+                "Non-uniform scale creates shear down the child joints. Make the "
+                "scale uniform.",
                 joints=_names(skeleton, nonuniform),
                 count=int(nonuniform.size),
             )
@@ -307,9 +306,9 @@ def _check_bones(skeleton: Skeleton) -> list[dict[str, Any]]:
         _issue(
             "zero_length_bone",
             WARNING,
-            f"부모와 위치가 같은 조인트가 {zero.size}개 있습니다. 본 길이가 0입니다.",
-            "IK 와 오리엔트가 방향을 정하지 못합니다. 조인트를 부모에서 떨어뜨리거나 "
-            "(pose_joints 의 translate), 필요 없는 조인트면 지우세요.",
+            f"{zero.size} joints sit at their parent's position: zero bone length.",
+            "IK and orientation cannot determine a direction. Move the joint away "
+            "from its parent (translate in pose_joints), or delete it if unneeded.",
             joints=_names(skeleton, zero),
             count=int(zero.size),
         )
@@ -329,8 +328,8 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "empty_skin",
                 ERROR,
-                "스킨 메시에 점이 없습니다.",
-                "capture_skin 의 mesh 입력이 비어 있는지 geometry_stats 로 확인하세요.",
+                "The skin mesh has no points.",
+                "Check with geometry_stats whether the mesh input of capture_skin is empty.",
             )
         ]
 
@@ -343,11 +342,12 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "unweighted_points",
                 ERROR,
-                f"어느 조인트에도 붙지 않은 점이 {unweighted.size}개 있습니다.",
-                "디폼할 때 그 점들만 제자리에 남아 메시가 찢어집니다. "
-                "find_unweighted_points 로 어디에 몰려 있는지 보세요. 몇 군데면 "
-                "fix_weights(smooth_iterations=3, normalize=true) 로 이웃 웨이트를 번지게 "
-                "하고, 넓게 비었으면 capture_skin 을 dropoff 를 키워 다시 부르세요.",
+                f"{unweighted.size} points are bound to no joint.",
+                "Only those points stay in place when deforming and the mesh tears. "
+                "See where they cluster with find_unweighted_points. For a few spots, "
+                "spread neighbour weights with fix_weights(smooth_iterations=3, "
+                "normalize=true); if the gap is wide, call capture_skin again with a "
+                "larger dropoff.",
                 count=int(unweighted.size),
                 fraction=round(float(unweighted.size) / capture.point_count, 6),
             )
@@ -361,10 +361,10 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "weight_sum_not_one",
                 ERROR,
-                f"웨이트 합이 1이 아닌 점이 {off.size}개 있습니다 "
-                f"(합 범위 {float(totals.min()):.6f} ~ {float(totals.max()):.6f}).",
-                "합이 1보다 작으면 디폼이 덜 먹고, 크면 메시가 부풀어 오릅니다. "
-                "fix_weights(normalize=true) 로 합을 1 로 맞추세요.",
+                f"{off.size} points have a weight sum other than 1 "
+                f"(sum range {float(totals.min()):.6f} to {float(totals.max()):.6f}).",
+                "Below 1 the deformation is weak; above 1 the mesh inflates. "
+                "Normalize to 1 with fix_weights(normalize=true).",
                 count=int(off.size),
                 min_sum=float(totals.min()),
                 max_sum=float(totals.max()),
@@ -377,9 +377,9 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "negative_weights",
                 ERROR,
-                f"음수 웨이트를 가진 점이 {negative.size}개 있습니다.",
-                "음수 웨이트는 디폼에서 점을 반대로 끌어당깁니다. "
-                "fix_weights(prune_below=0, normalize=true) 로 음수를 0 으로 버리세요.",
+                f"{negative.size} points have negative weights.",
+                "Negative weights pull points the wrong way when deforming. Zero them "
+                "with fix_weights(prune_below=0, normalize=true).",
                 count=int(negative.size),
                 min_weight=float(weights.min()),
             )
@@ -392,10 +392,10 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "excess_influences",
                 WARNING,
-                f"영향 조인트가 {max_influences}개를 넘는 점이 {excess.size}개 "
-                f"있습니다 (최대 {int(influences.max())}개).",
-                "게임 엔진은 보통 점당 4개까지만 받습니다. "
-                f"fix_weights(max_influences={max_influences}, normalize=true) 로 줄이세요.",
+                f"{excess.size} points have more than {max_influences} influences "
+                f"(max {int(influences.max())}).",
+                "Game engines usually accept at most 4 per point. Reduce with "
+                f"fix_weights(max_influences={max_influences}, normalize=true).",
                 count=int(excess.size),
                 max_found=int(influences.max()),
                 limit=max_influences,
@@ -410,9 +410,8 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
             _issue(
                 "invalid_joint_index",
                 ERROR,
-                f"없는 조인트를 가리키는 웨이트가 {bad_index.size}개 점에 있습니다.",
-                "boneCapture 의 인덱스 페어 테이블이 깨졌습니다. capture_skin 으로 "
-                "다시 캡처하세요.",
+                f"{bad_index.size} points have weights pointing at a nonexistent joint.",
+                "The index-pair table of boneCapture is broken. Recapture with capture_skin.",
                 count=int(bad_index.size),
                 joint_count=len(capture.joints),
             )
@@ -431,9 +430,9 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
             _issue(
                 "unknown_capture_joints",
                 ERROR,
-                f"스켈레톤에 없는 조인트를 캡처가 가리키고 있습니다 ({len(unknown)}개).",
-                "스킨과 스켈레톤이 다른 리그에서 왔습니다. capture_skin 으로 지금 "
-                "스켈레톤에 다시 캡처하세요.",
+                f"The capture references joints missing from the skeleton ({len(unknown)}).",
+                "The skin and skeleton come from different rigs. Recapture onto the "
+                "current skeleton with capture_skin.",
                 joints=unknown[:MAX_NAMED],
                 count=len(unknown),
             )
@@ -453,9 +452,9 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
             _issue(
                 "unused_joints",
                 WARNING,
-                f"캡처에는 있는데 어느 점도 끌지 않는 조인트가 {len(idle)}개 있습니다.",
-                "그 조인트를 돌려도 메시가 움직이지 않습니다. 의도한 것이 아니면 "
-                "capture_skin 의 dropoff 를 키워 다시 캡처하세요.",
+                f"{len(idle)} joints are in the capture but drive no point.",
+                "Rotating them will not move the mesh. Unless intended, recapture with "
+                "a larger dropoff in capture_skin.",
                 joints=idle[:MAX_NAMED],
                 count=len(idle),
             )
@@ -467,9 +466,9 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
             _issue(
                 "uncaptured_joints",
                 INFO,
-                f"캡처 테이블에 들어가지 않은 조인트가 {len(uncaptured)}개 있습니다.",
-                "보조 조인트나 컨트롤용이면 정상입니다. 스킨을 끌어야 할 조인트라면 "
-                "capture_skin 으로 다시 캡처하세요.",
+                f"{len(uncaptured)} joints are not in the capture table.",
+                "Fine for helper or control joints. If they should drive the skin, "
+                "recapture with capture_skin.",
                 joints=uncaptured[:MAX_NAMED],
                 count=len(uncaptured),
             )
@@ -495,11 +494,11 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
                     _issue(
                         "bind_pose_drift",
                         WARNING,
-                        f"바인드 포즈와 지금 스켈레톤이 다른 조인트가 {drifted.size}개 "
-                        f"있습니다 (최대 {float(distance.max()):.6f}).",
-                        "지금 스켈레톤은 바인드 포즈가 아닙니다. deform_skin 의 "
-                        "capture_pose 에는 캡처할 때 쓴 스켈레톤을 주세요. "
-                        "지금 포즈로 다시 바인드하려면 capture_skin 을 다시 부릅니다.",
+                        f"{drifted.size} joints differ between the bind pose and the "
+                        f"current skeleton (max {float(distance.max()):.6f}).",
+                        "The current skeleton is not the bind pose. Give deform_skin's "
+                        "capture_pose the skeleton used at capture time. To rebind at "
+                        "the current pose, call capture_skin again.",
                         count=int(drifted.size),
                         max_distance=float(distance.max()),
                         joints=[
@@ -523,29 +522,31 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
 def validate_rig(
     skeleton: str, skin: str | None = None, max_influences: int = 4
 ) -> dict[str, Any]:
-    """리그가 맞는지 검사한다. 이 팩의 간판이다.
+    """Validate a rig with numeric checks; run it before moving to the next rigging step.
 
-    조사한 기존 MCP 구현 다섯 중 리그를 검증하는 것이 하나도 없다. 리깅에서 가장
-    비싼 실수는 잘못된 채로 다음 단계로 가는 것이고, 그 대부분은 숫자로 잡힌다.
+    Skeleton checks:
+        broken hierarchy, multiple roots, parent loops
+        duplicate or empty names
+        flipped joint orientation (transform), mixed-in scale
+        zero-length bones (joint on top of its parent)
 
-    스켈레톤에서 보는 것:
-        계층이 끊겼는지 · 루트가 여럿인지 · 부모 관계에 고리가 있는지
-        이름이 겹치거나 비었는지
-        조인트 방향(transform)이 뒤집혔는지 · 스케일이 섞였는지
-        부모와 겹쳐 길이 0인 본이 있는지
+    With skin also given:
+        weight sums off 1, points bound to nothing
+        negative weights, points with too many influences
+        capture referencing joints missing from the skeleton
+        bind pose differing from the current pose
 
-    스킨까지 주면 더 보는 것:
-        웨이트 합이 1인지 · 어디에도 안 붙은 점이 있는지
-        음수 웨이트 · 영향 조인트가 너무 많은 점
-        캡처가 가리키는 조인트가 스켈레톤에 실제로 있는지
-        바인드 포즈와 지금 포즈가 벌어졌는지
-
-    지적마다 다음에 무엇을 할지(fix)가 붙는다.
+    Every finding carries a `fix` saying what to do next (which tool, with what values).
 
     Args:
-        skeleton: 스켈레톤 SOP 경로.
-        skin: boneCapture 를 가진 스킨 메시 SOP 경로. 생략하면 스켈레톤만 본다.
-        max_influences: 점 하나에 허용할 영향 조인트 수. 게임 엔진은 보통 4다.
+        skeleton: SOP path of the skeleton.
+        skin: SOP path of the skin mesh carrying boneCapture. If omitted, only the
+            skeleton is checked.
+        max_influences: Max influences allowed per point. Game engines usually use 4.
+
+    Returns:
+        ok (no errors), skeleton summary, skin summary, checks run, counts per severity
+        and issues (check, severity, message, fix, plus joint names/counts).
     """
     skeleton_node, skeleton_geo, skeleton_data = skeleton_at(skeleton)
 

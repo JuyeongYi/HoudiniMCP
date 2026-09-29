@@ -55,9 +55,9 @@ def require_saved_scene(action: str) -> str:
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
-            f"씬을 한 번도 저장하지 않아 백그라운드로 돌릴 수 없습니다({action}). "
-            f"저장 위치를 묻는 대화상자가 떠 Houdini 가 멈춥니다. save_scene 으로 "
-            f"한 번 저장한 뒤 다시 부르거나 background=False 로 짧은 범위를 구우세요."
+            f"The scene has never been saved, so it cannot run in the background ({action}). "
+            f"A save-location dialog would block Houdini. Save once with save_scene "
+            f"and call again, or bake a short range with background=False."
         )
     return path
 
@@ -66,13 +66,13 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> tuple[ho
     """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다. (노드, 새로 만들었는가)."""
     network = hou.node(parent)
     if network is None:
-        raise ValueError(f"그런 네트워크가 없습니다: {parent}")
+        raise ValueError(f"No such network: {parent}")
     existing = network.node(name)
     if existing is not None:
         if existing.type().name() != node_type:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. {node_type} 이 "
-                f"아니라서 다시 쓸 수 없습니다. 그 노드의 이름을 바꾸거나 지운 뒤 다시 부르세요."
+                f"{existing.path()} is a {existing.type().name()}, not a {node_type}, "
+                f"so it cannot be reused. Rename or delete that node, then call again."
             )
         existing.setComment(comment)
         existing.setGenericFlag(hou.nodeFlag.DisplayComment, True)
@@ -88,7 +88,7 @@ def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
     """출력 경로를 원문 그대로 건다. 디렉토리는 ROP 의 mkpath 가 만든다."""
     parm = rop.parm(parm_name)
     if parm is None:
-        raise ValueError(f"{rop.path()} 에 {parm_name} 파라미터가 없습니다. ROP 타입을 확인하세요.")
+        raise ValueError(f"{rop.path()} has no parameter {parm_name}. Check the ROP type.")
     _paths.require_resolved(file_path)
     raw = _paths.to_parm(file_path)
     parm.set(raw)
@@ -101,9 +101,9 @@ def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
 def set_range(rop: hou.RopNode, start: float, end: float, step: float = 1.0) -> dict[str, Any]:
     """프레임 범위를 건다. 기본 식($FSTART/$FEND)을 먼저 지운다."""
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"step 은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     trange = rop.parm("trange")
     if trange is not None:
         trange.set(1)
@@ -121,8 +121,8 @@ def render_foreground(rop: hou.RopNode) -> None:
         rop.render(verbose=False)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{rop.path()} 실행이 실패했습니다: {exc}. validate_simulation 으로 셋업을 "
-            f"확인하고, 먼저 test_simulation 으로 짧은 범위를 돌려 보세요."
+            f"Running {rop.path()} failed: {exc}. Check the setup with validate_simulation, "
+            f"and try a short range first with test_simulation."
         ) from exc
 
 
@@ -204,7 +204,7 @@ def launch(
         )
     except OSError as exc:
         handle.close()
-        raise ValueError(f"{hython} 을 띄우지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not launch {hython}: {exc}") from exc
 
     job_id = f"{PACK}-{uuid.uuid4().hex[:8]}"
     record = {
@@ -233,8 +233,8 @@ def launch(
         "scene": scene,
         "snapshot": snapshot.as_posix(),
         "note": (
-            "별도 hython 프로세스에서 굽습니다. 이 호출은 완료를 기다리지 않습니다. "
-            "현재 씬의 사본을 잡 디렉토리에 떠서 읽힙니다 - 사용자의 .hip 은 저장하지 않았습니다. "
-            f"진행은 job_status('{job_id}') 로 봅니다."
+            "Baking in a separate hython process; this call does not wait for completion. "
+            "It reads a copy of the current scene saved to the job directory - the user's .hip is not saved. "
+            f"Follow progress with job_status('{job_id}')."
         ),
     }

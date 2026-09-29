@@ -240,7 +240,7 @@ def main() -> int:
     props = hou.node("/obj").createNode("subnet", "gltf_props")
     for prop_name in ("prop_a", "prop_b"):
         props.createNode("geo", prop_name).createNode("box", "prop_box")
-    multi = run("export_gltf", expect_error="뿌리 오브젝트", path=props.path(),
+    multi = run("export_gltf", expect_error="root objects", path=props.path(),
                 file_path=f"{tmp.as_posix()}/gltf/props.glb", comment="Regression multi-root subnet")
     out["gltf_multi_root"] = multi
     props.node("prop_b").destroy()
@@ -255,9 +255,9 @@ def main() -> int:
 
     # --- Alembic / FBX (Apprentice 면 거절) ----------------------------------
     if apprentice:
-        abc = run("export_alembic", expect_error="라이선스", path=wall.path(),
+        abc = run("export_alembic", expect_error="license", path=wall.path(),
                   file_path=f"{tmp.as_posix()}/abc/wall.abc", comment="Regression Alembic")
-        fbx = run("export_fbx", expect_error="라이선스", path=wall.path(),
+        fbx = run("export_fbx", expect_error="license", path=wall.path(),
                   file_path=f"{tmp.as_posix()}/fbx/wall.fbx", comment="Regression FBX")
         out["abc"] = {"refused": bool(abc and "error" in abc)}
         out["fbx"] = {"refused": bool(fbx and "error" in fbx)}

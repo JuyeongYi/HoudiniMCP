@@ -218,13 +218,13 @@ class PathsTest(unittest.TestCase):
 
     def test_require_file(self) -> None:
         self.assertEqual(self.result["require_file_ok"], "wall.0002.exr")
-        self.assertIn("디렉토리", self.result["require_file_dir"])
+        self.assertIn("is a directory", self.result["require_file_dir"])
         self.assertEqual(self.result["require_dir_ok"], "seq")
 
     def test_missing_messages_read_naturally(self) -> None:
-        """조사를 틀리면("디렉토리이") 모델에게 가는 메시지가 어색해진다."""
-        self.assertTrue(self.result["require_file_missing"].startswith("그런 파일이 없습니다"))
-        self.assertTrue(self.result["require_dir_missing"].startswith("그런 디렉토리가 없습니다"))
+        """모델에게 가는 메시지가 파일/디렉토리 이름에 맞게 나온다."""
+        self.assertTrue(self.result["require_file_missing"].startswith("No such file"))
+        self.assertTrue(self.result["require_dir_missing"].startswith("No such directory"))
 
     def test_file_stat(self) -> None:
         self.assertEqual(self.result["file_stat"]["present"], 1)

@@ -1,4 +1,4 @@
-"""파라미터에 식과 키프레임을 거는 툴들.
+"""Parameter expressions and keyframes: get/set expressions, set/get/delete keyframes, list animated parms.
 
 set_parms 는 값만 건다. 값 대신 식을 걸거나 시간에 따라 변하게 하려면 다른
 경로가 필요하다. 컨텍스트를 가리지 않으므로 base 에 둔다.
@@ -39,7 +39,7 @@ MAX_KEYS = 500
 def _require_parm(path: str, name: str) -> hou.Parm:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     parm = node.parm(name)
     if parm is not None:
         return parm
@@ -47,20 +47,20 @@ def _require_parm(path: str, name: str) -> hou.Parm:
     if tuple_parm is not None:
         components = ", ".join(p.name() for p in tuple_parm)
         raise ValueError(
-            f"{name!r} 은 벡터 파라미터입니다. 성분 이름으로 거세요: {components}"
+            f"{name!r} is a vector parameter. Use a component name instead: {components}"
         )
-    raise ValueError(f"{path} 에 그런 파라미터가 없습니다: {name}")
+    raise ValueError(f"{path} has no such parameter: {name}")
 
 
 @tool()
 def get_expression(path: str, name: str) -> dict[str, Any]:
-    """파라미터에 걸린 식을 읽는다.
+    """Read the expression set on a parameter.
 
-    값만 보면 그 값이 고정인지 계산된 것인지 알 수 없다.
+    The value alone does not show whether it is fixed or computed.
 
     Args:
-        path: 노드 경로.
-        name: 파라미터 이름.
+        path: Node path.
+        name: Parameter name.
     """
     parm = _require_parm(path, name)
     result: dict[str, Any] = {
@@ -82,40 +82,40 @@ def get_expression(path: str, name: str) -> dict[str, Any]:
 def set_expression(
     path: str, name: str, expression: str, language: Language = "hscript"
 ) -> dict[str, Any]:
-    """파라미터에 식을 건다.
+    """Set an expression on a parameter.
 
-    다른 노드 값을 참조하거나 프레임에 따라 변하게 할 때 쓴다.
-    예: `ch("../box1/sizex")`, `$F * 0.1`
+    Use it to reference another node's value or to vary with the frame.
+    E.g. `ch("../box1/sizex")`, `$F * 0.1`
 
     Args:
-        path: 노드 경로.
-        name: 파라미터 이름.
-        expression: 식 문자열.
-        language: hscript 또는 python.
+        path: Node path.
+        name: Parameter name.
+        expression: Expression string.
+        language: hscript or python.
     """
     if language not in LANGUAGES:
-        raise ValueError(f"language 는 {', '.join(LANGUAGES)} 중 하나여야 합니다: {language!r}")
+        raise ValueError(f"language must be one of {', '.join(LANGUAGES)}: {language!r}")
     parm = _require_parm(path, name)
     try:
         parm.setExpression(expression, language=LANGUAGES[language])
     except hou.OperationFailed as exc:
-        raise ValueError(f"식을 걸지 못했습니다: {expression!r} ({exc})") from exc
+        raise ValueError(f"Could not set the expression: {expression!r} ({exc})") from exc
     return {"path": path, "name": name, "expression": expression, "value": parm.eval()}
 
 
 @tool()
 @undoable("Clear expression")
 def clear_expression(path: str, name: str, keep_value: bool = True) -> dict[str, Any]:
-    """파라미터의 식과 키프레임을 떼고 보통 값으로 되돌린다. **키 애니메이션도 함께 지워진다.**
+    """Remove a parameter's expression and keyframes and turn it back into a plain value. **Keyframe animation is deleted too.**
 
-    Houdini 에서 식은 키프레임에 붙어 저장되므로 식을 떼는 방법은 키를 전부 지우는
-    것이다. 애니메이션을 남기고 싶으면 이 툴 대신 delete_keyframes 로 구간만 지운다.
-    결과의 removed_keyframes 로 몇 개가 사라졌는지 알려 준다.
+    Houdini stores expressions on keyframes, so removing the expression means deleting all
+    keys. To keep the animation, delete only a range with delete_keyframes instead.
+    removed_keyframes in the result tells how many keys disappeared.
 
     Args:
-        path: 노드 경로.
-        name: 파라미터 이름.
-        keep_value: 식이 지금 프레임에서 낸 값을 그대로 남긴다.
+        path: Node path.
+        name: Parameter name.
+        keep_value: Keep the value the expression gave at the current frame.
     """
     parm = _require_parm(path, name)
     value = parm.eval()
@@ -134,20 +134,20 @@ def _targets(node: hou.Node, name: str, value: Any) -> list[tuple[hou.Parm, Any]
     parm = node.parm(name)
     if parm is not None:
         if isinstance(value, (list, tuple)):
-            raise ValueError(f"{parm.path()} 는 값 하나를 받습니다. 벡터면 튜플 이름(예: t)을 주세요.")
+            raise ValueError(f"{parm.path()} takes a single value. For a vector, use the tuple name (e.g. t).")
         return [(parm, value)]
     tuple_parm = node.parmTuple(name)
     if tuple_parm is None:
         raise ValueError(
-            f"{node.path()} 에 그런 파라미터가 없습니다: {name}. list_parms(search=...) 로 이름을 찾으세요."
+            f"{node.path()} has no such parameter: {name}. Find the name with list_parms(search=...)."
         )
     if value is None:
         return [(component, None) for component in tuple_parm]
     if not isinstance(value, (list, tuple)) or len(value) != len(tuple_parm):
         components = ", ".join(p.name() for p in tuple_parm)
         raise ValueError(
-            f"{name!r} 은 성분 {len(tuple_parm)}개({components})짜리 벡터입니다. value 를 "
-            f"길이 {len(tuple_parm)} 리스트로 주거나 성분 이름으로 키를 찍으세요."
+            f"{name!r} is a vector with {len(tuple_parm)} components ({components}). Pass value as a "
+            f"list of length {len(tuple_parm)}, or key the components by name."
         )
     return list(zip(tuple_parm, value))
 
@@ -155,40 +155,40 @@ def _targets(node: hou.Node, name: str, value: Any) -> list[tuple[hou.Parm, Any]
 @tool()
 @undoable("Set keyframes")
 def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
-    """키프레임을 여러 개 한 번에 찍는다. 여러 파라미터·여러 프레임이 Undo 하나로 묶인다.
+    """Set many keyframes at once. Several parameters and frames form one undo step.
 
-    키 하나는 {parm, frame, value?, expression?, interpolation?, slope?} 이다.
+    A key is {parm, frame, value?, expression?, interpolation?, slope?}.
 
-    - parm 에 벡터 이름(t, r, s)을 주면 value 를 [x, y, z] 로 받아 성분별로 찍는다.
-    - value 와 expression 을 둘 다 생략하면 그 프레임의 현재 값을 키로 굳힌다.
+    - If parm is a vector name (t, r, s), value is [x, y, z] and keys are set per component.
+    - If both value and expression are omitted, the parameter's current value at that frame is baked into the key.
     - interpolation: constant / linear / cubic / bezier / ease / easein / easeout / spline
-      (Hscript 채널 함수로 건다). expression 을 주면 그 식이 그대로 키의 식이 된다.
-    - slope 를 주면 키의 들어오고 나가는 기울기를 같은 값으로 건다(bezier·cubic 에서 의미).
+      (set as an Hscript channel function). If expression is given, it becomes the key's expression as is.
+    - slope sets the key's in and out slopes to the same value (meaningful for bezier and cubic).
 
-    OBJ 하나를 3개 키로 움직이는 것이 호출 한 번이다:
+    Moving one OBJ with 3 keys is a single call:
     keys=[{"parm": "t", "frame": 1, "value": [0, 0, 0]}, {"parm": "t", "frame": 24, "value": [0, 5, 0]}]
 
     Args:
-        path: 노드 경로.
-        keys: 키 목록. 최대 500개. 각 항목의 parm 과 frame 은 필수.
+        path: Node path.
+        keys: List of keys. Max 500. Each item needs parm and frame.
     """
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     if not keys:
-        raise ValueError('keys 가 비어 있습니다. 예: [{"parm": "ty", "frame": 1, "value": 0}]')
+        raise ValueError('keys is empty. E.g. [{"parm": "ty", "frame": 1, "value": 0}]')
     if len(keys) > MAX_KEYS:
-        raise ValueError(f"키가 {len(keys)}개입니다. 한 번에 {MAX_KEYS}개까지 받습니다. 나눠서 부르세요.")
+        raise ValueError(f"{len(keys)} keys given. At most {MAX_KEYS} are accepted per call. Split into several calls.")
 
     planned: list[tuple[hou.Parm, float, Any, str | None, str, float | None]] = []
     for index, key in enumerate(keys):
         if "parm" not in key or "frame" not in key:
-            raise ValueError(f"keys[{index}] 에 parm 과 frame 이 있어야 합니다: {key}")
+            raise ValueError(f"keys[{index}] needs parm and frame: {key}")
         interpolation = str(key.get("interpolation", "cubic"))
         if interpolation not in INTERPOLATIONS:
             raise ValueError(
-                f"keys[{index}] 의 interpolation {interpolation!r} 는 모릅니다. "
-                f"쓸 수 있는 값: {', '.join(INTERPOLATIONS)}"
+                f"keys[{index}]: unknown interpolation {interpolation!r}. "
+                f"Allowed values: {', '.join(INTERPOLATIONS)}"
             )
         expression = key.get("expression")
         slope = key.get("slope")
@@ -211,7 +211,7 @@ def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
         try:
             parm.setKeyframe(key)
         except hou.OperationFailed as exc:
-            raise ValueError(f"{parm.path()} 프레임 {frame:g} 에 키를 찍지 못했습니다: {exc}") from exc
+            raise ValueError(f"Could not set a key on {parm.path()} at frame {frame:g}: {exc}") from exc
         written[parm.name()] = written.get(parm.name(), 0) + 1
 
     return {
@@ -227,11 +227,11 @@ def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
 
 @tool()
 def get_keyframes(path: str, name: str) -> dict[str, Any]:
-    """파라미터의 키프레임 목록.
+    """List a parameter's keyframes.
 
     Args:
-        path: 노드 경로.
-        name: 파라미터 이름.
+        path: Node path.
+        name: Parameter name.
     """
     parm = _require_parm(path, name)
     keys = []
@@ -256,13 +256,13 @@ def get_keyframes(path: str, name: str) -> dict[str, Any]:
 def delete_keyframes(
     path: str, name: str, start: float | None = None, end: float | None = None
 ) -> dict[str, Any]:
-    """키프레임을 지운다. 범위를 주면 그 구간만.
+    """Delete keyframes. With a range, only that range.
 
     Args:
-        path: 노드 경로.
-        name: 파라미터 이름.
-        start: 지울 구간 시작 프레임. 생략하면 전부.
-        end: 지울 구간 끝 프레임.
+        path: Node path.
+        name: Parameter name.
+        start: First frame of the range to delete. Default: delete all.
+        end: Last frame of the range to delete.
     """
     parm = _require_parm(path, name)
     before = len(parm.keyframes())
@@ -284,14 +284,14 @@ def delete_keyframes(
 
 @tool()
 def list_animated_parms(path: str) -> dict[str, Any]:
-    """노드에서 키프레임이나 식이 걸린 파라미터를 찾는다.
+    """Find parameters on a node that have keyframes or expressions.
 
     Args:
-        path: 노드 경로.
+        path: Node path.
     """
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
 
     animated = []
     for parm in node.parms():

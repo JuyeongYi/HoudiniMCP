@@ -165,7 +165,7 @@ class CopToolsTest(unittest.TestCase):
 
     def test_not_a_network_message_explains_scope(self) -> None:
         message = self.result["not_a_network_message"]
-        self.assertIn("COP 네트워크가 아닙니다", message)
+        self.assertIn("is not a COP network", message)
 
     # ---- export_cop_layers: 파일이 실제로 맞는가 ---------------------------
 

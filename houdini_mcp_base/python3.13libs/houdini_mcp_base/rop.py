@@ -1,4 +1,4 @@
-"""ROP 으로 굽는다 - 범용 실행 툴 하나와 팩들이 함께 쓰는 헬퍼.
+"""Run ROPs to bake caches, renders and exports: one generic run tool plus helpers shared by packs.
 
 프레임마다 파이썬 루프로 쿡하고 저장하는 대신 ROP 에 맡기면 둘을 얻는다.
 프레임 진행과 경로 전개를 Houdini 가 하고, 백그라운드 실행으로 메인 스레드
@@ -61,9 +61,9 @@ def require_saved_scene(action: str) -> str:
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
-            f"씬을 한 번도 저장하지 않아 백그라운드로 돌릴 수 없습니다({action}). "
-            f"저장 위치를 묻는 대화상자가 떠 Houdini 가 멈춥니다. save_scene 으로 "
-            f"한 번 저장한 뒤 다시 부르세요."
+            f"The scene has never been saved, so it cannot run in the background ({action}). "
+            f"A save dialog would appear and freeze Houdini. Save it once with "
+            f"save_scene and call again."
         )
     return path
 
@@ -75,13 +75,13 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
     """
     network = hou.node(parent)
     if network is None:
-        raise ValueError(f"그런 네트워크가 없습니다: {parent}")
+        raise ValueError(f"No such network: {parent}")
     existing = network.node(name)
     if existing is not None:
         if existing.type().name() != node_type:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. "
-                f"{node_type} 이 아니라서 다시 쓸 수 없습니다. name 을 다른 것으로 주세요."
+                f"{existing.path()} is a {existing.type().name()}, not a {node_type}, "
+                f"so it cannot be reused. Pass a different name."
             )
         existing.setComment(comment)
         existing.setGenericFlag(hou.nodeFlag.DisplayComment, True)
@@ -98,7 +98,7 @@ def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
     parm = rop.parm(parm_name)
     if parm is None:
         raise ValueError(
-            f"{rop.path()} 에 {parm_name} 파라미터가 없습니다. ROP 타입을 확인하세요."
+            f"{rop.path()} has no {parm_name} parameter. Check the ROP type."
         )
     paths.require_resolved(file_path)
     raw = paths.to_parm(file_path)
@@ -123,9 +123,9 @@ def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: fl
     if end is None:
         end = start
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"step 은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     if trange is not None:
         trange.set(1)
     for parm_name, value in zip(FRAME_PARMS, (start, end, step)):
@@ -144,7 +144,7 @@ def press(rop: hou.RopNode, background: bool, action: str) -> dict[str, Any]:
     try:
         rop.render(verbose=False)
     except hou.OperationFailed as exc:
-        raise ValueError(f"{rop.path()} 실행이 실패했습니다: {exc}") from exc
+        raise ValueError(f"Running {rop.path()} failed: {exc}") from exc
     return {"started": True, "background": False, "completed": True}
 
 
@@ -265,7 +265,7 @@ def launch(
             start_new_session=sys.platform != "win32",
         )
     except OSError as exc:
-        raise ValueError(f"{hython} 을 띄우지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not start {hython}: {exc}") from exc
     finally:
         # 자식이 핸들을 물려받았으므로 여기서는 닫는다. 안 닫으면 세션 내내 새어 나간다.
         handle.close()
@@ -294,9 +294,9 @@ def launch(
         "scene": scene,
         "log": log.as_posix(),
         "note": (
-            "별도 hython 프로세스에서 굽습니다. 이 호출은 완료를 기다리지 않습니다. "
-            "사용자의 씬 파일은 덮어쓰지 않고 스냅샷으로 넘겼습니다. "
-            f"job_status(job={job_id!r}) 로 진행률·종료 여부·출력 파일을 보세요."
+            "Baking in a separate hython process; this call does not wait for it. "
+            "The user's scene file is not overwritten - a snapshot was handed over. "
+            f"Check progress, completion and output files with job_status(job={job_id!r})."
         ),
     }
 
@@ -379,7 +379,7 @@ def _frame_window(node: hou.RopNode, frame_range: list[float] | None) -> tuple[d
     """실행할 프레임 범위. 범위 없이 식($FSTART/$FEND)이 걸린 전체 범위는 거절한다."""
     if frame_range:
         if len(frame_range) not in (1, 2, 3):
-            raise ValueError(f"frame_range 는 [start], [start, end], [start, end, step] 중 하나입니다: {frame_range}")
+            raise ValueError(f"frame_range must be [start], [start, end] or [start, end, step]: {frame_range}")
         start = float(frame_range[0])
         end = float(frame_range[1]) if len(frame_range) > 1 else start
         step = float(frame_range[2]) if len(frame_range) > 2 else 1.0
@@ -402,10 +402,10 @@ def _frame_window(node: hou.RopNode, frame_range: list[float] | None) -> tuple[d
             continue
     if driven:
         raise ValueError(
-            f"{node.path()} 의 프레임 범위가 식({', '.join(driven)})으로 씬 전체 범위를 따릅니다. "
-            f"긴 범위를 앞창에서 돌리면 Houdini 가 오래 멈춥니다. frame_range 를 주세요 - "
-            f"먼저 1~2 프레임으로 시험하고(예: frame_range=[1, 2]), 맞으면 전체 범위를 "
-            f"background=True 로 돌리세요."
+            f"The frame range of {node.path()} follows the whole scene range via expressions ({', '.join(driven)}). "
+            f"Running a long range in the foreground freezes Houdini for a long time. Pass frame_range - "
+            f"test 1-2 frames first (e.g. frame_range=[1, 2]), then run the full range "
+            f"with background=True."
         )
     start, end = node.evalParm("f1"), node.evalParm("f2")
     step = node.evalParm("f3") if node.parm("f3") is not None else 1.0
@@ -461,7 +461,7 @@ def inspect_files(outputs: list[str], inspect: bool) -> list[dict[str, Any]]:
         target = Path(raw)
         entry: dict[str, Any] = {"file": target.as_posix(), "exists": target.is_file()}
         if not entry["exists"]:
-            entry["note"] = "이 경로에 파일이 만들어지지 않았습니다."
+            entry["note"] = "No file was created at this path."
             report.append(entry)
             continue
         entry["bytes"] = target.stat().st_size
@@ -489,55 +489,55 @@ def run_rop(
     inspect_outputs: bool = True,
     ignore_inputs: bool = False,
 ) -> dict[str, Any]:
-    """ROP 을 실행하고, 나온 파일을 열어 확인한다. 타입을 가리지 않는다 - 캐시·렌더·익스포트.
+    """Run any ROP and open the resulting files to verify them: caches, renders, exports.
 
-    ROP 마다 전용 툴을 두지 않는다. 누르는 방법은 같고 출력 경로 파라미터 이름만
-    다르므로(`sopoutput`, `picture`, `vm_picture`, `outputimage` ...) 여기서 고른다.
-    노드를 만들고 파라미터를 거는 것은 `create_node` / `set_parms` 가 한다.
-    디스크로 나가는 결과물은 run_python 이 아니라 이 툴(또는 write_cache)로 만든다.
+    There is no per-ROP-type tool: pressing works the same and only the output parameter
+    name differs (`sopoutput`, `picture`, `vm_picture`, `outputimage` ...), which this tool
+    picks. Creating the node and setting its parameters is done with `create_node` /
+    `set_parms`. Anything written to disk goes through this tool (or write_cache), not run_python.
 
-    **프레임 범위**: ROP 의 f1/f2 에는 기본으로 $FSTART/$FEND 식이 걸려 있다. 범위를
-    주지 않았는데 식이 걸린 전체 범위 모드면 거절하고 범위를 달라고 한다 - 먼저 1~2
-    프레임으로 시험하고, 맞으면 전체를 background 로 돌린다.
+    **Frame range**: a ROP's f1/f2 carry $FSTART/$FEND expressions by default. If no
+    frame_range is given and the ROP is in an expression-driven full-range mode, the call is
+    refused and asks for a range - test 1-2 frames first, then run the full range in the background.
 
-    **백그라운드**: `background=True` 면 씬 스냅샷을 hython 프로세스에 넘기고 바로
-    돌아온다. 긴 시퀀스를 앞창에서 돌리면 메인 스레드 120초 제한에 걸리기 때문이다.
-    사용자의 씬 파일은 덮어쓰지 않는다. 한 번도 저장하지 않은 씬은 거절한다
-    (save_scene 으로 먼저 저장). 진행과 결과는 `job_status(job)` 로 본다.
-    ROP 자체의 `Render in Background` 버튼은 쓰지 않는다 - 눌러도 아무 일도
-    하지 않는다(22.0.368 실측).
-    끊으려면 `cancel_job(job)`.
+    **Background**: with `background=True` a scene snapshot is handed to a hython process and
+    the call returns at once (long sequences in the foreground hit the 120 s main-thread
+    limit). The user's scene file is not overwritten. A scene that has never been saved is
+    refused (save it first with save_scene). Follow progress and results with
+    `job_status(job)`, cancel with `cancel_job(job)`. The ROP's own `Render in Background`
+    button is not used - it does nothing (verified in 22.0.368).
 
-    **Karma 렌더**(usdrender ROP, .usd 파일 직접 렌더)는 houdini_mcp_render 의
-    `start_render` 를 쓴다 - 사전 검증(validate_render), samples_percent 로 빠른 시험
-    렌더, husk 진행률을 더 한다. 이 툴은 타입을 가리지 않는 범용 실행기다.
+    **Karma renders** (usdrender ROP, rendering a .usd file directly): use `start_render`
+    (render package) - it adds pre-validation (validate_render), quick test renders via
+    samples_percent and husk progress. This tool is the generic runner for any type.
 
-    끝나면(포그라운드) 출력 파일이 생겼는지 보고, 이미지는 해상도·채널·픽셀 통계를,
-    지오메트리는 점·프림 수를 준다(처음 4개). 까만 이미지는 `blank` 로 드러난다.
+    After a foreground run it checks that output files exist and, for the first 4, reports
+    image resolution/channels/pixel statistics or geometry point/prim counts. A black image
+    shows up as `blank`.
 
     Args:
-        path: ROP 노드 경로. 예: /out/wall_geo_rop, /stage/usdrender_rop1
-        frame_range: [start, end] 또는 [start, end, step]. 생략하면 ROP 에 걸린 범위.
-            ROP 의 f1/f2 파라미터에도 그대로 남아 사람이 같은 범위로 다시 돌릴 수 있다.
-        background: True 면 별도 프로세스에서 굽고 완료를 기다리지 않는다.
-        output: 출력 경로를 덮어쓴다. 원문 그대로 걸린다($HIP, $F4 같은 변수 사용 가능).
-        inspect_outputs: 끝난 뒤 출력 파일을 열어 내용을 요약한다.
-        ignore_inputs: True 면 이 ROP 만 돌리고 입력에 이어진 ROP 은 건너뛴다.
+        path: ROP node path. Example: /out/wall_geo_rop, /stage/usdrender_rop1
+        frame_range: [start, end] or [start, end, step]. Omit to use the range set on the ROP.
+            It is left on the ROP's f1/f2 parameters so a person can re-run the same range.
+        background: True bakes in a separate process and does not wait for completion.
+        output: Overrides the output path. Set verbatim ($HIP, $F4 and similar variables allowed).
+        inspect_outputs: After the run, open the output files and summarise their contents.
+        ignore_inputs: True runs only this ROP and skips ROPs wired to its inputs.
     """
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}. find_nodes(pattern='**', root='/out') 로 ROP 을 찾으세요.")
+        raise ValueError(f"No such node: {path}. Find ROPs with find_nodes(pattern='**', root='/out').")
     if not isinstance(node, hou.RopNode):
         raise ValueError(
-            f"{path} 는 {node.type().name()} 이라 ROP 이 아닙니다. "
-            f"/out 이나 /stage 의 출력 노드를 주세요. SOP 을 디스크에 구우려면 write_cache 를 쓰세요."
+            f"{path} is a {node.type().name()}, not a ROP. "
+            f"Pass an output node in /out or /stage. To bake a SOP to disk use write_cache."
         )
     if output:
         parm = output_parm(node)
         if parm is None:
             raise ValueError(
-                f"{path} 에서 출력 경로 파라미터를 찾지 못했습니다({', '.join(OUTPUT_PARMS)} 중 없음). "
-                f"list_parms(path={path!r}, search='output') 로 이름을 찾아 set_parms 로 거세요."
+                f"No output path parameter found on {path} (none of {', '.join(OUTPUT_PARMS)}). "
+                f"Find its name with list_parms(path={path!r}, search='output') and set it with set_parms."
             )
         set_output(node, parm.name(), output)
 
@@ -553,7 +553,7 @@ def run_rop(
     if background:
         frames = (start, end, step) if window["mode"] == "range" else None
         result["job"] = launch(
-            node, f"{path} 실행", frames, ignore_inputs=ignore_inputs, expected=expected
+            node, f"run {path}", frames, ignore_inputs=ignore_inputs, expected=expected
         )
         result["expected_outputs"] = expected
         return result
@@ -576,9 +576,9 @@ def run_rop(
     result["outputs"] = inspect_files(expected, inspect_outputs)
     if not expected:
         result["next"] = (
-            "출력 파라미터를 찾지 못했습니다. list_parms(search='output') 로 이 ROP 의 출력 "
-            "경로 파라미터를 확인하세요."
+            "No output parameter found. Check this ROP's output path parameter "
+            "with list_parms(search='output')."
         )
     elif not any(entry["exists"] for entry in result["outputs"]):
-        result["warning"] = "출력 파일이 하나도 생기지 않았습니다. errors 와 입력 노드의 node_errors 를 보세요."
+        result["warning"] = "No output file was created. Check errors and node_errors on the input nodes."
     return result

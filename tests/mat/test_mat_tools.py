@@ -161,7 +161,7 @@ class MatToolsTest(unittest.TestCase):
     def test_sop_assignment_dropped_downstream_is_not_verified(self) -> None:
         dropped = self.result["assign_sop_dropped"]
         self.assertFalse(dropped["verified"])
-        self.assertIn("하류", dropped["hint"])
+        self.assertIn("downstream", dropped["hint"])
 
     def test_lop_assignment_is_spliced_and_bound_on_stage(self) -> None:
         lop = self.result["assign_lop"]

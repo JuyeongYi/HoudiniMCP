@@ -1,4 +1,4 @@
-"""판정 팩 - 수치로 못 가르는 것을 TypeSafe(System One) 에 물어본다.
+"""Judgment pack: asks TypeSafe (System One) what numbers alone cannot decide.
 
 우리 툴은 사실을 수치로 돌려준다. 점 수, NaN 개수, 프레임별 이동 거리 같은
 것들이다. 그런데 **그 수치가 문제인지 의도인지**는 수치만으로 갈리지 않는다.

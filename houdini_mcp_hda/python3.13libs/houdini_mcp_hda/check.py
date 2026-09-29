@@ -1,4 +1,4 @@
-"""만든 HDA 가 실제로 도는지 확인한다.
+"""Verify that a built HDA actually works by instantiating and cooking it.
 
 기존 구현 다섯 중 이걸 하는 것이 하나도 없다. 굽고 끝내면 정의가 깨져 있어도
 누군가 그 노드를 놓아 볼 때까지 모른다.
@@ -73,13 +73,13 @@ def _wire_inputs(
     if test_input:
         if category != "Sop":
             raise ValueError(
-                f"test_input 은 Sop 카테고리에서만 씁니다({category} 아님). "
-                f"inputs 로 실제 노드 경로를 주세요."
+                f"test_input only works for the Sop category (this is {category}). "
+                f"Pass real node paths in inputs instead."
             )
         shape = TEST_INPUT_SHAPES.get(test_input)
         if shape is None:
             raise ValueError(
-                f"test_input 은 {', '.join(TEST_INPUT_SHAPES)} 중 하나여야 합니다: "
+                f"test_input must be one of {', '.join(TEST_INPUT_SHAPES)}: "
                 f"{test_input!r}"
             )
         probe_input = instance.parent().createNode(
@@ -93,7 +93,7 @@ def _wire_inputs(
         source_node = hou.node(source)
         if source_node is None:
             raise ValueError(
-                f"inputs[{index}] 에 그런 노드가 없습니다: {source}."
+                f"inputs[{index}]: no such node: {source}."
             )
         if category == "Sop" and source_node.parent() != instance.parent():
             merge = instance.parent().createNode(
@@ -114,11 +114,11 @@ def _wire_inputs(
                 instance.setInput(index, source_node)
             except hou.OperationFailed as exc:
                 raise ValueError(
-                    f"{source_node.path()} 를 입력 {index}에 물리지 못했습니다: {exc} "
-                    f"{category} 카테고리는 대부분 같은 네트워크 안의 노드만 입력으로 "
-                    f"받습니다 - 소스를 인스턴스와 같은 네트워크로 옮기거나, "
-                    f"Sop 카테고리 에셋이면 네트워크가 달라도 자동으로 "
-                    f"object_merge 로 끌어옵니다."
+                    f"Could not connect {source_node.path()} to input {index}: {exc} "
+                    f"Most categories ({category}) only accept nodes from the same "
+                    f"network as inputs - move the source next to the instance. "
+                    f"Sop assets pull in nodes from other networks automatically "
+                    f"through object_merge."
                 ) from exc
             wired.append({"index": index, "source": source_node.path(), "kind": "direct"})
     return wired
@@ -153,48 +153,48 @@ def validate_hda(
     inputs: list[str] | None = None,
     test_input: Literal["box", "grid"] | None = None,
 ) -> dict[str, Any]:
-    """HDA 를 실제로 인스턴스화하고 쿡해서 동작하는지 확인한다. 임시 노드는 지운다.
+    """Instantiate and cook an HDA to check that it works; temporary nodes are deleted.
 
-    구운 직후, 인터페이스를 고친 뒤, `collapse_hda` 로 왕복한 뒤에 부른다.
-    "만들어졌다"와 "동작한다"는 다르다.
+    Call it right after baking, after editing the interface, and after a
+    `collapse_hda` round trip: "it was created" is not "it works". The scene is
+    left untouched (everything runs in a temporary container that is removed
+    even on failure), so no comment argument is needed.
 
-    입력이 필요한 에셋(`min_inputs>0`)은 `inputs` 나 `test_input` 없이 부르면
-    "Not enough sources" 로 실패한다 — 정상 동작이지 버그가 아니다. `inputs`
-    로 씬의 실제 노드를 물리거나(Sop 은 임시 object_merge 로 끌어온다),
-    `test_input="box"`(또는 "grid")로 즉석 테스트 지오메트리를 물린다.
+    An asset that needs inputs (`min_inputs>0`) fails with "Not enough sources"
+    unless you pass `inputs` or `test_input`; that is expected, not a bug.
+    `inputs` connects real scene nodes (Sop pulls in other networks through a
+    temporary object_merge); `test_input` feeds instant test geometry.
 
-    임시 컨테이너를 만들어 그 안에서만 돌리므로 사용자의 씬은 그대로다. 검증이
-    실패해도 임시 노드는 지워진다. 그래서 이 툴에는 comment 를 받지 않는다 —
-    남는 노드가 없다.
-
-    결과의 `ok` 가 True 면 쓸 수 있는 에셋이다 - 쿡됐고(ROP 는 쿡을 건너뛴다)
-    `errors` 와 `missing_parms` 가 비어 있다는 뜻이다.
-    `missing_parms` 가 비어 있지 않으면 정의의 인터페이스가 인스턴스에 온전히
-    나타나지 않은 것이다.
+    `ok` is True when the asset is usable: it cooked (Driver/ROP categories skip
+    the cook) and both `errors` and `missing_parms` are empty. A non-empty
+    `missing_parms` means the definition's interface did not fully appear on
+    the instance.
 
     Args:
-        target: HDA 인스턴스의 노드 경로거나 노드 타입 이름
+        target: HDA instance node path or node type name
             (Sop/ns::brick_maker::1.0).
-        parms: 쿡하기 전에 걸어 볼 파라미터. 예: {"size": 2.0}
-        frame: 검증할 프레임. 생략하면 현재 프레임.
-        inputs: 인스턴스에 물릴 입력들의 노드 경로. 인덱스 순서대로. Sop 은
-            다른 네트워크의 노드라도 임시 object_merge 로 끌어온다.
-        test_input: 즉석 테스트 지오메트리. box / grid. Sop 카테고리에서만
-            쓴다. inputs 와 같이 주면 안 된다 — 하나만 고르세요.
+        parms: Parameters to set before cooking. E.g. {"size": 2.0}
+        frame: Frame to validate at; the current frame if omitted.
+        inputs: Node paths to connect to the instance inputs, in index order.
+        test_input: Instant test geometry, "box" or "grid". Sop category only;
+            do not combine with inputs.
+
+    Returns:
+        ok flag, cook result, errors/warnings, missing_parms, applied_parms,
+        wired_inputs and geometry stats.
     """
     if inputs and test_input:
         raise ValueError(
-            "inputs 와 test_input 을 같이 줄 수 없습니다. 실제 노드를 물리려면 "
-            "inputs, 즉석 테스트 지오메트리면 test_input 하나만 고르세요."
+            "inputs and test_input cannot be combined. Use inputs for real nodes "
+            "or test_input for instant test geometry, not both."
         )
 
     definition = require_definition(target)
     node_type = definition.nodeType()
     if node_type is None:
         raise ValueError(
-            f"{definition.nodeTypeName()} 정의가 설치돼 있지 않아 인스턴스를 만들 수 "
-            f"없습니다. install_hda 로 {definition.libraryFilePath()} 를 먼저 "
-            f"설치하세요."
+            f"Definition {definition.nodeTypeName()} is not installed, so no instance can "
+            f"be created. Install {definition.libraryFilePath()} first with install_hda."
         )
 
     category = definition.nodeTypeCategory().name()
@@ -209,9 +209,9 @@ def validate_hda(
             )
         except hou.OperationFailed as exc:
             raise ValueError(
-                f"{parent.path()} 안에 {node_type.name()!r} 인스턴스를 만들지 "
-                f"못했습니다: {exc} 정의가 그 카테고리({category})에 맞는지 "
-                f"hda_info 로 확인하세요."
+                f"Could not create a {node_type.name()!r} instance in {parent.path()}: "
+                f"{exc} Check with hda_info that the definition fits its "
+                f"category ({category})."
             ) from exc
 
         wired_inputs = _wire_inputs(instance, category, inputs, test_input)
@@ -220,16 +220,15 @@ def validate_hda(
         if min_required > 0 and len(wired_inputs) < min_required:
             if not wired_inputs:
                 input_note = (
-                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요합니다. "
-                    f"inputs 나 test_input 을 주지 않아 'Not enough sources' 로 실패할 "
-                    f"수 있습니다 — 이 에셋이 깨진 것이 아니라 검증 호출에 입력이 "
-                    f"빠진 것입니다."
+                    f"{node_type.name()} needs at least {min_required} input(s). Without "
+                    f"inputs or test_input it may fail with 'Not enough sources' - "
+                    f"the asset is not broken, the validation call just lacks inputs."
                 )
             else:
                 input_note = (
-                    f"{node_type.name()} 은 입력이 최소 {min_required}개 필요한데 "
-                    f"{len(wired_inputs)}개만 물렸습니다. test_input 은 입력 0번만 "
-                    f"뭅니다 - 나머지는 inputs 로 실제 노드 경로를 주세요."
+                    f"{node_type.name()} needs at least {min_required} input(s) but only "
+                    f"{len(wired_inputs)} were connected. test_input only feeds input 0 - "
+                    f"pass real node paths in inputs for the rest."
                 )
 
         expected = _expected_parm_names(definition)
@@ -253,9 +252,9 @@ def validate_hda(
 
         if unknown:
             raise ValueError(
-                f"{node_type.name()} 에 파라미터가 없습니다: {', '.join(unknown)}. "
-                f"hda_interface 로 이름을 확인하세요. "
-                f"있는 것: {', '.join(sorted(actual)) or '(없음)'}"
+                f"{node_type.name()} has no such parameter: {', '.join(unknown)}. "
+                f"Check names with hda_interface. "
+                f"Available: {', '.join(sorted(actual)) or '(none)'}"
             )
 
         if frame is not None:
@@ -294,7 +293,7 @@ def validate_hda(
             result["cook_error"] = cook_error
         if category in NO_COOK:
             result["cook_skipped_why"] = (
-                f"{category} 노드는 쿡이 곧 실행이라 검증에서 돌리지 않습니다."
+                f"Cooking a {category} node runs it, so validation does not cook it."
             )
 
         stats = _geometry_stats(instance) if cooked else None

@@ -1,4 +1,4 @@
-"""ROP 헬퍼 - 만들기·범위·실행·백그라운드 잡. 툴은 없다.
+"""ROP helpers: creation, frame range, execution, background jobs (no tools).
 
 디스크로 나가는 결과물은 ROP 으로 만든다(CLAUDE.md). 이 팩의 내보내기 툴은
 전부 여기를 거친다: `ensure_rop` 로 이름·코멘트를 단 ROP 을 만들거나 다시 쓰고,
@@ -79,14 +79,14 @@ def parse_range(frame_range: Sequence[float] | None) -> tuple[float, float, floa
         values.append(1.0)
     if len(values) != 3:
         raise ValueError(
-            f"frame_range 는 [start, end] 또는 [start, end, step] 이어야 합니다: "
-            f"{list(frame_range)}. 예: [1, 24] 또는 [1, 24, 2]"
+            f"frame_range must be [start, end] or [start, end, step]: "
+            f"{list(frame_range)}. E.g. [1, 24] or [1, 24, 2]"
         )
     start, end, step = values
     if step <= 0:
-        raise ValueError(f"step 은 0 보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다. 순서를 바꿔 주세요.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}). Swap them.")
     return start, end, step
 
 
@@ -102,9 +102,9 @@ def guard_foreground(window: tuple[float, float, float] | None, background: bool
     count = frame_count(window)
     if not background and count > MAX_FOREGROUND_FRAMES:
         raise ValueError(
-            f"{count} 프레임을 포그라운드로 돌리면 메인 스레드 120초 제한에 걸릴 수 있습니다"
-            f"(상한 {MAX_FOREGROUND_FRAMES}). {tool}(..., background=True) 로 다시 부르거나, "
-            f"먼저 1~2 프레임으로 시험한 뒤 범위를 나누세요."
+            f"Running {count} frames in the foreground may hit the 120 s main-thread limit "
+            f"(limit {MAX_FOREGROUND_FRAMES}). Call {tool}(..., background=True) instead, or "
+            f"test 1-2 frames first and split the range."
         )
 
 
@@ -139,8 +139,8 @@ def set_range(rop: hou.RopNode, window: tuple[float, float, float] | None) -> di
 def require_comment(comment: str) -> str:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 만들어지는 ROP 은 씬에 남으므로 무엇을 내보내는지 "
-            "영어로 적어 주세요. 예: \"Export wall body for Unreal, frames 1-24\""
+            "comment is empty. The ROP stays in the scene, so say in English what it exports, "
+            "e.g. \"Export wall body for Unreal, frames 1-24\""
         )
     return comment.strip()
 
@@ -161,8 +161,8 @@ def ensure_rop(
     if existing is not None:
         if existing.type().name().split("::")[0] != node_type.split("::")[0]:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. {node_type} 이 "
-                f"아니라서 다시 쓸 수 없습니다. 그 노드 이름을 바꾸거나 지운 뒤 다시 부르세요."
+                f"{existing.path()} is a {existing.type().name()}, not {node_type}, so it "
+                f"cannot be reused. Rename or delete that node, then call again."
             )
         rop = existing
     else:
@@ -170,8 +170,8 @@ def ensure_rop(
             rop = network.createNode(node_type, name)
         except hou.OperationFailed as exc:
             raise ValueError(
-                f"{network.path()} 안에 {node_type!r} 노드를 만들지 못했습니다: {exc} "
-                f"이 Houdini 설치에 그 ROP 타입이 있는지 확인하세요."
+                f"Could not create a {node_type!r} node in {network.path()}: {exc} "
+                f"Check that this Houdini installation has that ROP type."
             ) from exc
         if input_node is None:
             rop.moveToGoodPosition()
@@ -201,7 +201,7 @@ def rop_name(node: hou.Node, suffix: str) -> str:
 def out_network() -> hou.Node:
     network = hou.node(ROP_NETWORK)
     if network is None:
-        raise ValueError(f"{ROP_NETWORK} 네트워크가 없습니다. 이 씬에 ROP 을 만들 곳이 없습니다.")
+        raise ValueError(f"No {ROP_NETWORK} network: this scene has nowhere to create the ROP.")
     return network
 
 
@@ -210,7 +210,7 @@ def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
     parm = rop.parm(parm_name)
     if parm is None:
         raise ValueError(
-            f"{rop.path()} 에 {parm_name} 파라미터가 없습니다. ROP 타입을 확인하세요."
+            f"{rop.path()} has no {parm_name} parameter. Check the ROP type."
         )
     paths.require_resolved(file_path)
     raw = paths.to_parm(file_path)
@@ -227,9 +227,9 @@ def set_parm_checked(rop: hou.RopNode, name: str, value: Any) -> None:
     parm = rop.parm(name)
     if parm is None:
         raise ValueError(
-            f"{rop.path()}({rop.type().name()}) 에 {name} 파라미터가 없습니다. "
-            f"Houdini 버전이 달라 파라미터 이름이 바뀌었을 수 있습니다. "
-            f"node_type_info 로 실제 이름을 확인하세요."
+            f"{rop.path()} ({rop.type().name()}) has no {name} parameter. "
+            f"The parameter may have been renamed in another Houdini version. "
+            f"Check the real name with node_type_info."
         )
     parm.set(value)
 
@@ -244,9 +244,9 @@ def require_saved_scene(action: str) -> str:
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
-            f"씬을 한 번도 저장하지 않아 백그라운드로 돌릴 수 없습니다({action}). "
-            f"백그라운드 프로세스는 디스크의 씬을 읽습니다. save_scene 으로 한 번 "
-            f"저장하거나 background=False 로 부르세요."
+            f"Cannot run in the background ({action}): the scene has never been saved. "
+            f"The background process reads the scene from disk. Save it once with "
+            f"save_scene or call with background=False."
         )
     return path
 
@@ -258,8 +258,8 @@ def render_foreground(rop: hou.RopNode, action: str) -> None:
     except hou.OperationFailed as exc:
         errors = " ".join(rop.errors()) or str(exc).strip()
         raise ValueError(
-            f"{rop.path()} 실행이 실패했습니다({action}): {errors[:400]} "
-            f"출력 경로·라이선스·입력 노드를 확인하세요."
+            f"Running {rop.path()} failed ({action}): {errors[:400]} "
+            f"Check the output path, license and input nodes."
         ) from exc
 
 
@@ -372,7 +372,7 @@ def launch(
         )
     except OSError as exc:
         handle.close()
-        raise ValueError(f"{hython} 을 띄우지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not start {hython}: {exc}") from exc
 
     job = {
         "job": job_id,
@@ -397,10 +397,10 @@ def launch(
         "snapshot": snapshot.as_posix(),
         "log": log.as_posix(),
         "note": (
-            "별도 hython 프로세스에서 굽습니다. 이 호출은 완료를 기다리지 않아 검증도 "
-            "하지 않습니다. 진행은 job_status(job) 로, 끝난 뒤 결과는 probe_file 로 "
-            "확인하세요. 현재 씬의 사본을 잡 디렉토리에 떠서 읽힙니다 - 사용자의 .hip 은 "
-            "저장하지 않았습니다."
+            "Cooking in a separate hython process. This call neither waits for completion nor "
+            "verifies the result. Follow progress with job_status(job) and check the result "
+            "afterwards with probe_file. The process reads a copy of the current scene made in "
+            "the job directory; the user's .hip was not saved."
         ),
     }
 

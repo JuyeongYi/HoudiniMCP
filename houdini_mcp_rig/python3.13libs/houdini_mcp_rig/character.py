@@ -1,4 +1,4 @@
-"""FBX 캐릭터를 들여오고 내보낸다.
+"""Import FBX characters into KineFX and export them through a ROP.
 
 리깅·리타깃 작업 대부분은 FBX 캐릭터에서 시작해 FBX 캐릭터로 끝난다. File SOP 으로
 .fbx 를 읽으면 스켈레톤과 캡처가 빠진 메시만 나오므로, KineFX 전용 노드를 쓴다.
@@ -74,10 +74,10 @@ def _require_file(raw: str, what: str) -> str:
         siblings = []
         if path.parent.is_dir():
             siblings = sorted(p.name for p in path.parent.glob("*.fbx"))[:10]
-        hint = f" 같은 폴더의 .fbx: {', '.join(siblings)}" if siblings else ""
+        hint = f" .fbx files in the same folder: {', '.join(siblings)}" if siblings else ""
         raise ValueError(
-            f"{what} 파일이 없습니다: {raw} (풀린 경로 {path.as_posix()}).{hint} "
-            f"경로를 확인해 다시 부르세요."
+            f"{what} file not found: {raw} (resolved to {path.as_posix()}).{hint} "
+            f"Check the path and call again."
         )
     return _output.to_parm(raw)
 
@@ -87,7 +87,7 @@ def _sop_container(parent: str, base: str, comment: str) -> hou.Node:
     network = hou.node(parent)
     if network is None:
         raise ValueError(
-            f"그런 네트워크가 없습니다: {parent}. /obj 나 /obj 아래 geo 노드 경로를 주세요."
+            f"No such network: {parent}. Pass /obj or a geo node path under /obj."
         )
     category = network.childTypeCategory()
     if category == hou.sopNodeTypeCategory():
@@ -101,8 +101,8 @@ def _sop_container(parent: str, base: str, comment: str) -> hou.Node:
             pass
         return container
     raise ValueError(
-        f"{parent} 는 {category.name() if category else '자식이 없는'} 네트워크입니다. "
-        f"/obj 나 /obj 아래 geo 노드 경로를 주세요."
+        f"{parent} is a {category.name() if category else 'childless'} network. "
+        f"Pass /obj or a geo node path under /obj."
     )
 
 
@@ -116,36 +116,41 @@ def import_character(
     animation_file: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오고 세 출력을 검증한다.
+    """Import an FBX character (skin + skeleton + animation) into KineFX and verify its three outputs.
 
-    `kinefx::fbxcharacterimport` 를 놓고, 세 출력마다 역할이 드러나는 null 을 달아
-    다른 툴이 경로 하나로 받을 수 있게 한다:
+    Places `kinefx::fbxcharacterimport` and hangs a role-named null on each output so
+    other tools take a single path:
 
-        <name>_rest_geometry   boneCapture 를 가진 스킨 메시
-        <name>_capture_pose    바인드 포즈 스켈레톤
-        <name>_animated_pose   애니메이션 스켈레톤 (clipinfo 로 범위를 안다)
+        <name>_rest_geometry   skin mesh carrying boneCapture
+        <name>_capture_pose    bind-pose skeleton
+        <name>_animated_pose   animated skeleton (range known via clipinfo)
 
-    노드만 놓고 끝내지 않는다. 스킨 웨이트 요약, 조인트 수, 두 스켈레톤의 이름이
-    맞는지, 애니메이션 프레임 범위와 실제로 움직이는 조인트 수를 돌려준다.
-    애니메이션만 든 FBX 면 비어 있는 출력을 알려 주고 animated_pose 만 만든다.
+    Does more than place nodes: returns a skin weight summary, joint counts, whether the
+    two skeletons' names match, the animation frame range and how many joints actually
+    move. For an animation-only FBX it reports the empty outputs and builds only
+    animated_pose.
 
-    다음 단계: validate_rig(skeleton=capture_pose, skin=rest_geometry),
-    deform_skin, retarget_skeleton, skeleton_to_motionclip.
+    Next steps: validate_rig(skeleton=capture_pose, skin=rest_geometry), deform_skin,
+    retarget_skeleton, skeleton_to_motionclip.
 
     Args:
-        fbx_file: 들여올 .fbx 경로. $HIP 같은 Houdini 변수를 써도 된다.
-        comment: 이 캐릭터가 무엇인지 영어로. 예: Hero character from rigging dept
-        parent: 만들 곳. /obj 면 geo 노드를 새로 만들고, geo 노드 경로면 그 안에 만든다.
-        name: 노드 이름 앞머리. 생략하면 파일 이름에서 딴다. 역할이 드러나게 짓는다.
-        animation_file: 애니메이션을 다른 .fbx 에서 가져올 때 그 경로. 생략하면
-            fbx_file 의 애니메이션을 쓴다.
-        display: True 면 표시·렌더 플래그를 rest 출력 널로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다. parent 가 /obj 라 새 geo 를 만들 때는 그 안에 보던 노드가
-            없으므로 늘 표시한다.
+        fbx_file: .fbx to import. Houdini variables such as $HIP are allowed.
+        comment: What this character is, in English. E.g. "Hero character from rigging dept".
+        parent: Where to build. /obj creates a new geo node; a geo node path builds inside it.
+        name: Node name prefix. Defaults to the file name; name it by role.
+        animation_file: .fbx to take the animation from, if different. Defaults to the
+            animation in fbx_file.
+        display: True moves the display/render flags to the rest-output null. Default
+            False leaves the currently displayed node alone. When parent is /obj a new
+            geo is created with nothing displayed yet, so it is always displayed.
+
+    Returns:
+        Importer info, output null paths, missing_outputs, per-output summaries
+        (skeleton, rest_geometry weights, animated_pose clip/moving joints) and issues.
     """
     require_comment(comment)
     raw = _require_file(fbx_file, "FBX")
-    anim_raw = _require_file(animation_file, "애니메이션 FBX") if animation_file else None
+    anim_raw = _require_file(animation_file, "Animation FBX") if animation_file else None
     base = _node_name(name or _output.expand(raw).stem)
 
     # /obj 를 주면 _sop_container 가 새 geo 를 만든다 - 그 안에는 사용자가 보던 노드가 없다.
@@ -176,8 +181,8 @@ def import_character(
     }
     if not present:
         raise ValueError(
-            f"{raw} 에서 아무것도 읽지 못했습니다: {' '.join(importer.errors()) or '(에러 없음)'} "
-            f"FBX 가 캐릭터(스킨·스켈레톤·애니메이션)를 담고 있는지 확인하세요."
+            f"Nothing could be read from {raw}: {' '.join(importer.errors()) or '(no errors)'} "
+            f"Check that the FBX contains a character (skin, skeleton or animation)."
         )
 
     display_index = 0 if 0 in present else min(present)
@@ -208,7 +213,7 @@ def import_character(
         capture_skeleton = read_skeleton(present[1], nulls["capture_pose"].path())
         report["capture_pose"] = _skeleton_brief(capture_skeleton)
         if capture_skeleton.transforms is None:
-            issues.append("capture_pose 에 transform 이 없습니다. kinefx::rigdoctor 로 초기화하세요.")
+            issues.append("capture_pose has no transform. Initialize it with kinefx::rigdoctor.")
 
     if 0 in present:
         report["rest_geometry"] = _rest_brief(present[0], nulls["rest_geometry"].path(), issues)
@@ -220,9 +225,9 @@ def import_character(
 
     if report["missing_outputs"]:
         issues.append(
-            f"비어 있는 출력: {', '.join(report['missing_outputs'])}. 애니메이션만 든 FBX 면 "
-            f"정상입니다. 스킨이 필요하면 캐릭터 FBX 를 fbx_file 로, 이 파일을 "
-            f"animation_file 로 주세요."
+            f"Empty outputs: {', '.join(report['missing_outputs'])}. Normal for an "
+            f"animation-only FBX. If you need the skin, pass the character FBX as "
+            f"fbx_file and this file as animation_file."
         )
     report["issues"] = issues
     return report
@@ -251,11 +256,11 @@ def _rest_brief(geo: hou.Geometry, path: str, issues: list[str]) -> dict[str, An
         brief["weights"] = weight_summary(capture)
         if brief["weights"].get("unweighted_points"):
             issues.append(
-                f"웨이트가 없는 점이 {brief['weights']['unweighted_points']}개 있습니다. "
-                f"fix_weights 로 고치거나 validate_rig 로 자세히 보세요."
+                f"{brief['weights']['unweighted_points']} points have no weights. "
+                f"Fix with fix_weights or inspect with validate_rig."
             )
     else:
-        issues.append("rest_geometry 에 boneCapture 가 없습니다. 스킨되지 않은 메시입니다.")
+        issues.append("rest_geometry has no boneCapture: the mesh is not skinned.")
     return brief
 
 
@@ -274,8 +279,8 @@ def _animation_brief(
         brief["only_in_animated_pose"] = only_anim[:MAX_NAMES]
         if only_capture:
             issues.append(
-                f"capture_pose 의 조인트 {len(only_capture)}개가 animated_pose 에 없습니다. "
-                f"디폼할 때 그 조인트는 바인드 포즈에 머뭅니다."
+                f"{len(only_capture)} capture_pose joints are missing from animated_pose. "
+                f"They stay in the bind pose when deforming."
             )
 
     frames = info.get("frame_range") if info else None
@@ -283,7 +288,7 @@ def _animation_brief(
         brief["animated_joints"] = _moving_joints(node, frames[0], (frames[0] + frames[1]) / 2)
     else:
         brief["animated_joints"] = 0
-        issues.append("animated_pose 에 애니메이션 범위(clipinfo)가 없거나 한 프레임입니다.")
+        issues.append("animated_pose has no animation range (clipinfo) or only one frame.")
     return brief
 
 
@@ -315,9 +320,8 @@ def _sources(
             # fbxcharacterimport, characterio 처럼 캐릭터 세 출력을 한 노드가 낸다.
             return (node, 0), (node, 1), (node, 2), True
         raise ValueError(
-            f"{path} 는 출력이 하나인 노드입니다. capture_pose 에 바인드 포즈 스켈레톤을 "
-            f"주세요(import_character 의 <name>_capture_pose). 애니메이션이 있으면 "
-            f"animated_pose 도 주세요."
+            f"{path} has a single output. Pass the bind-pose skeleton as capture_pose "
+            f"(import_character's <name>_capture_pose), and animated_pose if there is animation."
         )
     capture = require_sop(capture_pose)
     same_parent_hint(node, capture)
@@ -334,8 +338,8 @@ def _ensure_exporter(parent: hou.Node, name: str, comment: str) -> tuple[hou.Sop
     if existing is not None:
         if existing.type().name() != EXPORTER:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 라 다시 쓸 수 없습니다. "
-                f"name 을 다른 것으로 주세요."
+                f"{existing.path()} is a {existing.type().name()} and cannot be reused. "
+                f"Pass a different name."
             )
         set_comment(existing, comment)
         return existing, True
@@ -359,30 +363,35 @@ def export_character_fbx(
     animated_pose: str | None = None,
     name: str | None = None,
 ) -> dict[str, Any]:
-    """캐릭터(스킨 + 스켈레톤 + 애니메이션)를 FBX 로 내보낸다. ROP FBX Character Output 을 쓴다.
+    """Export a character (skin + skeleton + animation) to FBX through a ROP FBX Character Output.
 
-    `kinefx::rop_fbxcharacteroutput` 을 캐릭터 옆에 만들거나(같은 이름이 있으면 다시
-    쓴다) 범위를 걸고 실행한다. ROP 은 씬에 남으므로 나중에 같은 출력을 버튼으로 다시
-    돌릴 수 있다. 파일이 실제로 생겼는지 디스크에서 확인해 돌려준다.
+    Creates `kinefx::rop_fbxcharacteroutput` next to the character (reusing one of the
+    same name), sets the range and runs it. The ROP stays in the scene so the same
+    output can be re-run later. Checks the disk to confirm the file was written.
 
-    애니메이션을 내보낼 때는 frame_range 를 준다. 주지 않았는데 ROP 범위에
-    $FSTART/$FEND 식이 걸려 있으면 전체 범위를 돌리지 않고 되묻는다 — 긴 범위를
-    포그라운드로 돌면 Houdini 가 멈춘다. 1~2 프레임으로 먼저 시험하세요. 범위는
-    import_character 나 motionclip_info 의 clip.frame_range 에서 얻는다.
+    Pass frame_range when exporting animation. If omitted while the ROP range still holds
+    $FSTART/$FEND expressions, it refuses and asks for a range rather than running the
+    whole scene in the foreground (a long range freezes Houdini). Try 1-2 frames first.
+    Get the range from clip.frame_range of import_character or motionclip_info.
 
     Args:
-        path: 스킨 메시 SOP(boneCapture 를 가진 것). 또는 출력이 셋인 캐릭터 노드
-            (fbxcharacterimport 등) — 그러면 capture_pose/animated_pose 없이 세 출력을 잇는다.
-        file: 쓸 .fbx 경로. $HIP/export/hero.fbx 처럼.
-        comment: 이 내보내기가 무엇인지 영어로. 예: Export retargeted walk for game
-        frame_range: [start, end] 또는 [start, end, step]. 정적 캐릭터면 생략한다.
-        capture_pose: 바인드 포즈 스켈레톤 SOP. path 가 출력 하나짜리면 필수.
-        animated_pose: 애니메이션 스켈레톤 SOP. 생략하면 바인드 포즈 한 장을 내보낸다.
-        name: ROP 노드 이름. 생략하면 fbx_character_out. 같은 이름이 있으면 다시 쓴다.
+        path: Skin mesh SOP (carrying boneCapture), or a three-output character node
+            (fbxcharacterimport etc.), in which case the three outputs are wired without
+            capture_pose/animated_pose.
+        file: .fbx path to write, e.g. $HIP/export/hero.fbx.
+        comment: What this export is, in English. E.g. "Export retargeted walk for game".
+        frame_range: [start, end] or [start, end, step]. Omit for a static character.
+        capture_pose: Bind-pose skeleton SOP. Required when path has a single output.
+        animated_pose: Animated skeleton SOP. If omitted, a single bind-pose frame is exported.
+        name: ROP node name. Default "fbx_character_out"; reused if it exists.
+
+    Returns:
+        ROP info, reused flag, wired inputs, range, clip, joint count, output file report
+        (exists, bytes) and errors.
     """
     require_comment(comment)
     if _output.expand(file).suffix.lower() != ".fbx":
-        raise ValueError(f"file 은 .fbx 로 끝나야 합니다: {file}")
+        raise ValueError(f"file must end in .fbx: {file}")
     _output.require_resolved(file, "FBX")
     rest, capture, animated, is_animated = _sources(path, capture_pose, animated_pose)
 
@@ -404,11 +413,11 @@ def export_character_fbx(
         rop.parm("cliprangemode").set("off")
         range_report = {"mode": "current_frame", "frame": hou.frame()}
     elif _output.has_frame_expressions(rop):
-        hint = f" 이 애니메이션의 clipinfo 범위는 {clip['frame_range']} 입니다." if clip and "frame_range" in clip else ""
+        hint = f" This animation's clipinfo range is {clip['frame_range']}." if clip and "frame_range" in clip else ""
         raise ValueError(
-            f"frame_range 가 없습니다. {rop.path()} 의 범위는 $FSTART/$FEND 식이라 씬 전체를 "
-            f"포그라운드로 돌게 됩니다.{hint} [start, end] 를 주세요 — 먼저 1~2 프레임으로 "
-            f"시험하세요. (ROP 은 만들어 두었습니다.)"
+            f"frame_range is missing. The range of {rop.path()} is a $FSTART/$FEND "
+            f"expression, so the whole scene would run in the foreground.{hint} Pass "
+            f"[start, end], and try 1-2 frames first. (The ROP has been created.)"
         )
     else:
         rop.parm("cliprangemode").set("normal")
@@ -416,7 +425,7 @@ def export_character_fbx(
             "start": rop.parm("f1").eval(),
             "end": rop.parm("f2").eval(),
             "step": rop.parm("f3").eval(),
-            "note": "ROP 에 이미 걸린 값을 썼습니다.",
+            "note": "Used the range already set on the ROP.",
         }
 
     try:
@@ -424,14 +433,14 @@ def export_character_fbx(
     except hou.Error as exc:
         detail = " ".join(rop.errors()) or str(exc)
         advice = (
-            "Apprentice 라이선스는 FBX 내보내기를 막습니다. Indie 이상에서 같은 ROP 을 "
-            "다시 실행하세요."
+            "The Apprentice license blocks FBX export. Re-run the same ROP on Indie or "
+            "higher."
             if "Apprentice" in detail
-            else "입력 연결(스킨·캡처 포즈·애니 포즈)과 경로를 확인하세요."
+            else "Check the input connections (skin, capture pose, animated pose) and the path."
         )
         raise ValueError(
-            f"{rop.path()} 가 FBX 를 쓰지 못했습니다: {detail} {advice} "
-            f"(ROP 은 씬에 남겨 두었습니다.)"
+            f"{rop.path()} failed to write the FBX: {detail} {advice} "
+            f"(The ROP was left in the scene.)"
         ) from exc
 
     written = _output.file_report(raw)
@@ -449,5 +458,5 @@ def export_character_fbx(
         "joints": read_skeleton(capture_geo, capture[0].path()).count if capture_geo else 0,
         "output": written,
         "errors": list(rop.errors()),
-        "verify": "import_character 로 다시 읽어 조인트 수와 프레임 범위를 확인할 수 있습니다.",
+        "verify": "Re-read it with import_character to check joint count and frame range.",
     }

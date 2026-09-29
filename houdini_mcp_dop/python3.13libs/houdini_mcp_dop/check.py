@@ -1,4 +1,4 @@
-"""돌리기 전에 무엇이 빠졌는지 찾는 툴.
+"""Find what is missing in the simulation setup before running it.
 
 시뮬은 한 번 돌리는 데 몇 분에서 몇 시간이 걸린다. 소스가 안 붙어 있거나
 충돌체가 빠진 것을 20분 뒤에 아는 것이 이 팩이 막으려는 일이다.
@@ -71,8 +71,8 @@ def _check_chain(net: hou.Node, chain: list[hou.DopNode]) -> list[dict[str, Any]
         issues.append(
             _issue(
                 "error",
-                "출력 노드가 없습니다. 시뮬 체인의 끝이 없으면 아무것도 풀리지 않습니다.",
-                f"create_node('{net.path()}', 'output', ...) 로 만들고 디스플레이 플래그를 켜세요.",
+                "There is no output node. Without the end of the sim chain, nothing solves.",
+                f"Create one with create_node('{net.path()}', 'output', ...) and set its display flag.",
             )
         )
         return issues
@@ -87,9 +87,9 @@ def _check_chain(net: hou.Node, chain: list[hou.DopNode]) -> list[dict[str, Any]
         issues.append(
             _issue(
                 "warning",
-                f"{node.name()} ({node.type().name()}) 가 출력으로 이어지지 않아 "
-                "시뮬에 참여하지 않습니다.",
-                "connect_nodes 로 체인에 물리거나, 필요 없으면 delete_node 하세요.",
+                f"{node.name()} ({node.type().name()}) is not connected to the output, so "
+                "it does not take part in the sim.",
+                "Wire it into the chain with connect_nodes, or delete_node it if unneeded.",
                 node.path(),
             )
         )
@@ -103,9 +103,9 @@ def _check_solvers(net: hou.Node, chain: list[hou.DopNode]) -> tuple[list[dict[s
         issues.append(
             _issue(
                 "error",
-                "체인에 솔버가 하나도 없습니다. 오브젝트만 있으면 아무 일도 일어나지 않습니다.",
-                f"add_dop_object('{net.path()}', '<source>', 'rbdobject', ...) 로 "
-                "오브젝트와 솔버를 함께 넣으세요.",
+                "The chain has no solver. Objects alone do nothing.",
+                f"Add an object together with its solver via add_dop_object('{net.path()}', "
+                "'rbdobject', '<comment>', source_object=...).",
             )
         )
     for solver in solvers:
@@ -113,8 +113,8 @@ def _check_solvers(net: hou.Node, chain: list[hou.DopNode]) -> tuple[list[dict[s
             issues.append(
                 _issue(
                     "error",
-                    f"{solver.name()} 이 바이패스돼 있습니다. 이 솔버는 아무것도 풀지 않습니다.",
-                    "set_flags 로 bypass 를 끄세요.",
+                    f"{solver.name()} is bypassed, so it solves nothing.",
+                    "Turn bypass off with set_flags.",
                     solver.path(),
                 )
             )
@@ -122,8 +122,8 @@ def _check_solvers(net: hou.Node, chain: list[hou.DopNode]) -> tuple[list[dict[s
             issues.append(
                 _issue(
                     "error",
-                    f"{solver.name()} 에 오브젝트가 하나도 연결돼 있지 않습니다.",
-                    "add_dop_object 로 오브젝트를 넣거나 connect_nodes 로 이으세요.",
+                    f"{solver.name()} has no objects connected.",
+                    "Add objects with add_dop_object or wire them in with connect_nodes.",
                     solver.path(),
                 )
             )
@@ -144,9 +144,9 @@ def _check_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
                     issues.append(
                         _issue(
                             "warning",
-                            f"{node.name()} 의 {parm_name} 가 비어 있습니다. "
-                            "이 오브젝트는 지오메트리 없이 시작합니다.",
-                            "set_parms 로 소스 SOP 경로를 거세요.",
+                            f"{parm_name} on {node.name()} is empty. "
+                            "This object starts with no geometry.",
+                            "Set the source SOP path with set_parms.",
                             node.path(),
                         )
                     )
@@ -156,8 +156,8 @@ def _check_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
                 issues.append(
                     _issue(
                         "error",
-                        f"{node.name()} 의 {parm_name} 가 없는 노드를 가리킵니다: {value}",
-                        "set_parms 로 올바른 경로를 거세요. find_nodes 로 찾을 수 있습니다.",
+                        f"{parm_name} on {node.name()} points to a nonexistent node: {value}",
+                        "Set the correct path with set_parms; find_nodes can locate it.",
                         node.path(),
                     )
                 )
@@ -176,8 +176,8 @@ def _check_source_geometry(node: hou.DopNode, parm_name: str, target: hou.Node) 
         return [
             _issue(
                 "error",
-                f"{node.name()} 의 소스 {target.path()} 가 쿡되지 않습니다: {exc}",
-                "소스 SOP 의 에러를 먼저 고치세요. node_errors 로 볼 수 있습니다.",
+                f"The source {target.path()} of {node.name()} fails to cook: {exc}",
+                "Fix the source SOP's errors first (see node_errors).",
                 node.path(),
             )
         ]
@@ -186,9 +186,9 @@ def _check_source_geometry(node: hou.DopNode, parm_name: str, target: hou.Node) 
         return [
             _issue(
                 "error",
-                f"{node.name()} 의 소스 {target.path()} 가 비어 있습니다 "
-                "(점 0, 프림 0). 시뮬에 들어갈 것이 없습니다.",
-                "소스 SOP 이 실제로 지오메트리를 내는지 geometry_stats 로 확인하세요.",
+                f"The source {target.path()} of {node.name()} is empty "
+                "(0 points, 0 prims). There is nothing to feed the sim.",
+                "Check with geometry_stats that the source SOP actually outputs geometry.",
                 node.path(),
             )
         ]
@@ -212,10 +212,10 @@ def _check_colliders(net: hou.Node, solvers: list[hou.DopNode], chain: list[hou.
     return [
         _issue(
             "warning",
-            "충돌체(staticobject)가 없습니다. "
-            f"{', '.join(s.name() for s in needs)} 가 부딪힐 것이 없어 계속 떨어집니다.",
-            f"add_dop_object('{net.path()}', '<ground /obj geo>', 'staticobject', ...) "
-            "로 바닥을 넣으세요.",
+            "There is no collider (staticobject). "
+            f"{', '.join(s.name() for s in needs)} has nothing to hit and keeps falling.",
+            f"Add a ground with add_dop_object('{net.path()}', 'staticobject', '<comment>', "
+            "source_object='<ground /obj geo>').",
         )
     ]
 
@@ -262,8 +262,8 @@ def _check_pairs(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
             issues.append(
                 _issue(
                     "error",
-                    f"{node.name()}({object_type}) 가 어느 솔버에도 이어져 있지 않습니다.",
-                    f"{' 또는 '.join(allowed)} 의 첫 입력에 물리세요. add_dop_object 가 자동으로 잇습니다.",
+                    f"{node.name()} ({object_type}) is not connected to any solver.",
+                    f"Wire it into the first input of {' or '.join(allowed)}; add_dop_object does this automatically.",
                     node.path(),
                 )
             )
@@ -272,9 +272,9 @@ def _check_pairs(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
             issues.append(
                 _issue(
                     "error",
-                    f"{node.name()}({object_type}) 가 {solver.name()}({solver.type().name()}) 에 "
-                    f"물려 있습니다. 이 오브젝트는 {', '.join(allowed)} 로만 풀립니다.",
-                    "짝이 맞는 솔버로 바꾸세요. dop_recipes 에서 짝을 확인할 수 있습니다.",
+                    f"{node.name()} ({object_type}) is wired to {solver.name()} ({solver.type().name()}). "
+                    f"This object only solves with {', '.join(allowed)}.",
+                    "Switch to the matching solver; dop_recipes shows the pairing.",
                     node.path(),
                 )
             )
@@ -295,10 +295,10 @@ def _check_sim_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
         issues.append(
             _issue(
                 "warning",
-                f"{node.name()}({object_type}) 의 솔버에 소스가 없습니다. "
-                + ("컨테이너가 비어 있는 채로 풀립니다." if kind == "volume" else "파티클이 생기지 않습니다."),
-                f"add_sim_source(dopnet, '<source SOP>', '{node.name()}', ...) 로 "
-                f"{SOURCE_NODES[kind][0]} 를 무세요.",
+                f"The solver of {node.name()} ({object_type}) has no source. "
+                + ("The container solves empty." if kind == "volume" else "No particles will be born."),
+                f"Wire a {SOURCE_NODES[kind][0]} in with "
+                f"add_sim_source(dopnet, '<source SOP>', '{node.name()}', ...).",
                 node.path(),
             )
         )
@@ -339,10 +339,10 @@ def _check_readback(net: hou.Node, chain: list[hou.DopNode]) -> list[dict[str, A
                 issues.append(
                     _issue(
                         "warning",
-                        f"{sop.path()} 가 DOP Import(fetch)로 {node.name()}({node.type().name()}) 를 "
-                        "읽습니다. 컨테이너는 지오메트리가 없어 빈 결과가 나옵니다.",
-                        "DOP Import Fields(dopimportfield, defobj=오브젝트 이름)로 필드를 읽으세요. "
-                        "add_dop_object 는 컨테이너에 이것을 만듭니다.",
+                        f"{sop.path()} reads {node.name()} ({node.type().name()}) with DOP Import(fetch). "
+                        "A container has no geometry, so the result is empty.",
+                        "Read the fields with DOP Import Fields (dopimportfield, defobj=object name). "
+                        "add_dop_object creates this for containers.",
                         sop.path(),
                     )
                 )
@@ -357,10 +357,10 @@ def _check_timing(net: hou.Node, solvers: list[hou.DopNode]) -> list[dict[str, A
         issues.append(
             _issue(
                 "warning",
-                f"시뮬 시작 프레임({start})이 플레이바 시작({playbar[0]})보다 앞섭니다. "
-                "플레이바를 스크럽해도 첫 프레임을 볼 수 없습니다.",
-                f"set_parms('{net.path()}', {{'startframe': {playbar[0]}}}) 또는 "
-                "set_frame_range 로 맞추세요.",
+                f"The sim start frame ({start}) is before the playbar start ({playbar[0]}). "
+                "Scrubbing the playbar cannot show the first frame.",
+                f"Align it with set_parms('{net.path()}', {{'startframe': {playbar[0]}}}) or "
+                "set_frame_range.",
             )
         )
     substeps = int(net.evalParm("substep"))
@@ -370,8 +370,8 @@ def _check_timing(net: hou.Node, solvers: list[hou.DopNode]) -> list[dict[str, A
         issues.append(
             _issue(
                 "info",
-                "서브스텝이 1입니다. 빠르게 움직이는 강체가 얇은 충돌체를 통과할 수 있습니다.",
-                f"관통이 보이면 set_parms('{net.path()}', {{'substep': 2}}) 로 올리세요.",
+                "Substeps is 1. Fast-moving rigid bodies can pass through thin colliders.",
+                f"If you see tunneling, raise it with set_parms('{net.path()}', {{'substep': 2}}).",
             )
         )
     return issues
@@ -382,37 +382,36 @@ def _check_node_messages(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
     for node in chain:
         for text in node.errors():
             issues.append(
-                _issue("error", f"{node.name()}: {text}", "노드 에러를 고친 뒤 다시 돌리세요.", node.path())
+                _issue("error", f"{node.name()}: {text}", "Fix the node error, then run again.", node.path())
             )
         for text in node.warnings():
             issues.append(
-                _issue("warning", f"{node.name()}: {text}", "경고를 확인하세요.", node.path())
+                _issue("warning", f"{node.name()}: {text}", "Review the warning.", node.path())
             )
     return issues
 
 
 @tool()
 def validate_simulation(dopnet: str) -> dict[str, Any]:
-    """돌리기 전에 시뮬 셋업을 점검하고, 무엇이 빠졌고 어떻게 고치는지 돌려준다.
+    """Check the simulation setup before running; reports what is missing and how to fix it.
 
-    쿡 없이 알 수 있는 것만 본다.
+    Checks only what can be known without cooking.
 
-    - 출력 노드가 있는가, 체인에 안 이어진 노드가 있는가
-    - 솔버가 있는가, 바이패스돼 있지 않은가, 오브젝트가 물려 있는가
-    - 소스 경로 파라미터가 실제 노드를 가리키는가, 그 노드가 비어 있지 않은가
-    - 오브젝트와 솔버의 짝이 맞는가(스모크↔파이로/스모크, FLIP↔FLIP, Vellum↔Vellum, POP↔POP)
-    - 스모크·POP 오브젝트의 솔버에 소스가 물려 있는가
-    - 되읽기 노드가 오브젝트 종류에 맞는가(컨테이너를 DOP Import fetch 로 읽지 않는가)
-    - 충돌체가 필요해 보이는데 없는가
-    - 시작 프레임이 플레이바와 맞는가, 서브스텝이 충분한가
-    - 체인의 노드에 에러·경고가 붙어 있는가
+    - Is there an output node; are there nodes not connected to the chain
+    - Is there a solver; is it bypassed; does it have objects wired in
+    - Do source-path parameters point to real nodes; are those nodes non-empty
+    - Do object and solver pair correctly (smoke<->pyro/smoke, FLIP<->FLIP, Vellum<->Vellum, POP<->POP)
+    - Do the solvers of smoke/POP objects have sources wired in
+    - Do readback nodes suit the object kind (containers must not be read with DOP Import fetch)
+    - Is a collider missing where one seems needed
+    - Does the start frame match the playbar; are substeps sufficient
+    - Do chain nodes carry errors or warnings
 
-    실제로 터지는지는 여기서 알 수 없다. 이걸 통과한 뒤
-    `test_simulation` 으로 저해상도 몇 프레임을 돌려 보는 것이 이 팩이 권하는
-    순서다.
+    Whether the sim actually blows up cannot be known here. After this passes, run a few
+    low-resolution frames with `test_simulation`.
 
     Args:
-        dopnet: DOP 네트워크 경로.
+        dopnet: DOP network path.
     """
     net = require_dopnet(dopnet)
     chain = chain_nodes(net)
@@ -440,13 +439,13 @@ def validate_simulation(dopnet: str) -> dict[str, Any]:
 
     next_steps: list[str] = []
     if errors:
-        next_steps.append("errors 를 먼저 고치세요. 지금 돌리면 아무것도 나오지 않습니다.")
+        next_steps.append("Fix the errors first. Running now would produce nothing.")
     elif warnings:
-        next_steps.append("warnings 를 확인한 뒤 test_simulation 으로 시험 주행하세요.")
+        next_steps.append("Review the warnings, then do a trial run with test_simulation.")
     else:
         next_steps.append(
-            f"셋업에 빠진 것이 없습니다. test_simulation('{net.path()}', 1, 10) 으로 "
-            "저해상도 시험 주행을 하세요."
+            f"Nothing is missing from the setup. Do a low-resolution trial run with "
+            f"test_simulation('{net.path()}', 1, 10)."
         )
 
     return {

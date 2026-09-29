@@ -1,4 +1,4 @@
-"""렌더를 백그라운드로 거는 툴.
+"""Start renders in the background with a USD Render ROP (start_render).
 
 **`start_render`** — 씬에 USD Render ROP(`usdrender_rop`, Karma)을 만들거나 다시 쓰고,
 범위·출력을 건 뒤 별도 hython 프로세스에서 그 ROP 을 렌더한다. Houdini 는 멈추지
@@ -72,30 +72,30 @@ def _plan_target(target: str) -> tuple[str, Any]:
         usd_file = paths.to_path(target)
         if not usd_file.is_file():
             raise ValueError(
-                f"노드도 파일도 아닙니다: {target}. LOP 노드 경로(/stage/...), USD Render "
-                f"ROP 경로, 또는 있는 .usd 파일 경로를 주세요."
+                f"Neither a node nor a file: {target}. Pass a LOP node path (/stage/...), "
+                f"a USD Render ROP path, or the path of an existing .usd file."
             )
         if usd_file.suffix.lower() not in USD_SUFFIXES:
             raise ValueError(
-                f"USD 파일이 아닙니다: {usd_file.as_posix()} (확장자 {usd_file.suffix!r}). "
-                f"{'/'.join(USD_SUFFIXES)} 만 렌더할 수 있습니다."
+                f"Not a USD file: {usd_file.as_posix()} (extension {usd_file.suffix!r}). "
+                f"Only {'/'.join(USD_SUFFIXES)} can be rendered."
             )
         if hou.node("/stage") is None:
-            raise ValueError("/stage 네트워크가 없습니다. USD Render ROP 을 둘 LOP 네트워크가 필요합니다.")
+            raise ValueError("There is no /stage network. A LOP network is needed to hold the USD Render ROP.")
         return "usd_file", usd_file
     if isinstance(node, hou.RopNode):
         if node.type().name() not in RENDER_ROP_TYPES:
             raise ValueError(
-                f"{target} 는 {node.type().name()} 입니다. start_render 는 USD Render ROP "
-                f"({', '.join(RENDER_ROP_TYPES)})만 돌립니다. 다른 ROP 은 base 의 "
-                f"run_rop(path, background=True) 를 쓰세요."
+                f"{target} is a {node.type().name()}. start_render only runs USD Render "
+                f"ROPs ({', '.join(RENDER_ROP_TYPES)}). For other ROPs use base "
+                f"run_rop(path, background=True)."
             )
         return "rop", node
     if isinstance(node, hou.LopNode):
         return "lop", node
     raise ValueError(
-        f"{target} 는 {node.type().category().name()} 노드({node.type().name()})입니다. "
-        f"LOP 노드, USD Render ROP, 또는 .usd 파일 경로를 주세요."
+        f"{target} is a {node.type().category().name()} node ({node.type().name()}). "
+        f"Pass a LOP node, a USD Render ROP, or a .usd file path."
     )
 
 
@@ -165,9 +165,9 @@ def _apply_overrides(
         tokens = _menu_tokens(parm) if parm is not None else []
         if renderer not in tokens:
             raise ValueError(
-                f"이 ROP 이 받는 렌더 델리게이트가 아닙니다: {renderer!r}. 받는 값: "
-                f"{', '.join(tokens) or '없음'}. list_renderers 로 설치본의 델리게이트를 "
-                f"확인하세요."
+                f"Not a render delegate this ROP accepts: {renderer!r}. Accepted values: "
+                f"{', '.join(tokens) or 'none'}. Check the installed delegates with "
+                f"list_renderers."
             )
         parm.set(renderer)
         applied["renderer"] = renderer
@@ -181,7 +181,7 @@ def _apply_overrides(
     if resolution:
         if len(resolution) != 2 or min(int(v) for v in resolution) <= 0:
             raise ValueError(
-                f"resolution 은 [가로, 세로] 형태의 양수 둘이어야 합니다: {resolution}"
+                f"resolution must be two positive numbers as [width, height]: {resolution}"
             )
         rop.parm("override_res").set("specific")
         rop.parm("res_user1").set(int(resolution[0]))
@@ -193,8 +193,8 @@ def _apply_overrides(
     if samples_percent is not None:
         if not 0 < samples_percent <= 100:
             raise ValueError(
-                f"samples_percent 는 0 초과 100 이하입니다: {samples_percent}. 절대 샘플 "
-                f"수를 바꾸려면 set_render_settings(samples=...) 를 쓰세요."
+                f"samples_percent must be greater than 0 and at most 100: {samples_percent}. "
+                f"To change the absolute sample count use set_render_settings(samples=...)."
             )
         rop.parm("karma_percentofsamples").set(float(samples_percent))
         applied["karma_percentofsamples"] = float(samples_percent)
@@ -215,48 +215,56 @@ def start_render(
     rop_name: str | None = None,
     skip_validation: bool = False,
 ) -> dict[str, Any]:
-    """USD Render ROP(Karma)을 씬에 두고 별도 hython 에서 렌더한다. Houdini 는 멈추지 않는다.
+    """Put a USD Render ROP (Karma) in the scene and render it in a separate hython; Houdini does not block.
 
-    target 에 따라 ROP 을 정한다.
+    The ROP is chosen by target:
 
-    - LOP 노드: 같은 네트워크에 `render_<LOP 이름>` USD Render ROP 을 만들거나 다시
-      쓰고 `loppath` 를 그 LOP 에 건다.
-    - USD Render ROP: 그 ROP 을 그대로 쓴다.
-    - .usd 파일: /stage 에 `render_usd_<파일 이름>` USD Render ROP 을 두고 그 ROP 의
-      Render Existing File 로 파일을 렌더한다.
+    - LOP node: creates or reuses a `render_<LOP name>` USD Render ROP in the same
+      network and points its `loppath` at that LOP.
+    - USD Render ROP: that ROP is used as is.
+    - .usd file: puts a `render_usd_<file name>` USD Render ROP in /stage and
+      renders the file through the ROP's Render Existing File.
 
-    시작 전에 `validate_render` 와 같은 점검을 돌린다. 카메라가 없거나 출력 경로에 쓸 수
-    없으면 렌더를 걸지 않는다(`skip_validation=True` 로 끈다). 씬은 한 번 이상 저장돼
-    있어야 한다. 사용자의 .hip 은 덮어쓰지 않고, 현재 상태를 사본으로 내려 그것을 렌더한다.
+    Runs the same check as `validate_render` first, and does not start the render
+    if there is no camera or the output path is not writable (turn off with
+    `skip_validation=True`). The scene must have been saved at least once. The
+    user's .hip is not overwritten; the current state is saved as a copy and that
+    is rendered.
 
-    돌려주는 `job` 으로 base 의 `job_status(job)` 를 부르면 진행률(ALF_PROGRESS)·로그
-    끝부분·기대 출력의 존재를 볼 수 있다. 끝나면 `image_info` / `image_sequence_report`
-    로 결과 픽셀을 반드시 확인한다. 중단은 base 의 `cancel_job(job)` 을 쓴다(render 는
-    잡 파일에 pid·pack·kind 를 남기기만 한다 - `cancel_render` 는 삭제됐다).
-    짧은 확인 렌더를 블로킹으로 끝까지 돌리려면 base 의 `run_rop` 을 쓴다.
+    Call base `job_status(job)` with the returned `job` to see progress
+    (ALF_PROGRESS), the log tail and whether the expected outputs exist. When it
+    finishes, always verify the result pixels with `image_info` /
+    `image_sequence_report`. To stop, use base `cancel_job(job)` (render only
+    records pid, pack and kind in the job file). To run a short check render to
+    completion in blocking mode, use base `run_rop`.
 
     Args:
-        target: LOP 노드 경로(/stage/karma_settings), USD Render ROP 경로
-            (/stage/render_beauty), 또는 렌더할 .usd/.usda/.usdc/.usdz 파일 경로.
-        comment: ROP 에 달 영어 코멘트. 이 렌더가 무엇을
-            위한 것인지. 예: "Beauty check render of the castle, 16 spp".
-        frame_range: [시작], [시작, 끝] 또는 [시작, 끝, 증가폭]. 생략하면 현재 프레임
-            하나만 렌더한다. ROP 의 `$FSTART`/`$FEND` 식은 지우고 이 값을 건다.
-            긴 시퀀스 전에 1~2 프레임으로 먼저 시험한다.
-        output: 출력 이미지 경로 override(ROP 의 `outputimage`). 원문 그대로 걸린다
-            ($HIP, $F4 사용 가능). 생략하면 RenderSettings 의 RenderProduct 경로.
-        resolution: [가로, 세로] override(ROP 의 Override Resolution).
-        renderer: Hydra 델리게이트 토큰. 예: BRAY_HdKarma, BRAY_HdKarmaXPU. ROP 의 메뉴에
-            없는 값은 거절한다. `list_renderers` 로 확인한다.
-        settings_prim: 쓸 RenderSettings 프림 경로. 생략하면 스테이지 기본값.
-        samples_percent: Karma 샘플 수를 이 퍼센트로 줄인다(0~100]. 확인 렌더용.
-        rop_name: 새로 만들 ROP 이름. 역할이 드러나게 짓는다(render_castle_beauty).
-            생략하면 render_<LOP 이름> 또는 render_usd_<파일 이름>.
-        skip_validation: 렌더 전 점검을 건너뛴다.
+        target: LOP node path (/stage/karma_settings), USD Render ROP path
+            (/stage/render_beauty), or the path of a .usd/.usda/.usdc/.usdz file
+            to render.
+        comment: English comment for the ROP, saying what this render is for.
+            e.g. "Beauty check render of the castle, 16 spp".
+        frame_range: [start], [start, end] or [start, end, step]. If omitted, only
+            the current frame is rendered. Any `$FSTART`/`$FEND` expressions on the
+            ROP are cleared and this value is set. Try 1-2 frames before a long
+            sequence.
+        output: Output image path override (`outputimage` on the ROP). Set as
+            written ($HIP, $F4 allowed). If omitted, the RenderProduct path of
+            RenderSettings is used.
+        resolution: [width, height] override (Override Resolution on the ROP).
+        renderer: Hydra delegate token, e.g. BRAY_HdKarma, BRAY_HdKarmaXPU. Values
+            not in the ROP's menu are rejected. Check with `list_renderers`.
+        settings_prim: RenderSettings prim path to use. Defaults to the stage default.
+        samples_percent: Reduce the Karma sample count to this percentage, in
+            (0, 100]. For check renders.
+        rop_name: Name for a newly created ROP, showing its role
+            (render_castle_beauty). Defaults to render_<LOP name> or
+            render_usd_<file name>.
+        skip_validation: Skip the pre-render check.
     """
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 렌더 ROP 이 왜 있는지 영어로 한 줄 적어 주세요."
+            "comment is empty. Write one line in English saying why this render ROP exists."
         )
     rop_util.require_saved_scene()
     kind, subject = _plan_target(target)
@@ -268,11 +276,11 @@ def start_render(
         errors = list(validation["errors"])
         if output:
             # override 한 출력이 있으면 RenderProduct 경로 문제는 렌더를 막지 않는다.
-            errors = [e for e in errors if "출력 경로" not in e and "productName" not in e]
+            errors = [e for e in errors if "output path" not in e.lower() and "productName" not in e]
         if errors:
             raise ValueError(
-                "렌더를 걸 수 없는 상태입니다:\n- " + "\n- ".join(errors)
-                + "\n고친 뒤 다시 부르거나, 그래도 걸어 보려면 skip_validation=True 를 주세요."
+                "The render cannot be started:\n- " + "\n- ".join(errors)
+                + "\nFix these and call again, or pass skip_validation=True to try anyway."
             )
 
     rop = _make_rop(kind, subject, comment.strip(), rop_name)
@@ -298,14 +306,14 @@ def start_render(
         "pid": job["pid"],
         "log": job["log"],
         "next": (
-            f"job_status('{job['job']}') 로 진행률과 로그를 보세요. 끝나면 image_info 로 "
-            f"결과 픽셀을 확인하세요."
+            f"See progress and log with job_status('{job['job']}'). When it finishes, "
+            f"verify the result pixels with image_info."
         ),
     }
     if not expected:
         result["note"] = (
-            "출력 경로를 미리 알 수 없습니다(RenderProduct 의 productName 을 읽지 못했습니다). "
-            "output 인자로 경로를 주면 기대 출력을 잡을 수 있습니다."
+            "The output path is not known in advance (could not read productName of the "
+            "RenderProduct). Pass the path with the output argument to track expected outputs."
         )
     if validation and validation["warnings"]:
         result["warnings"] = validation["warnings"]

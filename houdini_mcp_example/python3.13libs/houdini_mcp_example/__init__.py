@@ -1,4 +1,4 @@
-"""툴 팩을 만드는 법을 보여주는 최소 예시 팩. 기본으로는 로드되지 않는다.
+"""Minimal example pack showing how to write a tool pack. Not loaded by default.
 
 패키지 JSON 이 `packages/houdini_mcp_example.json.example` 로 확장자를 비켜 있어
 Houdini 가 읽지 않는다. 새 팩을 만들 때 이 팩을 복사하고 JSON 이름의 `.example` 을

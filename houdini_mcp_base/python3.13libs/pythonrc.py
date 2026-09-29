@@ -1,4 +1,4 @@
-"""houdini_mcp_base 진입점. 툴을 레지스트리에 등록한다.
+"""Entry point of houdini_mcp_base. Registers its tools in the registry.
 
 pythonrc.py 는 HOUDINI_PATH 상의 모든 패키지에서 실행되고, 서버 패키지의
 uiready.py 보다 반드시 먼저 실행된다. 그래서 팩끼리의 로드 순서는 신경 쓸

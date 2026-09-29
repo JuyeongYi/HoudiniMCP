@@ -1,4 +1,4 @@
-r"""경로 헬퍼. 툴은 없다.
+r"""Path helpers. No tools.
 
 houdini_mcp_base.paths 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 import 하지
 않는다(팩 독립 원칙 - 코드 중복은 허용한다). 규칙과 실측 근거는 base 의 paths
@@ -134,7 +134,7 @@ def _vars_hint(raw: str | Path) -> str:
     if not names:
         return ""
     listed = ", ".join(f"${name}" for name in names)
-    return f" {listed} 가 비어 있어 경로에서 사라졌습니다. 변수 이름을 확인하세요."
+    return f" {listed} is empty and vanished from the path. Check the variable names."
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
@@ -143,24 +143,24 @@ def require_file(raw: str | Path, frame: float | None = None) -> Path:
     if resolved.is_file():
         return resolved
     if resolved.exists():
-        raise ValueError(f"{resolved.as_posix()} 는 파일이 아니라 디렉토리입니다.")
+        raise ValueError(f"{resolved.as_posix()} is a directory, not a file.")
     hint = _vars_hint(raw)
     if not hint:
         parent = resolved.parent
         if parent.is_dir():
             siblings = sorted(p.name for p in parent.iterdir())[:MAX_SIBLINGS]
             if siblings:
-                hint = f" 같은 디렉토리에 있는 것: {', '.join(siblings)}"
+                hint = f" Files in the same directory: {', '.join(siblings)}"
         else:
-            hint = f" 디렉토리 자체가 없습니다: {parent.as_posix()}"
-    raise ValueError(f"그런 파일이 없습니다: {resolved.as_posix()}.{hint}")
+            hint = f" The directory itself does not exist: {parent.as_posix()}"
+    raise ValueError(f"No such file: {resolved.as_posix()}.{hint}")
 
 
 def require_resolved(raw: str | Path) -> None:
     """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
     hint = _vars_hint(raw)
     if hint:
-        raise ValueError(f"경로를 풀 수 없습니다: {to_parm(raw)}.{hint}")
+        raise ValueError(f"Cannot resolve path: {to_parm(raw)}.{hint}")
 
 
 def hfs_bin(name: str) -> Path | None:
@@ -177,7 +177,7 @@ def require_hfs_bin(name: str) -> Path:
     found = hfs_bin(name)
     if found is None:
         raise RuntimeError(
-            f"{name} 을(를) $HFS/bin 에서 찾지 못했습니다 ({expand('$HFS') or '$HFS 없음'}). "
-            f"Houdini 설치가 온전한지 확인하세요."
+            f"{name} not found in $HFS/bin ({expand('$HFS') or '$HFS not set'}). "
+            f"Check that the Houdini installation is intact."
         )
     return found

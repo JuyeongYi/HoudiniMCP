@@ -1,4 +1,4 @@
-"""COP(Copernicus) 전문 팩 - 이미지 네트워크를 짓고, 결과를 보고, 파일로 내보낸다.
+"""Copernicus (COP) tools: preview node output as images, read layer statistics, validate network wiring, and export layers to files through image ROPs. Legacy COP2 is not supported.
 
     preview  cop_preview(노드 출력을 그림으로), cop_layer_info(레이어 수치)
     network  validate_cop_network(연결 검증)

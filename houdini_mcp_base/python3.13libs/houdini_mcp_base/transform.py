@@ -1,4 +1,4 @@
-"""노드의 변환과 계층을 다루는 툴들.
+"""OBJ node transforms and hierarchy: read/set transform and pivot, parent and unparent.
 
 OBJ 노드는 자기 변환을 갖는다. 그런데 "이 노드가 어디 있나"는 물음에 답이
 여럿이다. 실측으로 확인한 차이는 이렇다.
@@ -43,7 +43,7 @@ PARM_TRIPLES = {
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -52,9 +52,9 @@ def _require_transformable(path: str) -> hou.Node:
     node = _require(path)
     if getattr(node, "worldTransform", None) is None:
         raise ValueError(
-            f"{path} 에는 변환이 없습니다. OBJ 노드 경로를 주세요. "
-            f"(이 노드는 {node.type().category().name()} 입니다. SOP 지오메트리를 "
-            f"옮기려면 transform SOP 을 쓰거나 그 부모 OBJ 를 지정하세요.)"
+            f"{path} has no transform. Pass an OBJ node path. "
+            f"(This node is a {node.type().category().name()} node. To move SOP geometry, "
+            f"use a transform SOP or pass its parent OBJ.)"
         )
     return node
 
@@ -66,8 +66,8 @@ def _explode(matrix: hou.Matrix4) -> dict[str, list[float]]:
     except hou.OperationFailed as exc:
         # 특이 행렬은 분해되지 않는다. 그 사실을 알려 준다.
         raise ValueError(
-            f"변환 행렬을 t/r/s 로 풀지 못했습니다 ({exc}). 스케일이 0 이거나 "
-            f"행렬이 특이할 수 있습니다."
+            f"Could not decompose the transform matrix into t/r/s ({exc}). A scale may be 0 "
+            f"or the matrix may be singular."
         ) from exc
     return {key: [v[0], v[1], v[2]] for key, v in parts.items()}
 
@@ -86,14 +86,14 @@ def _set_triple(node: hou.Node, key: str, values: list[float]) -> list[str]:
     """t/r/s 세 성분을 건다. 건 파라미터 이름을 돌려준다."""
     names = PARM_TRIPLES[key]
     if len(values) != 3:
-        raise ValueError(f"{key} 는 값 세 개여야 합니다: {values}")
+        raise ValueError(f"{key} needs exactly three values: {values}")
     applied = []
     for name, value in zip(names, values):
         parm = node.parm(name)
         if parm is None:
             raise ValueError(
-                f"{node.path()} 에 {name} 파라미터가 없습니다. "
-                f"이 노드는 {key} 를 지원하지 않습니다."
+                f"{node.path()} has no {name} parameter. "
+                f"This node does not support {key}."
             )
         parm.set(float(value))
         applied.append(name)
@@ -102,20 +102,20 @@ def _set_triple(node: hou.Node, key: str, values: list[float]) -> list[str]:
 
 @tool()
 def get_transform(path: str) -> dict[str, Any]:
-    """노드의 변환을 네 가지 공간으로 모두 본다.
+    """Read a node's transform in all four spaces.
 
-    어느 것을 고쳐야 할지 정하려면 넷을 함께 봐야 한다.
+    Look at all four together to decide which one to edit.
 
-      - `world`: 부모 체인까지 누적한 최종 위치. 뷰포트에 보이는 그것
-      - `parm`: t/r/s 파라미터만. 부모를 무시한다
-      - `local`: parm 에 pre-transform 을 곱한 것
-      - `pre`: 파라미터에 안 보이는 숨은 변환
+      - `world`: final position accumulated through the parent chain (what the viewport shows)
+      - `parm`: only the t/r/s parameters, ignoring parents
+      - `local`: parm multiplied by the pre-transform
+      - `pre`: the hidden transform not visible in parameters
 
-    world 와 parm 이 다르면 부모가 걸려 있다는 뜻이다. local 과 parm 이
-    다르면 pre-transform 이 쌓여 있다.
+    If world and parm differ, a parent is involved. If local and parm differ, a
+    pre-transform has accumulated.
 
     Args:
-        path: OBJ 노드 경로. 예: /obj/castle
+        path: OBJ node path. E.g. /obj/castle
     """
     node = _require_transformable(path)
     parent = node.parent()
@@ -145,34 +145,33 @@ def set_transform(
     scale: list[float] | None = None,
     space: Literal["parm", "world"] = "parm",
 ) -> dict[str, Any]:
-    """OBJ 노드의 변환(t/r/s 파라미터)을 정한다. 준 것만 바뀐다.
+    """Set an OBJ node's transform (t/r/s parameters). Only the values you pass change.
 
-    오브젝트 수준 전용이다. 지오메트리의 점 좌표를 옮기는 것은 houdini_mcp_sop 의
-    `transform_geometry`, USD 프림의 xformOp 은 houdini_mcp_lop 의 `set_prim_transform` 이다.
+    Object level only. To move geometry points use `transform_geometry` (sop package); for a
+    USD prim's xformOp use `set_prim_transform` (lop package).
 
-    space 가 `parm`(기본)이면 t/r/s 파라미터를 그대로 건다. 부모가 걸려 있으면
-    결과 위치는 부모 변환이 곱해진 것이 된다.
+    With space `parm` (default) the t/r/s parameters are set as given. If a parent is
+    involved, the resulting position has the parent transform multiplied in.
 
-    space 가 `world` 면 **최종 위치**를 지정한다 - 부모 변환을 상쇄하도록
-    파라미터가 역산되어 들어간다. 이때는 세 값을 다 줘야 한다(행렬을 통째로
-    다시 세우기 때문이다). 생략한 것은 지금 world 값을 쓴다.
+    With space `world` you specify the **final position**: the parameters are back-computed
+    to cancel the parent transform. Omitted values keep their current world value.
 
-    회전은 도 단위 오일러 각이고 순서는 Houdini 기본인 xyz 다.
+    Rotation is Euler angles in degrees, in Houdini's default xyz order.
 
     Args:
-        path: OBJ 노드 경로.
-        translate: 위치 세 값. 예: [0, 2, 0]
-        rotate: 회전 세 값(도). 예: [0, 45, 0]
-        scale: 스케일 세 값. 예: [1, 2, 1]
-        space: parm(파라미터를 그대로) 또는 world(최종 위치를 역산해 건다).
+        path: OBJ node path.
+        translate: Three position values. E.g. [0, 2, 0]
+        rotate: Three rotation values (degrees). E.g. [0, 45, 0]
+        scale: Three scale values. E.g. [1, 2, 1]
+        space: parm (set the parameters as given) or world (back-compute parameters to reach the final position).
     """
     if space not in ("parm", "world"):
         raise ValueError(
-            f"space 는 'parm' 또는 'world' 여야 합니다: {space!r}. "
-            f"parm 은 파라미터를 그대로, world 는 최종 위치를 지정합니다."
+            f"space must be 'parm' or 'world': {space!r}. "
+            f"parm sets the parameters as given; world sets the final position."
         )
     if translate is None and rotate is None and scale is None:
-        raise ValueError("translate, rotate, scale 중 적어도 하나는 줘야 합니다.")
+        raise ValueError("Pass at least one of translate, rotate, scale.")
 
     node = _require_transformable(path)
 
@@ -205,8 +204,8 @@ def set_transform(
         node.setWorldTransform(matrix)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{path} 의 월드 변환을 걸지 못했습니다 ({exc}). 부모 변환이 특이 "
-            f"행렬이면 역산할 수 없습니다."
+            f"Could not set the world transform of {path} ({exc}). It cannot be back-computed "
+            f"if the parent transform is a singular matrix."
         ) from exc
     return {
         "path": node.path(),
@@ -221,21 +220,21 @@ def set_transform(
 def set_pivot(
     path: str, pivot: list[float] | None = None, pivot_rotate: list[float] | None = None
 ) -> dict[str, Any]:
-    """회전·스케일의 중심점을 정한다.
+    """Set the pivot for rotation and scale.
 
-    노드를 회전시켰는데 엉뚱한 곳을 축으로 돌면 피벗이 원점에 있어서다.
-    예를 들어 문짝을 경첩에서 돌리려면 피벗을 경첩 위치로 옮긴다.
+    If a rotated node spins around the wrong point, its pivot is at the origin. For example,
+    to swing a door around its hinge, move the pivot to the hinge position.
 
-    피벗을 옮겨도 위치·회전·스케일 값은 그대로다. 회전이 이미 걸려 있으면
-    최종 위치가 함께 움직이므로, `get_transform` 으로 결과를 확인한다.
+    Moving the pivot leaves the translate, rotate and scale values unchanged. If a rotation
+    is already set, the final position moves too, so check the result with `get_transform`.
 
     Args:
-        path: OBJ 노드 경로.
-        pivot: 중심점 세 값. 예: [0, 0, -1]
-        pivot_rotate: 중심점의 기준 회전 세 값(도).
+        path: OBJ node path.
+        pivot: Three pivot values. E.g. [0, 0, -1]
+        pivot_rotate: Three values (degrees) for the pivot's reference rotation.
     """
     if pivot is None and pivot_rotate is None:
-        raise ValueError("pivot 이나 pivot_rotate 중 적어도 하나는 줘야 합니다.")
+        raise ValueError("Pass at least one of pivot or pivot_rotate.")
     node = _require_transformable(path)
 
     applied: list[str] = []
@@ -255,38 +254,38 @@ def set_pivot(
 @tool()
 @undoable("Parent node")
 def parent_node(path: str, parent: str, keep_position: bool = True) -> dict[str, Any]:
-    """OBJ 노드를 다른 OBJ 노드에 붙인다. 부모가 움직이면 자식이 따라간다.
+    """Attach an OBJ node to another OBJ node. When the parent moves, the child follows.
 
-    Houdini 의 OBJ 계층은 **0번 입력**이다. 네트워크 안에서 어디에 놓여 있는지
-    (`/obj` 아래냐 서브넷 안이냐)와는 다른 것이다.
+    Houdini's OBJ hierarchy is the **input 0** connection. It is different from where the
+    node sits in the network (under `/obj` or inside a subnet).
 
-    keep_position 이 True 면 붙인 뒤에도 눈에 보이는 위치가 그대로다 - 부모
-    변환을 상쇄하도록 파라미터가 역산된다. False 면 파라미터를 그대로 둔 채
-    부모 변환이 얹히므로 노드가 움직인다.
+    If keep_position is True, the visible position stays the same after parenting: the
+    parameters are back-computed to cancel the parent transform. If False, the parameters
+    stay and the parent transform is applied on top, so the node moves.
 
-    끊으려면 `unparent_node` 를 쓴다.
+    To detach, use `unparent_node`.
 
     Args:
-        path: 자식이 될 노드 경로.
-        parent: 부모가 될 노드 경로.
-        keep_position: 붙인 뒤에도 보이는 위치를 유지한다.
+        path: Path of the node to become the child.
+        parent: Path of the node to become the parent.
+        keep_position: Keep the visible position after parenting.
     """
     child = _require_transformable(path)
     new_parent = _require_transformable(parent)
     if child.path() == new_parent.path():
-        raise ValueError(f"자기 자신을 부모로 삼을 수 없습니다: {path}")
+        raise ValueError(f"A node cannot be its own parent: {path}")
     # 순환은 Houdini 가 막아 주지만 메시지가 불친절하다. 먼저 짚어 준다.
     if new_parent in child.inputAncestors():
         raise ValueError(
-            f"{parent} 는 이미 {path} 아래에 있습니다. 붙이면 순환이 생깁니다. "
-            f"먼저 unparent_node 로 떼어 내세요."
+            f"{parent} is already below {path}. Parenting would create a cycle. "
+            f"Detach it first with unparent_node."
         )
 
     before = child.worldTransform()
     try:
         child.setFirstInput(new_parent)
     except hou.OperationFailed as exc:
-        raise ValueError(f"{path} 를 {parent} 에 붙이지 못했습니다. ({exc})") from exc
+        raise ValueError(f"Could not parent {path} to {parent}. ({exc})") from exc
     if keep_position:
         child.setWorldTransform(before)
 
@@ -303,18 +302,18 @@ def parent_node(path: str, parent: str, keep_position: bool = True) -> dict[str,
 @tool()
 @undoable("Unparent node")
 def unparent_node(path: str, keep_position: bool = True) -> dict[str, Any]:
-    """OBJ 계층에서 부모를 뗀다.
+    """Detach an OBJ node from its parent.
 
     Args:
-        path: 떼어 낼 노드 경로.
-        keep_position: 뗀 뒤에도 보이는 위치를 유지한다.
+        path: Path of the node to detach.
+        keep_position: Keep the visible position after detaching.
     """
     child = _require_transformable(path)
     inputs = child.inputs()
     if not inputs or inputs[0] is None:
         raise ValueError(
-            f"{path} 에는 붙은 부모가 없습니다. get_transform 의 "
-            f"transform_parent 로 확인할 수 있습니다."
+            f"{path} has no parent. You can check with transform_parent in "
+            f"get_transform."
         )
 
     was = inputs[0].path()

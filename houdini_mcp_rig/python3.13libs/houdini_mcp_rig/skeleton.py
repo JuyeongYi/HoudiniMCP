@@ -1,4 +1,4 @@
-"""스켈레톤을 만들고 읽고 포즈를 건다.
+"""Create, read and pose KineFX skeletons.
 
 KineFX 스켈레톤은 특수 자료구조가 아니라 **점과 폴리라인**이다(실측 확인).
 조인트 하나가 점 하나고, 이름은 `name` 점 어트리뷰트, 월드 회전은 `transform`
@@ -81,25 +81,27 @@ def create_skeleton(
     parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """조인트 목록으로 KineFX 스켈레톤을 만든다.
+    """Create a KineFX skeleton from a joint list.
 
-    Houdini 의 Skeleton SOP 은 뷰포트에서 클릭으로 조인트를 놓게 돼 있어 MCP 에서
-    쓸 수 없다. 이 툴은 같은 결과(점 + 폴리라인 + name + transform)를 코드로
-    만든다. 만들어진 파이썬 SOP 은 사람이 읽고 고칠 수 있다.
-
-    조인트 이름은 역할이 드러나게 짓는다. joint1, joint2 가 아니라 hips, spine,
-    upper_arm_L 처럼. 나중에 이 리그를 쓰는 사람이 이름만 보고 알아야 한다.
+    The Skeleton SOP places joints by clicking in the viewport, which is unusable
+    over MCP. This tool builds the same result (points + polylines + name +
+    transform) from code, as a readable Python SOP feeding a kinefx::rigdoctor.
+    Name joints by role (hips, spine, upper_arm_L), never joint1, joint2.
 
     Args:
-        parent: 스켈레톤을 만들 부모 네트워크. 보통 /obj 아래 geo 노드.
-        joints: 조인트 목록. 각각 다음 키를 갖는다.
-            name     - 조인트 이름 (영어). 반드시 유일해야 한다.
-            position - 월드 위치 [x, y, z].
-            parent   - 부모 조인트 이름. 루트는 생략하거나 null.
-        comment: 이 스켈레톤이 무엇인지 영어로. 예: Three joint test skeleton
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        parent: Parent network to build in, usually a geo node under /obj.
+        joints: Joint list. Each item has these keys:
+            name     - Joint name (English), must be unique.
+            position - World position [x, y, z].
+            parent   - Parent joint name. Omit or null for a root.
+        comment: What this skeleton is, in English. E.g. "Three joint test skeleton".
+        name: Node name. Houdini picks one if omitted.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        The rigdoctor node info plus definition_path (the Python SOP holding the joint
+        list), joint count, roots, max depth, bbox.
     """
     require_comment(comment)
     specs = _normalize_joints(joints)
@@ -107,14 +109,14 @@ def create_skeleton(
     network = hou.node(parent)
     if network is None:
         raise ValueError(
-            f"그런 네트워크가 없습니다: {parent}. "
-            f"/obj 아래 geo 노드 경로를 주세요. 예: /obj/character"
+            f"No such network: {parent}. "
+            f"Pass a geo node path under /obj, e.g. /obj/character"
         )
     if network.childTypeCategory() != hou.sopNodeTypeCategory():
         raise ValueError(
-            f"{parent} 안에는 SOP 을 만들 수 없습니다 "
-            f"({network.childTypeCategory().name()} 네트워크입니다). "
-            f"/obj 아래 geo 노드 경로를 주세요."
+            f"Cannot create SOPs inside {parent} "
+            f"(it is a {network.childTypeCategory().name()} network). "
+            f"Pass a geo node path under /obj."
         )
 
     source = network.createNode("python", node_name=name or "skeleton_points")
@@ -153,8 +155,8 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     """조인트 목록을 검사하고 부모를 이름에서 번호로 바꾼다."""
     if not joints:
         raise ValueError(
-            "joints 가 비어 있습니다. 최소한 루트 조인트 하나는 있어야 합니다. "
-            '예: [{"name": "root", "position": [0, 0, 0]}]'
+            "joints is empty. Provide at least a root joint, "
+            'e.g. [{"name": "root", "position": [0, 0, 0]}]'
         )
 
     order: dict[str, int] = {}
@@ -162,13 +164,13 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         joint_name = str(spec.get("name", "")).strip()
         if not joint_name:
             raise ValueError(
-                f"{index}번째 조인트에 name 이 없습니다. 역할이 드러나는 영어 이름을 "
-                f"주세요. 예: hips, spine, upper_arm_L"
+                f"Joint #{index} has no name. Give it an English role name, "
+                f"e.g. hips, spine, upper_arm_L"
             )
         if joint_name in order:
             raise ValueError(
-                f"조인트 이름 {joint_name!r} 가 두 번 나옵니다. 이름은 유일해야 "
-                f"캡처와 리타깃이 조인트를 찾을 수 있습니다."
+                f"Joint name {joint_name!r} appears twice. Names must be unique so "
+                f"capture and retargeting can find the joint."
             )
         order[joint_name] = index
 
@@ -177,8 +179,8 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         position = spec.get("position")
         if position is None or len(position) != 3:
             raise ValueError(
-                f"조인트 {spec.get('name')!r} 의 position 은 [x, y, z] 세 개여야 "
-                f"합니다. 받은 것: {position!r}"
+                f"position of joint {spec.get('name')!r} must be three values "
+                f"[x, y, z]. Got: {position!r}"
             )
         parent_name = spec.get("parent")
         if parent_name in (None, ""):
@@ -186,12 +188,12 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
         else:
             if parent_name not in order:
                 raise ValueError(
-                    f"조인트 {spec.get('name')!r} 의 부모 {parent_name!r} 가 목록에 "
-                    f"없습니다. 있는 이름: {', '.join(order)}"
+                    f"Parent {parent_name!r} of joint {spec.get('name')!r} is not in "
+                    f"the list. Names present: {', '.join(order)}"
                 )
             if order[parent_name] == index:
                 raise ValueError(
-                    f"조인트 {spec.get('name')!r} 가 자기 자신을 부모로 가리킵니다."
+                    f"Joint {spec.get('name')!r} lists itself as its parent."
                 )
             parent_index = order[parent_name]
         out.append(
@@ -206,20 +208,20 @@ def _normalize_joints(joints: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 @tool()
 def skeleton_info(path: str, attributes: bool = False, limit: int = 12) -> dict[str, Any]:
-    """스켈레톤 전체를 한눈에 — 조인트 수, 루트, 깊이, 본 길이, 어트리뷰트.
+    """Summarize a whole skeleton: joint count, roots, depth, bone lengths, attributes.
 
-    조인트를 하나씩 나열하지 않고 구조만 준다. 목록이 필요하면 list_joints 를,
-    리그가 맞는지 알고 싶으면 validate_rig 를 쓰세요.
+    Gives structure only, not a per-joint listing; use list_joints for that and
+    validate_rig to check the rig is correct.
 
-    attributes=True 면 점 어트리뷰트마다 타입·크기·KineFX 역할과 조인트 이름을 붙인
-    값 예시(attribute_details)를 준다. KineFX 스켈레톤에 무엇이 붙어 있는지는 어느
-    노드를 거쳤느냐에 따라 다르다 — `transform` 이 있는지, `parent_idx` 가 켜져
-    있는지, 캡처 관련 어트리뷰트가 붙었는지를 값까지 보고 다음 단계를 정한다.
+    With attributes=True each point attribute gets its type, size, KineFX role and
+    sample values labelled by joint name (attribute_details). What a skeleton carries
+    depends on the nodes it passed through (`transform`, `parent_idx`, capture
+    attributes), so inspect this before choosing the next step.
 
     Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로.
-        attributes: 점 어트리뷰트의 역할과 값 예시까지 줄지.
-        limit: attributes=True 일 때 어트리뷰트마다 보여줄 조인트 수. 최대 40.
+        path: SOP node path that outputs the skeleton.
+        attributes: Also return point attribute roles and sample values.
+        limit: With attributes=True, joints sampled per attribute. Max 40.
     """
     node, geo, skeleton = skeleton_at(path)
     depths = skeleton.depths()
@@ -253,13 +255,13 @@ def skeleton_info(path: str, attributes: bool = False, limit: int = 12) -> dict[
 
 
 KNOWN_ATTRIBS = {
-    NAME_ATTRIB: "조인트 이름",
-    TRANSFORM_ATTRIB: "월드 회전/스케일 matrix3",
-    PARENT_ATTRIB: "부모 점 번호 (kinefx::rigdoctor 가 켠다)",
-    "localtransform": "부모 기준 로컬 4x4",
-    "rest_transform": "레스트 포즈 로컬 변환 (리타깃·rigpose 가 쓴다)",
-    "mapping": "리타깃 매핑 (kinefx::mappoints 가 단다)",
-    "P": "조인트의 월드 위치",
+    NAME_ATTRIB: "joint name",
+    TRANSFORM_ATTRIB: "world rotation/scale matrix3",
+    PARENT_ATTRIB: "parent point number (enabled by kinefx::rigdoctor)",
+    "localtransform": "local 4x4 relative to the parent",
+    "rest_transform": "rest-pose local transform (used by retargeting and rigpose)",
+    "mapping": "retarget mapping (added by kinefx::mappoints)",
+    "P": "joint world position",
 }
 """KineFX 스켈레톤에서 뜻이 정해진 점 어트리뷰트."""
 
@@ -314,15 +316,12 @@ def _length_stats(lengths: numpy.ndarray) -> dict[str, Any]:
 
 @tool()
 def list_joints(path: str, pattern: str = "*", limit: int = 200) -> dict[str, Any]:
-    """조인트를 계층 정보와 함께 나열한다.
-
-    이름·부모·깊이·자식 수·월드 위치를 준다. 이름만으로는 어느 조인트가 어디에
-    붙어 있는지 알 수 없기 때문이다.
+    """List joints with hierarchy info: name, parent, depth, child count, world position.
 
     Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로.
-        pattern: 이름 패턴. Houdini 글로브를 쓴다. 예: arm_*, *_L
-        limit: 돌려줄 조인트 수 상한. 최대 400.
+        path: SOP node path that outputs the skeleton.
+        pattern: Name pattern (Houdini glob), e.g. arm_*, *_L. Default all.
+        limit: Max joints returned. Max 400.
     """
     node, _, skeleton = skeleton_at(path)
     limit = max(1, min(int(limit), MAX_JOINTS_LISTED))
@@ -362,11 +361,11 @@ def list_joints(path: str, pattern: str = "*", limit: int = 200) -> dict[str, An
 
 @tool()
 def joint_info(path: str, joint: str) -> dict[str, Any]:
-    """조인트 하나를 자세히 — 계층 경로, 월드 위치, 회전행렬, 자식, 본 길이.
+    """Detail for one joint: chain to root, world position, rotation matrix, children, bone length.
 
     Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로.
-        joint: 조인트 이름. list_joints 로 확인한다.
+        path: SOP node path that outputs the skeleton.
+        joint: Joint name; look it up with list_joints.
     """
     node, _, skeleton = skeleton_at(path)
     index = skeleton.index_of(joint)
@@ -411,43 +410,47 @@ def pose_joints(
     space: Literal["local", "world"] = "local",
     display: bool = False,
 ) -> dict[str, Any]:
-    """조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다.
+    """Rotate or translate joints; descendants follow via FK.
 
-    KineFX 표준 노드 `kinefx::rigpose` 하나에 조인트마다 한 줄씩 채운다. 조인트는
-    이름(`@name=<조인트>`)으로 고르므로 위쪽에서 점 순서가 바뀌어도 같은 조인트를
-    잡는다. 회전은 조인트 위치를 피벗으로 돈다. 만들어진 노드는 사람이 뷰포트
-    핸들로 이어서 고칠 수 있다.
+    Fills one line per joint in a single kinefx::rigpose node. Joints are selected by
+    name (`@name=<joint>`), so reordering points upstream still hits the same joint.
+    Rotation pivots at the joint position. The node stays editable with viewport handles.
 
     space:
-        local  조인트 자기 축으로 돌리고 옮긴다(rigpose 의 기본 동작). 권장.
-        world  월드 X, Y, Z 축으로 돌리고 월드 방향으로 옮긴다. 툴을 부를 때의
-               포즈로 로컬 값을 계산해 넣으므로, 위쪽 포즈가 바뀌면 다시 불러야 한다.
+        local  Rotate/translate in the joint's own axes (rigpose default). Recommended.
+        world  Rotate about world X, Y, Z and translate in world directions. Local values
+               are computed from the pose at call time, so call again if the upstream
+               pose changes.
 
     Args:
-        path: 스켈레톤을 내보내는 SOP 노드 경로. transform 어트리뷰트가 있어야 한다.
-        poses: 포즈 목록. 각각 다음 키를 갖는다.
-            joint     - 조인트 이름.
-            rotate    - [rx, ry, rz] 도 단위, XYZ 순서. 생략하면 0.
-            translate - [tx, ty, tz]. 생략하면 0.
-        comment: 이 포즈가 무엇인지 영어로. 예: Bend elbow 45 degrees
-        name: 노드 이름. 생략하면 pose. 역할이 드러나게 짓는다.
-        space: local 또는 world. 위 설명 참고.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        path: SOP node path that outputs the skeleton. Needs a transform attribute.
+        poses: Pose list. Each item has these keys:
+            joint     - Joint name.
+            rotate    - [rx, ry, rz] in degrees, XYZ order. Default 0.
+            translate - [tx, ty, tz]. Default 0.
+        comment: What this pose is, in English. E.g. "Bend elbow 45 degrees".
+        name: Node name. Default "pose"; name it by role.
+        space: "local" or "world" (see above).
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        The rigpose node info plus applied slots, moved/rotated joint counts and the
+        joints moved most.
     """
     require_comment(comment)
     if space not in ("local", "world"):
-        raise ValueError(f"space 는 local 또는 world 입니다: {space!r}")
+        raise ValueError(f"space must be 'local' or 'world': {space!r}")
     node, _, skeleton = skeleton_at(path)
     if not poses:
         raise ValueError(
-            "poses 가 비어 있습니다. 최소한 조인트 하나는 지정하세요. "
-            '예: [{"joint": "mid", "rotate": [0, 0, 45]}]'
+            "poses is empty. Specify at least one joint, "
+            'e.g. [{"joint": "mid", "rotate": [0, 0, 45]}]'
         )
     if skeleton.transforms is None:
         raise ValueError(
-            f"{path} 에 transform 어트리뷰트가 없어 조인트 축을 알 수 없습니다. "
-            f"kinefx::rigdoctor 의 Initialize Transforms 를 켠 노드를 주세요."
+            f"{path} has no transform attribute, so joint axes are unknown. "
+            f"Pass a node downstream of a kinefx::rigdoctor with Initialize Transforms on."
         )
 
     depths = skeleton.depths()
@@ -532,7 +535,7 @@ def _normalize_pose(skeleton: Skeleton, spec: dict[str, Any]) -> dict[str, Any]:
     joint = str(spec.get("joint", "")).strip()
     if not joint:
         raise ValueError(
-            'poses 의 각 항목에는 joint 가 있어야 합니다. 예: {"joint": "mid", '
+            'Every item in poses needs a joint, e.g. {"joint": "mid", '
             '"rotate": [0, 0, 45]}'
         )
     index = skeleton.index_of(joint)
@@ -553,8 +556,8 @@ def _triple(value: Any, joint: str, field: str) -> tuple[float, float, float]:
         return (0.0, 0.0, 0.0)
     if len(value) != 3:
         raise ValueError(
-            f"조인트 {joint!r} 의 {field} 는 값 3개여야 합니다. "
-            f"받은 것: {list(value)} ({len(value)}개)"
+            f"{field} of joint {joint!r} must be 3 values. "
+            f"Got: {list(value)} ({len(value)} values)"
         )
     return tuple(float(v) for v in value)  # type: ignore[return-value]
 
@@ -563,17 +566,17 @@ def _triple(value: Any, joint: str, field: str) -> tuple[float, float, float]:
 def compare_poses(
     path: str, reference: str, limit: int = 20, mapping: dict[str, str] | None = None
 ) -> dict[str, Any]:
-    """두 스켈레톤의 짝지은 조인트가 얼마나 벌어졌는지 한 프레임에서 비교한다.
+    """Compare paired joints of two skeletons at one frame: how far apart are they.
 
-    포즈를 걸고 나서 무엇이 얼마나 움직였는지 확인할 때 쓴다. 기본은 같은 이름으로
-    짝을 짓기 때문에 조인트 수가 달라도 된다. 이름 체계가 다르면 mapping 을 준다.
-    비율이 다른 리그 사이의 리타깃 결과를 프레임별로 재려면 retarget_report 를 쓴다.
+    Use after posing to see what moved and by how much. Joints pair by identical name
+    by default (joint counts may differ); pass mapping when naming differs. For
+    per-frame results between rigs of different proportions use retarget_report.
 
     Args:
-        path: 비교할 스켈레톤 SOP 경로.
-        reference: 기준이 되는 스켈레톤 SOP 경로. 보통 바인드 포즈.
-        limit: 많이 움직인 조인트를 몇 개까지 보여줄지. 최대 100.
-        mapping: {path 쪽 조인트: reference 쪽 조인트}. 생략하면 같은 이름끼리.
+        path: SOP path of the skeleton to compare.
+        reference: SOP path of the reference skeleton, usually the bind pose.
+        limit: Max most-moved joints shown. Max 100.
+        mapping: {joint on path: joint on reference}. Default pairs same names.
     """
     node, _, current = skeleton_at(path)
     ref_node, _, ref = skeleton_at(reference)
@@ -588,9 +591,9 @@ def compare_poses(
         ]
     if not shared:
         raise ValueError(
-            f"{path} 와 {reference} 에 같은 이름의 조인트가 하나도 없습니다. "
-            f"mapping 에 {{이쪽 조인트: 기준 조인트}} 를 주거나 list_joints 로 양쪽 이름을 "
-            f"비교하세요."
+            f"{path} and {reference} share no joint names. "
+            f"Pass mapping as {{joint on path: joint on reference}} or compare the names "
+            f"of both with list_joints."
         )
 
     mine = numpy.array([i for i, _ in shared])

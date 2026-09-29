@@ -149,7 +149,7 @@ class DopRbdToolsTest(unittest.TestCase):
         no_names = self.result["constraint_stats_no_names"]
         self.assertIsNone(no_names["per_piece"])
         self.assertIn("Glue", no_names["by_type"])
-        self.assertTrue(any("조각별 연결 수" in hint for hint in no_names["hints"]))
+        self.assertTrue(any("per-piece connection counts" in hint for hint in no_names["hints"]))
 
     def test_sim_report_detects_falling_pieces(self) -> None:
         sim_report = self.result["sim_report"]

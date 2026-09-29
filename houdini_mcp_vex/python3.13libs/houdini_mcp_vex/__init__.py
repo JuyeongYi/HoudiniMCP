@@ -1,4 +1,4 @@
-"""VEX 전문 툴 팩.
+"""VEX tools: write wrangles, compile-check VEX without nodes (vcc), look up VEX functions, diagnose OpenCL kernels.
 
 VEX 코드를 쓰고, **컴파일해 보고**, 진단한다. 핵심은 검증에 노드를 쓰지 않는
 것이다. Houdini 는 VEX 컴파일러를 `$HFS/bin/vcc` 에 실행 파일로 갖고 있으므로,

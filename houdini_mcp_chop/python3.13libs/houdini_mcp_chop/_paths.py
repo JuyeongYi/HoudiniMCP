@@ -1,4 +1,4 @@
-r"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+r"""Path helpers (no tools; not in TOOL_MODULES). Errors here reach the model.
 
 `houdini_mcp_base.paths` 의 부분 복사다. **팩은 서로 완전히 독립이다**
 (CLAUDE.md 툴 팩 분리 규칙) — base 를 import 하지 않고
@@ -167,21 +167,21 @@ def _vars_hint(raw: str | Path) -> str:
     if not names:
         return ""
     listed = ", ".join(f"${name}" for name in names)
-    return f" {listed} 가 비어 있어 경로에서 사라졌습니다. 변수 이름을 확인하세요."
+    return f" {listed} is empty and vanished from the path. Check the variable names."
 
 
 def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
-    """subject 는 조사까지 붙인 말이다("파일이", "디렉토리가")."""
+    """subject 는 "file" / "directory" 같은 명사다."""
     hint = _vars_hint(raw)
     if not hint:
         parent = resolved.parent
         if parent.is_dir():
             siblings = sorted(p.name for p in parent.iterdir())[:MAX_SIBLINGS]
             if siblings:
-                hint = f" 같은 디렉토리에 있는 것: {', '.join(siblings)}"
+                hint = f" Other entries in that directory: {', '.join(siblings)}"
         else:
-            hint = f" 디렉토리 자체가 없습니다: {parent.as_posix()}"
-    return ValueError(f"그런 {subject} 없습니다: {resolved.as_posix()}.{hint}")
+            hint = f" The directory itself does not exist: {parent.as_posix()}"
+    return ValueError(f"No such {subject}: {resolved.as_posix()}.{hint}")
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
@@ -190,15 +190,15 @@ def require_file(raw: str | Path, frame: float | None = None) -> Path:
     if resolved.is_file():
         return resolved
     if resolved.exists():
-        raise ValueError(f"{resolved.as_posix()} 는 파일이 아니라 디렉토리입니다.")
-    raise _not_found(raw, resolved, "파일이")
+        raise ValueError(f"{resolved.as_posix()} is a directory, not a file.")
+    raise _not_found(raw, resolved, "file")
 
 
 def require_resolved(raw: str | Path) -> None:
     """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
     hint = _vars_hint(raw)
     if hint:
-        raise ValueError(f"경로를 풀 수 없습니다: {to_parm(raw)}.{hint}")
+        raise ValueError(f"Cannot resolve the path: {to_parm(raw)}.{hint}")
 
 
 def ensure_parent(target: Path) -> None:
@@ -207,6 +207,6 @@ def ensure_parent(target: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise ValueError(
-            f"출력 디렉토리를 만들지 못했습니다: {target.parent.as_posix()} ({exc}) "
-            f"쓸 수 있는 경로인지 확인하세요."
+            f"Could not create the output directory: {target.parent.as_posix()} ({exc}) "
+            f"Check that the location is writable."
         ) from exc

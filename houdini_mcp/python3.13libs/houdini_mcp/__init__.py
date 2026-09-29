@@ -1,4 +1,4 @@
-"""Houdini MCP - Houdini 안에서 도는 MCP 서버와 툴 레지스트리.
+"""Houdini MCP - the MCP server and tool registry that run inside Houdini.
 
 툴 패키지는 이 모듈에서 `tool` 데코레이터와 레지스트리만 가져다 쓰면 된다.
 서버 구현을 알 필요는 없다.

@@ -1,4 +1,4 @@
-"""USD 카메라 - camera LOP 을 만들고 대상 프림에 맞춰 프레이밍한다.
+"""USD cameras: create a camera LOP and frame target prims.
 
 카메라는 `UsdGeom.Camera` 프림이라 스테이지의 일부다(lop 소유). 렌더 설정의
 camera 관계를 거는 것은 렌더 설정 쓰기이므로 houdini_mcp_render 의 일이다.
@@ -56,67 +56,67 @@ def create_camera(
     rotate: list[float] | None = None,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """USD 카메라를 만든다(camera LOP). frame_prims 를 주면 그 프림들이 화면에 차게 놓는다.
+    """Create a USD camera (camera LOP). With frame_prims, place it so those prims fill the view.
 
-    프림 경로와 노드 이름은 역할이 드러나게 짓는다 - `/cameras/shot_cam`,
-    `turntable_cam` 처럼. 결과에 월드 위치·회전·화각·대상 바운드가 붙는다.
-    뷰포트로 들여다보거나 렌더 설정에 거는 것은 다른 팩의 일이다(base 뷰포트,
-    render 의 렌더 설정). 빈 LOP 네트워크를 주면 입력 없이 만든다.
+    Name the prim and node by role, e.g. `/cameras/shot_cam`, `turntable_cam`. The result
+    includes world position, rotation, field of view and target bounds. Looking through
+    it in the viewport (base package) and assigning it in render settings
+    (render package) are separate tools. An empty LOP network creates the camera with no input.
 
     Args:
-        lop: 입력이 될 LOP 노드 또는 네트워크 경로.
-        primpath: 만들 카메라 프림 경로. 예: /cameras/shot_cam
-        comment: 이 카메라가 무엇을 보는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        frame_prims: 화면에 담을 프림 패턴. 예: "/world/hero", "/world/**",
-            "%type:Mesh". 생략하면 프레이밍하지 않고 translate/rotate 를 쓴다.
-        focal: 초점 거리(mm). 생략하면 50.
-        resolution: [가로, 세로] 픽셀. 세로 조리개를 이 비율로 맞춘다.
-            예: [1920, 1080]. 생략하면 노드 기본 비율.
-        direction: 대상에서 카메라 쪽으로 향하는 방향 [x, y, z]. frame_prims 와
-            함께 쓴다. 예: [0, 0, 1] 은 정면, [1, 0, 0] 은 오른쪽.
-            생략하면 약간 오른쪽 위에서 보는 3/4 뷰.
-        padding: 프레이밍 여유 배율. 1.0 이면 바운드 구가 화면에 꽉 찬다.
-        translate: 프레이밍하지 않을 때 위치 [x, y, z].
-        rotate: 프레이밍하지 않을 때 회전 [rx, ry, rz] (도). 카메라는 -Z 로 본다.
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node or network path.
+        primpath: Camera prim path to create, e.g. /cameras/shot_cam.
+        comment: What this camera looks at. Stored as the node comment (English).
+        frame_prims: Prim pattern to fit in view, e.g. "/world/hero", "/world/**",
+            "%type:Mesh". Omit to skip framing and use translate/rotate.
+        focal: Focal length in mm. Defaults to 50.
+        resolution: [width, height] in pixels; sets the vertical aperture to this ratio,
+            e.g. [1920, 1080]. Omit for the node's default ratio.
+        direction: Direction [x, y, z] from the target toward the camera; use with
+            frame_prims. E.g. [0, 0, 1] is front, [1, 0, 0] is right. Omit for a 3/4 view
+            from slightly right and above.
+        padding: Framing margin multiplier. 1.0 makes the bounding sphere exactly fill the view.
+        translate: Position [x, y, z] when not framing.
+        rotate: Rotation [rx, ry, rz] in degrees when not framing. The camera looks down -Z.
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     from pxr import UsdGeom
 
     if frame_prims and (translate is not None or rotate is not None):
         raise ValueError(
-            "frame_prims 와 translate/rotate 를 함께 줄 수 없습니다. 프레이밍하려면 "
-            "frame_prims 와 direction 을, 직접 놓으려면 translate/rotate 만 주세요."
+            "Pass either frame_prims or translate/rotate, not both. To frame, use "
+            "frame_prims (and direction); to place manually, use only translate/rotate."
         )
     if resolution is not None and (
         len(resolution) != 2 or min(resolution) <= 0
     ):
         raise ValueError(
-            f"resolution 은 [가로, 세로] 양의 정수 둘이어야 합니다: {resolution!r}"
+            f"resolution must be two positive integers [width, height]: {resolution!r}"
         )
     if padding <= 0:
-        raise ValueError(f"padding 은 0 보다 커야 합니다: {padding}")
+        raise ValueError(f"padding must be greater than 0: {padding}")
     if focal is not None and focal <= 0:
-        raise ValueError(f"focal 은 0 보다 커야 합니다: {focal}")
+        raise ValueError(f"focal must be greater than 0: {focal}")
     if direction is not None and not frame_prims:
-        raise ValueError("direction 은 frame_prims 와 함께 씁니다.")
+        raise ValueError("direction is used together with frame_prims.")
     if direction is not None and (len(direction) != 3 or not any(direction)):
-        raise ValueError(f"direction 은 0 이 아닌 [x, y, z] 여야 합니다: {direction!r}")
+        raise ValueError(f"direction must be a non-zero [x, y, z]: {direction!r}")
 
     framing: dict[str, Any] | None = None
     if frame_prims:
         _, source = resolve_target(lop)
         if source is None:
             raise ValueError(
-                f"{lop} 에 스테이지가 없어 {frame_prims!r} 를 찾을 수 없습니다. "
-                f"대상이 있는 LOP 노드 경로를 주세요."
+                f"{lop} has no stage, so {frame_prims!r} cannot be found. "
+                f"Pass the path of a LOP node that contains the targets."
             )
         stage = stage_of(source)
         paths = expand_pattern(source, frame_prims)
         bound = world_bound(stage, paths)
         if bound is None:
             raise ValueError(
-                f"{frame_prims!r} 에 바운드가 없습니다(지오메트리가 없거나 "
-                f"보이지 않습니다). prim_info 의 world_bbox 로 확인하세요."
+                f"{frame_prims!r} has no bounds (no geometry, or not visible). "
+                f"Check world_bbox with prim_info."
             )
         up = list(up_vector(stage))
         framing = {"paths": paths, "bound": bound, "up": up}

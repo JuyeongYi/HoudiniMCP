@@ -1,4 +1,4 @@
-"""PDG 를 읽는 헬퍼. 툴이 아니다.
+"""PDG reading helpers (no tools); their error and summary texts reach the model.
 
 houdini_mcp 를 import 하지 않는다. 백그라운드 hython 프로세스(`_jobs.SPAWN_SCRIPT`)가
 이 모듈만 읽어 같은 모양의 요약을 만든다 - 앞창 쿡과 백그라운드 쿡의 결과가 같은
@@ -70,13 +70,13 @@ def top_node(path: str) -> hou.TopNode:
     """TOP 노드(또는 TOP 네트워크)를 찾는다. 아니면 다음에 무엇을 할지 알려 준다."""
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}. find_nodes 로 TOP 네트워크 경로를 찾으세요.")
+        raise ValueError(f"No such node: {path}. Find the TOP network path with find_nodes.")
     if not isinstance(node, hou.TopNode):
         inside = [child.path() for child in node.children() if isinstance(child, hou.TopNode)]
-        hint = f" 안에 있는 TOP 네트워크: {inside[:5]}." if inside else ""
+        hint = f" TOP nodes inside it: {inside[:5]}." if inside else ""
         raise ValueError(
-            f"{path} 는 {node.type().name()} 이라 TOP 노드가 아닙니다.{hint} "
-            f"topnet 이나 그 안의 TOP 노드 경로를 주세요."
+            f"{path} is a {node.type().name()}, not a TOP node.{hint} "
+            f"Pass a topnet or a TOP node inside it."
         )
     return node
 
@@ -296,7 +296,7 @@ def attributes(item: Any, limit: int | None = None) -> dict[str, Any]:
         if name.startswith("__pdg"):
             continue
         if limit is not None and len(result) >= limit:
-            result["..."] = "더 있음 - work_item_info 로 전부 보세요."
+            result["..."] = "more attributes exist - see them all with work_item_info."
             break
         kind = item.attribType(name)
         try:
@@ -307,9 +307,9 @@ def attributes(item: Any, limit: int | None = None) -> dict[str, Any]:
             else:
                 values = [_plain(item.attribValue(name))]
         except Exception as exc:  # noqa: BLE001 - 어트리뷰트 하나 때문에 전체를 잃지 않는다
-            values = [f"<읽지 못함: {exc}>"]
+            values = [f"<could not read: {exc}>"]
         if len(values) > MAX_ATTRIB_VALUES:
-            values = values[:MAX_ATTRIB_VALUES] + [f"... ({len(values)}개 중 {MAX_ATTRIB_VALUES}개)"]
+            values = values[:MAX_ATTRIB_VALUES] + [f"... ({MAX_ATTRIB_VALUES} of {len(values)})"]
         result[name] = values[0] if len(values) == 1 else values
     return result
 
@@ -352,7 +352,7 @@ def failures(node: hou.TopNode, limit: int = 10, tail_lines: int = 20) -> dict[s
                 continue
             failed_count += 1
             text = log_text(item)
-            cause = cause_line(text) or "(로그에 원인 줄이 없습니다)"
+            cause = cause_line(text) or "(no cause line in the log)"
             key = _signature(cause)
             group = groups.get(key)
             if group is None:
@@ -378,9 +378,9 @@ def failures(node: hou.TopNode, limit: int = 10, tail_lines: int = 20) -> dict[s
     ordered = sorted(groups.values(), key=lambda entry: -entry["count"])
     common = None
     if failed_count and len(groups) == 1:
-        common = f"실패 {failed_count}개 모두 같은 원인: {ordered[0]['cause']}"
+        common = f"All {failed_count} failures share one cause: {ordered[0]['cause']}"
     elif failed_count:
-        common = f"실패 {failed_count}개, 원인 {len(groups)}가지. 가장 많은 것({ordered[0]['count']}개): {ordered[0]['cause']}"
+        common = f"{failed_count} failures, {len(groups)} causes. Most common ({ordered[0]['count']}): {ordered[0]['cause']}"
     return {
         "path": node.path(),
         "failed_count": failed_count,

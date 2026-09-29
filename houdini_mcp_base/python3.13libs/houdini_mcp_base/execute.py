@@ -1,4 +1,4 @@
-"""툴로 안 되는 일을 하는 탈출구.
+"""Escape hatch for what no tool covers: run Python inside Houdini. A last resort.
 
 툴은 흔한 작업을 안전하게 만들지만 Houdini 가 할 수 있는 일의 일부만 덮는다.
 덮이지 않은 곳에서 막히면 작업 자체가 멈추므로 탈출구를 둔다. 조사한 기존 구현
@@ -41,33 +41,33 @@ MAX_OUTPUT = 8000
 @tool()
 @undoable("Run Python")
 def run_python(code: str, comment: str) -> dict[str, Any]:
-    """Houdini 안에서 Python 을 실행한다. 전용 툴로 안 될 때만 쓴다.
+    """Run Python inside Houdini. Use only when no dedicated tool can do the job.
 
-    `hou` 는 이미 import 되어 있다. 돌려받고 싶은 값은 `result` 변수에 담는다.
-    print 출력도 함께 온다. HScript 명령은 `hou.hscript("opparm ...")` 로 부른다.
+    `hou` is already imported. Put the value you want back in the `result` variable; print
+    output is returned too. Call HScript with `hou.hscript("opparm ...")`.
 
-    **캐시·렌더·익스포트에는 쓰지 않는다** - run_rop / write_cache / 각 팩의 익스포트
-    툴을 쓴다. 파라미터 이름·메뉴·노드 타입을 찾으려고 쓰지도 않는다 - list_parms(search=),
-    parm_info, node_type_info, list_node_types(query=) 가 한다.
+    **Do not use it for caches, renders or exports** - use run_rop / write_cache / the
+    export tools of each package. Do not use it to look up parameter names, menus or node
+    types either - list_parms(search=), parm_info, node_type_info and
+    list_node_types(query=) do that.
 
         code:    "geo = hou.node('/obj/castle')\\n"
                  "result = [n.name() for n in geo.children()]"
-        comment: "Why: 노드 이름만 빠르게 훑어보려고"
+        comment: "Why: quickly list node names"
 
-    임의 코드가 사용자 씬에서 실행되므로, 씬을 바꾸는 코드는 신중히 쓴다.
-    Undo 한 번으로 되돌아가도록 묶여 있지만 되돌릴 수 없는 동작(파일 쓰기 등)은
-    그렇지 않다.
+    Arbitrary code runs in the user's scene, so write scene-changing code carefully. It is
+    wrapped in one Undo group, but irreversible actions (writing files, etc.) are not undone.
 
     Args:
-        code: 실행할 Python 코드.
-        comment: 무엇을 왜 하는지. 로그에 코드와 함께 남는다. 필수.
+        code: Python code to run.
+        comment: What and why, in English. Logged together with the code. Required.
     """
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 코드가 무엇을 위한 것인지 적어 주세요."
+            "comment is empty. Say what this code is for."
         )
     if not code or not code.strip():
-        raise ValueError("code 가 비어 있습니다.")
+        raise ValueError("code is empty.")
 
     _log.info("run_python: %s", comment.strip())
     _log.debug("code:%s%s", "\n", code)
@@ -99,7 +99,7 @@ def run_python(code: str, comment: str) -> dict[str, Any]:
             result["result"] = value
         except (TypeError, ValueError):
             result["result"] = repr(value)[:MAX_OUTPUT]
-            result["result_note"] = "JSON 으로 낼 수 없는 값이라 repr 로 바꿨습니다."
+            result["result_note"] = "Value is not JSON-serializable, so it was converted with repr."
     elif not printed:
-        result["note"] = "result 변수도 print 도 없어 돌려줄 값이 없습니다."
+        result["note"] = "Neither a result variable nor print output, so there is nothing to return."
     return result

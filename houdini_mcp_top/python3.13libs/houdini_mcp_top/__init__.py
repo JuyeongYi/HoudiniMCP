@@ -1,4 +1,4 @@
-"""TOP(PDG) 전문 팩 - TOP 네트워크를 쿡하고, 워크아이템이 왜 실패했는지 본다.
+"""TOP (PDG) tools: cook TOP networks (foreground, session-async or background hython), count work items by state, inspect why work items failed, and list schedulers. Building TOP networks is done with the base create_node / connect_nodes / set_parms.
 
     cook       cook_top(generate/cook/dirty/cancel, 앞창·세션 비동기·백그라운드),
                top_status(상태별 워크아이템 수, 스케줄러, 노드 에러)

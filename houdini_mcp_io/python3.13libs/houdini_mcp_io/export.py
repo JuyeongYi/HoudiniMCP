@@ -1,4 +1,4 @@
-"""내보내기 툴 — ROP 으로 쓰고, 쓰고 나서 **반드시 다시 읽어 검증한다.**
+"""Export tools: write through ROPs and always re-read the result to verify it.
 
 기존 MCP 구현들은 ROP 을 만들고 렌더 버튼을 누른 뒤 `{"ok": true}` 를 돌려준다.
 파일이 비어 있어도 모델은 알 수 없다. 여기서는 포맷마다 맞는 리더로 다시 열어
@@ -64,16 +64,16 @@ def _reject_delegated(target: Path) -> None:
     suffix = suffix_of(target)
     if suffix in DELEGATED_FORMATS:
         raise ValueError(
-            f"{suffix} 는 write_geometry 로 쓰면 안 됩니다. Geometry ROP 은 이 확장자를 "
-            f"받고도 내용은 ASCII .geo 를 씁니다(확장자만 바뀐 가짜 파일). "
-            f"{DELEGATED_FORMATS[suffix]} 를 쓰세요."
+            f"Do not write {suffix} with write_geometry. The Geometry ROP accepts this "
+            f"extension but writes ASCII .geo content (a fake file with only the extension "
+            f"changed). Use {DELEGATED_FORMATS[suffix]} instead."
         )
     if suffix not in NATIVE_FORMATS:
         raise ValueError(
-            f"{target.name} 의 확장자 {suffix!r} 로는 포맷을 정할 수 없습니다. "
-            f"쓸 수 있는 확장자: {', '.join(NATIVE_FORMATS)}. "
-            f"USD/Alembic/FBX/glTF 는 export_usd / export_alembic / export_fbx / "
-            f"export_gltf 를 쓰세요."
+            f"Cannot determine the format from extension {suffix!r} of {target.name}. "
+            f"Supported extensions: {', '.join(NATIVE_FORMATS)}. "
+            f"For USD/Alembic/FBX/glTF use export_usd / export_alembic / export_fbx / "
+            f"export_gltf."
         )
 
 
@@ -88,47 +88,49 @@ def write_geometry(
     verify: bool = True,
     background: bool = False,
 ) -> dict[str, Any]:
-    """SOP 지오메트리를 Geometry ROP 으로 네이티브 포맷에 쓰고, 다시 읽어 맞는지 확인한다.
+    """Write SOP geometry to a native format through a Geometry ROP and re-read it to verify.
 
-    `/out` 에 `<오브젝트>_<SOP>_geo` Geometry ROP 을 만들거나(같은 이름이 있으면
-    다시 써서) 쿡한다. ROP 은 comment 를 달고 씬에 남는다 — 사람이 나중에 같은
-    출력을 버튼으로 다시 돌릴 수 있다.
+    Creates (or reuses, if the name exists) a `<object>_<SOP>_geo` Geometry ROP in `/out`
+    and cooks it. The ROP keeps its comment and stays in the scene, so the same output can
+    be re-run later with one button.
 
-    지오메트리를 디스크에 쓰는 길은 셋이다. 목적이 다르다.
+    There are three ways to write geometry to disk, for different purposes.
 
-    | 쓰임 | 툴 |
+    | Purpose | Tool |
     |---|---|
-    | SOP 체인 안에 File Cache 를 두고 캐시를 다시 읽어 쓴다 | `write_cache` (houdini_mcp_base) |
-    | 파일(또는 시퀀스)을 내보내고 다시 읽어 검증한다. 체인은 건드리지 않는다 | `write_geometry` (여기) |
-    | DOP 시뮬레이션을 굽는다 | `write_sim_cache` (houdini_mcp_dop) |
+    | Put a File Cache in the SOP chain and read the cache back | `write_cache` |
+    | Export a file (or sequence) and verify it by re-reading; the chain is untouched | `write_geometry` (this one) |
+    | Bake a DOP simulation | `write_sim_cache` (dop package) |
 
-    검증: 쓴 파일을 **다시 읽어** 점·프림·어트리뷰트를 대조한다. 프레임마다
-    그 프레임의 SOP 결과(`geometryAtFrame`)와 비교하고, 안 맞으면
-    verification.mismatches 에 담는다. `.obj` / `.ply` / `.stl` / `.vdb` 는
-    왕복하면 수가 달라지는 것이 정상이라 lossy 로 표시하고 델타만 보여 준다.
+    Verification: the written file is **re-read** and points, prims and attributes are
+    compared. Each frame is compared with the SOP result of that frame
+    (`geometryAtFrame`); differences go to verification.mismatches. For `.obj` / `.ply` /
+    `.stl` / `.vdb` counts changing on a round trip is normal, so the result is marked
+    lossy and only the deltas are shown.
 
-    `.usd` / `.abc` / `.fbx` / `.gltf` 는 **거부한다.** Geometry ROP 은 그
-    확장자를 받고도 내용은 .geo 를 쓰기 때문이다. export_usd / export_alembic /
-    export_fbx / export_gltf 로 가야 진짜 파일이 나온다.
+    `.usd` / `.abc` / `.fbx` / `.gltf` are **rejected**: the Geometry ROP accepts those
+    extensions but writes .geo content. Use export_usd / export_alembic / export_fbx /
+    export_gltf to get a real file.
 
     Args:
-        path: 내보낼 SOP 노드 경로. 예: /obj/castle/wall_body
-        file_path: 저장할 경로. $HIP 같은 Houdini 변수를 써도 된다(원문 그대로
-            ROP 에 걸린다). 쓸 수 있는 확장자: .bgeo.sc(권장) / .bgeo / .geo /
-            .obj / .ply / .stl / .vdb. frame_range 를 주면 $F4 같은 프레임 토큰이
-            있어야 한다. 예: $HIP/geo/wall_body.$F4.bgeo.sc
-        comment: 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로.
-            예: "Bake wall geometry for layout, frames 1-24"
-        overwrite: 이미 있는 파일을 덮어쓸 때 True. 아니면 하나라도 있으면 거절한다.
-        frame_range: [start, end] 또는 [start, end, step]. 생략하면 현재 프레임 하나.
-            ROP 의 f1/f2 식($FSTART/$FEND)은 지우고 이 값을 건다.
-        verify: False 면 다시 읽지 않는다. 아주 큰 캐시에만 쓴다.
-        background: True 면 같은 ROP 을 별도 hython 프로세스에서 굽고 바로 돌아온다.
-            긴 시퀀스(수백 프레임)는 메인 스레드 120초 제한에 걸리므로 그때 쓴다.
-            씬이 한 번은 저장돼 있어야 한다($HIP 을 정하려고). 저장하지 않은 변경까지
-            담은 현재 세션의 사본을 잡 디렉토리에 떠서 그 사본을 굽는다 — 사용자의
-            .hip 은 저장하지도 덮어쓰지도 않는다. 완료를 기다리지 않아 검증도 하지
-            않는다. job_status 와 probe_file 로 확인한다.
+        path: Path of the SOP node to export, e.g. /obj/castle/wall_body.
+        file_path: Output path. Houdini variables such as $HIP are allowed (set on the ROP
+            verbatim). Supported extensions: .bgeo.sc (recommended) / .bgeo / .geo / .obj /
+            .ply / .stl / .vdb. With frame_range it must contain a frame token such as $F4,
+            e.g. $HIP/geo/wall_body.$F4.bgeo.sc.
+        comment: Comment for the created ROP; stored in the scene, so write it in English,
+            e.g. "Bake wall geometry for layout, frames 1-24".
+        overwrite: True to overwrite existing files; otherwise the call is rejected if any exists.
+        frame_range: [start, end] or [start, end, step]. Default: the current frame only.
+            The ROP's f1/f2 expressions ($FSTART/$FEND) are cleared and this value is set.
+        verify: False skips the re-read; use only for very large caches.
+        background: True cooks the same ROP in a separate hython process and returns
+            immediately. Use it for long sequences (hundreds of frames), which would hit the
+            120 s main-thread limit. The scene must have been saved once (to fix $HIP). A copy
+            of the current session, including unsaved changes, is made in the job directory
+            and that copy is cooked; the user's .hip is neither saved nor overwritten.
+            Completion is not awaited and nothing is verified; check with job_status and
+            probe_file.
     """
     node = require_sop(path)
     note = rop.require_comment(comment)
@@ -138,9 +140,9 @@ def write_geometry(
     _reject_delegated(paths.to_path(file_path))
     if window is not None and not paths.has_sequence_token(file_path):
         raise ValueError(
-            f"frame_range 를 줬는데 file_path 에 프레임 토큰이 없습니다: {file_path!r}. "
-            f"프레임마다 같은 파일을 덮어쓰게 됩니다. $F4 를 넣으세요. "
-            f"예: $HIP/geo/wall_body.$F4.bgeo.sc"
+            f"frame_range was given but file_path has no frame token: {file_path!r}. "
+            f"Every frame would overwrite the same file. Add $F4, "
+            f"e.g. $HIP/geo/wall_body.$F4.bgeo.sc"
         )
 
     frames = frame_list(window)
@@ -169,12 +171,12 @@ def write_geometry(
 
     if background:
         job = rop.launch(
-            driver, f"{node.path()} 내보내기", window,
+            driver, f"export of {node.path()}", window,
             rop.expected_outputs(driver, "sopoutput", window),
         )
         return {**base, "job": job, "verified": False}
 
-    rop.render_foreground(driver, f"{node.path()} 내보내기")
+    rop.render_foreground(driver, f"export of {node.path()}")
 
     entries: list[dict[str, Any]] = []
     for index, target in enumerate(targets):
@@ -201,16 +203,16 @@ def write_geometry(
 
 @tool(affinity="any")
 def export_formats() -> dict[str, Any]:
-    """어떤 포맷을 어느 툴로 쓰고 읽어야 하는지, 이 설치에서 무엇이 되는지 알려 준다.
+    """Tell which tool writes and reads each format and what works in this installation.
 
-    라이선스와 `$HFS/bin` 실측을 섞어 돌려주므로, 내보내기·들이기를 시도하기 전에
-    무엇이 가능한지 한 번에 알 수 있다. Apprentice 에서 Alembic ROP 을 돌려
-    보고서야 막힌 것을 아는 왕복을 없앤다. `import` 는 들이는 쪽 — 확장자마다
-    어느 툴·리더 노드로 들어오는지다.
+    Combines the license and `$HFS/bin` checks, so before trying an export or import you
+    see at once what is possible (no more discovering an Apprentice block only after
+    running the Alembic ROP). The `import` key is the reading side: which tool and reader
+    node handles each extension.
     """
     name = license_name()
     apprentice = name.startswith("Apprentice")
-    blocked = f"{name} 라이선스" if apprentice else None
+    blocked = f"{name} license" if apprentice else None
     return {
         "license": name,
         "native": {
@@ -218,14 +220,14 @@ def export_formats() -> dict[str, Any]:
             "rop": "/out geometry",
             "suffixes": list(NATIVE_FORMATS),
             "available": True,
-            "verified_by": "hou.Geometry.loadFromFile 재독",
+            "verified_by": "re-read with hou.Geometry.loadFromFile",
         },
         "usd": {
             "tool": "export_usd",
-            "rop": "/stage usd_rop (SOP 이면 sopimport 를 앞에 둔다)",
+            "rop": "/stage usd_rop (for a SOP, a sopimport goes in front)",
             "suffixes": [s for s in USD_SUFFIXES if s != ".usdz"],
             "available": True,
-            "note": "Apprentice 는 USD ROP 출력 확장자를 .usdnc 로 바꿉니다." if apprentice else None,
+            "note": "Apprentice changes the USD ROP output extension to .usdnc." if apprentice else None,
             "verified_by": "pxr.Usd.Stage.Open",
             "usdchecker": paths.hfs_bin("usdchecker") is not None,
         },
@@ -240,18 +242,18 @@ def export_formats() -> dict[str, Any]:
         },
         "fbx": {
             "tool": "export_fbx",
-            "rop": "OBJ 는 /out filmboxfbx, SOP 은 그 옆의 rop_fbx",
+            "rop": "For an OBJ, /out filmboxfbx; for a SOP, the rop_fbx next to it",
             "suffixes": [".fbx"],
             "available": not apprentice,
             "blocked_by": blocked,
-            "verified_by": "파일 시그니처만 (Houdini 지오메트리 리더가 FBX 를 읽지 못한다)",
+            "verified_by": "file signature only (Houdini's geometry readers cannot read FBX)",
         },
         "gltf": {
             "tool": "export_gltf",
             "rop": "/out gltf",
             "suffixes": [".gltf", ".glb"],
             "available": True,
-            "verified_by": "glTF JSON 의 메시·POSITION 수",
+            "verified_by": "mesh and POSITION counts in the glTF JSON",
         },
         "import": {
             "geometry": {
@@ -260,23 +262,23 @@ def export_formats() -> dict[str, Any]:
                     ".abc": "alembic SOP",
                     ".usd/.usda/.usdc/.usdz": "usdimport SOP",
                     ".gltf/.glb": "gltf SOP (flattened geometry)",
-                    "그 밖(.bgeo.sc/.obj/.ply/.stl/.vdb ...)": "file SOP",
+                    "others (.bgeo.sc/.obj/.ply/.stl/.vdb ...)": "file SOP",
                 },
             },
             "fbx_scene": {
                 "tool": "import_fbx",
-                "what": "카메라·라이트·오브젝트 계층을 /obj 서브넷으로 (hou.hipFile.importFBX)",
+                "what": "camera, light and object hierarchy into an /obj subnet (hou.hipFile.importFBX)",
             },
             "fbx_character": {
-                "tool": "import_character (houdini_mcp_rig)",
-                "what": "KineFX 스켈레톤·스킨·애니메이션",
+                "tool": "import_character (rig package)",
+                "what": "KineFX skeleton, skin and animation",
             },
-            "scene": {"tool": "import_scene", "what": "다른 .hip 의 노드를 합친다"},
+            "scene": {"tool": "import_scene", "what": "merge nodes from another .hip"},
             "inspect_first": "probe_file",
         },
         "warning": (
-            "hou.Geometry.saveToFile 과 Geometry ROP 은 .usd/.abc/.fbx/.gltf 확장자를 "
-            "받고도 내용은 ASCII .geo 를 씁니다. write_geometry 가 그 확장자를 거부하는 "
-            "이유입니다. File SOP 과 loadFromFile 은 .fbx 를 읽지 못합니다."
+            "hou.Geometry.saveToFile and the Geometry ROP accept .usd/.abc/.fbx/.gltf "
+            "extensions but write ASCII .geo content, which is why write_geometry rejects "
+            "them. The File SOP and loadFromFile cannot read .fbx."
         ),
     }

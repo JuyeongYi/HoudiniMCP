@@ -1,4 +1,4 @@
-"""라이트 공용 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""Shared light helpers (no tools; not in TOOL_MODULES).
 
 lights(라이트 하나씩 만들고 고치기)와 lightrig(검증용 기본 조명)가 함께 쓴다.
 모듈 하나가 깨져도 다른 쪽 툴은 등록되도록 툴 모듈끼리 서로 import 하지 않고
@@ -109,10 +109,9 @@ def property_usd_name(key: str) -> str:
     if key.startswith("inputs:"):
         return key
     raise ValueError(
-        f"그런 라이트 속성이 없습니다: {key!r}. 별칭 "
-        f"({', '.join(sorted(LIGHT_PROPERTIES))}) 이나 'inputs:' 로 시작하는 "
-        f"USD 이름을 주세요. 라이트 종류별 속성은 usd_schema_info(name=\"SphereLight\") "
-        f"로 봅니다."
+        f"Unknown light property: {key!r}. Use an alias "
+        f"({', '.join(sorted(LIGHT_PROPERTIES))}) or a USD name starting with 'inputs:'. "
+        f"Look up per-light-type properties with usd_schema_info(name=\"SphereLight\")."
     )
 
 

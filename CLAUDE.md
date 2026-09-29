@@ -261,8 +261,8 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 `CLAUDE.md` 를 따른다.
 
 `docs/` 는 로컬 전용이다(`.gitignore`). 커밋하지 않고, 추적 파일(README, 코드 주석, 생성
-스크립트)에서 그 안을 링크하지 않는다. 팩 README 생성기는 번역 카탈로그 `docs/i18n/en` 이 없으면
-README.en.md 를 건너뛰고, 다른 worktree 에서는 `--i18n-dir` 로 카탈로그 위치를 준다.
+스크립트)에서 그 안을 링크하지 않는다. 팩 README 는 영어 docstring 에서 곧바로 생성하므로 번역
+카탈로그가 필요 없다.
 
 설계 결정과 그 근거는 `docs/design/decisions.md` 에 있다. 구조를 바꾸기 전에
 먼저 읽는다 — 대부분 실측으로 확인한 Houdini 동작에 기대고 있고,

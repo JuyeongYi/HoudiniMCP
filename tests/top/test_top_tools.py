@@ -133,7 +133,7 @@ class TopToolsTest(unittest.TestCase):
         self.assertIn(_scenario.ERROR_TEXT, report["log_tail"])
         self.assertTrue(report["log_exists"])
         self.assertTrue(report["command_has_script"])
-        self.assertIn("같은 원인", report["common_cause"])
+        self.assertIn("share one cause", report["common_cause"])
         self.assertIn("failed_work_items", self.result["cook_run_jobs"]["next"])
 
     def test_lookup_by_id(self) -> None:

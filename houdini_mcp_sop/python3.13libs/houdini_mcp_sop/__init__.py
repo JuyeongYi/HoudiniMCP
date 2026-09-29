@@ -1,4 +1,4 @@
-"""SOP 전문 툴 팩 — 지오메트리를 만들고 고치고 검사한다.
+"""SOP tool pack: create, edit and inspect geometry.
 
 컨텍스트를 가리지 않는 조회(`geometry_stats`, `list_attributes`, `attrib_stats`,
 `group_members`, `prim_intrinsics` 등)는 `houdini_mcp_base` 의 geometry 모듈에

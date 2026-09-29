@@ -1,4 +1,4 @@
-"""노드 하나를 한 번에 설명하는 툴.
+"""Explain one node in a single call: type, comment, changed parameters, connections, errors, cook and geometry.
 
 노드 하나를 이해하려면 지금까지 다섯 번을 물어야 했다 - `node_info` 로 타입과
 연결을, `list_parms` 로 바뀐 값을, `node_type_info` 로 이게 무슨 노드인지,
@@ -35,8 +35,7 @@ def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. list_children 이나 find_nodes 로 "
-            f"경로를 먼저 확인하세요."
+            f"No such node: {path}. Check the path with list_children or find_nodes first."
         )
     return node
 
@@ -62,8 +61,8 @@ def _purpose(node: hou.Node, max_help: int) -> dict[str, Any]:
             out["inputs"] = [{"label": i["label"], "help": i["help"][:200]} for i in doc["inputs"]][:8]
         out["help_source"] = doc["source"]
         out["help_more"] = (
-            f"파라미터 설명은 node_type_info(category={node_type.category().name()!r}, "
-            f"type_name={node_type.name()!r}, include_help='parms') 로 봅니다."
+            f"For parameter descriptions use node_type_info(category={node_type.category().name()!r}, "
+            f"type_name={node_type.name()!r}, include_help='parms')."
         )
     else:
         try:
@@ -108,8 +107,8 @@ def _changed_parms(node: hou.Node) -> dict[str, Any]:
     out: dict[str, Any] = {"count": len(changed), "parms": changed[:MAX_PARMS]}
     if len(changed) > MAX_PARMS:
         out["truncated"] = (
-            f"{len(changed)}개 중 {MAX_PARMS}개만 보입니다. "
-            f"list_parms(changed_only=True) 로 나머지를 보세요."
+            f"Showing {MAX_PARMS} of {len(changed)}. "
+            f"See the rest with list_parms(changed_only=True)."
         )
     return out
 
@@ -220,26 +219,25 @@ def _geometry(node: hou.Node) -> dict[str, Any] | None:
 
 @tool()
 def explain_node(path: str, max_help_chars: int = MAX_HELP) -> dict[str, Any]:
-    """노드 하나를 종합해서 설명한다. 노드를 이해할 때 이걸 먼저 부른다.
+    """Explain one node comprehensively. Call this first when you need to understand a node.
 
-    한 번에 다음을 모두 준다.
+    Returns in one call:
 
-      - 무슨 노드인가: 타입, 라벨, 내장 도움말
-      - 왜 있는가: 코멘트
-      - 무엇을 하는가: **기본값에서 벗어난 파라미터만** (손댄 것이 곧 하는 일)
-      - 무엇에 이어져 있는가: 입출력 연결과 간접 참조(Object Merge, 파라미터 식)
-      - 잘 되고 있는가: 에러·경고, 쿡 횟수와 걸린 시간
-      - 결과가 얼마나 나오는가: 포인트·프리미티브 수, 어트리뷰트, 바운딩 박스
+      - What it is: type, label, built-in help
+      - Why it exists: comment
+      - What it does: **only parameters that differ from default** (what was touched is what it does)
+      - What it connects to: input/output wires and indirect references (Object Merge, parameter expressions)
+      - Whether it works: errors and warnings, cook count and time
+      - How much it produces: point/primitive counts, attributes, bounding box
 
-    더 자세히 봐야 하면 그때 전용 툴을 부른다 - 파라미터 전체는 `list_parms`,
-    파라미터 설명은 `node_type_info(include_help="parms")`, 어트리뷰트 값은 `attribute_values`.
+    For more detail call the dedicated tools: all parameters `list_parms`, parameter
+    descriptions `node_type_info(include_help="parms")`, attribute values `attribute_values`.
 
-    씬을 바꾸지 않는다. 다만 지오메트리를 읽으면서 아직 쿡되지 않은 노드가 쿡될
-    수 있다.
+    Does not change the scene, but reading geometry may cook a node that was not cooked yet.
 
     Args:
-        path: 노드 경로. 예: /obj/castle/wall_body
-        max_help_chars: 타입 도움말 요약을 몇 자까지 실을지.
+        path: Node path, e.g. /obj/castle/wall_body.
+        max_help_chars: Max characters of the type help summary.
     """
     node = _require(path)
     parent = node.parent()
@@ -258,8 +256,8 @@ def explain_node(path: str, max_help_chars: int = MAX_HELP) -> dict[str, Any]:
 
     if not node.comment().strip():
         result["comment_missing"] = (
-            "코멘트가 없어 이 노드가 왜 있는지 알 수 없습니다. "
-            "set_comment 로 남겨 두세요."
+            "No comment, so it is unclear why this node exists. "
+            "Add one with set_comment."
         )
 
     # 입력 연결 말고 파라미터·식으로 거는 참조. 왜 그 결과가 나오는지 여기 있다.

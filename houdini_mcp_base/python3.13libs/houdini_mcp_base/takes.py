@@ -1,4 +1,4 @@
-"""테이크를 다루는 툴들.
+"""Takes: create, switch, delete, and choose which parameters a take overrides.
 
 테이크는 파라미터 값의 변형을 갈라 두는 장치다. 같은 씬에서 "낮 버전"과 "밤
 버전"을 만들 때, 노드를 복제하는 대신 테이크를 나누면 달라지는 파라미터만
@@ -30,7 +30,7 @@ def _require_take(name: str) -> hou.Take:
     if take is None:
         available = ", ".join(t.name() for t in _all_takes(hou.takes.rootTake()))
         raise ValueError(
-            f"그런 테이크가 없습니다: {name!r}. 지금 있는 것: {available}"
+            f"No such take: {name!r}. Existing takes: {available}"
         )
     return take
 
@@ -46,7 +46,7 @@ def _all_takes(take: hou.Take) -> list[hou.Take]:
 def _require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -64,14 +64,14 @@ def _describe(take: hou.Take) -> dict[str, Any]:
 
 @tool()
 def list_takes(name: str | None = None) -> dict[str, Any]:
-    """씬의 테이크를 나열하고 지금 어느 것이 켜져 있는지 알려 준다. name 을 주면 그 테이크가 담은 파라미터를 본다.
+    """List the scene's takes and which one is current. With name, show the parameters that take includes.
 
-    파라미터 값이 예상과 다르면 다른 테이크에 있는지 먼저 확인한다. 테이크를 바꿔도
-    값이 안 변하면 그 파라미터가 담기지 않은 것이다 - name 으로 확인하고
-    `take_include` 로 담는다.
+    If a parameter value is not what you expect, first check whether you are in a different
+    take. If switching takes does not change a value, that parameter is not included in the
+    take: confirm with name, then include it with `take_include`.
 
     Args:
-        name: 테이크 이름. 주면 그 테이크에 담긴 파라미터(노드·이름·값)를 준다.
+        name: Take name. If given, returns the parameters (node, name, value) included in that take.
     """
     if name:
         return _includes(name)
@@ -91,32 +91,32 @@ def list_takes(name: str | None = None) -> dict[str, Any]:
 def create_take(
     name: str, parent: str | None = None, set_current: bool = True
 ) -> dict[str, Any]:
-    """테이크를 만든다.
+    """Create a take.
 
-    부모 테이크에서 갈라져 나오므로, 부모에서 바꾼 것은 자식에도 반영된다.
-    부모를 생략하면 지금 켜져 있는 테이크 아래에 만든다.
+    It branches from a parent take, so changes made in the parent also apply to the child.
+    If parent is omitted, it is created under the current take.
 
-    만든 직후에는 담긴 파라미터가 없다 - 아직 아무것도 따로 움직이지 않는다.
-    `take_include` 로 무엇을 이 테이크에서 따로 바꿀지 정한다.
+    A new take includes no parameters yet, so nothing varies independently. Use
+    `take_include` to choose what to change separately in this take.
 
-    이름은 씬 파일에 저장되고 Houdini UI 에 그대로 뜨므로 영어로 쓴다.
+    The name is stored in the scene file and shown in the Houdini UI, so write it in English.
 
     Args:
-        name: 새 테이크 이름. 영어로. 예: "night_lighting"
-        parent: 부모 테이크 이름. 생략하면 지금 테이크.
-        set_current: 만들고 나서 이 테이크로 전환한다.
+        name: New take name, in English. E.g. "night_lighting"
+        parent: Parent take name. Default: the current take.
+        set_current: Switch to this take after creating it.
     """
     if not name or not name.strip():
-        raise ValueError("name 이 비어 있습니다.")
+        raise ValueError("name is empty.")
     name = name.strip()
     if hou.takes.findTake(name) is not None:
-        raise ValueError(f"이미 있는 테이크 이름입니다: {name!r}. 다른 이름을 쓰세요.")
+        raise ValueError(f"A take with this name already exists: {name!r}. Use another name.")
 
     base = _require_take(parent) if parent else hou.takes.currentTake()
     try:
         take = base.addChildTake(name)
     except hou.OperationFailed as exc:
-        raise ValueError(f"{name!r} 테이크를 만들지 못했습니다. ({exc})") from exc
+        raise ValueError(f"Could not create take {name!r}. ({exc})") from exc
     if set_current:
         hou.takes.setCurrentTake(take)
     return {**_describe(take), "created_under": base.name()}
@@ -125,13 +125,13 @@ def create_take(
 @tool()
 @undoable("Set current take")
 def set_current_take(name: str) -> dict[str, Any]:
-    """켜져 있는 테이크를 바꾼다.
+    """Switch the current take.
 
-    그 테이크에 담긴 파라미터들의 값이 한꺼번에 달라진다. 기본 테이크로
-    돌아가려면 `list_takes` 의 root 이름(대개 "Main")을 준다.
+    The values of the parameters included in that take change all at once. To return to
+    the default take, pass the root name from `list_takes` (usually "Main").
 
     Args:
-        name: 전환할 테이크 이름.
+        name: Name of the take to switch to.
     """
     take = _require_take(name)
     was = hou.takes.currentTake().name()
@@ -142,27 +142,27 @@ def set_current_take(name: str) -> dict[str, Any]:
 @tool()
 @undoable("Delete take")
 def delete_take(name: str, recurse: bool = False) -> dict[str, Any]:
-    """테이크를 지운다. 그 테이크에만 있던 파라미터 값은 사라진다.
+    """Delete a take. Parameter values that existed only in that take are lost.
 
-    기본 테이크(root)는 지울 수 없다. 자식 테이크가 있으면 recurse 를 켜야
-    한다 - 함께 사라지는 것을 모르고 지우는 일을 막기 위해서다.
+    The default (root) take cannot be deleted. If the take has children, recurse must be
+    set, so nothing disappears unnoticed.
 
     Args:
-        name: 지울 테이크 이름.
-        recurse: 자식 테이크까지 함께 지운다.
+        name: Name of the take to delete.
+        recurse: Also delete child takes.
     """
     take = _require_take(name)
     root = hou.takes.rootTake()
     if take.path() == root.path():
         raise ValueError(
-            f"기본 테이크({root.name()})는 지울 수 없습니다. 다른 테이크를 지우세요."
+            f"The default take ({root.name()}) cannot be deleted. Delete another take."
         )
 
     children = [c.name() for c in take.children()]
     if children and not recurse:
         raise ValueError(
-            f"{name!r} 아래에 테이크가 {len(children)}개 있습니다: "
-            f"{', '.join(children)}. 함께 지우려면 recurse=True 를 주세요."
+            f"{name!r} has {len(children)} child takes: "
+            f"{', '.join(children)}. Pass recurse=True to delete them too."
         )
 
     if take.isCurrent():
@@ -182,22 +182,22 @@ def delete_take(name: str, recurse: bool = False) -> dict[str, Any]:
 def take_include(
     name: str, path: str, parms: list[str] | None = None, include: bool = True
 ) -> dict[str, Any]:
-    """어떤 파라미터를 이 테이크에서 따로 움직이게 할지 정한다.
+    """Choose which parameters vary independently in this take.
 
-    담기지 않은 파라미터는 모든 테이크가 같은 값을 쓴다. 이 테이크에서만 다른
-    값을 주고 싶으면 먼저 담아야 한다.
+    Parameters not included share one value across all takes. To give a different value
+    in this take only, include the parameter first.
 
-    parms 를 생략하면 그 노드의 **기본값에서 벗어난 파라미터를 전부** 담는다.
-    이미 값을 다 걸어 둔 노드를 통째로 테이크에 넣을 때 편하다.
+    If parms is omitted, **all parameters that differ from their default** on that node are
+    included. This is handy for putting a node whose values are already set into a take.
 
-    벡터 파라미터는 튜플 단위로 담긴다 - `tx` 하나만 담아도 `tx/ty/tz` 가
-    함께 들어간다. Houdini 가 그렇게 다룬다.
+    Vector parameters are included as whole tuples: including only `tx` also includes
+    `tx/ty/tz`. This is how Houdini handles them.
 
     Args:
-        name: 테이크 이름.
-        path: 노드 경로.
-        parms: 담을 파라미터 이름들. 생략하면 기본값이 아닌 것 전부.
-        include: False 면 담긴 것을 도로 뺀다.
+        name: Take name.
+        path: Node path.
+        parms: Parameter names to include. Default: all non-default parameters.
+        include: If False, remove the parameters from the take instead.
     """
     take = _require_take(name)
     node = _require_node(path)
@@ -211,8 +211,8 @@ def take_include(
                 parm_tuple = parm.tuple() if parm is not None else None
             if parm_tuple is None:
                 raise ValueError(
-                    f"{path} 에 그런 파라미터가 없습니다: {parm_name}. "
-                    f"list_parms 로 이름을 확인하세요."
+                    f"{path} has no such parameter: {parm_name}. "
+                    f"Check the name with list_parms."
                 )
             tuples.append(parm_tuple)
     else:
@@ -226,8 +226,8 @@ def take_include(
 
     if not tuples:
         raise ValueError(
-            f"{path} 에 담을 파라미터가 없습니다. 기본값에서 벗어난 것이 없으면 "
-            f"parms 로 직접 지정하세요."
+            f"{path} has no parameters to include. If none differ from their defaults, "
+            f"pass them explicitly via parms."
         )
 
     changed = []

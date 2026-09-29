@@ -1,9 +1,6 @@
-"""LOPs / Solaris / USD 전문 툴 팩.
+"""LOP / Solaris / USD tools: query and edit the composed USD stage (prims, attributes, layers, composition arcs, layout, cameras, lights, validation).
 
-이 팩은 USD 를 **LOP 노드의 파라미터가 아니라 컴포지션이 끝난 스테이지로**
-다룬다. `hou.LopNode.stage()` 가 주는 `pxr.Usd.Stage` 를 직접 질의하므로,
-서브레이어·레퍼런스·페이로드·배리언트·인헤릿이 겹친 뒤의 **실제 값**을 본다.
-노드 파라미터를 읽는 방식은 컴포지션을 무시하기 때문에 틀린 답을 준다.
+Works on the composed stage from `hou.LopNode.stage()` rather than LOP node parameters, so results reflect the actual values after sublayers, references, payloads, variants and inherits are combined.
 
     stage        스테이지 조회 - 요약, 계층, 검색, 프림 상세
     schema       USD 스키마 조회 - 프림 타입·API 스키마와 그 속성

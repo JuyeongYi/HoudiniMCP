@@ -1,4 +1,4 @@
-"""채널을 읽는다 — 값 목록이 아니라 분석 결과로.
+"""Read channels as analysis results (list, stats, samples), not raw value lists.
 
 기존 구현들은 `for i in range(n): track.evalAtSampleIndex(i)` 로 샘플을 하나씩
 파고 그 목록을 그대로 JSON 에 실었다. 샘플 5,000개를 모델에게 보내면 컨텍스트만
@@ -33,14 +33,14 @@ find_spikes 는 ["spikes"] 와 같다(CHOP-11 — 같은 _common.analyze 를 쓰
 
 @tool()
 def list_channels(path: str, output_index: int = 0) -> dict[str, Any]:
-    """CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩.
+    """List a CHOP's channels: name, sample count and value range, one line each.
 
-    어떤 채널이 있고 대략 어떤 값인지 먼저 본다. 자세한 분석은
-    channel_stats 다.
+    Use it first to see which channels exist and roughly what values they hold.
+    For detailed analysis use channel_stats.
 
     Args:
-        path: CHOP 경로.
-        output_index: 출력이 여러 개인 CHOP 의 출력 번호.
+        path: CHOP path.
+        output_index: Output number for CHOPs with several outputs.
     """
     node = c.require_chop(path)
     tracks = c.cooked_tracks(node, output_index)
@@ -71,44 +71,41 @@ def channel_stats(
     loop_tolerance: float = c.LOOP_TOLERANCE,
     sparkline_points: int = c.SPARKLINE_POINTS,
 ) -> dict[str, Any]:
-    """채널의 전체 분석. 이 팩의 핵심 툴이다.
+    """Full analysis of channels; the core tool of this pack.
 
-    채널마다 다음을 낸다(생략하면 전부).
+    Per channel it reports (everything unless `sections` narrows it):
 
-      stats        min/max/mean/std/range/분위수와 극값이 난 프레임
-      first/last   처음·끝 값과 전체 변화량, 누적 이동량(path_length) — 항상 실림
-      non_finite   NaN/inf 개수와 그 프레임 — 항상 실림
-      spikes       인접 샘플 차이의 이상치가 난 프레임·값·튄 양·점수
-      still        변화가 없는 프레임 구간과 그 비율
-      loop         첫·끝 값과 기울기로 본 루프 가능 여부
-      sparkline    모양만 남긴 다운샘플 배열
+      stats        min/max/mean/std/range/quantiles and the frames of the extremes
+      first/last   first and last values, total change, path_length (always included)
+      non_finite   NaN/inf count and their frames (always included)
+      spikes       frames, values, jump size and score of outliers in adjacent-sample differences
+      still        frame ranges with no change and their fraction
+      loop         whether the channel loops, judged from first/last values and slopes
+      sparkline    downsampled array that keeps only the shape
 
-    `sections` 로 필요한 것만 고를 수 있다. `sections=["loop"]` 은 과거의
-    check_loop 와 같고(응답에 `loops`/`failing_channels` 요약이 함께 실린다),
-    `sections=["spikes"]` 는 과거의 find_spikes 와 같다(`total_spikes` 요약).
-    두 툴은 이 함수로 흡수되어 사라졌다 — 같은 `_common.loop_verdict` /
-    `_common.spike_indices` 를 쓴다.
+    `sections=["loop"]` is a loop check (adds `loops` / `failing_channels`
+    to the response); `sections=["spikes"]` is a spike finder (adds `total_spikes`).
 
-    샘플 목록은 돌려주지 않는다. 원본이 필요하면 channel_samples 나
-    export_channels 를 쓴다.
+    No sample list is returned. For raw values use channel_samples or
+    export_channels.
 
     Args:
-        path: CHOP 경로.
-        channels: 볼 채널 이름들. 생략하면 전부.
-        output_index: 출력이 여러 개인 CHOP 의 출력 번호.
-        sections: 돌려줄 분석 항목. stats/spikes/still/loop/sparkline 중 골라
-            준다. 생략하면 전부 돌려준다(기존 동작 그대로).
-        spike_threshold: 튐 판정 문턱. 낮출수록 민감해진다. 기본 6.0
-        still_tolerance: 정지로 볼 변화량. 생략하면 값 범위의 0.01%.
-        loop_tolerance: 루프 판정 허용치. 값 범위 대비 비율. 기본 0.01
-        sparkline_points: 스파크라인 점 수. 기본 48
+        path: CHOP path.
+        channels: Channel names to inspect. Defaults to all.
+        output_index: Output number for CHOPs with several outputs.
+        sections: Analysis items to return, any of stats/spikes/still/loop/sparkline.
+            Defaults to all.
+        spike_threshold: Spike detection threshold; lower is more sensitive. Default 6.0.
+        still_tolerance: Change treated as still. Defaults to 0.01% of the value range.
+        loop_tolerance: Loop tolerance as a ratio of the value range. Default 0.01.
+        sparkline_points: Number of sparkline points. Default 48.
     """
     if sections is not None:
         unknown = sorted(set(sections) - set(CHANNEL_SECTIONS))
         if unknown:
             raise ValueError(
-                f"sections 에 모르는 항목이 있습니다: {', '.join(unknown)}. "
-                f"쓸 수 있는 것: {', '.join(CHANNEL_SECTIONS)}"
+                f"Unknown sections: {', '.join(unknown)}. "
+                f"Allowed: {', '.join(CHANNEL_SECTIONS)}"
             )
 
     node = c.require_chop(path)
@@ -157,14 +154,14 @@ def channel_stats(
         result["failing_channels"] = failing
         if failing:
             result["hint"] = (
-                "루프를 맞추려면 cycle CHOP 의 blend 나 shift 로 끝을 첫 값에 붙이세요."
+                "To make it loop, join the end to the first value with the blend of a cycle CHOP or with shift."
             )
     if "spikes" in wanted:
         total = sum(entry["spikes"]["count"] for entry in analyzed)
         result["total_spikes"] = total
         if total:
             result["hint"] = result.get("hint") or (
-                "튄 구간을 고르려면 apply_chop_filter 로 smooth 나 lag 를 거세요."
+                "To smooth the spikes, apply smooth or lag with apply_chop_filter."
             )
     return result
 
@@ -178,22 +175,22 @@ def channel_samples(
     max_points: int = MAX_SAMPLE_POINTS,
     output_index: int = 0,
 ) -> dict[str, Any]:
-    """채널의 **실제 값**을 본다. 구간을 좁히거나 추려서.
+    """Read the actual values of one channel, over a narrowed or thinned range.
 
-    분석만으로 부족해서 숫자를 직접 봐야 할 때 쓴다. 전 구간을 요구하면
-    max_points 로 추려서 주고 `downsampled: true` 를 붙인다. 전체 원본이
-    필요하면 export_channels 로 파일에 쓴다.
+    Use when analysis is not enough and you need the numbers. A full-range
+    request is thinned to max_points and flagged `downsampled: true`. For the
+    complete raw data write it to a file with export_channels.
 
     Args:
-        path: CHOP 경로.
-        channel: 볼 채널 이름. list_channels 가 알려 준다.
-        start_frame: 볼 구간 시작 프레임. 생략하면 채널의 처음.
-        end_frame: 볼 구간 끝 프레임(포함). 생략하면 채널의 끝.
-        max_points: 돌려줄 값의 상한. 넘으면 등간격으로 추린다.
-        output_index: 출력이 여러 개인 CHOP 의 출력 번호.
+        path: CHOP path.
+        channel: Channel name; list_channels shows them.
+        start_frame: First frame of the range. Defaults to the channel start.
+        end_frame: Last frame (inclusive). Defaults to the channel end.
+        max_points: Maximum number of values returned; more are thinned evenly.
+        output_index: Output number for CHOPs with several outputs.
     """
     if max_points < 2:
-        raise ValueError(f"max_points 는 2 이상이어야 합니다: {max_points}")
+        raise ValueError(f"max_points must be at least 2: {max_points}")
 
     node = c.require_chop(path)
     track = c.pick_tracks(node, [channel], output_index)[0]
@@ -201,7 +198,7 @@ def channel_samples(
     axis_start, step = c.frame_axis(node, total)
     if step == 0.0:
         raise ValueError(
-            f"{path} 의 샘플 간격이 0 입니다. resample 필터로 rate 를 고치세요."
+            f"{path} has a sample spacing of 0. Fix the rate with a resample filter."
         )
 
     first = 0 if start_frame is None else int(round((start_frame - axis_start) / step))
@@ -211,8 +208,8 @@ def channel_samples(
     first, last = max(first, 0), min(last, total - 1)
     if first > last:
         raise ValueError(
-            f"요청한 구간이 채널 밖입니다. 이 채널은 프레임 "
-            f"{axis_start} ~ {c.frame_of(total - 1, axis_start, step)} 입니다."
+            f"The requested range is outside the channel. This channel spans frames "
+            f"{axis_start} to {c.frame_of(total - 1, axis_start, step)}."
         )
 
     # evalAtSampleRange 는 양끝을 포함해서 준다(실측).
@@ -240,7 +237,7 @@ def channel_samples(
         "frames": frames,
         "values": [round(float(v), 6) for v in values],
         "hint": (
-            "전체 원본이 필요하면 export_channels 로 .bclip 에 쓰세요."
+            "For the complete raw data, write it to .bclip with export_channels."
             if downsampled
             else None
         ),

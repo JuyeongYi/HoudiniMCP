@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Shared helpers for the groom pack (no tools here).
 
 세 가지를 모아 뒀다.
 
@@ -45,13 +45,13 @@ def require_sop(path: str) -> hou.SopNode:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No node at {path}. "
+            f"Check the parent network with list_children first."
         )
     if not isinstance(node, hou.SopNode):
         raise ValueError(
-            f"{path} 는 SOP 이 아니라 {node.type().category().name()} 노드입니다. "
-            f"커브나 메시를 내는 SOP 경로를 주세요. 예: /obj/groom/guide_groom"
+            f"{path} is a {node.type().category().name()} node, not a SOP. "
+            f"Pass the path of a SOP that outputs curves or a mesh, e.g. /obj/groom/guide_groom"
         )
     return node
 
@@ -66,19 +66,19 @@ def geometry_at(path: str, output: int = 0) -> tuple[hou.SopNode, hou.Geometry]:
     outputs = max(node.type().maxNumOutputs(), 1)
     if not 0 <= output < outputs:
         raise ValueError(
-            f"{path} 의 출력은 0..{outputs - 1} 입니다 (받은 값 {output}). "
-            f"그룸 노드라면 0=Guides, 1=Skin, 2=Skin VDB 입니다."
+            f"{path} has outputs 0..{outputs - 1} (got {output}). "
+            f"For a groom node: 0=Guides, 1=Skin, 2=Skin VDB."
         )
     try:
         node.cook()
     except hou.Error as exc:
         errors = "; ".join(node.errors()) or str(exc)
         raise ValueError(
-            f"{path} 쿡이 실패했습니다: {errors}. 노드 에러를 먼저 고치세요."
+            f"Cook of {path} failed: {errors}. Fix the node errors first."
         ) from exc
     geo = node.geometry(output)
     if geo is None:
-        raise ValueError(f"{path} 의 출력 {output} 에 지오메트리가 없습니다.")
+        raise ValueError(f"{path} has no geometry on output {output}.")
     return node, geo.freeze()
 
 
@@ -95,8 +95,8 @@ def check_attrib_name(name: str, what: str) -> str:
     """VEX 에 넣을 어트리뷰트 이름을 검사한다."""
     if not ATTRIB_NAME.match(name):
         raise ValueError(
-            f"{what} '{name}' 은 어트리뷰트 이름으로 쓸 수 없습니다. "
-            f"영문자·숫자·밑줄만 쓰세요. 예: card_id"
+            f"{what} '{name}' is not a valid attribute name. "
+            f"Use only letters, digits and underscores, e.g. card_id"
         )
     return name
 
@@ -137,7 +137,7 @@ def run_vex(
         verb.execute(out, list(inputs))
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"VEX 계산이 실패했습니다: {exc}. 그룹 이름({group!r})과 입력 지오메트리를 확인하세요."
+            f"VEX computation failed: {exc}. Check the group name ({group!r}) and the input geometry."
         ) from exc
     return out
 

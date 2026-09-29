@@ -1,73 +1,44 @@
 # houdini_mcp_chop
 
-English: [README.en.md](README.en.md)
+> Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change the
+> tool docstrings and regenerate. For the full pack list and installation see the
+> [repository README](../README.md).
 
-> 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
-> [저장소 README](../README.md) 를 본다.
-
-| 항목 | 값 |
+| Item | Value |
 |---|---|
-| 패키지 JSON | `packages/houdini_mcp_chop.json` |
+| Package JSON | `packages/houdini_mcp_chop.json` |
 | requires | `houdini_mcp` |
-| 툴 | 12개 |
-| 모듈 (`TOOL_MODULES`) | `build`, `data`, `transfer`, `files`, `bake` |
+| Tools | 12 |
+| Modules (`TOOL_MODULES`) | `build`, `data`, `transfer`, `files`, `bake` |
 
-## 개요
+## Overview
 
-```text
-CHOP 전문 툴 팩 — 채널을 값이 아니라 **분석 결과**로 다룬다.
+CHOP channel analysis, filtering, transfer (CHOP <-> parameters) and channel/audio files. Channels come back as analysis results (stats, spikes, loops), not raw sample lists. KineFX animation is in the rig package.
 
-KineFX 애니메이션(FBX 캐릭터 임포트·MotionClip·리타깃·캐릭터 FBX 내보내기)은
-이 팩의 몫이 아니다 — `houdini_mcp_rig` 가 스켈레톤·MotionClip·APEX 그래프와
-함께 맡는다. 이 팩은 채널 분석·필터·전달(CHOP<->파라미터)·파일(오디오 포함)만
-다룬다. 파라미터 하나에 키를 찍고 읽고 지우는 것은 `houdini_mcp_base` 의
-anim 모듈에 있다. CHOP 네트워크·노드를 만드는 것도 이 팩의 몫이 아니다 —
-`houdini_mcp_base` 의 `create_node` 가 어느 컨텍스트에서든 노드를 만든다
-(`create_node(node_type="chopnet")`, CHOP 노드는 `report=True` 로 채널
-요약까지 받는다).
+## Tools
 
-    build      CHOP 뒤에 필터 적용 (전후 통계 비교)
-    data       채널 목록·통계(루프·튐 판정 포함)·샘플 — numpy 벌크 경로
-    transfer   CHOP <-> 파라미터 (키로 굽기, 파라미터 끌어오기, 익스포트 플래그)
-    files      Houdini 채널 파일 입출력 (.clip/.bclip, .chan/.bchan, .wav/.aiff 오디오 분석)
-    bake       파라미터의 식을 키프레임으로 굽고 값이 같은지 검증
+Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).
 
-샘플을 하나씩 파지 않는다. `hou.Track.allSamples()` 가 범위를 통째로 주고,
-numpy 가 그것을 압축한다. 실측으로 240샘플에 360배 차이가 난다.
-
-이 팩은 다른 툴 팩(`houdini_mcp_base` 포함)을 import 하지 않는다. 쓰는 경로·
-ROP 헬퍼는 `_paths.py`/`_common.py` 에 복사해 두었다(결정 1 — 팩은 완전히
-독립이다). `houdini_mcp` 의 레지스트리·`undoable` 만 import 한다.
-
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
-```
-
-## 툴 목록
-
-Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶인다(`@undoable`).
-
-| 툴 | 모듈 | 설명 | Undo |
+| Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`apply_chop_filter`](#apply_chop_filter) | `build` | CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다. | ✓ |
-| [`list_channels`](#list_channels) | `data` | CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩. |  |
-| [`channel_stats`](#channel_stats) | `data` | 채널의 전체 분석. 이 팩의 핵심 툴이다. |  |
-| [`channel_samples`](#channel_samples) | `data` | 채널의 **실제 값**을 본다. 구간을 좁히거나 추려서. |  |
-| [`export_to_keyframes`](#export_to_keyframes) | `transfer` | CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검증해서** 돌려준다. | ✓ |
-| [`import_from_parms`](#import_from_parms) | `transfer` | 애니메이션된 파라미터를 Channel CHOP 으로 가져온다. | ✓ |
-| [`set_chop_export`](#set_chop_export) | `transfer` | CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있는 채로** 몬다. | ✓ |
-| [`export_channels`](#export_channels) | `files` | CHOP 노드 출력(채널)을 클립 파일로 쓴다 — 파라미터 키프레임이 아니다. 채널 이름이 보존된다. | ✓ |
-| [`import_channels`](#import_channels) | `files` | 채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다. | ✓ |
-| [`export_parm_channels`](#export_parm_channels) | `files` | 파라미터 키프레임(애니메이션)을 `.chan` / `.bchan` 으로 쓴다 — CHOP 노드 출력이 아니다. 다른 DCC 가 읽는다. |  |
-| [`import_parm_channels`](#import_parm_channels) | `files` | `.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다 — CHOP 노드를 만들지 않는다. | ✓ |
-| [`bake_channels`](#bake_channels) | `bake` | 파라미터에 걸린 식을 키프레임으로 굽는다 — CHOP 노드를 만들지 않는다. 값이 보존됐는지 확인해서 준다. | ✓ |
+| [`apply_chop_filter`](#apply_chop_filter) | `build` | Add a filter CHOP after a CHOP and return before/after channel statistics. | ✓ |
+| [`list_channels`](#list_channels) | `data` | List a CHOP's channels: name, sample count and value range, one line each. |  |
+| [`channel_stats`](#channel_stats) | `data` | Full analysis of channels; the core tool of this pack. |  |
+| [`channel_samples`](#channel_samples) | `data` | Read the actual values of one channel, over a narrowed or thinned range. |  |
+| [`export_to_keyframes`](#export_to_keyframes) | `transfer` | Bake CHOP channels into parameter keyframes and verify the values match. | ✓ |
+| [`import_from_parms`](#import_from_parms) | `transfer` | Import animated parameters into a Channel CHOP. | ✓ |
+| [`set_chop_export`](#set_chop_export) | `transfer` | Turn a CHOP's export flag on or off; it drives parameters live. | ✓ |
+| [`export_channels`](#export_channels) | `files` | Write a CHOP's output channels to a clip file (not parameter keyframes); channel names are kept. | ✓ |
+| [`import_channels`](#import_channels) | `files` | Read a channel file into a File CHOP and report what actually came in. | ✓ |
+| [`export_parm_channels`](#export_parm_channels) | `files` | Write parameter keyframes (animation) to `.chan` / `.bchan` (not a CHOP node's output) for other DCCs. |  |
+| [`import_parm_channels`](#import_parm_channels) | `files` | Read a `.chan` / `.bchan` file into parameter keyframes (no CHOP node is created). | ✓ |
+| [`bake_channels`](#bake_channels) | `bake` | Bake expressions on parameters into keyframes (no CHOP node is created) and verify the values are preserved. | ✓ |
 
-## 모듈별 상세
+## Details by module
 
 ### `build`
 
-CHOP 뒤에 필터를 건다.
+Apply filters after a CHOP, with before/after channel statistics.
 
 #### apply_chop_filter
 
@@ -75,20 +46,20 @@ CHOP 뒤에 필터를 건다.
 apply_chop_filter(path: str, filter: str, comment: str, name: str | None = None, strength: float | None = None, parms: dict[str, Any] | None = None)
 ```
 
-CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다.
+Add a filter CHOP after a CHOP and return before/after channel statistics.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 필터를 걸 CHOP 경로. |
-| `filter` | `str` | 필수 | lag, smooth, limit, shift, resample, spring, jiggle 중 하나. |
-| `comment` | `str` | 필수 | 왜 이 필터를 거는지. 영어로 적는다. |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `strength` | `float \| None` | `None` | 필터의 주 파라미터. 생략하면 노드 기본값. 어느 파라미터로 가는지는 위 표를 본다. limit 처럼 strength 가 없는 필터에 주면 에러가 난다 — parms 를 대신 쓴다. |
-| `parms` | `dict[str, Any] \| None` | `None` | 세부 파라미터를 직접 덮어쓴다. 예: {"min": 0, "max": 1} |
+| `path` | `str` | required | CHOP to filter. |
+| `filter` | `str` | required | One of lag, smooth, limit, shift, resample, spring, jiggle. |
+| `comment` | `str` | required | Why this filter is added. Write it in English. |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `strength` | `float \| None` | `None` | The filter's main parameter (see the table above). Defaults to the node default. Passing it for a filter without one (limit) raises an error; use parms instead. |
+| `parms` | `dict[str, Any] \| None` | `None` | Override detailed parameters directly, e.g. {"min": 0, "max": 1}. |
 
 ### `data`
 
-채널을 읽는다 — 값 목록이 아니라 분석 결과로.
+Read channels as analysis results (list, stats, samples), not raw value lists.
 
 #### list_channels
 
@@ -96,12 +67,12 @@ CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다.
 list_channels(path: str, output_index: int = 0)
 ```
 
-CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩.
+List a CHOP's channels: name, sample count and value range, one line each.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
+| `path` | `str` | required | CHOP path. |
+| `output_index` | `int` | `0` | Output number for CHOPs with several outputs. |
 
 #### channel_stats
 
@@ -109,18 +80,18 @@ CHOP 의 채널 목록. 이름·샘플 수·값 범위까지 한 줄씩.
 channel_stats(path: str, channels: Sequence[str] | None = None, output_index: int = 0, sections: Sequence[ChannelSection] | None = None, spike_threshold: float = c.SPIKE_THRESHOLD, still_tolerance: float | None = None, loop_tolerance: float = c.LOOP_TOLERANCE, sparkline_points: int = c.SPARKLINE_POINTS)
 ```
 
-채널의 전체 분석. 이 팩의 핵심 툴이다.
+Full analysis of channels; the core tool of this pack.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `channels` | `Sequence[str] \| None` | `None` | 볼 채널 이름들. 생략하면 전부. |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
-| `sections` | `Sequence[ChannelSection] \| None` | `None` | 돌려줄 분석 항목. stats/spikes/still/loop/sparkline 중 골라 준다. 생략하면 전부 돌려준다(기존 동작 그대로). |
-| `spike_threshold` | `float` | `c.SPIKE_THRESHOLD` | 튐 판정 문턱. 낮출수록 민감해진다. 기본 6.0 |
-| `still_tolerance` | `float \| None` | `None` | 정지로 볼 변화량. 생략하면 값 범위의 0.01%. |
-| `loop_tolerance` | `float` | `c.LOOP_TOLERANCE` | 루프 판정 허용치. 값 범위 대비 비율. 기본 0.01 |
-| `sparkline_points` | `int` | `c.SPARKLINE_POINTS` | 스파크라인 점 수. 기본 48 |
+| `path` | `str` | required | CHOP path. |
+| `channels` | `Sequence[str] \| None` | `None` | Channel names to inspect. Defaults to all. |
+| `output_index` | `int` | `0` | Output number for CHOPs with several outputs. |
+| `sections` | `Sequence[ChannelSection] \| None` | `None` | Analysis items to return, any of stats/spikes/still/loop/sparkline. Defaults to all. |
+| `spike_threshold` | `float` | `c.SPIKE_THRESHOLD` | Spike detection threshold; lower is more sensitive. Default 6.0. |
+| `still_tolerance` | `float \| None` | `None` | Change treated as still. Defaults to 0.01% of the value range. |
+| `loop_tolerance` | `float` | `c.LOOP_TOLERANCE` | Loop tolerance as a ratio of the value range. Default 0.01. |
+| `sparkline_points` | `int` | `c.SPARKLINE_POINTS` | Number of sparkline points. Default 48. |
 
 #### channel_samples
 
@@ -128,20 +99,20 @@ channel_stats(path: str, channels: Sequence[str] | None = None, output_index: in
 channel_samples(path: str, channel: str, start_frame: float | None = None, end_frame: float | None = None, max_points: int = MAX_SAMPLE_POINTS, output_index: int = 0)
 ```
 
-채널의 **실제 값**을 본다. 구간을 좁히거나 추려서.
+Read the actual values of one channel, over a narrowed or thinned range.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `channel` | `str` | 필수 | 볼 채널 이름. list_channels 가 알려 준다. |
-| `start_frame` | `float \| None` | `None` | 볼 구간 시작 프레임. 생략하면 채널의 처음. |
-| `end_frame` | `float \| None` | `None` | 볼 구간 끝 프레임(포함). 생략하면 채널의 끝. |
-| `max_points` | `int` | `MAX_SAMPLE_POINTS` | 돌려줄 값의 상한. 넘으면 등간격으로 추린다. |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
+| `path` | `str` | required | CHOP path. |
+| `channel` | `str` | required | Channel name; list_channels shows them. |
+| `start_frame` | `float \| None` | `None` | First frame of the range. Defaults to the channel start. |
+| `end_frame` | `float \| None` | `None` | Last frame (inclusive). Defaults to the channel end. |
+| `max_points` | `int` | `MAX_SAMPLE_POINTS` | Maximum number of values returned; more are thinned evenly. |
+| `output_index` | `int` | `0` | Output number for CHOPs with several outputs. |
 
 ### `transfer`
 
-CHOP 과 파라미터 사이를 오간다.
+Move data between CHOPs and parameters: bake to keyframes, export flag, import from parameters.
 
 #### export_to_keyframes
 
@@ -149,15 +120,15 @@ CHOP 과 파라미터 사이를 오간다.
 export_to_keyframes(path: str, targets: dict[str, str] | None = None, channels: Sequence[str] | None = None, interpolation: str = 'linear', output_index: int = 0)
 ```
 
-CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검증해서** 돌려준다.
+Bake CHOP channels into parameter keyframes and verify the values match.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `targets` | `dict[str, str] \| None` | `None` | 채널 이름 -> 파라미터 경로. 예: {"shake": "/obj/cam/tx"} |
-| `channels` | `Sequence[str] \| None` | `None` | 구울 채널 이름들. 생략하면 전부(또는 targets 의 키). |
-| `interpolation` | `str` | `'linear'` | constant / linear / cubic / bezier / ease. 기본 linear. |
-| `output_index` | `int` | `0` | 출력이 여러 개인 CHOP 의 출력 번호. |
+| `path` | `str` | required | CHOP path. |
+| `targets` | `dict[str, str] \| None` | `None` | Channel name -> parameter path, e.g. {"shake": "/obj/cam/tx"}. |
+| `channels` | `Sequence[str] \| None` | `None` | Channels to bake. Defaults to all (or the keys of targets). |
+| `interpolation` | `str` | `'linear'` | constant, linear, cubic, bezier or ease. Default linear. |
+| `output_index` | `int` | `0` | Output number for CHOPs with several outputs. |
 
 #### import_from_parms
 
@@ -165,14 +136,14 @@ CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검
 import_from_parms(parent: str, parms: Sequence[str], comment: str, name: str | None = None)
 ```
 
-애니메이션된 파라미터를 Channel CHOP 으로 가져온다.
+Import animated parameters into a Channel CHOP.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | 필수 | CHOP 네트워크 경로. create_node(node_type="chopnet") 가 돌려준 것. |
-| `parms` | `Sequence[str]` | 필수 | 가져올 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"] |
-| `comment` | `str` | 필수 | 무엇을 가져오는지. 영어로 적는다. |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
+| `parent` | `str` | required | CHOP network path, as returned by create_node(node_type="chopnet"). |
+| `parms` | `Sequence[str]` | required | Parameter paths to import, e.g. ["/obj/cam/tx", "/obj/cam/ty"]. |
+| `comment` | `str` | required | What is being imported. Write it in English. |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
 
 #### set_chop_export
 
@@ -180,16 +151,16 @@ import_from_parms(parent: str, parms: Sequence[str], comment: str, name: str | N
 set_chop_export(path: str, enable: bool = True)
 ```
 
-CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있는 채로** 몬다.
+Turn a CHOP's export flag on or off; it drives parameters live.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `enable` | `bool` | `True` | True 면 켜고 False 면 끈다. |
+| `path` | `str` | required | CHOP path. |
+| `enable` | `bool` | `True` | True turns the flag on, False turns it off. |
 
 ### `files`
 
-채널을 Houdini 포맷 파일로 주고받는다. 자체 JSON 포맷을 만들지 않는다.
+Read and write channels as Houdini-format files (.clip/.bclip, .chan/.bchan) and analyze audio files (.wav/.aif/.aiff).
 
 #### export_channels
 
@@ -197,15 +168,15 @@ CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있�
 export_channels(path: str, file_path: str, start_frame: float | None = None, end_frame: float | None = None, step: float = 1.0)
 ```
 
-CHOP 노드 출력(채널)을 클립 파일로 쓴다 — 파라미터 키프레임이 아니다. 채널 이름이 보존된다.
+Write a CHOP's output channels to a clip file (not parameter keyframes); channel names are kept.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | CHOP 경로. |
-| `file_path` | `str` | 필수 | 쓸 파일 경로. .clip / .bclip / .bclip.sc. $HIP 같은 변수를 그대로 쓴다. |
-| `start_frame` | `float \| None` | `None` | ROP에 기록해 둘 구간 시작 프레임. 생략하면 현재 프레임만 누른다. |
-| `end_frame` | `float \| None` | `None` | 구간 끝 프레임(포함). 생략하면 start_frame 과 같다. |
-| `step` | `float` | `1.0` | 구간을 누를 때의 프레임 간격. 기본 1. |
+| `path` | `str` | required | CHOP path. |
+| `file_path` | `str` | required | Output file path (.clip / .bclip / .bclip.sc). Variables such as $HIP are kept as written. |
+| `start_frame` | `float \| None` | `None` | First frame recorded on the ROP. If omitted, only the current frame is cooked. |
+| `end_frame` | `float \| None` | `None` | Last frame (inclusive). Defaults to start_frame. |
+| `step` | `float` | `1.0` | Frame step for the range. Default 1. |
 
 #### import_channels
 
@@ -213,16 +184,16 @@ CHOP 노드 출력(채널)을 클립 파일로 쓴다 — 파라미터 키프레
 import_channels(parent: str, file_path: str, comment: str, name: str | None = None, envelope_points: int = ENVELOPE_POINTS, set_audio_flag: bool = False)
 ```
 
-채널 파일을 File CHOP 으로 읽어 들이고, 실제로 무엇이 들어왔는지 돌려준다.
+Read a channel file into a File CHOP and report what actually came in.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | 필수 | CHOP 네트워크 경로. |
-| `file_path` | `str` | 필수 | 읽을 파일 경로. $HIP 같은 변수를 그대로 쓴다 - File CHOP 에 원문으로 걸린다. |
-| `comment` | `str` | 필수 | 이 채널이 무엇인지. 영어로 적는다. |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `envelope_points` | `int` | `ENVELOPE_POINTS` | 오디오 포락선 점 수. 오디오가 아니면 무시된다. 기본 64 |
-| `set_audio_flag` | `bool` | `False` | True 면 이 CHOP 을 씬의 오디오 소스로 지정한다. 오디오 파일(.wav/.aif/.aiff)이 아니면 에러가 난다. |
+| `parent` | `str` | required | CHOP network path. |
+| `file_path` | `str` | required | File to read. Variables such as $HIP are kept as written on the File CHOP. |
+| `comment` | `str` | required | What this channel data is. Write it in English. |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `envelope_points` | `int` | `ENVELOPE_POINTS` | Number of audio envelope points (ignored for non-audio). Default 64. |
+| `set_audio_flag` | `bool` | `False` | If True, mark this CHOP as the scene's audio source. Raises an error unless the file is audio (.wav/.aif/.aiff). |
 
 #### export_parm_channels
 
@@ -230,14 +201,14 @@ import_channels(parent: str, file_path: str, comment: str, name: str | None = No
 export_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | None = None, end_frame: float | None = None)
 ```
 
-파라미터 키프레임(애니메이션)을 `.chan` / `.bchan` 으로 쓴다 — CHOP 노드 출력이 아니다. 다른 DCC 가 읽는다.
+Write parameter keyframes (animation) to `.chan` / `.bchan` (not a CHOP node's output) for other DCCs.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parms` | `Sequence[str]` | 필수 | 내보낼 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"] |
-| `file_path` | `str` | 필수 | 쓸 파일 경로. .chan 또는 .bchan. $HIP 같은 변수를 그대로 쓴다. |
-| `start_frame` | `float \| None` | `None` | 시작 프레임. 생략하면 씬의 전역 시작. |
-| `end_frame` | `float \| None` | `None` | 끝 프레임(포함). 생략하면 씬의 전역 끝. |
+| `parms` | `Sequence[str]` | required | Parameter paths to export, e.g. ["/obj/cam/tx", "/obj/cam/ty"]. |
+| `file_path` | `str` | required | Output file (.chan or .bchan). Variables such as $HIP are kept as written. |
+| `start_frame` | `float \| None` | `None` | First frame. Defaults to the scene's global start. |
+| `end_frame` | `float \| None` | `None` | Last frame (inclusive). Defaults to the scene's global end. |
 
 #### import_parm_channels
 
@@ -245,18 +216,18 @@ export_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | 
 import_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | None = None, end_frame: float | None = None)
 ```
 
-`.chan` / `.bchan` 을 파라미터 키프레임으로 읽어 넣는다 — CHOP 노드를 만들지 않는다.
+Read a `.chan` / `.bchan` file into parameter keyframes (no CHOP node is created).
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parms` | `Sequence[str]` | 필수 | 받을 파라미터 경로들. 컬럼 순서와 같아야 한다. |
-| `file_path` | `str` | 필수 | 읽을 파일 경로. .chan 또는 .bchan. $HIP 같은 변수를 그대로 쓴다. |
-| `start_frame` | `float \| None` | `None` | 넣을 구간 시작 프레임. 생략하면 씬의 전역 시작. |
-| `end_frame` | `float \| None` | `None` | 끝 프레임(포함). 생략하면 씬의 전역 끝. |
+| `parms` | `Sequence[str]` | required | Parameter paths to receive the data, in column order. |
+| `file_path` | `str` | required | File to read (.chan or .bchan). Variables such as $HIP are kept as written. |
+| `start_frame` | `float \| None` | `None` | First frame to load. Defaults to the scene's global start. |
+| `end_frame` | `float \| None` | `None` | Last frame (inclusive). Defaults to the scene's global end. |
 
 ### `bake`
 
-파라미터의 식을 키프레임으로 굽고, **구운 값이 원래와 같은지 검증한다.**
+Bake parameter expressions into keyframes and verify the baked values match the original.
 
 #### bake_channels
 
@@ -264,13 +235,13 @@ import_parm_channels(parms: Sequence[str], file_path: str, start_frame: float | 
 bake_channels(parms: Sequence[str], start_frame: float | None = None, end_frame: float | None = None, step: float = 1.0, interpolation: str = 'linear', keep_expression: bool = False)
 ```
 
-파라미터에 걸린 식을 키프레임으로 굽는다 — CHOP 노드를 만들지 않는다. 값이 보존됐는지 확인해서 준다.
+Bake expressions on parameters into keyframes (no CHOP node is created) and verify the values are preserved.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parms` | `Sequence[str]` | 필수 | 구울 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/rz"] |
-| `start_frame` | `float \| None` | `None` | 시작 프레임. 생략하면 씬의 전역 시작. |
-| `end_frame` | `float \| None` | `None` | 끝 프레임(포함). 생략하면 씬의 전역 끝. |
-| `step` | `float` | `1.0` | 키 간격(프레임). 1 이면 매 프레임. |
-| `interpolation` | `str` | `'linear'` | constant / linear / cubic / bezier / ease. 기본 linear. |
-| `keep_expression` | `bool` | `False` | True 면 식을 지우지 않고 키만 더한다. 보통 False 다. |
+| `parms` | `Sequence[str]` | required | Parameter paths to bake, e.g. ["/obj/cam/tx", "/obj/cam/rz"]. |
+| `start_frame` | `float \| None` | `None` | First frame. Defaults to the scene's global start. |
+| `end_frame` | `float \| None` | `None` | Last frame (inclusive). Defaults to the scene's global end. |
+| `step` | `float` | `1.0` | Key spacing in frames. 1 = every frame. |
+| `interpolation` | `str` | `'linear'` | constant, linear, cubic, bezier or ease. Default linear. |
+| `keep_expression` | `bool` | `False` | If True, add keys without deleting the expression. Usually False. |

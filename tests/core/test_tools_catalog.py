@@ -6,8 +6,7 @@
   - 커밋된 TOOLS.md 가 생성 결과와 같다(툴을 추가·삭제·개명하고 재생성을 잊으면 실패).
   - 툴 이름이 두 번 나오지 않는다(한 개념에 툴 하나 - CLAUDE.md 툴 팩 분리 규칙).
   - 모든 팩이 카탈로그에 실리고, 코어 팩이 먼저, 선택 팩이 맨 뒤다.
-  - 팩마다 커밋된 README.md 가 생성 결과와 같다. README.en.md 는 번역 카탈로그(docs/i18n/en,
-    로컬 전용이라 커밋되지 않는다)가 있을 때만 검사하고, 없으면 이유를 달고 건너뛴다.
+  - 팩마다 커밋된 README.md(영어, docstring 에서 곧바로)가 생성 결과와 같다. 번역본은 없다.
 
 실행:
     python -m pytest tests/core/test_tools_catalog.py -q
@@ -97,45 +96,24 @@ class PackReadmeTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.packs = gen.load_packs()
 
-    def _stale(self, with_english: bool, lang_file: str) -> list[str]:
+    def test_readmes_are_fresh(self) -> None:
         stale = []
         for pack in self.packs:
-            catalog = gen.load_catalog(pack) if with_english else None
-            for target, text in gen.readme_targets(pack, catalog, with_english):
-                if target.name != lang_file:
-                    continue
+            for target, text in gen.readme_targets(pack):
                 current = target.read_text(encoding="utf-8") if target.exists() else None
                 if current != text:
                     stale.append(target.relative_to(REPO).as_posix())
-        return stale
-
-    def test_korean_readmes_are_fresh(self) -> None:
-        stale = self._stale(False, "README.md")
         self.assertEqual(stale, [], "README.md 가 코드와 어긋났습니다. python scripts/gen_pack_readmes.py 로 다시 생성하세요.")
 
-    def test_english_readmes_are_fresh(self) -> None:
-        if not gen.i18n_available():
-            self.skipTest(
-                f"번역 카탈로그 {gen.I18N_DIR} 가 없어 README.en.md 검사를 건너뜁니다 "
-                "(docs/ 는 로컬 전용이라 커밋되지 않는다)."
-            )
-        stale = self._stale(True, "README.en.md")
-        self.assertEqual(
-            stale, [],
-            "README.en.md 가 코드·번역과 어긋났습니다. python scripts/gen_pack_readmes.py 로 다시 생성하세요.",
-        )
-
-    def test_missing_catalog_renders_korean_only(self) -> None:
-        pack = self.packs[0]
-        targets = gen.readme_targets(pack, None, with_english=False)
-        self.assertEqual([t.name for t, _ in targets], ["README.md"])
-        self.assertFalse(gen.i18n_available(REPO / "no_such_i18n_dir"))
+    def test_no_translated_readmes_left(self) -> None:
+        """영어 docstring 에서 README 하나만 만든다. 옛 번역본이 남아 있으면 낡은 내용이 보인다."""
+        left = [p.relative_to(REPO).as_posix() for p in REPO.glob("houdini_mcp*/README.en.md")]
+        self.assertEqual(left, [])
 
     def test_readmes_do_not_link_into_docs(self) -> None:
         """docs/ 는 커밋되지 않으므로 생성한 README 가 그 안을 링크하면 깨진 링크다."""
-        pack = self.packs[0]
-        for lang in ("ko", "en"):
-            self.assertNotIn("](../docs/", gen.render(pack, lang, None))
+        for pack in self.packs:
+            self.assertNotIn("](../docs/", gen.render(pack))
 
 
 if __name__ == "__main__":

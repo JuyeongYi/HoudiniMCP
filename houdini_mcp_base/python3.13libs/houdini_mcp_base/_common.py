@@ -1,4 +1,4 @@
-"""base 모듈들이 함께 쓰는 헬퍼. 툴이 없으므로 TOOL_MODULES 에 넣지 않는다.
+"""Helpers shared by the base modules. Has no tools, so it is not listed in TOOL_MODULES.
 
 모듈마다 `_require` / `_walk` / `_messages` 를 따로 두던 것을 여기로 모았다
 (같은 로직이 세 곳 이상에 있던 스멜). 다른 팩은 이 모듈을 import 하지 않는다 -
@@ -23,11 +23,11 @@ MAX_TEXT = 1200
 # --------------------------------------------------------------------------
 
 
-def require(path: str, hint: str = "list_children 이나 find_nodes 로 경로를 먼저 확인하세요.") -> hou.Node:
+def require(path: str, hint: str = "Check the path with list_children or find_nodes first.") -> hou.Node:
     """경로로 노드를 찾는다. 없으면 무엇을 하면 되는지까지 알려 주고 실패한다."""
     node = hou.node(path) if path else None
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}. {hint}")
+        raise ValueError(f"No such node: {path}. {hint}")
     return node
 
 
@@ -63,10 +63,10 @@ def suggest(word: str, candidates: Iterable[str], count: int = 5) -> list[str]:
 # --------------------------------------------------------------------------
 
 
-def require_comment(comment: str | None, what: str = "이 노드") -> str:
+def require_comment(comment: str | None, what: str = "this node") -> str:
     if not comment or not comment.strip():
         raise ValueError(
-            f"comment 가 비어 있습니다. {what}가 무엇을 위한 것인지 영어로 적어 주세요."
+            f"comment is empty. Write in English why {what} exists."
         )
     return comment.strip()
 
@@ -149,21 +149,21 @@ def resolve_geometry(
         if shown is None or getattr(shown, "geometry", None) is None:
             category = node.type().category().name()
             where = (
-                " DOP 오브젝트는 houdini_mcp_dop 의 조회 툴이나 DOP Import SOP 으로 보세요."
+                " For DOP objects use the dop package inspection tools or a DOP Import SOP."
                 if category == "Dop"
                 else ""
             )
             raise ValueError(
-                f"{path} 에는 지오메트리가 없습니다(이 노드는 {category} 입니다). "
-                f"SOP 노드나 표시 SOP 이 있는 OBJ 노드 경로를 주세요.{where}"
+                f"{path} has no geometry (it is a {category} node). "
+                f"Pass a SOP node or an OBJ node that has a display SOP.{where}"
             )
         source = shown
 
     if output:
         labels = list(source.outputLabels()) if hasattr(source, "outputLabels") else []
         if output < 0 or (labels and output >= len(labels)):
-            listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels)) or "없음"
-            raise ValueError(f"{source.path()} 에는 {output}번 출력이 없습니다. 출력 포트: {listed}")
+            listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels)) or "none"
+            raise ValueError(f"{source.path()} has no output {output}. Output ports: {listed}")
 
     try:
         if frame is not None:
@@ -172,13 +172,13 @@ def resolve_geometry(
             geo = source.geometry(output) if output else source.geometry()
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{source.path()} 의 지오메트리를 읽지 못했습니다({exc}). node_errors 로 쿡 에러를 "
-            f"확인하세요."
+            f"Could not read geometry of {source.path()} ({exc}). Check the cook errors "
+            f"with node_errors."
         ) from exc
     if geo is None:
         raise ValueError(
-            f"{source.path()} 의 지오메트리를 읽지 못했습니다. 노드가 쿡되지 않았을 수 있습니다. "
-            f"cook_node 로 먼저 쿡해 보세요."
+            f"Could not read geometry of {source.path()}. The node may not be cooked. "
+            f"Cook it first with cook_node."
         )
     return source, geo
 

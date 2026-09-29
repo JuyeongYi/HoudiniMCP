@@ -1,4 +1,4 @@
-"""메시 유효성 계산. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""Mesh validity computation. No tools; not listed in TOOL_MODULES.
 
 `mesh_report` 툴과 `boolean_op` 의 닫힘 검사가 같이 쓴다.
 
@@ -284,41 +284,42 @@ def mesh_notes(metrics: dict[str, Any]) -> list[str]:
     notes: list[str] = []
     if metrics["open_edges"]["count"]:
         notes.append(
-            f"열린 에지가 {metrics['open_edges']['count']}개 있습니다. 구멍을 메우려면 "
-            f"create_node 로 polyfill 을, 겹친 점 때문에 갈라진 것이면 fuse::2.0 을 "
-            f"놓고 mesh_report 로 다시 확인하세요."
+            f"{metrics['open_edges']['count']} open edge(s). To close holes add a polyfill "
+            f"with create_node; if the split comes from coincident points add fuse::2.0. "
+            f"Then re-check with mesh_report."
         )
     if metrics["non_manifold_edges"]["count"]:
         notes.append(
-            f"세 면 이상이 공유하는 비다양체 에지가 {metrics['non_manifold_edges']['count']}개 "
-            f"있습니다. 불리언·리메시·익스포트가 깨질 수 있습니다. samples 의 에지를 "
-            f"create_group 으로 잡아 확인하세요."
+            f"{metrics['non_manifold_edges']['count']} non-manifold edge(s) shared by three or "
+            f"more faces. Booleans, remeshing and export may break. Select the edges in "
+            f"samples with create_group to inspect them."
         )
     if metrics["inconsistent_winding_edges"]:
         notes.append(
-            f"이웃 면과 감김 방향이 반대인 에지가 {metrics['inconsistent_winding_edges']}개 "
-            f"있습니다. 일부 면의 노멀이 뒤집혔습니다. polydoctor(윈딩 고침) 또는 "
-            f"뒤집힌 면만 골라 reverse 를 놓으세요."
+            f"{metrics['inconsistent_winding_edges']} edge(s) wind opposite to the neighbouring "
+            f"face, so some face normals are flipped. Use polydoctor (winding fix), or "
+            f"select only the flipped faces and add a reverse."
         )
     if metrics.get("inverted"):
         notes.append(
-            "닫힌 메시의 부호 있는 부피가 음수입니다. 노멀이 전부 안쪽을 봅니다. "
-            "reverse 노드를 놓으세요."
+            "The closed mesh has negative signed volume: all normals point inward. "
+            "Add a reverse node."
         )
     if metrics["degenerate_prims"]["count"]:
         notes.append(
-            f"퇴화 프림(면적 0 이거나 서로 다른 점이 3개 미만)이 "
-            f"{metrics['degenerate_prims']['count']}개 있습니다. clean 이나 "
-            f"fuse::2.0(Remove Degenerate) 으로 지우세요."
+            f"{metrics['degenerate_prims']['count']} degenerate prim(s) (zero area or fewer "
+            f"than 3 distinct points). Remove them with clean or "
+            f"fuse::2.0 (Remove Degenerate)."
         )
     if metrics["duplicate_points"]:
         notes.append(
-            f"tolerance 안에 겹친 점이 {metrics['duplicate_points']}개 있습니다. "
-            f"fuse::2.0 으로 합치세요."
+            f"{metrics['duplicate_points']} point(s) coincide within tolerance. "
+            f"Merge them with fuse::2.0."
         )
     if metrics["unused_points"]:
         notes.append(
-            f"어떤 프림에도 쓰이지 않는 점이 {metrics['unused_points']}개 있습니다. "
-            f"의도한 점 구름이 아니면 add 노드의 Delete Unused Points 나 clean 으로 지우세요."
+            f"{metrics['unused_points']} point(s) are used by no prim. Unless this is an "
+            f"intended point cloud, remove them with Delete Unused Points on an add node, "
+            f"or with clean."
         )
     return notes

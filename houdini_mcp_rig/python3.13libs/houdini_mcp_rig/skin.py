@@ -1,4 +1,4 @@
-"""스킨 웨이트를 만들고 읽고 적용한다.
+"""Create, analyze, fix and apply skin weights (boneCapture).
 
 `boneCapture` 는 점 10만 개짜리 캐릭터에서 값이 40만 개를 넘는다. 파이썬으로
 점을 돌면 못 쓴다. 여기 툴은 전부 `_common.read_capture` 가 numpy 로 한 번에
@@ -68,33 +68,38 @@ def capture_skin(
     normalize: bool = True,
     display: bool = False,
 ) -> dict[str, Any]:
-    """메시를 스켈레톤에 붙이고, 붙은 결과를 통계로 돌려준다.
+    """Bind a mesh to a skeleton and return statistics on the result.
 
-    노드를 만들고 끝내지 않는다. 웨이트 합이 1인지, 어디에도 안 붙은 점이
-    있는지를 바로 확인해 준다. 캡처가 잘못된 채로 다음 단계로 가면 디폼에서야
-    알게 되기 때문이다.
+    Does not just create the node: it immediately reports whether weights sum to 1
+    and whether any points are unbound, so a bad capture is caught here rather than
+    at deformation time.
 
     Args:
-        mesh: 스킨이 될 메시 SOP 경로.
-        skeleton: 스켈레톤 SOP 경로. 바인드 포즈여야 한다.
-        comment: 무엇을 캡처하는지 영어로. 예: Capture body mesh to spine joints
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        method: proximity(거리 기반, 빠름) 또는 biharmonic(메시 내부를 풀어 매끄럽지만 느림).
-        max_influences: 점 하나에 붙일 조인트 수 상한.
-        dropoff: 거리 감쇠. 생략하면 노드 기본값.
-        normalize: 웨이트 합을 1로 맞출지.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        mesh: SOP path of the mesh to skin.
+        skeleton: SOP path of the skeleton; must be in the bind pose.
+        comment: What is being captured, in English. E.g. "Capture body mesh to spine joints".
+        name: Node name. Houdini picks one if omitted.
+        method: "proximity" (distance based, fast) or "biharmonic" (solves inside the
+            mesh; smoother but slow).
+        max_influences: Max joints bound per point.
+        dropoff: Distance falloff. Node default if omitted.
+        normalize: Normalize weights to sum to 1.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Node info plus weight summary (sums, influence histogram) and unused_joints.
+        Follow up with fix_weights if it shows problems.
     """
     require_comment(comment)
     if method not in CAPTURE_METHODS:
         raise ValueError(
-            f"method 는 {', '.join(CAPTURE_METHODS)} 중 하나여야 합니다: {method!r}"
+            f"method must be one of {', '.join(CAPTURE_METHODS)}: {method!r}"
         )
     if max_influences < 1:
         raise ValueError(
-            f"max_influences 는 1 이상이어야 합니다: {max_influences}. "
-            f"점 하나가 적어도 조인트 하나에는 붙어야 합니다."
+            f"max_influences must be at least 1: {max_influences}. "
+            f"Every point must bind to at least one joint."
         )
 
     mesh_node, mesh_geo = geometry_at(mesh)
@@ -138,21 +143,20 @@ def _read_or_explain(geo: Any, path: str, method: str) -> Capture:
         return read_capture(geo, path)
     except ValueError as exc:
         raise ValueError(
-            f"{path} 가 캡처 웨이트를 내지 않았습니다 ({method}). 스켈레톤이 메시를 "
-            f"둘러싸고 있는지, 두 입력이 같은 좌표계에 있는지 확인하세요. ({exc})"
+            f"{path} produced no capture weights ({method}). Check that the skeleton "
+            f"lies inside the mesh and both inputs share a coordinate space. ({exc})"
         ) from exc
 
 
 @tool()
 def weight_stats(path: str, top: int = 12) -> dict[str, Any]:
-    """스킨 웨이트 전체의 분포를 통계로 돌려준다.
+    """Report skin weight distribution: weight sums, influences per point, per-joint load.
 
-    웨이트 합이 1인지, 점마다 조인트가 몇 개씩 붙었는지, 조인트별로 몇 점을
-    끌고 있는지를 numpy 로 한 번에 센다. 점 10만 개에서도 파이썬 루프가 없다.
+    Counts everything in bulk (no per-point loop), so it stays fast on 100k points.
 
     Args:
-        path: boneCapture 를 가진 SOP 노드 경로.
-        top: 영향이 큰 조인트를 몇 개까지 보여줄지. 최대 100.
+        path: SOP node path carrying boneCapture.
+        top: Max highest-influence joints shown. Max 100.
     """
     node, geo, capture = capture_at(path)
     top = max(1, min(int(top), MAX_LISTED))
@@ -210,14 +214,14 @@ def _unused_joints(capture: Capture) -> list[str]:
 
 @tool()
 def find_unweighted_points(path: str, limit: int = 20) -> dict[str, Any]:
-    """어디에도 붙지 않은 점을 찾는다. 디폼할 때 제자리에 남는 점들이다.
+    """Find points bound to no joint (they stay in place when deformed).
 
-    웨이트 합이 0인 점과, 합이 1에서 벗어난 점을 함께 돌려준다. 둘 다 디폼에서
-    눈에 띄기 전에는 알 수 없는 종류의 문제다.
+    Returns both points whose weight sum is 0 and points whose sum is off 1, each with
+    a bounding box showing where they cluster. Fix them with fix_weights.
 
     Args:
-        path: boneCapture 를 가진 SOP 노드 경로.
-        limit: 점을 몇 개까지 보여줄지. 최대 100.
+        path: SOP node path carrying boneCapture.
+        limit: Max points listed per group. Max 100.
     """
     node, geo, capture = capture_at(path)
     limit = max(1, min(int(limit), MAX_LISTED))
@@ -273,15 +277,15 @@ def _subset_bbox(positions: numpy.ndarray, indices: numpy.ndarray) -> dict[str, 
 
 @tool()
 def joint_influence(path: str, joint: str, limit: int = 20) -> dict[str, Any]:
-    """조인트 하나가 어느 점을 얼마나 끌고 있는지 본다.
+    """Show which points one joint drives and how strongly.
 
-    조인트를 돌렸는데 엉뚱한 곳이 움직이면 여기서 원인이 보인다. 웨이트 분포와
-    영향 범위(바운딩 박스)를 함께 준다.
+    Use when rotating a joint moves the wrong region. Returns the weight distribution
+    and the influence bounding box.
 
     Args:
-        path: boneCapture 를 가진 SOP 노드 경로.
-        joint: 조인트 이름. weight_stats 의 top_joints 에서 확인한다.
-        limit: 웨이트가 큰 점을 몇 개까지 보여줄지. 최대 100.
+        path: SOP node path carrying boneCapture.
+        joint: Joint name; see top_joints from weight_stats.
+        limit: Max highest-weight points shown. Max 100.
     """
     node, geo, capture = capture_at(path)
     limit = max(1, min(int(limit), MAX_LISTED))
@@ -290,8 +294,8 @@ def joint_influence(path: str, joint: str, limit: int = 20) -> dict[str, Any]:
         close = [n for n in capture.joints if joint.lower() in n.lower()][:8]
         hint = ", ".join(close) if close else ", ".join(capture.joints[:10])
         raise ValueError(
-            f"캡처에 조인트 {joint!r} 가 없습니다. 비슷한 이름: {hint}. "
-            f"weight_stats 로 캡처된 조인트 목록을 확인하세요."
+            f"Joint {joint!r} is not in the capture. Similar names: {hint}. "
+            f"See the captured joints with weight_stats."
         )
 
     index = capture.joints.index(joint)
@@ -343,20 +347,19 @@ def deform_skin(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """스킨을 포즈에 맞춰 디폼하고, 실제로 움직였는지 측정해서 돌려준다.
+    """Deform skin to a pose and measure whether it actually moved.
 
-    `{"ok": true}` 를 돌려주지 않는다. 몇 점이 얼마나 움직였는지, 바운딩 박스가
-    어떻게 바뀌었는지를 준다. 웨이트가 잘못 걸리면 점이 하나도 안 움직이거나
-    엉뚱하게 튀는데, 그것을 여기서 바로 알 수 있다.
+    Returns measurements, not a bare ok: how many points moved and by how much, and
+    the bounding box before/after. Bad weights show up here as no movement or wild jumps.
 
     Args:
-        rest: 캡처된 메시 SOP 경로 (boneCapture 를 가진 것).
-        capture_pose: 바인드 포즈 스켈레톤 SOP 경로.
-        animated_pose: 목표 포즈 스켈레톤 SOP 경로.
-        comment: 무엇을 디폼하는지 영어로. 예: Deform body to bent elbow pose
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        rest: SOP path of the captured mesh (carrying boneCapture).
+        capture_pose: SOP path of the bind-pose skeleton.
+        animated_pose: SOP path of the target-pose skeleton.
+        comment: What is deformed, in English. E.g. "Deform body to bent elbow pose".
+        name: Node name. Houdini picks one if omitted.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
     """
     require_comment(comment)
     rest_node, rest_geo, capture = capture_at(rest)
@@ -380,8 +383,8 @@ def deform_skin(
         return {
             **node_brief(node),
             "warning": (
-                f"점 수가 {before.shape[0]} 에서 {after.shape[0]} 로 바뀌어 "
-                f"이동량을 잴 수 없습니다."
+                f"Point count changed from {before.shape[0]} to {after.shape[0]}, "
+                f"so movement cannot be measured."
             ),
             "bbox": bbox_dict(geo.boundingBox()),
         }
@@ -455,48 +458,52 @@ def fix_weights(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다.
+    """Fix skin weights: smooth, prune small weights, cap influences, normalize; returns before/after summaries.
 
-    다시 캡처하지 않고 지금 웨이트를 손본다. 스무딩은 이웃 점과 웨이트를 섞는
-    VEX 를 반복 블록으로 돌리고, 나머지는 Houdini 의 capturecorrect 로 한다. 순서는
-    스무딩 -> 버리기 -> 영향 수 제한 -> 정규화다. 노드는 씬에 남으므로 사람이 값을
-    바꿔 다시 쿡할 수 있다.
+    Repairs the current weights without recapturing. Smoothing runs a VEX
+    neighbour-blend in a loop block; the rest uses Houdini's capturecorrect. Order:
+    smooth -> prune -> limit influences -> normalize. The nodes stay in the scene so a
+    person can tweak and recook.
 
-    validate_rig 의 지적과 짝:
+    Pairing with validate_rig findings:
         weight_sum_not_one   normalize=True
-        negative_weights     prune_below=0 (음수를 0 으로)
+        negative_weights     prune_below=0 (zeroes negatives)
         excess_influences    max_influences=4
-        unweighted_points    smooth_iterations=2~5 (이웃 웨이트가 번진다) + normalize
-                             넓게 비었으면 capture_skin 을 다시 부른다
+        unweighted_points    smooth_iterations=2-5 (neighbour weights spread) + normalize;
+                             if the gap is large, call capture_skin again
 
     Args:
-        path: boneCapture 를 가진 스킨 SOP 경로.
-        comment: 무엇을 고치는지 영어로. 예: Clean up weights to 4 influences for game
-        normalize: 점마다 웨이트 합을 1 로 맞출지.
-        prune_below: 이보다 작은 웨이트를 0 으로 버린다. 0 을 주면 음수만 버린다. 예: 0.01
-        max_influences: 점 하나에 남길 조인트 수 상한. 큰 웨이트부터 남긴다.
-        smooth_iterations: 이웃 평균을 몇 번 반복할지. 0 이면 스무딩하지 않는다. 최대 50.
-        smooth_strength: 한 번에 이웃 쪽으로 섞는 비율. 0~1. 기본 0.5.
-        name: 노드 이름 앞머리. 생략하면 fix_weights. 역할이 드러나게 짓는다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        path: SOP path of the skin carrying boneCapture.
+        comment: What is fixed, in English. E.g. "Clean up weights to 4 influences for game".
+        normalize: Normalize each point's weights to sum to 1.
+        prune_below: Zero weights smaller than this; 0 drops only negatives. E.g. 0.01.
+        max_influences: Max joints kept per point, largest weights first.
+        smooth_iterations: Neighbour-average passes; 0 disables smoothing. Max 50.
+        smooth_strength: Fraction blended toward neighbours per pass, in (0, 1]. Default 0.5.
+        name: Node name prefix. Default "fix_weights"; name it by role.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Node info plus the node chain built, before/after weight summaries and
+        unused_joints_after.
     """
     require_comment(comment)
     node, _, before = capture_at(path)
     if prune_below is not None and not 0.0 <= prune_below < 1.0:
-        raise ValueError(f"prune_below 는 0 이상 1 미만이어야 합니다: {prune_below}")
+        raise ValueError(f"prune_below must be in [0, 1): {prune_below}")
     if max_influences is not None and max_influences < 1:
-        raise ValueError(f"max_influences 는 1 이상이어야 합니다: {max_influences}")
+        raise ValueError(f"max_influences must be at least 1: {max_influences}")
     if not 0 <= smooth_iterations <= MAX_SMOOTH_ITERATIONS:
         raise ValueError(
-            f"smooth_iterations 는 0~{MAX_SMOOTH_ITERATIONS} 입니다: {smooth_iterations}"
+            f"smooth_iterations must be 0-{MAX_SMOOTH_ITERATIONS}: {smooth_iterations}"
         )
     if not 0.0 < smooth_strength <= 1.0:
-        raise ValueError(f"smooth_strength 는 0 보다 크고 1 이하입니다: {smooth_strength}")
+        raise ValueError(f"smooth_strength must be greater than 0 and at most 1: {smooth_strength}")
     if not (normalize or prune_below is not None or max_influences or smooth_iterations):
         raise ValueError(
-            "고칠 것이 없습니다. normalize, prune_below, max_influences, smooth_iterations "
-            "중 하나 이상을 주세요."
+            "Nothing to fix. Pass at least one of normalize, prune_below, "
+            "max_influences, smooth_iterations."
         )
 
     base = name or "fix_weights"

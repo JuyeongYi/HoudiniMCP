@@ -1,4 +1,4 @@
-"""머티리얼을 만드는 툴.
+"""Create materials (materialx / karma / usdpreview / principled).
 
 셰이더 노드를 잇고 끊는 것, 포트(입력·출력 이름과 타입)를 보는 것은 이 팩에
 전용 툴을 두지 않는다. 네트워크 종류를 가리지 않는 개념이라 base 가 맡는다
@@ -65,33 +65,31 @@ def create_material(
     comment: str,
     kind: Literal["materialx", "karma", "usdpreview", "principled"] = "materialx",
 ) -> dict[str, Any]:
-    """머티리얼을 만든다. 셰이더 노드와 출력 배선까지 갖춘 채로 나온다.
+    """Create a material with its shader nodes and output wiring already in place.
 
-    빈 서브넷을 만들고 사용자가 배선하게 두지 않는다. Houdini 셸프가 쓰는
-    조립 로직(voptoolutils)을 그대로 써서, surface 와 displacement 출력이 이미
-    연결된 상태로 만든다.
+    Builds the same way the Houdini shelf tools do (voptoolutils), so the surface
+    and displacement outputs come pre-connected instead of an empty subnet.
 
-    kind 를 정하기 어려우면 "materialx" 를 쓴다. Houdini 22 의 기본 렌더러인
-    Karma 의 표준 경로이고, MaterialX 문서로 저장해 다른 DCC 에서 읽을 수 있다.
+    If unsure about kind, use "materialx": the standard Karma path in Houdini 22,
+    and it can be saved as a MaterialX document for other DCCs.
 
-    name 은 무엇을 위한 머티리얼인지 드러나게 짓는다. material1 같은 기본 이름은
-    나중에 그래프를 읽을 수 없게 만든다. 좋은 예: wall_stone, banner_cloth.
-    이름과 코멘트는 씬 파일에 저장되므로 영어로 쓴다.
+    Give name a role (wall_stone, banner_cloth), not a default like material1.
+    Name and comment are stored in the scene file, so write them in English.
 
     Args:
-        parent: 머티리얼을 담을 네트워크. 예: /mat, /stage/materiallibrary1
-        name: 머티리얼 이름. 역할이 드러나게. 예: wall_stone
-        comment: 이 머티리얼이 무엇을 위한 것인지. 필수. 영어로.
-            예: "Weathered sandstone for the castle wall"
-        kind: 머티리얼 계열. materialx(기본, Karma 표준·.mtlx 저장 가능) /
-            karma(Karma 전용 속성 포함, .mtlx 로 저장 불가) / usdpreview(상호운용·
-            Storm 프리뷰) / principled(Mantra 레거시).
+        parent: Network that will hold the material, e.g. /mat, /stage/materiallibrary1.
+        name: Material name showing its role, e.g. wall_stone.
+        comment: Why this material exists. Required, in English.
+            e.g. "Weathered sandstone for the castle wall".
+        kind: Material family. materialx (default; Karma standard, saveable as .mtlx) /
+            karma (adds Karma-only properties, cannot be saved as .mtlx) /
+            usdpreview (interop, Storm preview) / principled (legacy Mantra).
     """
-    comment = require_comment(comment, "이 머티리얼")
+    comment = require_comment(comment, "this material")
     if kind not in KINDS:
         raise ValueError(
-            f"kind 가 {kind!r} 입니다. 다음 중 하나여야 합니다: {', '.join(KINDS)}. "
-            f"모르겠으면 'materialx' 를 쓰세요."
+            f"kind is {kind!r}; it must be one of: {', '.join(KINDS)}. "
+            f"If unsure, use 'materialx'."
         )
 
     container = vop_container(parent)
@@ -120,7 +118,7 @@ def create_material(
         "renderers": RENDERERS[kind],
         "materialx_exportable": kind in (KIND_MATERIALX,),
         "next": (
-            "assign_texture 로 텍스처를 붙이고, validate_material 로 검증한 뒤, "
-            "assign_material 로 지오메트리에 겁니다."
+            "Attach textures with assign_texture, verify with validate_material, "
+            "then bind to geometry with assign_material."
         ),
     }

@@ -1,4 +1,4 @@
-"""CHOP 과 파라미터 사이를 오간다.
+"""Move data between CHOPs and parameters: bake to keyframes, export flag, import from parameters.
 
 세 경로가 있고, 셋 다 필요하다.
 
@@ -55,28 +55,28 @@ def export_to_keyframes(
     interpolation: str = "linear",
     output_index: int = 0,
 ) -> dict[str, Any]:
-    """CHOP 채널을 파라미터 키프레임으로 굽는다. **값이 맞는지 검증해서** 돌려준다.
+    """Bake CHOP channels into parameter keyframes and verify the values match.
 
-    익스포트 플래그와 달리 CHOP 과 끊어진 사본이 된다. CHOP 네트워크를 지워도
-    애니메이션이 남고, 사람이 키를 손으로 고칠 수 있다.
+    Unlike the export flag, the result is a copy detached from the CHOP: the
+    animation survives deleting the CHOP network and can be edited by hand.
 
-    채널 이름이 이미 파라미터를 가리키면(`/obj/box/tx`, `box:tx`) targets 를
-    생략해도 된다. 아니면 채널 이름 -> 파라미터 경로로 짚어 준다.
+    If a channel name already points at a parameter (`/obj/box/tx`, `box:tx`)
+    targets can be omitted; otherwise map channel name -> parameter path.
 
-    돌려주는 `verified` 를 보면 구운 결과가 원본과 맞는지 알 수 있다.
-    `max_error` 가 0 에 가깝지 않으면 보간이 원본을 따라가지 못한 것이다 —
-    linear 로 바꾸거나 샘플레이트를 올린다.
+    Check `verified` in the result. If `max_error` is not near 0 the
+    interpolation did not follow the source: switch to linear or raise the
+    sample rate.
 
     Args:
-        path: CHOP 경로.
-        targets: 채널 이름 -> 파라미터 경로. 예: {"shake": "/obj/cam/tx"}
-        channels: 구울 채널 이름들. 생략하면 전부(또는 targets 의 키).
-        interpolation: constant / linear / cubic / bezier / ease. 기본 linear.
-        output_index: 출력이 여러 개인 CHOP 의 출력 번호.
+        path: CHOP path.
+        targets: Channel name -> parameter path, e.g. {"shake": "/obj/cam/tx"}.
+        channels: Channels to bake. Defaults to all (or the keys of targets).
+        interpolation: constant, linear, cubic, bezier or ease. Default linear.
+        output_index: Output number for CHOPs with several outputs.
     """
     if interpolation not in c.INTERPOLATIONS:
         raise ValueError(
-            f"interpolation 은 {', '.join(c.INTERPOLATIONS)} 중 하나여야 합니다: "
+            f"interpolation must be one of {', '.join(c.INTERPOLATIONS)}: "
             f"{interpolation!r}"
         )
 
@@ -94,8 +94,8 @@ def export_to_keyframes(
         values = c.track_values(track)
         if values.size == 0:
             raise ValueError(
-                f"채널 {track.name()!r} 에 샘플이 없습니다. "
-                f"list_channels 로 CHOP 이 실제로 값을 내는지 확인하세요."
+                f"Channel {track.name()!r} has no samples. "
+                f"Check with list_channels that the CHOP actually produces values."
             )
 
         keys = []
@@ -113,8 +113,8 @@ def export_to_keyframes(
             parm.setKeyframes(keys)
         except hou.PermissionError as exc:
             raise ValueError(
-                f"{parm.path()} 에 키를 걸 수 없습니다: {exc} "
-                f"파라미터 잠금(lock_parm)이나 HDA 잠금을 먼저 푸세요."
+                f"Cannot set keys on {parm.path()}: {exc} "
+                f"Unlock the parameter (lock_parm) or the HDA first."
             ) from exc
 
         # 구운 값이 원본과 맞는지 몇 지점에서 확인한다. 전 샘플을 다시 평가하면
@@ -151,8 +151,8 @@ def export_to_keyframes(
         "all_match": not mismatched,
         "mismatched_channels": mismatched,
         "hint": (
-            "구운 값이 원본과 다릅니다. interpolation 을 linear 로 바꾸거나 "
-            "resample 필터로 샘플레이트를 올리세요."
+            "Baked values differ from the source. Set interpolation to linear "
+            "or raise the sample rate with a resample filter."
             if mismatched
             else None
         ),
@@ -167,24 +167,24 @@ def import_from_parms(
     comment: str,
     name: str | None = None,
 ) -> dict[str, Any]:
-    """애니메이션된 파라미터를 Channel CHOP 으로 가져온다.
+    """Import animated parameters into a Channel CHOP.
 
-    이미 키가 찍힌 파라미터를 CHOP 으로 끌어와야 필터를 걸거나 분석할 수 있다.
-    `hou.Parm.appendClip` 을 쓴다 — Channel CHOP 의 채널 이름만 손으로 채우면
-    값이 전부 0 으로 나온다(실측).
+    Keyed parameters must be brought into a CHOP before they can be filtered or
+    analyzed. Uses `hou.Parm.appendClip`; filling channel names on a Channel
+    CHOP by hand yields all-zero values.
 
-    가져온 뒤 channel_stats 로 분석하거나 apply_chop_filter 로 고른다.
+    Afterwards analyze with channel_stats or smooth with apply_chop_filter.
 
     Args:
-        parent: CHOP 네트워크 경로. create_node(node_type="chopnet") 가 돌려준 것.
-        parms: 가져올 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/ty"]
-        comment: 무엇을 가져오는지. 영어로 적는다.
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
+        parent: CHOP network path, as returned by create_node(node_type="chopnet").
+        parms: Parameter paths to import, e.g. ["/obj/cam/tx", "/obj/cam/ty"].
+        comment: What is being imported. Write it in English.
+        name: Node name. Houdini picks one if omitted.
     """
     if not parms:
         raise ValueError(
-            "parms 가 비어 있습니다. 가져올 파라미터 경로를 주세요. "
-            "어느 파라미터에 애니메이션이 있는지는 list_animated_parms 가 알려 줍니다."
+            "parms is empty. Pass the parameter paths to import. "
+            "list_animated_parms shows which parameters are animated."
         )
 
     net = c.require_chop_parent(parent)
@@ -199,8 +199,8 @@ def import_from_parms(
             parm.appendClip(node, False, False)
         except hou.Error as exc:
             raise ValueError(
-                f"{parm.path()} 를 CHOP 으로 가져오지 못했습니다: {exc} "
-                f"문자열이나 메뉴 파라미터는 채널이 될 수 없습니다."
+                f"Could not import {parm.path()} into a CHOP: {exc} "
+                f"String and menu parameters cannot become channels."
             ) from exc
 
     report = c.node_report(node)
@@ -212,8 +212,8 @@ def import_from_parms(
     ]
     if report["static_channels"]:
         report["hint"] = (
-            "값이 변하지 않는 채널이 있습니다. 그 파라미터에는 애니메이션이 "
-            "없습니다 — list_animated_parms 로 확인하세요."
+            "Some channels do not change. Those parameters have no animation; "
+            "check with list_animated_parms."
         )
     return report
 
@@ -221,24 +221,24 @@ def import_from_parms(
 @tool()
 @undoable("Set CHOP export")
 def set_chop_export(path: str, enable: bool = True) -> dict[str, Any]:
-    """CHOP 의 익스포트 플래그를 켜고 끈다. 파라미터를 **살아 있는 채로** 몬다.
+    """Turn a CHOP's export flag on or off; it drives parameters live.
 
-    키로 굽는 것(export_to_keyframes)과 달리 CHOP 을 고치면 파라미터가 바로
-    따라온다. 대신 CHOP 네트워크를 지우면 애니메이션도 사라진다.
+    Unlike baking to keys (export_to_keyframes), editing the CHOP updates the
+    parameter immediately. Deleting the CHOP network removes the animation too.
 
-    채널 이름이 어느 파라미터를 가리키는지가 전부다. 실측한 규칙:
+    Everything depends on the channel name pointing at a parameter. Measured rules:
 
-        tx                  안 먹는다 — 어느 노드인지 모른다
-        camera:tx           먹는다
-        camera/tx           먹는다
-        /obj/camera/tx      먹는다
+        tx                  does not work - the node is unknown
+        camera:tx           works
+        camera/tx           works
+        /obj/camera/tx      works
 
-    켠 뒤 실제로 값이 실렸는지 `targets` 로 확인해 준다. `resolved: false` 인
-    채널은 이름이 파라미터를 가리키지 못한 것이다.
+    After enabling, `targets` shows whether values were actually applied. A
+    channel with `resolved: false` has a name that does not point at a parameter.
 
     Args:
-        path: CHOP 경로.
-        enable: True 면 켜고 False 면 끈다.
+        path: CHOP path.
+        enable: True turns the flag on, False turns it off.
     """
     node = c.require_chop(path)
     tracks = c.cooked_tracks(node)
@@ -270,8 +270,8 @@ def set_chop_export(path: str, enable: bool = True) -> dict[str, Any]:
         "targets": targets,
         "unresolved_channels": unresolved,
         "hint": (
-            "이름이 파라미터를 가리키지 못하는 채널이 있습니다. rename CHOP 으로 "
-            "/obj/노드/파라미터 꼴로 바꾸세요."
+            "Some channel names do not point at a parameter. Rename them with a "
+            "rename CHOP to the form /obj/node/parm."
             if unresolved and enable
             else None
         ),

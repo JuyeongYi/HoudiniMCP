@@ -1,4 +1,4 @@
-"""USD 어트리뷰트를 읽고 쓴다.
+"""Read and write USD attributes on the composed stage.
 
 읽기는 컴포지션이 끝난 스테이지에서 바로 한다. 쓰기는 `pythonscript` LOP 을
 끼워 넣어서 한다 - 자세한 이유는 usdcommon 의 모듈 docstring 을 본다.
@@ -44,17 +44,16 @@ def list_usd_attributes(
     authored_only: bool = True,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """프림의 어트리뷰트 목록 - 이름, 타입, 값이 걸렸는지, 시간에 따라 변하는지.
+    """List a prim's attributes: name, type, whether authored, whether time-varying.
 
-    값까지 보려면 get_usd_attribute 를 쓴다. 어트리뷰트 하나가 수십만 원소짜리
-    배열일 수 있어서 목록에는 값을 싣지 않는다.
+    Values are not included (an attribute can be a huge array); use get_usd_attribute for a value.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로.
-        authored_only: True 면 실제로 값이 걸린 것만. False 면 스키마가 정의한
-            것까지 전부(수십 개가 된다).
-        frame: 이 프레임에서 쿡한 스테이지를 본다.
+        lop: LOP node or LOP network path.
+        primpath: Prim path.
+        authored_only: True lists only attributes with authored values; False also lists
+            schema-defined ones (dozens).
+        frame: Inspect the stage cooked at this frame.
     """
     node = resolve_lop(lop)
     prim = prim_at(stage_of(node, frame), primpath)
@@ -91,24 +90,23 @@ def get_usd_attribute(
     frame: float | None = None,
     max_array: int = 16,
 ) -> dict[str, Any]:
-    """어트리뷰트 값을 컴포지션이 끝난 뒤의 값으로 읽는다.
+    """Read an attribute value from the composed stage.
 
-    시간 샘플이 있으면 샘플 시각들도 함께 준다. 값이 어느 레이어에서 왔는지는
-    prim_origin 으로 본다.
+    Time-sample range and count are included when present. Use prim_origin to see which layer a value comes from.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 프림 경로.
-        name: 어트리뷰트 이름. 예: radius, points, inputs:intensity
-        frame: 이 시각의 값을 읽는다. 생략하면 default 값.
-        max_array: 배열 값에서 돌려줄 원소 수 상한.
+        lop: LOP node or LOP network path.
+        primpath: Prim path.
+        name: Attribute name, e.g. radius, points, inputs:intensity.
+        frame: Read the value at this time. Omit for the default value.
+        max_array: Maximum number of array elements returned.
     """
     from pxr import Usd
 
     if not name:
         raise ValueError(
-            "읽을 어트리뷰트 이름을 주세요. "
-            "이름을 모르면 list_usd_attributes 로 먼저 목록을 봅니다."
+            "Pass the attribute name to read. "
+            "If you don't know it, list attributes first with list_usd_attributes."
         )
 
     node = resolve_lop(lop)
@@ -118,8 +116,8 @@ def get_usd_attribute(
     if not attr:
         available = [a.GetName() for a in prim.GetAttributes() if a.HasAuthoredValue()]
         raise ValueError(
-            f"{primpath} 에 그런 어트리뷰트가 없습니다: {name!r}. "
-            f"값이 걸린 것: {', '.join(available[:20]) or '(없음)'}"
+            f"No such attribute on {primpath}: {name!r}. "
+            f"Authored attributes: {', '.join(available[:20]) or '(none)'}"
         )
 
     time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
@@ -150,28 +148,27 @@ def set_usd_attribute(
     frame: float | None = None,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """어트리뷰트에 값을 건다. `pythonscript` LOP 을 끼워 넣는 방식이다.
+    """Set an attribute value by inserting a `pythonscript` LOP.
 
-    편집이 노드로 남으므로 재쿡·Undo·씬 저장이 자연스럽고, 사용자가 무엇이
-    쓰였는지 코드로 볼 수 있다. `lop` 의 하류 연결은 새 노드 뒤로 다시 이어진다.
-    호출마다 노드가 하나 생긴다(편집 하나 = 노드 하나 = Undo 하나).
+    The edit stays in the scene as a node (recook, undo and save work naturally, and the
+    code shows what was written). Downstream connections of `lop` are rewired after the
+    new node. Each call creates one node (one edit = one node = one undo).
 
-    이미 있는 어트리뷰트면 타입을 따라간다. 없는 것이면 API 스키마 정의에서 타입을
-    찾아 쓰고(예: inputs:shaping:cone:angle -> ShapingAPI 의 float), 그래도
-    없으면 `type_name` 이 필요하다. 속성 이름과 타입은 usd_schema_info 로 찾는다.
-    이 툴은 API 스키마를 적용하지 않는다 - 라이트의 셰이핑·섀도는 set_light 가
-    API 까지 적용한다.
+    An existing attribute keeps its type. For a new one, the type is looked up from API
+    schema definitions (e.g. inputs:shaping:cone:angle -> float from ShapingAPI); if that
+    fails, pass `type_name`. Find attribute names and types with usd_schema_info. This
+    tool does not apply API schemas; set_light applies ShapingAPI/ShadowAPI when needed.
 
     Args:
-        lop: 편집의 입력이 될 LOP 노드 경로. 네트워크를 주면 디스플레이 노드.
-        primpath: 값을 걸 프림 경로.
-        name: 어트리뷰트 이름. 예: radius, inputs:intensity, visibility
-        value: 넣을 값. 벡터와 배열은 리스트로. 예: 2.5, [1,0,0], [[0,0,0],[1,1,1]]
-        comment: 이 편집이 왜 필요한지. 노드 코멘트로 남는다. 영어로 쓴다.
-        type_name: 새 어트리뷰트를 만들 때의 USD 타입. 예: double, float3,
-            token, float3[], asset, color3f. 이미 있는 어트리뷰트면 무시한다.
-        frame: 값을 이 시각의 시간 샘플로 건다. 생략하면 default 값.
-        node_name: 만들 노드 이름. 생략하면 어트리뷰트 이름에서 짓는다.
+        lop: LOP node path that feeds the edit. A network path uses its display node.
+        primpath: Prim to author the value on.
+        name: Attribute name, e.g. radius, inputs:intensity, visibility.
+        value: Value to set. Vectors and arrays are lists, e.g. 2.5, [1,0,0], [[0,0,0],[1,1,1]].
+        comment: Why this edit is needed. Stored as the node comment (English).
+        type_name: USD type for a new attribute, e.g. double, float3, token, float3[],
+            asset, color3f. Ignored if the attribute already exists.
+        frame: Author the value as a time sample at this time. Omit for the default value.
+        node_name: Name of the created node. Omit to derive it from the attribute name.
     """
     from pxr import Sdf, Usd
 
@@ -185,10 +182,10 @@ def set_usd_attribute(
     elif type_name:
         if not Sdf.ValueTypeNames.Find(type_name):
             raise ValueError(
-                f"그런 USD 타입이 없습니다: {type_name!r}. 가까운 것: "
-                f"{', '.join(close_type_names(type_name)) or '(없음)'}. "
-                f"double, float, float3, double3, color3f, token, string, bool, "
-                f"int, asset, float3[] 같은 이름을 씁니다."
+                f"No such USD type: {type_name!r}. Closest: "
+                f"{', '.join(close_type_names(type_name)) or '(none)'}. "
+                f"Use names like double, float, float3, double3, color3f, token, "
+                f"string, bool, int, asset, float3[]."
             )
         resolved_type = type_name
     else:
@@ -198,16 +195,16 @@ def set_usd_attribute(
             known = [a.GetName() for a in prim.GetAttributes()]
             close = difflib.get_close_matches(name, known, n=5, cutoff=0.5)
             raise ValueError(
-                f"{primpath} 에 {name!r} 어트리뷰트가 없습니다. "
-                f"비슷한 이름: {', '.join(close) or '(없음)'}. 새로 만들려면 "
-                f"type_name 을 주세요(예: double, float3, token, float3[]). "
-                f"스키마 속성 이름과 타입은 usd_schema_info 로 찾습니다."
+                f"{primpath} has no attribute {name!r}. "
+                f"Similar names: {', '.join(close) or '(none)'}. To create a new one, "
+                f"pass type_name (e.g. double, float3, token, float3[]). "
+                f"Look up schema attribute names and types with usd_schema_info."
             )
         resolved_type = defined[0]["type"]
         schema_hint = {
             "defined_by": [d["api"] for d in defined],
-            "note": "프림에 적용되지 않은 API 스키마의 속성입니다. API 가 붙기 "
-            "전에는 렌더러가 무시할 수 있습니다.",
+            "note": "This attribute belongs to an API schema not applied to the prim. "
+            "Renderers may ignore it until the API is applied.",
         }
 
     spec = [attr_spec(str(prim.GetPath()), name, resolved_type, value, frame)]

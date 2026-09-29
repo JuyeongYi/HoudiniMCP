@@ -1,4 +1,4 @@
-"""TypeSafe(System One) 의 세 가지 답을 그대로 툴 셋으로 연다.
+"""Exposes the three answer types of TypeSafe (System One) as three tools.
 
 입력도 출력도 구조가 정해져 있으므로 쓰임마다 툴을 둘 필요가 없다. 전에는
 `judge_render`, `judge_flicker` 처럼 쓰임별 툴을 뒀는데 코드가 하는 일은 질문
@@ -59,8 +59,8 @@ NO = 0.3
 """Noul 을 읽는 경계. 사이는 "반반"이지 "중간 정도"가 아니다."""
 
 STATE_HINT = (
-    "state 가 비어 있습니다. 판단의 근거가 될 값을 넣으세요. 재야 하는 값이면 "
-    "image_info 나 geometry_stats 같은 툴로 먼저 재고 그 결과를 넣습니다."
+    "state is empty. Put in the values the judgment is based on. If they still have to be "
+    "measured, measure them first with a tool such as image_info or geometry_stats and pass the result."
 )
 
 
@@ -74,19 +74,19 @@ def _check(state: Any, questions: Any) -> tuple[Any, list[str]]:
         questions = [questions]
     if not isinstance(questions, (list, tuple)) or not questions:
         raise ValueError(
-            "questions 가 비어 있습니다. 무엇을 판단할지 영어로 적은 문자열들의 배열을 "
-            "주세요. 하나만 물어도 됩니다."
+            "questions is empty. Pass an array of strings, in English, saying what to judge. "
+            "A single question is fine."
         )
     if len(questions) > MAX_QUESTIONS:
         raise ValueError(
-            f"질문이 {len(questions)}개입니다. 한 요청에 {MAX_QUESTIONS}개까지 실습니다. "
-            f"나눠서 부르세요."
+            f"{len(questions)} questions given; one request takes at most {MAX_QUESTIONS}. "
+            f"Split them into several calls."
         )
     cleaned = [str(question).strip() for question in questions]
     if any(not question for question in cleaned):
         raise ValueError(
-            "빈 질문이 있습니다. 무엇을 판단할지 영어로 한 문장씩 적어 주세요. "
-            "사실이 아닌 것을 전제로 단정하지 말고, state 의 무엇을 보라고 가리키세요."
+            "A question is empty. Write what to judge as one English sentence each. "
+            "Do not assert unverified premises; point at what in state to look at."
         )
     return state, cleaned
 
@@ -109,27 +109,28 @@ def ask_noul(
     questions: list[str],
     model: str | None = None,
 ) -> dict[str, Any]:
-    """재 놓은 사실을 근거로 예/아니오를 묻고 "예"의 확률을 받는다. 한 번에 여러 개.
+    """Ask yes/no questions about facts you already measured and get the probability of "yes". Several at once.
 
-    조건이 성립하는지 볼 때 쓴다. 답은 확률 하나뿐이고 신뢰도는 없다. 0.5 부근은
-    **"반반"**이지 "중간 정도"가 아니다 - 정도를 재려면 `ask_score` 를 쓴다.
+    Use it to check whether a condition holds. The answer is a single probability with no
+    confidence. Near 0.5 means **"even odds"**, not "moderate"; use `ask_score` to measure
+    a degree.
 
-    라벨이 여럿이고 여러 개가 동시에 참일 수 있으면 라벨마다 질문을 하나씩 넣어
-    한 번에 보낸다. 하나만 고르는 것이면 `ask_choice` 가 맞다.
+    For several labels that can be true at the same time, send one question per label in
+    one call. If exactly one label must be chosen, `ask_choice` fits better.
 
-    질문에 **사실이 아닌 것을 전제로 깔지 않는다.** "이 프레임은 튄다. 깜빡임인가?"
-    라고 물으면 튀지 않는 프레임도 0.76 이 나온다(실측). 비교해 보라고 시키고
-    판단은 모델이 하게 둔다.
+    **Do not build an unverified premise into the question.** Asking "This frame jumps. Is
+    it flicker?" returns 0.76 even for frames that do not jump (measured). Tell the model
+    to compare and let it judge.
 
     Args:
-        state: 판단의 근거. 우리가 이미 잰 값만 담는다. 부분이 여럿이면 이름 붙인
-            객체로 주고, 키 이름이 무엇인지 말하게 한다.
-            예: {"frame_brightness": [...], "shot_intent": "..."}
-        questions: 예/아니오로 답할 질문들. 영어로. 최대 16개. 서로를 보지 못하므로
-            각각이 혼자 읽혀야 한다.
-            예: ["Compare frame 12 in `frame_brightness` with the frames around it.
-            Is it an unintended flicker: a jump `shot_intent` does not call for?"]
-        model: 쓸 모델 이름. 생략하면 SDK 기본값.
+        state: The basis for judging; only values you already measured. With several parts,
+            pass a named object whose key names say what each is,
+            e.g. {"frame_brightness": [...], "shot_intent": "..."}.
+        questions: Yes/no questions, in English, at most 16. They cannot see each other, so
+            each must read on its own, e.g. ["Compare frame 12 in `frame_brightness` with
+            the frames around it. Is it an unintended flicker: a jump `shot_intent` does
+            not call for?"].
+        model: Model name to use. Default: the SDK default.
     """
     state, questions = _check(state, questions)
     sdk = ask.require_client()
@@ -160,8 +161,8 @@ def ask_noul(
         "model": result["model"],
         "usage": result["usage"],
         "note": (
-            "noul 은 신뢰도를 주지 않습니다. 0.5 부근은 '예일 확률과 아닐 확률이 비슷하다'는 "
-            "뜻이지 '중간 정도'가 아닙니다. 정도를 재려면 ask_score 를 쓰세요."
+            "noul carries no confidence. Near 0.5 means yes and no are about equally likely, "
+            "not 'moderate'. To measure a degree use ask_score."
         ),
     }
 
@@ -173,41 +174,41 @@ def ask_choice(
     options: dict[str, str],
     model: str | None = None,
 ) -> dict[str, Any]:
-    """재 놓은 사실을 근거로 정해진 선택지 중 하나를 고르게 하고 확률 분포를 받는다.
+    """Have the model pick one of fixed options based on measured facts and get the probability distribution.
 
-    한 번에 묶는 질문은 **같은 선택지**를 쓴다. 같은 기준으로 여러 대상을 가를 때
-    묶으면 왕복 하나로 끝난다. 기준이 다르면 나눠 부른다.
+    Questions sent together share the **same options**; batching several targets judged by
+    the same criteria costs one round trip. Use separate calls for different criteria.
 
-    선택지는 **서로 배타적**이어야 하고, 각각이 무엇을 뜻하는지 적어 준다. 답이
-    선택지에 없을 수 있으면 "해당 없음"을 선택지로 넣는다. 한쪽 방향만 넣으면
-    반대 방향의 실패가 갈 곳이 없어 신뢰도가 주저앉는다(실측: 어두움만 있고
-    밝음이 없어 0.37).
+    Options must be **mutually exclusive**, each with a description of what it means. If the
+    answer may be none of them, add a "not applicable" option. Offering only one direction
+    leaves failures in the opposite direction nowhere to go and confidence collapses
+    (measured: only "too dark" and no "too bright" gave 0.37).
 
-    신뢰도는 확률이 한 곳에 몰린 정도다. 낮다고 틀린 것이 아니라 근거가 갈렸다는
-    뜻이다. `action` 은 그 구간에서 나온 제안이다(act / review / ask).
+    Confidence is how concentrated the probability is. Low does not mean wrong, it means
+    the evidence is split. `action` is a suggestion derived from that band
+    (act / review / ask).
 
     Args:
-        state: 판단의 근거. 우리가 이미 잰 값만 담는다.
-        questions: 무엇을 고를지. 영어로. 최대 16개. state 의 무엇을 보고 고를지
-            질문마다 가리킨다.
-        options: {"선택지 이름": "그 선택지가 뜻하는 것"} 둘 이상. 영어로 쓰고
-            질문 전부에 같이 쓰인다.
-            예: {"looks_intended": "The statistics match the described shot.",
-            "too_dark": "Darker than the shot intends.",
-            "blown_out": "Brighter than the shot intends, up to clipped highlights."}
-        model: 쓸 모델 이름. 생략하면 SDK 기본값.
+        state: The basis for judging; only values you already measured.
+        questions: What to pick, in English, at most 16. Each question points at what in
+            state to look at.
+        options: {"option name": "what that option means"}, at least two, in English; shared
+            by all questions, e.g. {"looks_intended": "The statistics match the described
+            shot.", "too_dark": "Darker than the shot intends.", "blown_out": "Brighter than
+            the shot intends, up to clipped highlights."}.
+        model: Model name to use. Default: the SDK default.
     """
     state, questions = _check(state, questions)
     if not isinstance(options, dict) or len(options) < 2:
         raise ValueError(
-            'options 는 {"선택지": "그 선택지가 뜻하는 것"} 이고 둘 이상이어야 합니다. '
-            "예/아니오 하나면 ask_noul 을, 정도를 재는 것이면 ask_score 를 쓰세요."
+            'options must be {"option": "what it means"} with at least two entries. '
+            "For a single yes/no use ask_noul; to measure a degree use ask_score."
         )
     empty = [name for name, meaning in options.items() if not str(meaning).strip()]
     if empty:
         raise ValueError(
-            f"설명이 빈 선택지가 있습니다: {', '.join(map(str, empty[:5]))}. "
-            f"이름만으로는 무엇을 뜻하는지 모릅니다. 한 문장씩 적어 주세요."
+            f"Options with an empty description: {', '.join(map(str, empty[:5]))}. "
+            f"A name alone does not say what it means. Write one sentence each."
         )
 
     sdk = ask.require_client()
@@ -235,9 +236,9 @@ def ask_choice(
         "model": result["model"],
         "usage": result["usage"],
         "note": (
-            "신뢰도는 확률이 한 곳에 몰린 정도입니다. 낮으면 틀린 것이 아니라 근거가 "
-            "갈린 것입니다. action 은 제안입니다: act 면 그대로 쓰고, review 면 눈으로 "
-            "확인하고, ask 면 더 재거나 선택지를 다시 보세요."
+            "Confidence is how concentrated the probability is. Low means the evidence is split, "
+            "not that the answer is wrong. action is a suggestion: act = use as is, review = "
+            "check by eye, ask = measure more or revisit the options."
         ),
     }
 
@@ -249,39 +250,39 @@ def ask_score(
     levels: list[str],
     model: str | None = None,
 ) -> dict[str, Any]:
-    """재 놓은 사실을 근거로 정도를 재고, 단계 위의 위치와 확률 분포를 받는다.
+    """Measure a degree from measured facts and get the position on a level scale plus the probability distribution.
 
-    "얼마나"를 물을 때 쓴다. 답은 단계 번호 사이의 값이다(단계가 넷이면 0~3).
-    확률로 가중된 위치라 1.37 처럼 단계 사이에 놓일 수 있다.
+    Use it for "how much" questions. The answer is a value between level indices (0..3 for
+    four levels). Being probability-weighted it can fall between levels, e.g. 1.37.
 
-    한 번에 묶는 질문은 **같은 단계**를 쓴다. 여러 대상의 순위를 매길 때가 그
-    경우다 - 같은 잣대로 잰 값이라야 서로 비교된다.
+    Questions sent together share the **same levels**, as when ranking several targets;
+    only values measured on the same scale are comparable.
 
-    **단계는 어떤 상황인지 문장으로 적는다.** "낮음/중간/높음"처럼 이름만 두면
-    기준이 없어 답이 흔들린다. 낮은 단계부터 높은 단계 순으로 준다.
+    **Write each level as a sentence describing the situation.** Bare names such as
+    "low/medium/high" give no criterion and the answer wobbles. Give levels from lowest to
+    highest.
 
     Args:
-        state: 판단의 근거. 우리가 이미 잰 값만 담는다.
-        questions: 무엇의 정도를 잴지. 영어로. 최대 16개.
-            예: ["How much rework does this render need before a shot review?"]
-        levels: 낮은 단계부터 높은 단계 순의 설명. 둘 이상. 영어로 쓰고 질문
-            전부에 같이 쓰인다.
-            예: ["Nothing to fix: the frames can be used as they are.",
-            "Cosmetic: one or two frames need a re-render.",
-            "The exposure of the whole sequence has to be redone.",
-            "Unusable: the pixels are broken or nothing was rendered."]
-        model: 쓸 모델 이름. 생략하면 SDK 기본값.
+        state: The basis for judging; only values you already measured.
+        questions: What to measure the degree of, in English, at most 16,
+            e.g. ["How much rework does this render need before a shot review?"].
+        levels: Descriptions from the lowest level to the highest, at least two, in English;
+            shared by all questions, e.g. ["Nothing to fix: the frames can be used as they
+            are.", "Cosmetic: one or two frames need a re-render.", "The exposure of the
+            whole sequence has to be redone.", "Unusable: the pixels are broken or nothing
+            was rendered."].
+        model: Model name to use. Default: the SDK default.
     """
     state, questions = _check(state, questions)
     if not isinstance(levels, (list, tuple)) or len(levels) < 2:
         raise ValueError(
-            "levels 는 낮은 단계부터 높은 단계 순의 배열이어야 하고 둘 이상이어야 합니다. "
-            "하나만 고르는 것이면 ask_choice 를, 예/아니오면 ask_noul 을 쓰세요."
+            "levels must be an array ordered from the lowest to the highest level, with at least two entries. "
+            "To pick a single option use ask_choice; for yes/no use ask_noul."
         )
     if any(not str(level).strip() for level in levels):
         raise ValueError(
-            "빈 단계가 있습니다. 각 단계가 어떤 상황인지 문장으로 적어 주세요. "
-            '"낮음/중간/높음" 처럼 이름만 두면 기준이 없어 답이 흔들립니다.'
+            "A level is empty. Write a sentence describing the situation of each level. "
+            'Bare names such as "low/medium/high" give no criterion and the answer wobbles.'
         )
 
     sdk = ask.require_client()
@@ -310,8 +311,8 @@ def ask_score(
         "model": result["model"],
         "usage": result["usage"],
         "note": (
-            f"score 는 0(첫 단계)부터 {len(criteria) - 1}(마지막 단계) 사이의 값이고, "
-            "확률로 가중된 위치라 단계 사이에 놓일 수 있습니다. 같은 levels 로 잰 "
-            "값끼리만 비교하세요."
+            f"score is a value from 0 (first level) to {len(criteria) - 1} (last level); being "
+            "probability-weighted it can fall between levels. Only compare values measured "
+            "with the same levels."
         ),
     }

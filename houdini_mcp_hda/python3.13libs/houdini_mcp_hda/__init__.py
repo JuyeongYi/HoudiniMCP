@@ -1,5 +1,5 @@
-"""HDA 저작·관리 툴 팩 — 서브넷을 디지털 에셋으로 굽고, 인터페이스를 짓고,
-설치하고, 버전 관리한다.
+"""HDA authoring and management tools: bake subnets into digital assets, build
+their interface, install them and keep them under version control.
 
     create      서브넷 → HDA, 정의 복사
     interface   HDA **정의**의 파라미터 인터페이스 — 추가·승격·수정·삭제·재배치

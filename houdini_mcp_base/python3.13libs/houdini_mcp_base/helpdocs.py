@@ -1,4 +1,4 @@
-"""설치본의 노드 도움말을 읽는다. 툴이 없으므로 TOOL_MODULES 에 넣지 않는다.
+"""Reads node help from the Houdini installation. Has no tools, so it is not listed in TOOL_MODULES.
 
 컴파일된 빌트인 노드는 `embeddedHelp()` 가 비어 있다(실측). 그래서 모델은 노드가
 무엇을 하는지, 파라미터가 무슨 뜻인지를 기억에 기대거나 run_python 으로 뒤졌다.

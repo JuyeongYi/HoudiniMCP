@@ -1,4 +1,4 @@
-"""지오메트리를 들여다보는 툴들 - 개수, 바운딩 박스, 어트리뷰트, 그룹.
+"""Inspect geometry: counts, bounding box, attributes, groups.
 
 만든 결과가 수치로 맞는지 확인할 때 쓴다. 눈으로 보는 것은 viewport 모듈의
 viewport_snapshot 이 맡는다. 분포 통계·그룹 멤버·인트린식·시간 추이는 geostats 모듈.
@@ -126,8 +126,8 @@ def _bulk_values(
     getter = _BULK.get((attrib.dataType(), owner))
     if getter is None:
         raise ValueError(
-            f"{owner} 어트리뷰트 {attrib.name()!r} 는 {str(attrib.dataType()).rsplit('.', 1)[-1]} "
-            f"타입이라 값으로 읽을 수 없습니다(dict 등). 개수·타입은 list_attributes 로 보세요."
+            f"{owner} attribute {attrib.name()!r} has type {str(attrib.dataType()).rsplit('.', 1)[-1]} "
+            f"and cannot be read as values (e.g. dict). Use list_attributes for its type."
         )
 
     flat = getattr(geo, getter)(attrib.name())
@@ -150,14 +150,14 @@ def _source(path: str, node: hou.Node, frame: float | None) -> dict[str, Any]:
 
 @tool()
 def geometry_stats(path: str, output: int = 0, frame: float | None = None) -> dict[str, Any]:
-    """포인트·프리미티브·버텍스 수, 프림 종류별 개수, 바운딩 박스.
+    """Point, primitive and vertex counts, per-primitive-type counts, and bounding box.
 
-    만든 것이 의도한 크기·개수인지 확인할 때 쓴다.
+    Use it to check that what you built has the intended size and count.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드. 예: /obj/castle/castle_wall
-        output: 읽을 출력 포트 번호. 기본 0. 출력이 여럿인 노드(RBD 솔버의 제약은 1)에서 쓴다.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임. 사용자의 프레임은 바꾸지 않는다.
+        path: SOP node path, or an OBJ node whose display SOP is read. E.g. /obj/castle/castle_wall
+        output: Output port to read. Default 0. Use it for multi-output nodes (e.g. 1 for an RBD solver's constraints).
+        frame: Cook and read this frame. Default: current frame. The user's current frame is not changed.
     """
     node, geo = resolve_geometry(path, output, frame)
     return {
@@ -172,12 +172,12 @@ def geometry_stats(path: str, output: int = 0, frame: float | None = None) -> di
 
 @tool()
 def list_attributes(path: str, output: int = 0, frame: float | None = None) -> dict[str, Any]:
-    """지오메트리의 어트리뷰트를 종류(point/prim/vertex/detail)별로 나열한다.
+    """List the geometry's attributes by class (point/prim/vertex/detail) with type and size.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        output: 읽을 출력 포트 번호. 기본 0. 출력이 여럿인 노드(RBD 솔버의 제약은 1)에서 쓴다.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        output: Output port to read. Default 0. Use it for multi-output nodes (e.g. 1 for an RBD solver's constraints).
+        frame: Cook and read this frame. Default: current frame.
     """
     node, geo = resolve_geometry(path, output, frame)
 
@@ -208,14 +208,14 @@ def list_attributes(path: str, output: int = 0, frame: float | None = None) -> d
 
 @tool()
 def list_groups(path: str, output: int = 0, frame: float | None = None) -> dict[str, Any]:
-    """지오메트리의 그룹을 종류(point/prim/vertex/edge)별로, 멤버 수와 함께 나열한다.
+    """List the geometry's groups by class (point/prim/vertex/edge) with member counts.
 
-    멤버 번호는 geostats 의 group_members 로 본다.
+    For the member indices use group_members.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        output: 읽을 출력 포트 번호. 기본 0.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        output: Output port to read. Default 0.
+        frame: Cook and read this frame. Default: current frame.
     """
     node, geo = resolve_geometry(path, output, frame)
     return {
@@ -237,22 +237,22 @@ def attribute_values(
     output: int = 0,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """어트리뷰트 값을 몇 개 읽어 본다. 포인트 위치는 name="P".
+    """Read a few attribute values. Point positions: name="P".
 
-    통계만으로는 알 수 없는 배치를 확인할 때 쓴다. 전체 분포는 attrib_stats 로 본다.
-    배열 어트리뷰트(float[] 등)도 요소별 리스트로 읽는다.
+    Use it to check placement that statistics cannot show. For the overall distribution use attrib_stats.
+    Array attributes (float[] etc.) are read as per-element lists.
 
     Args:
-        path: SOP 노드 경로, 또는 표시 SOP 을 읽을 OBJ 노드.
-        name: 어트리뷰트 이름. 예: P, Cd, name
-        owner: point / prim / vertex / detail. UV 는 보통 vertex 다.
-        count: 읽을 개수. 최대 200. detail 은 하나뿐이라 무시된다.
-        start: 몇 번째 요소부터 읽을지.
-        output: 읽을 출력 포트 번호. 기본 0. 출력이 여럿인 노드(RBD 솔버의 제약은 1)에서 쓴다.
-        frame: 이 프레임을 쿡해서 읽는다. 생략하면 현재 프레임.
+        path: SOP node path, or an OBJ node whose display SOP is read.
+        name: Attribute name. E.g. P, Cd, name
+        owner: point / prim / vertex / detail. UVs are usually vertex.
+        count: Number of values to read. Max 200. Ignored for detail (a single value).
+        start: Index of the first element to read.
+        output: Output port to read. Default 0. Use it for multi-output nodes (e.g. 1 for an RBD solver's constraints).
+        frame: Cook and read this frame. Default: current frame.
     """
     if count < 1 or count > MAX_SAMPLE:
-        raise ValueError(f"count 는 1 이상 {MAX_SAMPLE} 이하여야 합니다: {count}")
+        raise ValueError(f"count must be between 1 and {MAX_SAMPLE}: {count}")
 
     node, geo = resolve_geometry(path, output, frame)
     finders = {
@@ -262,16 +262,16 @@ def attribute_values(
         "detail": geo.findGlobalAttrib,
     }
     if owner not in finders:
-        raise ValueError(f"owner 는 {', '.join(finders)} 중 하나여야 합니다: {owner!r}")
+        raise ValueError(f"owner must be one of {', '.join(finders)}: {owner!r}")
 
     attrib = finders[owner](name)
     if attrib is None:
         have = [a.name() for a in _attribs_of(geo, owner)]
         elsewhere = [o for o, f in finders.items() if o != owner and f(name) is not None]
-        hint = f" {', '.join(elsewhere)} 에는 있습니다 - owner 를 바꾸세요." if elsewhere else ""
+        hint = f" It exists on {', '.join(elsewhere)} - change owner." if elsewhere else ""
         raise ValueError(
-            f"{path} 에 {owner} 어트리뷰트 {name!r} 가 없습니다.{hint} "
-            f"{owner} 에 있는 것: {', '.join(have) if have else '없음'}"
+            f"{path} has no {owner} attribute {name!r}.{hint} "
+            f"Available {owner} attributes: {', '.join(have) if have else 'none'}"
         )
 
     base = {**_source(path, node, frame), "name": name, "owner": owner}
@@ -280,7 +280,7 @@ def attribute_values(
 
     total = _element_count(geo, owner)
     if start < 0 or (total and start >= total):
-        raise ValueError(f"start 가 범위를 벗어났습니다: {start} ({owner} {total}개, 0 ~ {total - 1})")
+        raise ValueError(f"start is out of range: {start} ({total} {owner} elements, valid 0 to {total - 1})")
 
     total, values = _bulk_values(geo, owner, attrib, start, count)
     return {

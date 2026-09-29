@@ -1,4 +1,4 @@
-"""디스크 캐시를 쓰고 상태를 보고 지우는 툴들.
+"""Tools to write, inspect and clear disk caches.
 
 무거운 계산은 한 번 돌려 디스크에 굳혀 두고 다시 읽는 것이 낫다. File Cache
 SOP 이 그 일을 하지만, 만들고 파라미터를 걸고 버튼을 누르고 파일이 생겼는지
@@ -39,8 +39,8 @@ def _cache_type() -> str:
         found = [name for name in types if name.split("::")[0] == CACHE_BASE]
     if not found:
         raise ValueError(
-            "이 Houdini 에 File Cache SOP(filecache)이 없습니다. list_node_types(query='cache') 로 "
-            "쓸 수 있는 캐시 노드를 찾고, create_node 로 만든 뒤 source 로 주세요."
+            "This Houdini has no File Cache SOP (filecache). Find a usable cache node with "
+            "list_node_types(query='cache'), create it with create_node, then pass it as source."
         )
 
     def version(name: str) -> tuple[float, ...]:
@@ -61,7 +61,7 @@ MAX_LIST = 60
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -103,8 +103,8 @@ def _find_parm(node: hou.Node, names: tuple[str, ...]) -> hou.Parm:
         if parm is not None:
             return parm
     raise ValueError(
-        f"{node.path()} ({node.type().name()}) 에서 출력 경로 파라미터를 찾지 "
-        f"못했습니다. list_parms 로 이름을 확인하고 set_parms 로 직접 거세요."
+        f"No output path parameter found on {node.path()} ({node.type().name()}). "
+        f"Find its name with list_parms and set it directly with set_parms."
     )
 
 
@@ -191,38 +191,38 @@ def write_cache(
     name: str | None = None,
     background: bool = False,
 ) -> dict[str, Any]:
-    """지오메트리를 디스크에 캐시로 굽는다(File Cache SOP). 굽고 나서 파일이 생겼는지 확인해 준다.
+    """Bake geometry to a disk cache (File Cache SOP) and verify that the files were written.
 
-    쓰기 경로 고르기: 씬에 캐시 노드를 남기고 다시 읽을 것 = 이 툴, ROP 노드가 이미
-    있거나 렌더·Alembic·USD 처럼 다른 출력 = `run_rop`, 교환용 파일 한 번 내보내기 =
-    houdini_mcp_io 의 익스포트 툴, DOP 시뮬 = houdini_mcp_dop 의 캐시 툴.
+    Choosing a write path: keep a cache node in the scene and read it back = this tool;
+    a ROP node already exists, or other outputs such as renders/Alembic/USD = `run_rop`;
+    a one-off interchange file export = the export tools (io package); a DOP simulation =
+    the cache tools of the dop package.
 
-    source 가 이미 캐시 노드면 그것을 다시 굽는다. 아니면 그 아래에 File Cache
-    SOP 을 새로 만들어 잇는다. 노드 이름은 무엇을 굽는지 드러나게 짓는다
-    (`cache1` 말고 `wall_geo_cache`).
+    If source is already a cache node it is re-baked. Otherwise a new File Cache SOP is
+    created and wired below it. Name the node for what it bakes (`wall_geo_cache`, not `cache1`).
 
-    프레임 범위를 주지 않으면 현재 프레임 하나만 굽는다. 시뮬레이션처럼 시간에
-    따라 변하는 것은 범위를 준다.
+    Without a frame range only the current frame is baked. Pass a range for anything that
+    varies over time, such as simulations.
 
-    굽는 데 오래 걸릴 수 있다. 결과로 실제 파일 경로와 크기를 돌려주므로,
-    0 바이트이거나 파일이 없으면 뭔가 잘못된 것이다.
+    Baking can take long. The result lists the real file paths and sizes; a 0-byte or
+    missing file means something went wrong.
 
     Args:
-        source: 구울 SOP 경로, 또는 이미 있는 캐시 노드 경로.
-        comment: 이 캐시가 무엇인지. 필수. 씬에 저장되므로 영어로.
-            예: "Baked wall geometry, 1.2M points"
-        file_path: 쓸 파일 경로. 생략하면 Houdini 가 $HIP/geo 아래에 정한다.
-        frame_start: 시작 프레임. 생략하면 현재 프레임 하나만.
-        frame_end: 끝 프레임.
-        name: 새로 만들 때 쓸 노드 이름. 역할이 드러나게, 영어로.
-        background: True 면 씬 스냅샷을 별도 hython 프로세스로 넘겨 굽는다. 긴 범위를
-            앞창에서 구우면 메인 스레드 120초 제한에 걸리므로 그때 쓴다. 한 번은 저장한
-            씬이어야 하고, 사용자의 씬 파일은 덮어쓰지 않는다. 이 호출은 완료를 기다리지
-            않으므로 job_status(job) 나 cache_status 로 확인한다.
+        source: SOP path to bake, or the path of an existing cache node.
+        comment: What this cache is. Required. Stored in the scene, so write it in English.
+            Example: "Baked wall geometry, 1.2M points"
+        file_path: File path to write. Omit to let Houdini choose one under $HIP/geo.
+        frame_start: First frame. Omit to bake only the current frame.
+        frame_end: Last frame.
+        name: Node name when creating a new one. Descriptive of its role, in English.
+        background: True hands a scene snapshot to a separate hython process to bake. Use it
+            for long ranges, which would hit the 120 s main-thread limit in the foreground.
+            The scene must have been saved once, and the user's scene file is not overwritten.
+            The call does not wait for completion; check with job_status(job) or cache_status.
     """
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 캐시가 무엇인지 적어 주세요."
+            "comment is empty. Describe what this cache is."
         )
     if file_path:
         paths.require_resolved(file_path)
@@ -234,14 +234,14 @@ def write_cache(
     else:
         parent = node.parent()
         if parent is None:
-            raise ValueError(f"{source} 의 부모를 찾지 못해 캐시를 만들 수 없습니다.")
+            raise ValueError(f"Cannot create a cache: the parent of {source} was not found.")
         cache_type = _cache_type()
         try:
             cache = parent.createNode(cache_type, node_name=name)
         except hou.OperationFailed as exc:
             raise ValueError(
-                f"{parent.path()} 안에 {cache_type} 을 만들지 못했습니다 ({exc}). "
-                f"SOP 네트워크 안의 노드를 source 로 주세요."
+                f"Could not create {cache_type} inside {parent.path()} ({exc}). "
+                f"Pass a node inside a SOP network as source."
             ) from exc
         cache.setFirstInput(node)
         created = True
@@ -266,7 +266,7 @@ def write_cache(
         start = hou.frame() if frame_start is None else float(frame_start)
         end = start if frame_end is None else float(frame_end)
         if end < start:
-            raise ValueError(f"frame_end 가 frame_start 보다 작습니다: {start} ~ {end}")
+            raise ValueError(f"frame_end is less than frame_start: {start} to {end}")
         if trange is not None:
             trange.set("normal")
         for parm_name, value in (("f1", start), ("f2", end)):
@@ -282,8 +282,8 @@ def write_cache(
     execute = cache.parm("execute")
     if execute is None:
         raise ValueError(
-            f"{cache.path()} 에 execute 버튼이 없습니다. 이 타입은 write_cache 로 "
-            f"구울 수 없습니다. ROP 이면 run_rop 을 쓰세요."
+            f"{cache.path()} has no execute button. This type cannot be baked with write_cache. "
+            f"If it is a ROP, use run_rop."
         )
     if background:
         # 우리 hython 프로세스에서 같은 execute 버튼을 누른다. 잡 파일이 남아
@@ -291,7 +291,7 @@ def write_cache(
         # 버튼은 pid 도 로그도 남기지 않는다).
         expected = [f["path"] for f in _written_files(cache, start, end)]
         job = rop.launch(
-            cache, f"{cache.path()} 캐시", button="execute", kind="cache", expected=expected
+            cache, f"cache {cache.path()}", button="execute", kind="cache", expected=expected
         )
         return {
             "path": cache.path(),
@@ -308,8 +308,8 @@ def write_cache(
         execute.pressButton()
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"캐시를 굽지 못했습니다: {cache.path()} ({exc}). node_errors 로 "
-            f"입력 쪽 에러를 확인하세요."
+            f"Could not bake the cache: {cache.path()} ({exc}). Check upstream errors "
+            f"with node_errors."
         ) from exc
 
     files = _written_files(cache, start, end)
@@ -331,22 +331,22 @@ def write_cache(
         result["errors"] = [e[:1200] for e in errors[:5]]
     if not written:
         result["warning"] = (
-            "파일이 하나도 생기지 않았습니다. 경로에 쓸 권한이 있는지, 입력 "
-            "지오메트리가 비어 있지 않은지 확인하세요."
+            "No file was created. Check that you have write permission for the path "
+            "and that the input geometry is not empty."
         )
     return result
 
 
 @tool()
 def list_caches(root: str = "/", depth: int = 5) -> dict[str, Any]:
-    """씬에 있는 캐시 노드를 전부 찾는다.
+    """Find every cache node in the scene.
 
-    무엇이 구워져 있는지, 어디에 쓰였는지 훑을 때 쓴다. 개별 상태는
-    `cache_status` 로 본다.
+    Use it to survey what is baked and where it is written. For the state of one cache
+    use `cache_status`.
 
     Args:
-        root: 훑기 시작할 경로.
-        depth: 하위 네트워크를 몇 단계까지 따라 들어갈지.
+        root: Path to start scanning from.
+        depth: How many levels of sub-networks to descend into.
     """
     scope = _require(root)
     found = []
@@ -373,24 +373,25 @@ def list_caches(root: str = "/", depth: int = 5) -> dict[str, Any]:
 
 @tool()
 def cache_status(path: str) -> dict[str, Any]:
-    """캐시가 있는지, 낡았는지 본다.
+    """Check whether a cache exists and whether it is stale.
 
-    낡았는지는 **입력 노드의 `needsToCook()`** 으로 판단한다. 구운 직후에는
-    False 이고 상류를 고치면 True 로 돌아간다 - Houdini 자신의 의존 관계
-    추적이라 믿을 수 있다.
+    Staleness is judged by the **input node's `needsToCook()`**: False right after baking,
+    True once upstream changes - Houdini's own dependency tracking, so it is reliable.
 
-    노드의 `modificationTime()` 은 쓰지 않는다. 실측해 보면 벽시계보다 앞서
-    가는 값이라 파일 mtime 과 비교할 수 없다. 대신 씬 파일이 캐시보다 나중에
-    저장됐는지를 함께 알려 준다 - 양쪽 다 파일 시각이라 비교가 성립한다.
+    Node `modificationTime()` is not used (it runs ahead of wall-clock time and cannot be
+    compared with file mtimes). Instead the result also says whether the scene file was
+    saved after the cache - both are file times, so the comparison is valid.
+
+    State values: none / partial / stale / present (no input wired, staleness unknown) / up_to_date.
 
     Args:
-        path: 캐시 노드 경로.
+        path: Cache node path.
     """
     node = _require(path)
     if not _is_cache(node):
         raise ValueError(
-            f"{path} 는 캐시 노드가 아닙니다 ({node.type().name()}). "
-            f"list_caches 로 씬의 캐시 노드를 찾으세요."
+            f"{path} is not a cache node ({node.type().name()}). "
+            f"Find the scene's cache nodes with list_caches."
         )
 
     trange = node.parm("trange")
@@ -434,24 +435,24 @@ def cache_status(path: str) -> dict[str, Any]:
         result["scene_saved_after_cache"] = hip_modified > newest
 
     if not written:
-        result["state"] = "없음"
-        result["advice"] = "write_cache 로 구우세요."
+        result["state"] = "none"
+        result["advice"] = "Bake it with write_cache."
     elif len(written) < len(files):
-        result["state"] = "일부만"
-        result["advice"] = "빠진 프레임이 있습니다. write_cache 로 다시 구우세요."
+        result["state"] = "partial"
+        result["advice"] = "Some frames are missing. Re-bake with write_cache."
     elif stale:
-        result["state"] = "낡음"
+        result["state"] = "stale"
         result["advice"] = (
-            f"{result['input']} 가 캐시를 구운 뒤로 달라졌습니다. "
-            f"write_cache 로 다시 구우세요."
+            f"{result['input']} changed after the cache was baked. "
+            f"Re-bake with write_cache."
         )
     elif source is None:
-        result["state"] = "있음"
+        result["state"] = "present"
         result["advice"] = (
-            "입력이 연결돼 있지 않아 낡았는지 판단할 수 없습니다. 파일은 있습니다."
+            "No input is connected, so staleness cannot be judged. The files exist."
         )
     else:
-        result["state"] = "최신"
+        result["state"] = "up_to_date"
     return result
 
 
@@ -459,20 +460,19 @@ def cache_status(path: str) -> dict[str, Any]:
 def clear_cache(
     path: str | None = None, memory: bool = True, delete_files: bool = False
 ) -> dict[str, Any]:
-    """캐시를 비운다. 메모리와 디스크는 따로 다룬다.
+    """Clear caches. Memory and disk are handled separately.
 
-    **메모리 캐시**(`memory=True`)는 Houdini 가 쿡 결과를 들고 있는 것이다.
-    비워도 다시 쿡하면 되므로 안전하다. 메모리가 모자랄 때 쓴다.
+    The **memory cache** (`memory=True`) holds Houdini's cook results. Clearing it is safe
+    because it just re-cooks; use it when memory runs low.
 
-    **디스크 파일**(`delete_files=True`)은 되돌릴 수 없다. Undo 로 돌아오지
-    않고 휴지통에도 가지 않는다. 그래서 기본값이 False 이고, 지우려면 직접
-    켜야 한다. 이때는 path 로 어느 캐시인지도 지정해야 한다 - 씬 전체의 캐시
-    파일을 한 번에 지우는 길은 일부러 두지 않았다.
+    **Disk files** (`delete_files=True`) cannot be undone: no Undo, no recycle bin. So it
+    defaults to False and must be enabled explicitly, together with a path naming the
+    cache. There is deliberately no way to delete every cache file in the scene at once.
 
     Args:
-        path: 디스크 파일을 지울 캐시 노드 경로. delete_files 와 함께 쓴다.
-        memory: Houdini 의 메모리 캐시를 비운다.
-        delete_files: path 가 가리키는 캐시의 디스크 파일을 **영구히 지운다**.
+        path: Cache node whose disk files to delete. Used together with delete_files.
+        memory: Clear Houdini's memory cache.
+        delete_files: **Permanently delete** the disk files of the cache that path points to.
     """
     result: dict[str, Any] = {}
 
@@ -488,20 +488,20 @@ def clear_cache(
     if not delete_files:
         if path:
             result["note"] = (
-                f"{path} 의 디스크 파일은 지우지 않았습니다. 지우려면 "
-                f"delete_files=True 를 주세요 - 되돌릴 수 없습니다."
+                f"Disk files of {path} were not deleted. To delete them pass "
+                f"delete_files=True - this cannot be undone."
             )
         return result
 
     if not path:
         raise ValueError(
-            "delete_files=True 에는 path 가 필요합니다. 어느 캐시의 파일을 지울지 "
-            "지정하세요. 씬 전체의 캐시 파일을 한 번에 지우는 길은 없습니다."
+            "delete_files=True requires path. Name the cache whose files to delete; "
+            "there is no way to delete every cache file in the scene at once."
         )
 
     node = _require(path)
     if not _is_cache(node):
-        raise ValueError(f"{path} 는 캐시 노드가 아닙니다 ({node.type().name()}).")
+        raise ValueError(f"{path} is not a cache node ({node.type().name()}). Find caches with list_caches.")
 
     trange = node.parm("trange")
     if trange is not None and trange.evalAsString() == "normal":

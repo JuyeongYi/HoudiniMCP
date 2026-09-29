@@ -1,4 +1,4 @@
-"""OpenCL SOP 커널의 컴파일·바인딩 문제를 읽는다.
+"""Diagnose OpenCL SOP kernels: compile errors and binding problems.
 
 groom 팩의 설계(무거운 계산은 VEX/OpenCL 로)가 이 팩에 두라고 한 자리다. VEX
 컴파일러(vcc)와 달리 OpenCL 커널은 노드를 쿡해야만 컴파일된다 - 별도 실행
@@ -77,11 +77,11 @@ MAX_ENTRIES = 32
 def _require_opencl(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     if node.type().name() != NODE_TYPE:
         raise ValueError(
-            f"{path} 는 OpenCL SOP 가 아닙니다(타입 {node.type().name()}). "
-            f"diagnose_opencl 은 opencl 노드만 봅니다."
+            f"{path} is not an OpenCL SOP (type {node.type().name()}). "
+            f"diagnose_opencl only accepts opencl nodes."
         )
     return node
 
@@ -206,22 +206,22 @@ def _binding_multiparm(node: hou.Node) -> list[dict[str, Any]]:
 
 @tool()
 def diagnose_opencl(path: str, input_path: str | None = None) -> dict[str, Any]:
-    """OpenCL SOP 커널을 쿡해서 컴파일 에러·바인딩 문제를 읽는다.
+    """Cook an OpenCL SOP and report kernel compile errors and binding problems.
 
-    노드를 실제로 쿡해야 한다 - VEX 의 vcc 와 달리 OpenCL 은 씬 밖에서 검증할
-    독립 실행 파일이 없다. 코드 자체가 맞아도 흔히 막히는 두 가지를 먼저
-    짚는다: Bindings 멀티파라미터의 기본 빈 항목(지우지 않으면
-    `Binding named '' has invalid name.`), 그리고 `kernelname` 파라미터가
-    커널 함수 이름과 다른 경우(`CL_INVALID_KERNEL_NAME`).
+    Cooks the node for real (unlike VEX, OpenCL has no standalone compiler, so
+    there is no scene-free check). Flags two common blockers first even when the
+    code is correct: the default empty entry in the Bindings multiparm
+    (`Binding named '' has invalid name.`) and a `kernelname` parm that differs
+    from the kernel function name (`CL_INVALID_KERNEL_NAME`).
 
-    `#bind` pragma(@-바인딩 스니펫 모드)를 읽어 무엇을 바인딩하려 했는지도
-    보여준다. input_path 를 주면 point/prim/vertex/detail 바인딩의 어트리뷰트
-    이름이 그 노드에 실제로 있는지 대조한다.
+    Also lists the `#bind` pragmas (@-binding snippet mode). With input_path,
+    checks that point/prim/vertex/detail bound attributes exist on that node.
 
     Args:
-        path: OpenCL SOP 노드 경로.
-        input_path: 바인딩 어트리뷰트를 대조할 입력 노드 경로. 보통 그 커널의
-            해당 `input=` 인덱스 노드다. 생략하면 대조 없이 pragma 목록만 준다.
+        path: OpenCL SOP node path.
+        input_path: Input node path to check bound attributes against, usually
+            the node feeding the kernel's `input=` index. Omit to list pragmas
+            without checking.
     """
     node = _require_opencl(path)
 
@@ -254,8 +254,8 @@ def diagnose_opencl(path: str, input_path: str | None = None) -> dict[str, Any]:
 
     if not code.strip():
         report["warning"] = (
-            "커널 코드가 비어 있습니다. usecode 가 켜져 있으면 kernelcode 를, "
-            "꺼져 있으면 kernelfile 을 확인하세요."
+            "Kernel code is empty. Check kernelcode if usecode is on, "
+            "kernelfile if it is off."
         )
 
     binds = _parse_binds(code) if at_binding else []
@@ -268,7 +268,7 @@ def diagnose_opencl(path: str, input_path: str | None = None) -> dict[str, Any]:
     if input_path:
         upstream = hou.node(input_path)
         if upstream is None:
-            raise ValueError(f"그런 노드가 없습니다: {input_path}")
+            raise ValueError(f"No such node: {input_path}")
         attribs = geometry_attribs(upstream)
         report["input"] = {"path": upstream.path(), "comment": upstream.comment()}
         if attribs:
@@ -330,8 +330,8 @@ def _diagnosis(
     if any("invalid name" in e.lower() for e in errors) and empty_bindings:
         indices = ", ".join(str(e["index"]) for e in empty_bindings)
         return (
-            f"Bindings 멀티파라미터의 빈 항목({indices}번)이 원인입니다. "
-            f"bindings 파라미터를 0 으로 줄이거나 그 항목의 이름을 채우세요."
+            f"Cause: empty entry(ies) in the Bindings multiparm (#{indices}). "
+            f"Set the bindings parm to 0 or fill in the entry names."
         )
     if any("invalid_kernel_name" in e.lower().replace(" ", "_") for e in errors) or any(
         "clCreateKernel" in e for e in errors
@@ -339,11 +339,11 @@ def _diagnosis(
         found = f"kernel void {kernel_name}" in code or f"kernel {kernel_name}" in code
         if use_code and at_binding and not found:
             return (
-                f"kernelname 파라미터({kernel_name!r})가 커널 코드 안의 함수 이름과 "
-                f"다릅니다. 커널 함수를 `kernel void {kernel_name}(...)` 로 짓거나 "
-                f"kernelname 을 코드의 함수 이름으로 맞추세요."
+                f"The kernelname parm ({kernel_name!r}) differs from the function name in the kernel code. "
+                f"Name the function `kernel void {kernel_name}(...)` or set "
+                f"kernelname to the function name in the code."
             )
-        return "OpenCL 이 커널을 찾지 못했습니다(CL_INVALID_KERNEL_NAME). kernelname 과 커널 함수 이름을 맞추세요."
+        return "OpenCL could not find the kernel (CL_INVALID_KERNEL_NAME). Make kernelname match the kernel function name."
     # "Invalid attribute" 에러(실측: bindings=0 인데 #bind 가 입력에 없는
     # 어트리뷰트를 가리킬 때)는 unresolved_binds 가 이미 어떤 바인딩·
     # 어트리뷰트인지 정확히 짚고 있으므로, 아래 일반 에러 폴백보다 먼저 이
@@ -351,8 +351,8 @@ def _diagnosis(
     if report.get("unresolved_binds") and any("invalid attribute" in e.lower() for e in errors):
         names = ", ".join(b["attribute"] for b in report["unresolved_binds"])
         return (
-            f"바인딩한 어트리뷰트가 입력에 없습니다: {names}. OpenCL 은 없는 "
-            f"어트리뷰트를 바인딩하지 못합니다 - 앞 wrangle 로 만들어 두세요."
+            f"Bound attributes missing from the input: {names}. OpenCL cannot bind "
+            f"attributes that do not exist - create them with an upstream wrangle."
         )
     # 컴파일 에러는 node.errors() 한 항목에 여러 개가 뭉쳐 온다 - 개수는
     # 파싱한 진단으로 세고, 첫 에러는 kernelcode 줄 번호로 짚는다.
@@ -361,19 +361,19 @@ def _diagnosis(
     ]
     if compile_errors:
         first = compile_errors[0]
-        where = f"{first['line']}번째 줄" if "line" in first else f"생성 코드 {first['generated_line']}번째 줄"
+        where = f"line {first['line']}" if "line" in first else f"generated code line {first['generated_line']}"
         return (
-            f"컴파일 에러 {len(compile_errors)}개. 첫 에러: {report.get('source', 'kernelcode')} {where}"
-            f"({first['column']}열): {first['message']}"
+            f"{len(compile_errors)} compile error(s). First: {report.get('source', 'kernelcode')} {where}"
+            f" (column {first['column']}): {first['message']}"
         )
     if errors:
-        return f"에러 {len(errors)}개. 첫 에러: {errors[0]}"
+        return f"{len(errors)} error(s). First: {errors[0]}"
     if report.get("unresolved_binds"):
         names = ", ".join(b["attribute"] for b in report["unresolved_binds"])
         return (
-            f"바인딩한 어트리뷰트가 입력에 없습니다: {names}. OpenCL 은 없는 "
-            f"어트리뷰트를 바인딩하지 못합니다 - 앞 wrangle 로 만들어 두세요."
+            f"Bound attributes missing from the input: {names}. OpenCL cannot bind "
+            f"attributes that do not exist - create them with an upstream wrangle."
         )
     if report.get("warnings"):
-        return f"경고 {len(report['warnings'])}개: {report['warnings'][0]}"
-    return "쿡 에러 없습니다."
+        return f"{len(report['warnings'])} warning(s): {report['warnings'][0]}"
+    return "No cook errors."

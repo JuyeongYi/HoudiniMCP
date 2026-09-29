@@ -1,4 +1,4 @@
-"""폴리곤을 고치는 툴 — 베벨·익스트루드·브리지·리볼브·불리언.
+"""Tools that edit polygons: bevel, extrude, bridge, revolve, boolean.
 
 전부 같은 모양이다. 입력 지오메트리를 찍고(before), 노드를 만들어 잇고, 쿡해서
 결과를 찍어(after) 둘을 비교해 돌려준다. 모델이 "먹었는지"를 다시 묻지 않아도
@@ -36,9 +36,9 @@ from ._common import (
 from ._mesh import open_edge_count
 
 _EDGE_GROUP_HINT = (
-    "에지 그룹은 점 번호 쌍으로 씁니다: 'p0-1 p1-2' 또는 전체는 '*'. "
-    "프림 번호 범위('0-11')는 에지 그룹이 아닙니다. "
-    "list_groups 로 이미 있는 에지 그룹을 확인하거나 create_group 으로 먼저 만드세요."
+    "Edge groups are written as point-number pairs: 'p0-1 p1-2', or '*' for all. "
+    "A prim number range ('0-11') is not an edge group. "
+    "Check existing edge groups with list_groups, or create one first with create_group."
 )
 
 
@@ -56,23 +56,23 @@ def bevel(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """에지나 점을 깎는다(PolyBevel). 전후 포인트·프림 수를 비교해 돌려준다.
+    """Bevel edges or points (PolyBevel); returns before/after point and prim counts.
 
-    group_type="edge" 일 때 group 은 에지 패턴이다. 프림 번호 범위를 주면
-    쿡이 실패한다. 전체 에지는 "*" 다.
+    With group_type="edge", `group` is an edge pattern; a prim number range makes
+    the cook fail. All edges is "*".
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 깎는지. 필수. 영어로.
-            예: "Soften wall top edges, 0.05"
-        offset: 깎는 폭. 지오메트리 크기 대비 너무 크면 폴리곤이 뒤집힌다.
-        group: 대상 패턴. 에지는 "*" 또는 "p0-1 p1-2", 점/프림은 번호 범위.
+        path: Input SOP path.
+        comment: Required. What is beveled and why, in English.
+            E.g. "Soften wall top edges, 0.05"
+        offset: Bevel width. Too large relative to the geometry flips polygons.
+        group: Target pattern. Edges: "*" or "p0-1 p1-2"; points/prims: number range.
         group_type: edge / point / prim / guess.
-        divisions: 필렛 분할 수. 1 이면 챔퍼처럼 각지고, 키우면 둥글어진다.
+        divisions: Fillet divisions. 1 is angular like a chamfer; higher is rounder.
         shape: round / chamfer / crease / solid / none.
-        name: 노드 이름. 역할이 드러나게. 예: bevel_wall_top
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        name: Node name that shows its role, e.g. bevel_wall_top
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -109,26 +109,27 @@ def extrude_faces(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """면을 밀어낸다(PolyExtrude). 인셋만 하려면 distance=0, inset>0 을 준다.
+    """Extrude faces (PolyExtrude). For an inset only, pass distance=0 and inset>0.
 
-    인셋 전용 노드는 22.0 에 없다. PolyExtrude 의 inset 파라미터가 그 일을
-    하므로 툴을 따로 두지 않았다.
+    There is no separate inset node in 22.0; the inset parameter of PolyExtrude
+    does that job.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 무엇을 왜 밀어내는지. 필수. 영어로.
-            예: "Extrude merlon tops 0.4 up"
-        distance: 밀어내는 거리. 음수면 안쪽으로 판다.
-        inset: 밀어낸 면을 안쪽으로 줄이는 양. 양수면 좁아진다.
-        group: 대상 프림 패턴. 비우면 전부.
-        divisions: 옆면 분할 수.
-        split_type: elements(면 하나씩) / components(붙은 덩어리째).
-        output_front: 밀어낸 앞면을 남길지.
-        output_side: 옆면을 만들지.
-        output_back: 원래 자리의 뒷면을 남길지. 속을 파낼 때 켠다.
-        name: 노드 이름. 역할이 드러나게. 예: extrude_merlon_tops
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path.
+        comment: Required. What is extruded and why, in English.
+            E.g. "Extrude merlon tops 0.4 up"
+        distance: Extrusion distance. Negative digs inward.
+        inset: Amount the extruded face shrinks inward. Positive narrows it.
+        group: Target prim pattern. Empty means all.
+        divisions: Side divisions.
+        split_type: elements (face by face) / components (connected pieces together).
+        output_front: Keep the extruded front faces.
+        output_side: Create the side faces.
+        output_back: Keep the back faces at the original position. Turn on when
+            hollowing out.
+        name: Node name that shows its role, e.g. extrude_merlon_tops
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -158,18 +159,18 @@ def bridge_edges(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """두 에지 루프 사이에 면을 만든다(PolyBridge).
+    """Create faces between two edge loops (PolyBridge).
 
     Args:
-        path: 입력 SOP 경로. 양쪽 루프가 모두 이 지오메트리에 있어야 한다.
-        comment: 무엇을 잇는지. 필수. 영어로.
-        source_group: 시작 루프의 에지/프림 그룹 이름 또는 패턴.
-        destination_group: 끝 루프의 에지/프림 그룹 이름 또는 패턴.
-        divisions: 잇는 구간의 분할 수.
-        keep_input: 원래 지오메트리를 함께 남길지.
-        name: 노드 이름. 역할이 드러나게. 예: bridge_tower_to_wall
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: Input SOP path. Both loops must be in this geometry.
+        comment: Required. What is bridged, in English.
+        source_group: Edge/prim group name or pattern of the start loop.
+        destination_group: Edge/prim group name or pattern of the end loop.
+        divisions: Divisions across the bridge.
+        keep_input: Keep the original geometry as well.
+        name: Node name that shows its role, e.g. bridge_tower_to_wall
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
@@ -202,30 +203,30 @@ def revolve_profile(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """프로파일 커브를 축 둘레로 돌려 회전체를 만든다(선반/lathe).
+    """Revolve a profile curve around an axis to make a surface of revolution (lathe).
 
-    lathe 라는 노드는 22.0 에 없다. Revolve SOP 이 그 일을 한다.
+    There is no lathe node in 22.0; the Revolve SOP does that job.
 
     Args:
-        path: 프로파일 커브를 내보내는 SOP 경로.
-        comment: 무엇을 만드는지. 필수. 영어로.
-            예: "Revolve tower profile into cone roof"
-        axis: 회전축 방향 (x,y,z). 기본 (0,1,0) — Y축.
-        origin: 축이 지나는 점 (x,y,z). 기본 원점.
-        divisions: 둘레 분할 수. 클수록 매끄럽다.
-        begin_angle: 시작 각도(도). 부분 회전체를 만들 때.
-        end_angle: 끝 각도(도). 360 이면 한 바퀴.
-        cap: 부분 회전체의 끝을 막을지.
-        name: 노드 이름. 역할이 드러나게. 예: revolve_tower_roof
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        path: SOP path that outputs the profile curve.
+        comment: Required. What is made, in English.
+            E.g. "Revolve tower profile into cone roof"
+        axis: Axis direction (x,y,z). Default (0,1,0), the Y axis.
+        origin: Point the axis passes through (x,y,z). Default the origin.
+        divisions: Divisions around the circumference. Higher is smoother.
+        begin_angle: Start angle in degrees, for partial revolves.
+        end_angle: End angle in degrees. 360 is a full turn.
+        cap: Whether to close the ends of a partial revolve.
+        name: Node name that shows its role, e.g. revolve_tower_roof
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     source, geo = geometry_at(path)
     before = snapshot(geo)
     if geo.pointCount() < 2:
         raise ValueError(
-            f"{path} 의 포인트가 {geo.pointCount()}개뿐이라 회전시킬 프로파일이 "
-            f"없습니다. create_curve 로 프로파일 커브를 먼저 만드세요."
+            f"{path} has only {geo.pointCount()} point(s), so there is no profile to "
+            f"revolve. Create a profile curve first with create_curve."
         )
 
     ax, ay, az = vec3(axis, (0.0, 1.0, 0.0))
@@ -269,33 +270,33 @@ def boolean_op(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """두 메시로 불리언 연산을 한다(Boolean SOP).
+    """Boolean operation on two meshes (Boolean SOP).
 
-    쿡하기 전에 양쪽이 닫힌 메시인지 확인해서 돌려준다. 열린 메시에
-    solid 연산을 걸면 결과가 조용히 이상해지는데, 기존 구현들은 그걸 알려주지
-    않는다. 열려 있으면 여기서 열린 에지 개수를 리포트에 함께 담는다.
-    구멍을 메운 뒤에는 mesh_report 로 열린 에지가 0 이 됐는지 확인하고 다시 부른다.
+    Before cooking, checks whether both inputs are closed meshes. A solid operation
+    on an open mesh silently gives wrong results, so the open edge counts are put
+    in the report (`inputs`, `notes`). After filling holes, confirm open_edges is 0
+    with mesh_report and call again.
 
     Args:
-        path_a: A 입력 SOP 경로.
-        path_b: B 입력 SOP 경로.
-        comment: 무엇을 왜 자르는지. 필수. 영어로.
-            예: "Cut window openings out of wall body"
+        path_a: SOP path of input A.
+        path_b: SOP path of input B.
+        comment: Required. What is cut and why, in English.
+            E.g. "Cut window openings out of wall body"
         operation: union / intersect / subtract / shatter / seam.
-        subtract_order: operation="subtract" 일 때 aminusb / bminusa / both.
-        a_is_solid: A 를 속이 찬 입체로 볼지. False 면 표면으로 본다.
-        b_is_solid: B 를 속이 찬 입체로 볼지.
-        name: 노드 이름. 역할이 드러나게. 예: cut_windows
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        subtract_order: For operation="subtract": aminusb / bminusa / both.
+        a_is_solid: Treat A as a filled solid. False treats it as a surface.
+        b_is_solid: Treat B as a filled solid.
+        name: Node name that shows its role, e.g. cut_windows
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     node_a, geo_a = _side(path_a, "path_a")
     node_b, geo_b = _side(path_b, "path_b")
     if not same_network(node_a, node_b):
         raise ValueError(
-            f"path_a 와 path_b 가 서로 다른 네트워크에 있습니다: "
+            f"path_a and path_b are in different networks: "
             f"{node_a.parent().path()} vs {node_b.parent().path()}. "
-            f"같은 네트워크 안의 SOP 두 개를 주세요."
+            f"Pass two SOPs in the same network."
         )
 
     open_a, open_b = open_edge_count(geo_a), open_edge_count(geo_b)
@@ -317,17 +318,17 @@ def boolean_op(
     notes = []
     if a_is_solid and open_a:
         notes.append(
-            f"A({node_a.path()}) 에 열린 에지가 {open_a}개 있어 닫힌 입체가 아닙니다. "
-            f"a_is_solid=False 로 표면 연산을 하거나 구멍을 먼저 메우세요"
-            f"(create_node 로 polyfill). 메운 뒤 mesh_report({node_a.path()}) 로 "
-            f"open_edges 가 0 인지 확인하세요."
+            f"A ({node_a.path()}) has {open_a} open edge(s), so it is not a closed solid. "
+            f"Use a_is_solid=False for a surface operation, or fill the holes first "
+            f"(polyfill via create_node). Then check with mesh_report({node_a.path()}) "
+            f"that open_edges is 0."
         )
     if b_is_solid and open_b:
         notes.append(
-            f"B({node_b.path()}) 에 열린 에지가 {open_b}개 있어 닫힌 입체가 아닙니다. "
-            f"b_is_solid=False 로 표면 연산을 하거나 구멍을 먼저 메우세요"
-            f"(create_node 로 polyfill). 메운 뒤 mesh_report({node_b.path()}) 로 "
-            f"open_edges 가 0 인지 확인하세요."
+            f"B ({node_b.path()}) has {open_b} open edge(s), so it is not a closed solid. "
+            f"Use b_is_solid=False for a surface operation, or fill the holes first "
+            f"(polyfill via create_node). Then check with mesh_report({node_b.path()}) "
+            f"that open_edges is 0."
         )
     if notes:
         result["notes"] = notes

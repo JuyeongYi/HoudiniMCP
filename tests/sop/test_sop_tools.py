@@ -243,9 +243,9 @@ class SopToolsTest(unittest.TestCase):
         self.assertEqual(self.result["rollback"],
                          {"children_same": True, "display_same": True})
         self.assertIn("round", self.result["bad_shape_message"])
-        self.assertIn("지웠고", self.result["bad_shape_message"])
+        self.assertIn("were removed", self.result["bad_shape_message"])
         # vector4 값 개수는 노드를 만들기 전에 거른다.
-        self.assertIn("4개", self.result["bad_vector4_message"])
+        self.assertIn("needs 4 value", self.result["bad_vector4_message"])
 
     def test_delete_geometry_takes_singular_group_type(self) -> None:
         self.assertEqual(self.result["delete"], 5)
@@ -326,7 +326,7 @@ class SopToolsTest(unittest.TestCase):
 
     def test_volume_info_checks_range(self) -> None:
         message = self.result["volume_range_message"]
-        self.assertIn("범위", message)
+        self.assertIn("out of range", message)
         self.assertIn("prim_number", message)
 
 

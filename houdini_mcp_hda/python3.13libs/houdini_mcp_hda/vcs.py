@@ -1,4 +1,4 @@
-"""HDA 를 Git 이 다룰 수 있는 디렉토리로 펼치고 다시 접는다.
+"""Expand an HDA into a Git-friendly directory and collapse it back.
 
 바이너리 `.hda` 한 덩어리는 diff 가 안 되고, 두 사람이 같은 에셋을 고치면 머지가
 불가능하다. `hou.hda.expandToDirectory` 는 정의마다 디렉토리를, 섹션마다 파일을
@@ -96,34 +96,37 @@ def _tree(root: Path) -> dict[str, Any]:
 def expand_hda(
     file_path: str, directory: str, uncompress_contents: bool = True
 ) -> dict[str, Any]:
-    """.hda 파일을 디렉토리로 펼친다. Git 에 올릴 수 있는 모양으로.
+    """Expand an .hda file into a directory in a Git-friendly shape.
 
-    정의마다 디렉토리가 생기고 섹션마다 파일이 생긴다. `Sections.list` 가 파일
-    이름과 섹션 이름을 잇는다. 이 디렉토리를 커밋하면 리뷰에서 파라미터 변경이
-    보인다.
+    Each definition becomes a directory and each section a file; `Sections.list`
+    maps file names to section names. Committing the directory makes parameter
+    changes visible in review.
 
-    `uncompress_contents` 가 켜져 있으면 펼치기 전에 정의를 압축 없이 다시
-    저장한다. 그래야 노드 그래프가 든 `Contents` 가 gzip 덩어리 대신 읽히는
-    아스키가 된다. 이때 .hda 파일의 옵션이 바뀌고 파일 크기가 늘어난다 — 그것이
-    버전 관리의 대가다.
+    With `uncompress_contents` on, the definition is re-saved uncompressed before
+    expanding so that `Contents` (the node graph) becomes readable ASCII instead
+    of a gzip blob. This changes the .hda options and grows the file, the price
+    of version control.
 
-    결과의 파일마다 `kind` 가 붙는다. `text` 는 Git 이 그대로 diff 하고
-    (인터페이스를 담은 DialogScript 와 콜백 스크립트가 여기 속한다), `framed` 는
-    아스키지만 NUL 이 섞여 Git 이 바이너리로 보는 것이며(노드 그래프),
-    `binary` 는 읽히지 않는 것이다. `opaque` 가 비어 있으면 전부 눈으로 볼 수
-    있다.
+    Each file in the result has a `kind`: `text` is diffed by Git as is (the
+    DialogScript interface and callback scripts), `framed` is ASCII with NUL
+    bytes so Git treats it as binary (the node graph), `binary` is unreadable.
+    An empty `opaque` means everything can be read.
 
     Args:
-        file_path: 펼칠 .hda 파일 경로.
-        directory: 펼쳐 넣을 디렉토리. 없으면 만든다.
-        uncompress_contents: True 면 먼저 압축을 풀어 저장한다.
+        file_path: .hda file to expand.
+        directory: Directory to expand into; created if missing.
+        uncompress_contents: If True, save uncompressed first.
+
+    Returns:
+        File, directory, uncompressed types, per-file list with kinds, diffable
+        ratio, opaque files and an optional note.
     """
     source = require_hda_file(file_path)
     paths.require_resolved(directory)
     target = paths.to_path(directory)
     if target.exists() and not target.is_dir():
         raise ValueError(
-            f"{target} 는 디렉토리가 아니라 파일입니다. 다른 경로를 주세요."
+            f"{target} is a file, not a directory. Pass another path."
         )
 
     uncompressed: list[str] = []
@@ -136,8 +139,8 @@ def expand_hda(
                     {
                         "type_name": definition.nodeTypeName(),
                         "why": (
-                            "설치돼 있지 않습니다. install_hda 로 먼저 설치하면 "
-                            "압축을 풀 수 있습니다."
+                            "Not installed. Install it first with install_hda "
+                            "to allow uncompressing."
                         ),
                     }
                 )
@@ -154,8 +157,8 @@ def expand_hda(
         hou.hda.expandToDirectory(str(source), str(target))
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{source} 를 {target} 로 펼치지 못했습니다: {exc} "
-            f"디렉토리가 쓰기 가능한지 확인하세요."
+            f"Could not expand {source} into {target}: {exc} "
+            f"Check that the directory is writable."
         ) from exc
 
     tree = _tree(target)
@@ -169,16 +172,16 @@ def expand_hda(
         result["not_uncompressed"] = skipped
     if tree["opaque"]:
         result["note"] = (
-            f"읽히지 않는 파일이 남았습니다: {', '.join(tree['opaque'])}. "
-            f"uncompress_contents 를 켜고 다시 부르거나, 그 정의를 install_hda 로 "
-            f"설치한 뒤 다시 부르세요."
+            f"Unreadable files remain: {', '.join(tree['opaque'])}. "
+            f"Call again with uncompress_contents on, or install that definition "
+            f"with install_hda first and call again."
         )
     elif tree["bytes_by_kind"]["framed"]:
         result["note"] = (
-            "노드 그래프(Contents)는 아스키지만 NUL 로 블록을 나눠 Git 이 "
-            "바이너리로 봅니다. .gitattributes 에 `* -text diff` 를 주거나 "
-            "`git diff --text` 로 보면 읽힙니다. 파라미터 인터페이스와 콜백 "
-            "스크립트는 그대로 diff 됩니다."
+            "The node graph (Contents) is ASCII but split into blocks by NUL, so Git "
+            "treats it as binary. Set `* -text diff` in .gitattributes or use "
+            "`git diff --text` to read it. The parameter interface and callback "
+            "scripts diff normally."
         )
     return result
 
@@ -188,19 +191,20 @@ def expand_hda(
 def collapse_hda(
     directory: str, file_path: str, install: bool = True
 ) -> dict[str, Any]:
-    """펼쳐 둔 디렉토리를 다시 .hda 파일로 접는다.
+    """Collapse an expanded directory back into an .hda file.
 
-    `expand_hda` 의 역이다. Git 에서 받은 디렉토리를 Houdini 가 읽을 수 있는
-    파일로 되돌린다. 접은 뒤 `install=True` 면 이 세션에 설치하므로 바로 쓸 수
-    있다.
-
-    접은 결과에 어떤 정의가 들어 있는지 돌려주므로, 왕복에서 빠진 것이 있으면
-    바로 보인다.
+    The inverse of `expand_hda`: turns a directory from Git back into a file
+    Houdini can read. With `install=True` the result is installed into this
+    session and usable at once. The definitions found in the result are
+    returned, so anything lost in the round trip is visible.
 
     Args:
-        directory: `expand_hda` 가 만든 디렉토리.
-        file_path: 만들 .hda 파일 경로. 이미 있으면 덮어쓴다.
-        install: True 면 접은 뒤 이 세션에 설치한다.
+        directory: Directory created by `expand_hda`.
+        file_path: .hda file to create; overwritten if it exists.
+        install: If True, install into this session after collapsing.
+
+    Returns:
+        Directory, file, size, installed flag and the definitions with their sections.
     """
     source = require_directory(directory)
     target = require_hda_file(file_path, must_exist=False)
@@ -210,8 +214,8 @@ def collapse_hda(
         hou.hda.collapseFromDirectory(str(target), str(source))
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{source} 를 {target} 로 접지 못했습니다: {exc} "
-            f"expand_hda 가 만든 디렉토리인지 확인하세요(Sections.list 가 있어야 합니다)."
+            f"Could not collapse {source} into {target}: {exc} "
+            f"Check that it is a directory made by expand_hda (it needs a Sections.list)."
         ) from exc
 
     definitions = hou.hda.definitionsInFile(str(target))
@@ -234,5 +238,5 @@ def collapse_hda(
             }
             for definition in definitions
         ],
-        "next": "validate_hda 로 실제 인스턴스를 놓아 왕복이 온전한지 확인하세요.",
+        "next": "Place a real instance with validate_hda to check the round trip is intact.",
     }

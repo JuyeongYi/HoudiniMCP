@@ -169,7 +169,7 @@ class VexToolsTest(unittest.TestCase):
 
     def test_create_wrangle_rejects_broken_code_without_creating_node(self) -> None:
         message = self.result["reject_message"]
-        self.assertIn("1행", message)
+        self.assertIn("line 1", message)
         self.assertTrue(self.result["broken_wrangle_absent"])
 
     def test_create_wrangle_requires_comment(self) -> None:
@@ -224,7 +224,7 @@ class VexToolsTest(unittest.TestCase):
         self.assertEqual(invalid[0]["expected_size"], 3)
 
     def test_diagnose_wrangle_reports_clean_summary(self) -> None:
-        self.assertIn("문제 없습니다", self.result["diagnose_summary"])
+        self.assertIn("No problems", self.result["diagnose_summary"])
 
     def test_list_wrangles_finds_the_created_wrangle(self) -> None:
         self.assertGreaterEqual(self.result["list_wrangles_count"], 1)
@@ -262,8 +262,8 @@ class VexToolsTest(unittest.TestCase):
         lines = [d.get("line") for d in report["kernel_diagnostics"]]
         self.assertEqual(lines, [5, 6, 7, 8])
         self.assertEqual(report["kernel_diagnostics"][3]["source"].strip(), "@P.set(qq);")
-        self.assertIn("컴파일 에러 4개", report["summary"])
-        self.assertIn("5번째 줄", report["summary"])
+        self.assertIn("4 compile error(s)", report["summary"])
+        self.assertIn("line 5", report["summary"])
 
     def test_diagnose_opencl_prioritizes_unresolved_bind_hint(self) -> None:
         """minor #4: 'Invalid attribute' 에러가 나면 summary 가 unresolved_binds
@@ -273,7 +273,7 @@ class VexToolsTest(unittest.TestCase):
         unresolved = report.get("unresolved_binds")
         self.assertTrue(unresolved)
         self.assertEqual(unresolved[0]["attribute"], "missing")
-        self.assertIn("바인딩한 어트리뷰트가 입력에 없습니다", report["summary"])
+        self.assertIn("Bound attributes missing from the input", report["summary"])
 
     def test_diagnose_opencl_unresolved_binds_respects_class(self) -> None:
         """minor #4: 클래스를 무시하고 아무 데서나 찾지 않는다 - P 는 점

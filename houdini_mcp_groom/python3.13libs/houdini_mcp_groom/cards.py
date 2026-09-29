@@ -1,4 +1,4 @@
-"""헤어 카드가 원본 스트랜드를 얼마나 덮는지 잰다.
+"""Measure how well hair cards cover the source strands.
 
 어떤 방법(Hair Card Generate, 헤어 카드 HDA, 손으로 만든 카드)으로 만든 카드든
 같은 수치로 비교한다. 스트랜드 샘플마다 카드 표면까지의 최근접 거리를 VEX
@@ -81,9 +81,9 @@ def _card_ids(cards: hou.Geometry, card_attrib: str | None) -> tuple[hou.Geometr
         if attrib is None or attrib.dataType() != hou.attribData.Int or attrib.size() != 1:
             available = [a.name() for a in cards.primAttribs() if a.dataType() == hou.attribData.Int]
             raise ValueError(
-                f"카드 메시에 int 프림 어트리뷰트 '{card_attrib}' 가 없습니다. "
-                f"있는 int 프림 어트리뷰트: {available or '없음'}. "
-                f"card_attrib 을 비우면 연결된 폴리곤 덩어리를 카드 하나로 봅니다."
+                f"The card mesh has no int prim attribute '{card_attrib}'. "
+                f"Existing int prim attributes: {available or 'none'}. "
+                f"Leave card_attrib empty to treat each connected polygon piece as one card."
             )
         return cards, card_attrib
     verb = hou.sopNodeTypeCategory().nodeVerb("connectivity")
@@ -102,30 +102,31 @@ def card_fit_report(
     card_attrib: str | None = None,
     skin_path: str | None = None,
 ) -> dict[str, Any]:
-    """헤어 카드 메시가 원본 스트랜드를 얼마나 덮는지(거리 통계·커버리지)를 잰다.
+    """Measure how well a hair-card mesh covers the source strands (distance statistics, coverage).
 
-    스트랜드 점마다 카드 표면까지의 최근접 거리를 VEX 로 재고, 거리 분포, 기준 거리
-    안에 드는 샘플·가닥 비율, 스트랜드를 하나도 받지 못한 카드, 평균 거리가 큰
-    카드를 돌려준다. 스킨을 주면 스킨 쪽을 보는(뒤집힌) 카드 수도 센다. 씬에 노드를
-    만들지 않는다. 카드 수를 바꿔 가며 같은 기준으로 비교할 때 쓴다.
+    For every strand point, the nearest distance to the card surface is measured in VEX.
+    Returns the distance distribution, the share of samples and strands within the
+    tolerance, cards that received no strand, and cards with a large mean distance. With
+    a skin, also counts flipped cards (facing the skin). No node is created in the scene.
+    Use it to compare different card counts on the same criteria.
 
     Args:
-        cards_path: 카드 폴리곤 메시를 내는 SOP 경로. 예: /obj/haircard/cards_out
-        strands_path: 원본 스트랜드(커브)를 내는 SOP 경로.
-        tolerance: 이 거리 안이면 덮였다고 본다(씬 단위). 생략하면 스트랜드
-            bbox 대각선의 1%.
-        card_attrib: 카드 번호가 든 int 프림 어트리뷰트. 생략하면 연결된 폴리곤
-            덩어리 하나를 카드 하나로 본다.
-        skin_path: 두상(스킨) 메시 SOP 경로. 주면 스킨 쪽을 향한 카드를 센다.
+        cards_path: Path of the SOP that outputs the card polygon mesh, e.g. /obj/haircard/cards_out.
+        strands_path: Path of the SOP that outputs the source strands (curves).
+        tolerance: Distance (scene units) within which a strand counts as covered.
+            Default: 1% of the strands bbox diagonal.
+        card_attrib: Int prim attribute holding the card number. Default: each connected
+            polygon piece is one card.
+        skin_path: Path of the head (skin) mesh SOP. If given, cards facing the skin are counted.
     """
     _, cards = geometry_at(cards_path)
     _, strands = geometry_at(strands_path)
     if cards.primCount() == 0:
-        raise ValueError(f"{cards_path} 에 카드 폴리곤이 없습니다. 카드 메시를 내는 노드를 주세요.")
+        raise ValueError(f"{cards_path} has no card polygons. Pass a node that outputs the card mesh.")
     if strands.pointCount() == 0:
-        raise ValueError(f"{strands_path} 에 스트랜드 점이 없습니다. 커브를 내는 노드를 주세요.")
+        raise ValueError(f"{strands_path} has no strand points. Pass a node that outputs curves.")
     if tolerance is not None and tolerance <= 0:
-        raise ValueError(f"tolerance 는 0 보다 커야 합니다: {tolerance}. 생략하면 bbox 의 1% 를 씁니다.")
+        raise ValueError(f"tolerance must be greater than 0: {tolerance}. Omit it to use 1% of the bbox diagonal.")
 
     cards, attrib = _card_ids(cards, card_attrib)
 
@@ -196,7 +197,7 @@ def card_fit_report(
     if skin_path is not None:
         _, skin = geometry_at(skin_path)
         if skin.primCount() == 0:
-            raise ValueError(f"{skin_path} 에 스킨 폴리곤이 없습니다. 두상 메시 SOP 을 주세요.")
+            raise ValueError(f"{skin_path} has no skin polygons. Pass the head mesh SOP.")
         flipped_prims = prim_ints(run_vex(_FLIP_VEX, [cards, skin], "prim"), "__hair_flip")
         # 카드의 폴리곤 과반이 스킨 쪽을 보면 그 카드를 뒤집혔다고 본다.
         flip_votes = numpy.bincount(card_index_of_prim, weights=flipped_prims, minlength=card_count)
@@ -211,12 +212,12 @@ def card_fit_report(
     hints: list[str] = []
     if result["sample_coverage"] < 0.9:
         hints.append(
-            "덮이지 않은 샘플이 10% 넘습니다. 카드 수를 늘리거나 폭 여유를 키우세요."
+            "More than 10% of samples are uncovered. Add more cards or widen them."
         )
     if unused.size:
-        hints.append("스트랜드를 받지 못한 카드가 있습니다. 카드 수가 과하거나 카드가 떠 있습니다.")
+        hints.append("Some cards received no strands: there are too many cards or they float away from the hair.")
     if result.get("flipped_cards", {}).get("count"):
-        hints.append("뒤집힌 카드는 Reverse SOP 으로 감기를 바꾸세요.")
+        hints.append("Flip the winding of flipped cards with a Reverse SOP.")
     if hints:
         result["hint"] = " ".join(hints)
     return result

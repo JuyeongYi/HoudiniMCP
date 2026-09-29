@@ -1,4 +1,4 @@
-"""Copernicus 결과를 디스크로 굽는다.
+"""Export Copernicus layers to disk through image ROPs and verify the written files.
 
     export_cop_layers  COP 노드의 출력 하나 이상을 `image` ROP 으로 파일에 쓰고, 다시 읽어 검증한다
 
@@ -75,11 +75,11 @@ def _enum_name(value: Any) -> str:
 def _cop_node(path: str) -> hou.CopNode:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     if not isinstance(node, hou.CopNode):
         raise ValueError(
-            f"{path} 는 Copernicus COP 노드가 아닙니다({node.type().category().name()}). "
-            f"copnet 안의 노드 경로를 주세요."
+            f"{path} is not a Copernicus COP node ({node.type().category().name()}). "
+            f"Pass the path of a node inside a copnet."
         )
     try:
         node.cook()
@@ -92,9 +92,9 @@ def _resolve_outputs(node: hou.CopNode, outputs: list[str]) -> list[tuple[int, s
     labels = list(node.outputLabels())
     if not labels:
         raise ValueError(
-            f"{node.path()} 에는 출력이 없습니다. file COP 은 경로를 걸어도 출력이 생기지 "
-            "않습니다 - `aovs` 멀티파라미터로 정해지므로 filename 을 건 뒤 `addaovs` "
-            "버튼을 누르세요. 그러면 파일의 레이어(예: C)가 출력으로 생깁니다."
+            f"{node.path()} has no outputs. A file COP gets outputs from its `aovs` "
+            "multiparm, not from the path alone: set filename, then press the `addaovs` "
+            "button so the file's layers (e.g. C) become outputs."
         )
     resolved: list[tuple[int, str]] = []
     for spec in outputs:
@@ -106,7 +106,7 @@ def _resolve_outputs(node: hou.CopNode, outputs: list[str]) -> list[tuple[int, s
             index = -1
         if not 0 <= index < len(labels):
             listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels))
-            raise ValueError(f"{node.path()} 에 '{spec}' 출력이 없습니다. 출력: {listed}")
+            raise ValueError(f"{node.path()} has no output '{spec}'. Outputs: {listed}")
         resolved.append((index, labels[index]))
     return resolved
 
@@ -124,25 +124,25 @@ def _type_info(node: hou.CopNode, index: int) -> str | None:
 def _raw_flag(
     color: str, type_info: str | None, data_type: str, extension: str
 ) -> tuple[bool, str, str | None]:
-    """(raw 여부, 이유, 경고). 규칙은 모듈 docstring "색 변환" 절."""
+    """(raw 여부, 이유, 경고). 규칙은 모듈 docstring "색 변환" 절. 이유·경고 문자열은 모델에게 간다."""
     if color == "raw":
         return True, 'override: color="raw"', None
     if color == "converted":
         return False, 'override: color="converted"', None
     if type_info == _COLOR_ENUM:
-        return False, f"auto: typeInfo={type_info} -> 색 데이터로 보고 변환", None
+        return False, f"auto: typeInfo={type_info} -> treated as color data, converted", None
     rgb_raw = data_type in _COLOR_DATA_TYPES and type_info == _RAW_ENUM
     if rgb_raw and extension in _DISPLAY_EXTS:
         return False, (
-            f"auto: {data_type}/typeInfo=Raw 를 표시용 포맷({extension})으로 씀 -> 색으로 보고 변환"
+            f"auto: {data_type}/typeInfo=Raw written to a display format ({extension}) -> treated as color, converted"
         ), None
     warning = None
     if rgb_raw:
         warning = (
-            f"{data_type} 출력(typeInfo=Raw)을 {extension or '(확장자 없음)'} 에 raw(선형)로 썼습니다. "
-            'albedo 같은 색 맵이면 color="converted" 로 다시 굽고, 노멀·마스크 같은 데이터면 그대로 두세요.'
+            f"{data_type} output (typeInfo=Raw) was written raw (linear) to {extension or '(no extension)'}. "
+            'If it is a color map such as albedo, export again with color="converted"; if it is data such as a normal or mask, leave it.'
         )
-    return True, f"auto: {data_type}/typeInfo={type_info or '읽지 못함'} -> raw 로 그대로 씀", warning
+    return True, f"auto: {data_type}/typeInfo={type_info or 'unreadable'} -> written raw", warning
 
 
 def _check_resolution(resolution: list[int] | None) -> None:
@@ -155,8 +155,8 @@ def _check_resolution(resolution: list[int] | None) -> None:
     )
     if not valid:
         raise ValueError(
-            f"resolution 은 1..{MAX_RESOLUTION} 사이 정수 두 개 [가로, 세로] 여야 합니다: {resolution}. "
-            "예: [2048, 2048]. 네트워크 기본 해상도를 쓰려면 생략하세요."
+            f"resolution must be two integers [width, height] in 1..{MAX_RESOLUTION}: {resolution}. "
+            "Example: [2048, 2048]. Omit it to use the network's default resolution."
         )
 
 
@@ -176,7 +176,7 @@ def _verify_file(rop: hou.RopNode, frame: float) -> dict[str, Any]:
         buf = oiio.ImageBuf(str(path))
         spec = buf.spec()
         if spec.width <= 0 or spec.height <= 0:
-            entry["read_error"] = buf.geterror() or "읽지 못했습니다"
+            entry["read_error"] = buf.geterror() or "could not read the file"
             return entry
         stats = oiio.ImageBufAlgo.computePixelStats(buf)
         entry.update({
@@ -202,40 +202,43 @@ def export_cop_layers(
     color: Literal["auto", "raw", "converted"] = "auto",
     resolution: list[int] | None = None,
 ) -> dict[str, Any]:
-    """COP 노드의 출력을 `image` ROP 으로 파일에 굽고, 다시 읽어 검증한다.
+    """Export COP node outputs to files through `image` ROPs, then read them back to verify.
 
-    출력마다 별도의 `image` ROP 을 만들거나(이미 있으면 재사용) 파일을 하나씩
-    낸다 - 한 ROP 에 여러 AOV 를 걸면 파일 이름 토큰이 없어 채널이 섞인 파일
-    하나로 합쳐진다(실측). 레이어 버퍼를 직접 쓰지 않고 ROP 을 눌러서 굽고,
-    구운 뒤 OpenImageIO 로 다시 읽어 해상도·채널·통계를 확인한다.
+    Creates (or reuses) one `image` ROP per output and writes one file each;
+    putting several AOVs on one ROP would merge channels into a single file
+    because there is no filename token for them. The ROP is pressed rather than
+    writing layer buffers directly, and the written files are re-read with
+    OpenImageIO to check resolution, channels and statistics.
 
     Args:
-        cop_path: 내보낼 COP 노드 경로. 예: "/img/tex/worley1"
-        outputs: 내보낼 출력들. 이름(`cop_layer_info` 나 base
-            `node_type_info(category="Cop", type_name=...)` 의 `ports` 로 확인)
-            이나 숫자 인덱스 문자열. 예: ["dist1", "2"]
-        file_pattern: 출력 파일 경로 원문($HIP 등 변수 가능). 출력이 둘 이상이면
-            "{output}" 자리표시자가 있어야 한다(출력 이름으로 채운다). 여러
-            프레임을 구우면 "$F4" 같은 프레임 토큰도 있어야 한다. 예:
-            "$HIP/tex/{output}.$F4.exr"
-        comment: 만들거나 재사용하는 각 ROP 에 달 코멘트. 왜 이 내보내기가
-            있는지 나중에 씬을 여는 사람이 알 수 있어야 한다.
-        frame_range: [start] / [start, end] / [start, end, step]. 생략하면
-            현재 프레임 한 장만 굽는다.
-        color: "auto"(기본), "raw"(전부 색 변환 없이), "converted"(전부 ROP 의
-            OCIO 변환). auto 규칙: typeInfo 가 Color 면 변환. RGB/RGBA 이고
-            typeInfo 가 Raw 면(constant·ramp 등 절차적 색은 대개 Raw 다)
-            png/jpg/tga/bmp 로 쓸 때만 변환하고 EXR 등에는 raw 로 쓰며 `color_warning` 을
-            준다. Mono/UV/ID 와 노멀·위치·SDF 같은 데이터는 raw. RGB 데이터 맵을
-            PNG 로 쓸 때는 color="raw" 를 명시한다.
-        resolution: [가로, 세로] 양의 정수(최대 16384). 주면 COP 네트워크 기본 해상도
-            대신 이 크기로 굽는다.
+        cop_path: COP node to export, e.g. "/img/tex/worley1".
+        outputs: Outputs to export, by name (see cop_layer_info or the `ports` of
+            node_type_info(category="Cop", type_name=...)) or as numeric index
+            strings, e.g. ["dist1", "2"].
+        file_pattern: Output file path as written (variables like $HIP allowed).
+            With two or more outputs it must contain the "{output}" placeholder
+            (filled with the output name). When exporting several frames it must
+            also contain a frame token such as "$F4".
+            Example: "$HIP/tex/{output}.$F4.exr".
+        comment: Comment for each ROP created or reused; say why this export
+            exists. Write it in English.
+        frame_range: [start], [start, end] or [start, end, step]. Omit to export
+            only the current frame.
+        color: "auto" (default), "raw" (no color conversion at all) or "converted"
+            (always the ROP's OCIO conversion). auto rules: typeInfo Color is
+            converted. RGB/RGBA with typeInfo Raw (procedural colors such as
+            constant/ramp are usually Raw) is converted only when writing
+            png/jpg/tga/bmp, and written raw to EXR etc. with a `color_warning`.
+            Mono/UV/ID and data such as normals, positions and SDF are raw. When
+            writing an RGB data map to PNG, pass color="raw" explicitly.
+        resolution: [width, height] positive integers (max 16384). If given, the
+            export uses this size instead of the network default.
     """
     node = _cop_node(cop_path)
     if not outputs:
         raise ValueError(
-            'outputs 가 비어 있습니다. node_type_info(category="Cop", type_name=...) 나 '
-            "cop_layer_info(path) 로 출력 이름을 먼저 확인하세요."
+            'outputs is empty. Check output names first with node_type_info(category="Cop", type_name=...) '
+            "or cop_layer_info(path)."
         )
     resolved = _resolve_outputs(node, outputs)
 
@@ -255,13 +258,13 @@ def export_cop_layers(
     per_output = "{output}" in file_pattern
     if not per_output and len(resolved) > 1:
         raise ValueError(
-            f'출력이 {len(resolved)}개인데 file_pattern 에 "{{output}}" 이 없습니다. '
-            f'출력마다 다른 파일이 되도록 예: "$HIP/tex/{{output}}.$F4.exr"'
+            f'There are {len(resolved)} outputs but file_pattern has no "{{output}}" placeholder. '
+            f'Use one so each output gets its own file, e.g. "$HIP/tex/{{output}}.$F4.exr"'
         )
     if multi_frame and not has_frame_token(file_pattern):
         raise ValueError(
-            f"frame_range 가 여러 프레임({start:g}-{end:g})인데 file_pattern 에 프레임 토큰이 "
-            f'없습니다. "$F4" 같은 것을 넣으세요. 안 그러면 마지막 프레임이 앞의 것을 덮어씁니다.'
+            f"frame_range covers several frames ({start:g}-{end:g}) but file_pattern has no frame token. "
+            f'Add one such as "$F4"; otherwise the last frame overwrites the earlier ones.'
         )
 
     node_name = sanitize_name(node.name())
@@ -301,7 +304,7 @@ def export_cop_layers(
         try:
             rop.render(verbose=False)
         except hou.OperationFailed as exc:
-            raise ValueError(f"{rop.path()} 내보내기가 실패했습니다: {exc}") from exc
+            raise ValueError(f"{rop.path()} export failed: {exc}") from exc
 
         w_start = window.get("start", window.get("frame"))
         w_end = window.get("end", window.get("frame"))

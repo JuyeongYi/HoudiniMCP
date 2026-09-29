@@ -1,4 +1,4 @@
-"""검증용 기본 조명 - 대상과 카메라에 맞춰 놓는 3점 조명 + 환경 돔.
+"""Verification light rig: 3-point lighting plus environment dome, placed relative to a target and camera.
 
 룩뎁·턴테이블·"일단 보이게" 확인용이다. 최종 조명 설계가 아니다. 방향은 고정
 각도가 아니라 **카메라가 대상을 보는 방위 기준**으로 정하고, 거리는 대상의 바운드
@@ -69,9 +69,9 @@ def _view_frame(stage, camera: str | None, center, up):
         prim = prim_at(stage, camera)
         if not prim.IsA(UsdGeom.Camera):
             raise ValueError(
-                f"{camera} 는 카메라가 아닙니다(타입 {prim.GetTypeName()}). "
-                f"find_prims(pattern='%type:Camera') 로 카메라를 찾거나 "
-                f"create_camera 로 만드세요."
+                f"{camera} is not a camera (type {prim.GetTypeName()}). "
+                f"Find cameras with find_prims(pattern='%type:Camera') or "
+                f"create one with create_camera."
             )
         eye = list(
             UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(0).ExtractTranslation()
@@ -107,25 +107,26 @@ def create_light_rig(
     dome_texture: str | None = None,
     dome_intensity: float = 0.3,
 ) -> dict[str, Any]:
-    """검증용 기본 조명 - 대상과 카메라 기준 3점 조명(key/fill/rim)과 환경 돔.
+    """Create a basic verification rig: 3-point lights (key/fill/rim) plus an environment dome, relative to a target and camera.
 
-    빠른 룩뎁·렌더 확인용 기본 조명이다. 최종 조명은 create_light 로 하나씩
-    만들고 set_light 로 다듬는다. 키는 카메라 오른쪽 위, 필은 왼쪽 약하게, 림은
-    대상 뒤에서 비춘다 - 각도는 카메라가 대상을 보는 방위에서 잰다. 카메라를
-    주지 않으면 정면(Y-up 이면 +Z)에서 본다고 둔다.
+    For quick look-dev and render checks, not final lighting; build final lighting one
+    light at a time with create_light and refine with set_light. Key is upper right of
+    the camera, fill is weaker on the left, rim is behind the target; angles are measured
+    from the camera's bearing to the target. Without a camera, the view is assumed to be
+    from the front (+Z for Y-up).
 
     Args:
-        lop: 입력이 될 LOP 노드 또는 네트워크 경로.
-        comment: 이 리그가 무엇을 비추는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        target: 비출 대상 프림 패턴. 예: "/world/hero", "/world/**". 생략하면
-            스테이지 전체 바운드.
-        camera: 방위의 기준이 될 카메라 프림 경로. 예: /cameras/shot_cam
-        root: 라이트를 담을 프림 경로. 예: /lights
-        key_intensity: 키 라이트 세기.
-        fill_intensity: 필 라이트 세기.
-        rim_intensity: 림 라이트 세기.
-        dome_texture: 환경 돔에 걸 HDRI 파일 경로. 없으면 균일한 색.
-        dome_intensity: 환경 돔 세기.
+        lop: Input LOP node or network path.
+        comment: What this rig lights. Stored as the node comment (English).
+        target: Prim pattern to light, e.g. "/world/hero", "/world/**". Omit to use the
+            whole stage bounds.
+        camera: Camera prim path that defines the bearing, e.g. /cameras/shot_cam.
+        root: Prim path that holds the lights, e.g. /lights.
+        key_intensity: Key light intensity.
+        fill_intensity: Fill light intensity.
+        rim_intensity: Rim light intensity.
+        dome_texture: HDRI file for the environment dome. Omit for a uniform color.
+        dome_intensity: Environment dome intensity.
     """
     _, source = resolve_target(lop)
     base = root.rstrip("/") or "/lights"
@@ -138,8 +139,8 @@ def create_light_rig(
     else:
         if target or camera:
             raise ValueError(
-                f"{lop} 에 스테이지가 없어 target / camera 를 찾을 수 없습니다. "
-                f"지오메트리가 있는 LOP 노드 경로를 주세요."
+                f"{lop} has no stage, so target / camera cannot be found. "
+                f"Pass the path of a LOP node that contains geometry."
             )
         stage, bound, up = None, None, [0.0, 1.0, 0.0]
 

@@ -1,4 +1,4 @@
-"""씬이 무엇에 의존하는지 — 목록·수집·경로 치환.
+"""Scene file dependencies: list (with portability check), collect into one directory, remap paths.
 
 **파라미터 문자열을 훑지 않는다.** `hou.fileReferences()` 를 쓴다. Houdini 는
 자기가 참조하는 파일을 이미 알고 있고, 식이 걸린 참조도 거기 들어 있다. 기존
@@ -178,24 +178,24 @@ def resolved_files(entry: dict[str, Any]) -> list[Path]:
 
 FIX_HINTS = {
     "missing": (
-        "파일이 없습니다. probe_file 로 경로가 제대로 풀리는지 보고, 옮겨진 것이면 "
-        "remap_paths 로 한 번에 고치세요."
+        "The file does not exist. Check with probe_file that the path resolves correctly; "
+        "if it was moved, fix all references at once with remap_paths."
     ),
     "absolute_path": (
-        "절대 경로가 박혀 있습니다. remap_paths(find='<프로젝트 디렉토리>', "
-        "replace='$HIP') 로 바꾸면 다른 기계에서도 풀립니다."
+        "A hard-coded absolute path. Replace it with remap_paths(find='<project dir>', "
+        "replace='$HIP') so it also resolves on other machines."
     ),
     "outside_hip": (
-        "$HIP 밖을 참조합니다. 씬 파일만 옮기면 깨집니다. collect_dependencies 로 "
-        "프로젝트 안으로 모으고 relink=True 를 주세요."
+        "References a file outside $HIP; moving only the scene file breaks it. Gather the "
+        "files into the project with collect_dependencies and pass relink=True."
     ),
     "inside_houdini_install": (
-        "Houdini 설치($HFS) 안의 파일입니다. 같은 버전이 깔린 곳에서는 풀리지만, "
-        "납품물에 포함되지는 않습니다."
+        "A file inside the Houdini install ($HFS). It resolves wherever the same version is "
+        "installed, but it is not included in a delivery."
     ),
     "empty_sequence": (
-        "시퀀스 참조인데 실제 파일이 한 장도 없습니다. 캐시를 아직 굽지 않았거나 "
-        "프레임 패딩($F4 vs $F)이 실제 파일과 다를 수 있습니다."
+        "A sequence reference with no matching files. The cache may not be baked yet, or the "
+        "frame padding ($F4 vs $F) may differ from the actual files."
     ),
 }
 
@@ -238,8 +238,8 @@ def _portability(entries: list[dict[str, Any]], limit: int) -> dict[str, Any]:
     }
     if not saved:
         result["saved_note"] = (
-            "씬을 아직 저장하지 않아 $HIP 이 임시 위치입니다. outside_hip 판정은 "
-            "저장한 뒤에 다시 보세요(save_scene)."
+            "The scene has not been saved yet, so $HIP is a temporary location. Re-check the "
+            "outside_hip verdict after saving (save_scene)."
         )
     return result
 
@@ -252,29 +252,28 @@ def list_dependencies(
     limit: int = MAX_LISTED,
     check: Literal["none", "portability"] = "none",
 ) -> dict[str, Any]:
-    """씬이 참조하는 외부 파일을 전부 나열하고, 실제로 있는지 확인한다. 이식성 판정도 한다.
+    """List every external file the scene references and check that it exists. Can also judge portability.
 
-    `hou.fileReferences()` 로 얻는다. 파라미터를 문자열로 훑지 않으므로 식이
-    걸린 참조도 빠지지 않는다.
+    Uses `hou.fileReferences()`, so references built by expressions are not missed.
 
-    $F4 나 <UDIM> 이 든 참조는 토큰을 글롭으로 바꿔 **실제로 몇 장 있는지** 센다.
-    현재 프레임 하나만 보고 "있다/없다"를 말하지 않는다.
+    References containing $F4 or <UDIM> are expanded to a glob and **the actual number of
+    files** is counted, not just the current frame.
 
-    출력 경로(ROP 의 sopoutput, picture 등)는 기본적으로 빼 둔다. 아직 렌더하지
-    않은 경로를 "없는 파일"로 보고하면 거짓 경보이기 때문이다.
+    Output paths (a ROP's sopoutput, picture, ...) are left out by default: reporting a
+    not-yet-rendered path as a missing file would be a false alarm.
 
-    `check="portability"` 면 씬을 다른 기계로 옮길 수 있는지 판정한다 - 없는 파일,
-    `$HIP` 없이 박힌 절대 경로, $HIP 밖 참조, 빈 시퀀스. 문제마다 무엇을 하면 되는지
-    (fixes)를 함께 준다. 씬을 저장하기 전이면 $HIP 이 임시 위치라 그 사실을 먼저 알린다.
+    With `check="portability"` it judges whether the scene can move to another machine:
+    missing files, hard-coded absolute paths without `$HIP`, references outside $HIP, empty
+    sequences. Each problem comes with what to do about it (fixes). If the scene is unsaved,
+    $HIP is a temporary location and the result says so first.
 
     Args:
-        kinds: hou.fileType 이름으로 거른다. Geometry / Image / Otl / Usd /
-            Alembic / Fbx / Hip / Directory / Any 등. 생략하면 전부. 텍스처만
-            보려면 ["Image"].
-        missing_only: True 면 없는 파일만.
-        include_outputs: True 면 출력 경로 파라미터도 함께 낸다.
-        limit: 목록에 담을 최대 개수. 집계는 전체를 대상으로 한다.
-        check: none(목록만) / portability(이식성 판정과 고칠 방법까지).
+        kinds: Filter by hou.fileType name: Geometry / Image / Otl / Usd / Alembic / Fbx /
+            Hip / Directory / Any etc. Default: all. For textures only use ["Image"].
+        missing_only: True to list only missing files.
+        include_outputs: True to include output-path parameters as well.
+        limit: Max number of entries in the list. Counts cover everything.
+        check: none (list only) / portability (portability verdict with fixes).
     """
     entries = [
         e
@@ -303,7 +302,7 @@ def list_dependencies(
     if check == "portability":
         result["portability"] = _portability(entries, limit)
     else:
-        result["note"] = "씬 이식성 판정은 check='portability' 로, 이미지 내용은 image_info 로 보세요."
+        result["note"] = "For a portability verdict use check='portability'; for image contents use image_info (render package)."
     return result
 
 
@@ -321,24 +320,24 @@ def collect_dependencies(
     relink: bool = False,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """씬이 쓰는 파일을 한 디렉토리로 모은다. 원하면 씬이 그쪽을 보게 고친다.
+    """Gather the files the scene uses into one directory, optionally repointing the scene at it.
 
-    씬을 다른 기계로 옮기거나 납품할 때 쓴다. 시퀀스·UDIM 은 **모든 장을** 모은다.
+    Use it to move or deliver a scene. Sequences and UDIMs are gathered with **all their files**.
 
-    되돌리기 어려운 동작이라 기본이 dry_run 이다. 무엇이 복사될지 먼저 보고,
-    맞으면 dry_run=False 로 다시 부른다.
+    Hard to undo, so dry_run is the default: review what would be copied, then call again
+    with dry_run=False.
 
-    이름이 겹치는 파일(다른 디렉토리의 같은 이름)은 말없이 덮어쓰지 않고
-    거절한다 — 그러면 모아 놓은 씬이 조용히 틀린 텍스처를 쓰게 된다.
+    Files with clashing names (same name in different directories) are refused rather than
+    silently overwritten, since the gathered scene would quietly use the wrong texture.
 
     Args:
-        target_dir: 모을 디렉토리. 없으면 만든다.
-        kinds: hou.fileType 이름으로 거른다. 생략하면 이미지·지오메트리·HDA 등
-            입력 참조 전부.
-        overwrite: 대상 디렉토리에 같은 이름이 이미 있을 때 덮어쓴다.
-        relink: True 면 복사한 뒤 씬의 파라미터를 새 경로로 고친다. 시퀀스 토큰
-            ($F4, <UDIM>)은 그대로 보존한다.
-        dry_run: True(기본)면 복사하지 않고 계획만 돌려준다.
+        target_dir: Directory to gather into. Created if missing.
+        kinds: Filter by hou.fileType name. Default: all input references (images,
+            geometry, HDAs, ...).
+        overwrite: Overwrite when the target directory already has a file of the same name.
+        relink: If True, after copying, repoint the scene's parameters at the new paths.
+            Sequence tokens ($F4, <UDIM>) are preserved.
+        dry_run: True (default) copies nothing and only returns the plan.
     """
     paths.require_resolved(target_dir)
     destination = paths.to_path(target_dir)
@@ -376,9 +375,9 @@ def collect_dependencies(
     if collisions:
         names = ", ".join(sorted({c["name"] for c in collisions})[:5])
         raise ValueError(
-            f"이름이 겹치는 파일이 {len(collisions)}건 있습니다({names}). 한 디렉토리로 "
-            f"모으면 서로를 덮어씁니다. 겹치는 쪽을 먼저 이름을 바꾸거나, kinds 로 "
-            f"종류를 나눠 여러 번 부르세요."
+            f"{len(collisions)} files have clashing names ({names}). Gathering them into one "
+            f"directory would overwrite each other. Rename one side first, or split the "
+            f"work into several calls by kinds."
         )
 
     result: dict[str, Any] = {
@@ -392,7 +391,7 @@ def collect_dependencies(
     }
     if dry_run:
         result["note"] = (
-            "계획만 돌려줬습니다. 실제로 복사하려면 dry_run=False 로 다시 부르세요."
+            "Only the plan was returned. To actually copy, call again with dry_run=False."
         )
         return result
 
@@ -408,8 +407,8 @@ def collect_dependencies(
             shutil.copy2(source, target)
         except OSError as exc:
             raise ValueError(
-                f"{source} 를 {target} 로 복사하지 못했습니다: {exc} "
-                f"디스크 공간과 권한을 확인하세요. 여기까지 {copied}개를 복사했습니다."
+                f"Could not copy {source} to {target}: {exc} "
+                f"Check disk space and permissions. {copied} files were copied so far."
             ) from exc
         copied += 1
 
@@ -418,7 +417,7 @@ def collect_dependencies(
     if skipped:
         result["skipped_count"] = len(skipped)
         result["skipped_note"] = (
-            "대상에 같은 이름이 이미 있어 건너뛰었습니다. 덮어쓰려면 overwrite=True 를 주세요."
+            "Skipped because the target already has a file of the same name. Pass overwrite=True to overwrite."
         )
 
     if relink:
@@ -490,27 +489,27 @@ def remap_paths(
     kinds: Sequence[str] | None = None,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """파일 참조 경로의 일부를 바꾼다. 씬을 다른 기계로 옮길 때 쓴다.
+    """Replace part of file reference paths. Use it when moving a scene to another machine.
 
-    **미전개 원문**을 고친다. 전개된 경로를 고치면 `$HIP` 이 절대 경로로 굳어
-    씬이 이식성을 잃는다. 반대로 절대 경로를 `$HIP` 으로 되돌리는 데도 쓴다:
-    find="C:/proj/castle", replace="$HIP".
+    It edits the **unexpanded raw value**. Editing the expanded path would freeze `$HIP`
+    into an absolute path and make the scene non-portable. It also works the other way,
+    turning an absolute path back into `$HIP`: find="C:/proj/castle", replace="$HIP".
 
-    경로 구분자 방향은 신경 쓰지 않아도 된다. `C:\\proj\\tex` 로 주든
-    `C:/proj/tex` 로 주든 양쪽 형태를 모두 찾는다 — Windows 에서는 같은 경로가
-    씬 안에 두 형태로 섞여 있기 때문이다.
+    Path separator direction does not matter. Whether you pass `C:\\proj\\tex` or
+    `C:/proj/tex`, both forms are searched, because on Windows the same path can appear in
+    both forms in one scene.
 
-    기본이 dry_run 이다. 무엇이 바뀔지 먼저 보고, 맞으면 dry_run=False 로 다시
-    부른다. 실제 변경은 Undo 하나로 묶이므로 Ctrl+Z 로 되돌릴 수 있다.
+    dry_run is the default: review what would change, then call again with dry_run=False.
+    The real change is one undo step, so Ctrl+Z reverts it.
 
     Args:
-        find: 찾을 문자열. 경로의 일부면 된다.
-        replace: 바꿔 넣을 문자열. $HIP 같은 Houdini 변수를 그대로 써도 된다.
-        kinds: hou.fileType 이름으로 거른다. 생략하면 전부.
-        dry_run: True(기본)면 바꾸지 않고 계획만 돌려준다.
+        find: String to find. Part of a path is enough.
+        replace: Replacement string. Houdini variables such as $HIP may be used as is.
+        kinds: Filter by hou.fileType name. Default: all.
+        dry_run: True (default) changes nothing and only returns the plan.
     """
     if not find:
-        raise ValueError("find 가 비어 있습니다. 바꿀 경로 조각을 주세요.")
+        raise ValueError("find is empty. Pass the path fragment to replace.")
 
     changes: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -534,7 +533,7 @@ def remap_paths(
             node = hou.node(entry["node"] or "")
             parm = node.parm(entry["parm"]) if node is not None and entry["parm"] else None
             if parm is None:
-                failures.append({**record, "reason": "파라미터를 찾지 못했습니다."})
+                failures.append({**record, "reason": "Parameter not found."})
                 continue
             try:
                 parm.set(paths.to_parm(new_raw))
@@ -557,8 +556,8 @@ def remap_paths(
     }
     if dry_run:
         result["note"] = (
-            "바꾸지 않았습니다. 적용하려면 dry_run=False 로 다시 부르세요. "
-            "still_missing 이 0 이 아니면 바꾼 경로에도 파일이 없습니다."
+            "Nothing was changed. To apply, call again with dry_run=False. "
+            "If still_missing is not 0, the file does not exist at the new path either."
         )
     return result
 

@@ -26,20 +26,19 @@ _UNSUPPORTED_SOP_SOLVER_PREFIXES = ("rbdbulletsolver",)
 def _require_sop(path: str) -> hou.SopNode:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     if not isinstance(node, hou.SopNode):
         raise ValueError(
-            f"{path} 는 SOP 이 아닙니다({node.type().category().name()}). RBD 조각을 "
-            f"내는 SOP 경로를 주세요. 예: rbdmaterialfracture, assemble, dopimport"
+            f"{path} is not a SOP ({node.type().category().name()}). Pass the path of a SOP "
+            f"that outputs RBD pieces, e.g. rbdmaterialfracture, assemble, dopimport"
         )
     base_type = node.type().name().split("::", 1)[0]
     if base_type in _UNSUPPORTED_SOP_SOLVER_PREFIXES:
         raise ValueError(
-            f"{path} 는 SOP 레벨 RBD Bullet Solver 입니다({node.type().name()}). "
-            f"이 팩은 dopnet 기반 시뮬만 다룹니다(확정 결정) - 안에 DOP 을 감춰 "
-            f"houdini_mcp_dop 의 진단 툴로 못 봅니다. dopnet 을 직접 만들고 그 안에 "
-            f"Bullet RBD Solver DOP 을 놓은 뒤, dopnet 의 출력 SOP 이나 dopimport SOP "
-            f"경로를 주세요."
+            f"{path} is a SOP-level RBD Bullet Solver ({node.type().name()}). "
+            f"This pack only handles dopnet-based simulations: the SOP solver hides its DOPs, "
+            f"so the DOP diagnostic tools cannot see inside. Build a dopnet yourself, place a "
+            f"Bullet RBD Solver DOP in it, then pass the dopnet's output SOP or a dopimport SOP path."
         )
     return node
 
@@ -48,7 +47,7 @@ def _port(node: hou.SopNode, output: int) -> None:
     labels = list(node.outputLabels())
     if output < 0 or output >= len(labels):
         listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels))
-        raise ValueError(f"{node.path()} 에는 {output}번 출력이 없습니다. 출력 포트: {listed}")
+        raise ValueError(f"{node.path()} has no output {output}. Output ports: {listed}")
 
 
 def _geometry(node: hou.SopNode, output: int, frame: float | None = None) -> hou.Geometry:
@@ -56,7 +55,7 @@ def _geometry(node: hou.SopNode, output: int, frame: float | None = None) -> hou
     geo = node.geometry(output) if frame is None else node.geometryAtFrame(frame, output)
     if geo is None:
         raise ValueError(
-            f"{node.path()} 의 {output}번 출력을 읽지 못했습니다. node_errors 로 쿡 에러를 보세요."
+            f"Could not read output {output} of {node.path()}. Check the cook errors with node_errors."
         )
     return geo
 
@@ -87,8 +86,8 @@ def _pieces(geo: hou.Geometry, path: str) -> Pieces:
         if geo.intrinsicValue("pointcount") and geo.findPointAttrib("name") is not None:
             return Pieces(list(geo.pointStringAttribValues("name")), _positions(geo), None, "points")
         raise ValueError(
-            f"{path} 에 조각이 없습니다. 프림도, name 이 붙은 점도 없습니다. 조각을 내는 "
-            f"출력인지 output 번호를 확인하세요."
+            f"{path} has no pieces: no prims and no points with a name attribute. "
+            f"Check that the output number is the one that produces pieces."
         )
     if packed == total:
         extents = numpy.array([
@@ -98,14 +97,14 @@ def _pieces(geo: hou.Geometry, path: str) -> Pieces:
         return Pieces(_names(geo), _positions(geo), extents, "packed")
     if packed:
         raise ValueError(
-            f"{path} 에 packed 프림 {packed}개와 일반 프림 {total - packed}개가 섞여 있습니다. "
-            f"조각을 한 모양으로 맞추세요 - 전부 pack 하거나 전부 unpack."
+            f"{path} mixes {packed} packed prims with {total - packed} regular prims. "
+            f"Make the pieces uniform: pack all of them or unpack all of them."
         )
     if geo.findPrimAttrib("name") is None:
         raise ValueError(
-            f"{path} 의 폴리곤에 name 프림 어트리뷰트가 없어 조각을 가를 수 없습니다. "
-            f"Bullet 은 name 으로 조각을 나눕니다. rbdmaterialfracture·voronoifracture "
-            f"출력을 주거나 name SOP 으로 붙이세요."
+            f"The polygons of {path} have no name prim attribute, so pieces cannot be separated. "
+            f"Bullet splits pieces by name. Pass rbdmaterialfracture/voronoifracture output, "
+            f"or add the attribute with a name SOP."
         )
     points = _positions(geo)
     members: dict[str, list[int]] = {}
@@ -124,8 +123,8 @@ def _names(geo: hou.Geometry) -> list[str]:
         point_names = geo.pointStringAttribValues("name")
         return [point_names[prim.vertices()[0].point().number()] for prim in geo.prims()]
     raise ValueError(
-        "조각에 name 어트리뷰트가 없습니다. Bullet 은 조각을 name 으로 구분합니다. "
-        "assemble 의 Create Name Attribute 를 켜세요."
+        "The pieces have no name attribute. Bullet tells pieces apart by name. "
+        "Turn on Create Name Attribute in assemble."
     )
 
 
@@ -312,8 +311,8 @@ def constraint_counts_per_piece(geo: hou.Geometry) -> dict[str, int]:
     """제약 지오메트리에서 조각 이름(점 name)별 제약 개수. 제약 프림의 정점마다 1개."""
     if geo.findPointAttrib("name") is None:
         raise ValueError(
-            "제약 지오메트리의 점에 name 이 없어 어느 조각에 걸렸는지 알 수 없습니다. "
-            "connectadjacentpieces 나 RBD Constraint Properties 의 제약 출력(1번)을 주세요."
+            "The constraint geometry points have no name, so it is unknown which piece each constraint attaches to. "
+            "Pass the output of connectadjacentpieces or the constraint output (1) of RBD Constraint Properties."
         )
     point_names = geo.pointStringAttribValues("name")
     counts: dict[str, int] = {}

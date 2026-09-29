@@ -1,4 +1,4 @@
-"""Alembic·FBX·glTF 내보내기 - DCC·게임엔진 교환 포맷. 전부 ROP 으로 쓴다.
+"""Alembic, FBX and glTF export: DCC / game-engine interchange formats, all written through ROPs.
 
 ROP 은 이름·코멘트를 달아 씬에 남긴다(임시로 만들고 지우지 않는다). 범위는
 `_rop.set_range` 로 건다 — 예전 코드는 `parmTuple("f").set()` 으로 넣어
@@ -84,7 +84,7 @@ def alembic_points(target: Path) -> dict[str, Any]:
     try:
         geo.loadFromFile(str(target))
     except hou.Error as exc:
-        return {"read": False, "error": f"Houdini 로 읽지 못했습니다: {str(exc)[:200]}"}
+        return {"read": False, "error": f"Houdini could not read it: {str(exc)[:200]}"}
     total = 0
     shapes = 0
     for prim in geo.prims():
@@ -101,7 +101,7 @@ def _verify_alembic(target: Path, source: dict[str, Any]) -> dict[str, Any]:
     """abcinfo 로 계층을, Houdini 로 점 수를 다시 읽어 소스와 대조한다."""
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
-        result["error"] = "파일이 생기지 않았습니다. ROP 에러와 출력 경로를 확인하세요."
+        result["error"] = "The file was not created. Check the ROP errors and the output path."
         return result
 
     with target.open("rb") as handle:
@@ -123,9 +123,9 @@ def _verify_alembic(target: Path, source: dict[str, Any]) -> dict[str, Any]:
         if not parsed["object_count"]:
             mismatches.append({"field": "object_count", "expected": ">0", "actual": 0})
     elif info.get("available"):
-        result["abcinfo_error"] = f"abcinfo 가 실패했습니다: {info.get('stderr', '')[:300]}"
+        result["abcinfo_error"] = f"abcinfo failed: {info.get('stderr', '')[:300]}"
     else:
-        result["abcinfo_error"] = info.get("reason", "abcinfo 를 찾지 못했습니다.")
+        result["abcinfo_error"] = info.get("reason", "abcinfo not found.")
     result["reread"] = bool(result["reread"] or counted.get("read"))
     result["mismatches"] = mismatches
     result["verified"] = bool(result["signature_ok"] and result["reread"] and not mismatches)
@@ -142,36 +142,38 @@ def export_alembic(
     frame_range: Sequence[float] | None = None,
     background: bool = False,
 ) -> dict[str, Any]:
-    """SOP 을 Alembic ROP 으로 내보내고, 다시 읽어 점 수와 계층을 확인한다.
+    """Export a SOP through an Alembic ROP and re-read it to verify point count and hierarchy.
 
-    `/out` 에 `<오브젝트>_<SOP>_abc` Alembic ROP(`alembic`, Use SOP Path)을 만들거나
-    다시 쓴다. ROP 은 comment 를 달고 씬에 남는다.
+    Creates (or reuses) a `<object>_<SOP>_abc` Alembic ROP (`alembic`, Use SOP Path) in
+    `/out`. The ROP keeps its comment and stays in the scene.
 
-    검증: Houdini 로 다시 읽어 오브젝트별 `abcpointcount` 합을 소스 점 수와
-    대조하고, `$HFS/bin/abcinfo` 로 오브젝트 계층과 타입(PolyMesh / Xform)을 본다.
+    Verification: the file is re-read in Houdini and the sum of per-object `abcpointcount`
+    is compared with the source point count; `$HFS/bin/abcinfo` shows the object hierarchy
+    and types (PolyMesh / Xform).
 
-    **Apprentice 라이선스는 Alembic 내보내기를 지원하지 않는다**(실측 확인).
-    그 경우 노드를 만들기 전에 거절하고, write_geometry(.bgeo.sc) 나 export_usd 를
-    쓰라고 알려 준다.
+    **The Apprentice license does not support Alembic export** (verified). In that case the
+    call is rejected before any node is created, pointing to write_geometry (.bgeo.sc) or
+    export_usd.
 
     Args:
-        path: 내보낼 SOP 노드 경로. 예: /obj/castle/wall_body
-        file_path: 저장할 .abc 경로. $HIP 사용 가능.
-        comment: 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로.
-            예: "Alembic of wall body for Maya layout"
-        overwrite: 이미 있는 파일을 덮어쓸 때 True.
-        frame_range: [start, end] 또는 [start, end, step]. 생략하면 현재 프레임만.
-            Alembic 한 파일 안에 프레임들이 시간 샘플로 들어간다.
-        background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            긴 범위에 쓴다. 씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
-            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
+        path: Path of the SOP node to export, e.g. /obj/castle/wall_body.
+        file_path: Output .abc path. $HIP is allowed.
+        comment: Comment for the created ROP; stored in the scene, so write it in English,
+            e.g. "Alembic of wall body for Maya layout".
+        overwrite: True to overwrite an existing file.
+        frame_range: [start, end] or [start, end, step]. Default: the current frame only.
+            The frames go into one Alembic file as time samples.
+        background: True writes in a separate hython process and returns immediately (no
+            verification). Use for long ranges. The scene must have been saved once (a copy
+            of the current session is cooked; the user's .hip is not saved). Check with
+            job_status and probe_file.
     """
-    require_commercial("Alembic", "write_geometry 로 .bgeo.sc 를 쓰거나 export_usd")
+    require_commercial("Alembic", "write_geometry with .bgeo.sc, or export_usd")
     node = require_sop(path)
     note = rop.require_comment(comment)
     target = paths.prepare_output(file_path, overwrite)
     if suffix_of(target) != ".abc":
-        raise ValueError(f"{target.name} 은 .abc 가 아닙니다. Alembic 확장자(.abc)를 주세요.")
+        raise ValueError(f"{target.name} is not an .abc file. Use the Alembic extension (.abc).")
     window = rop.parse_range(frame_range)
     rop.guard_foreground(window, background, "export_alembic")
 
@@ -192,10 +194,10 @@ def export_alembic(
         "frames": range_info,
     }
     if background:
-        job = rop.launch(driver, f"{node.path()} Alembic 내보내기", window, [target.as_posix()])
+        job = rop.launch(driver, f"Alembic export of {node.path()}", window, [target.as_posix()])
         return {**base, "job": job, "verified": False}
 
-    rop.render_foreground(driver, f"{node.path()} Alembic 내보내기")
+    rop.render_foreground(driver, f"Alembic export of {node.path()}")
     verification = _verify_alembic(target, source)
     return {
         **base,
@@ -235,7 +237,7 @@ def _verify_fbx(target: Path, ascii_format: bool) -> dict[str, Any]:
     """FBX 시그니처·버전·크기를 본다. 내용 대조는 하지 않는다(모듈 docstring)."""
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
-        result["error"] = "파일이 생기지 않았습니다. ROP 에러와 출력 경로를 확인하세요."
+        result["error"] = "The file was not created. Check the ROP errors and the output path."
         return result
     header = fbx_header(target)
     size = target.stat().st_size
@@ -252,8 +254,8 @@ def _verify_fbx(target: Path, ascii_format: bool) -> dict[str, Any]:
             "bytes": size,
             "mismatches": mismatches,
             "note": (
-                "Houdini 지오메트리 리더(File SOP·loadFromFile)는 FBX 를 읽지 못해 헤더까지만 "
-                "확인했습니다. 내용을 보려면 새 씬에서 import_fbx 로 들이세요."
+                "Houdini's geometry readers (File SOP, loadFromFile) cannot read FBX, so only "
+                "the header was checked. To inspect the content, import it in a new scene with import_fbx."
             ),
         }
     )
@@ -275,48 +277,50 @@ def export_fbx(
     deforms_as_vertex_cache: bool = False,
     background: bool = False,
 ) -> dict[str, Any]:
-    """OBJ 서브트리나 SOP 하나를 FBX ROP 으로 내보내고, 헤더를 확인한다.
+    """Export an OBJ subtree or a single SOP through an FBX ROP and check the header.
 
-    - OBJ 노드: `/out` 에 `<OBJ>_fbx` Filmbox FBX ROP(`filmboxfbx`)을 두고 Export
-      (startnode)를 그 OBJ 로 건다. 그 아래가 통째로 나간다.
-    - SOP: 그 SOP 옆에 `<SOP>_fbx` ROP FBX 출력 SOP(`rop_fbx`)을 두고 입력을 연결한다.
-      **그 SOP 의 지오메트리만** 나간다(예전에는 부모 오브젝트 전체가 나갔다).
+    - OBJ node: a `<OBJ>_fbx` Filmbox FBX ROP (`filmboxfbx`) is placed in `/out` with Export
+      (startnode) set to that OBJ; everything below it is exported.
+    - SOP: a `<SOP>_fbx` ROP FBX Output SOP (`rop_fbx`) is placed next to that SOP and wired
+      to its input. **Only that SOP's geometry** is exported (it used to export the whole
+      parent object).
 
-    ROP 은 comment 를 달고 씬에 남는다. KineFX 캐릭터(스켈레톤·스킨)는 여기가 아니라
-    houdini_mcp_rig 가 맡는다.
+    The ROP keeps its comment and stays in the scene. KineFX characters (skeleton, skin) are
+    not handled here but by the rig package.
 
-    **Apprentice 라이선스는 FBX 내보내기를 지원하지 않는다**(실측 확인). 그 경우
-    노드를 만들기 전에 거절한다. 검증이 헤더까지인 이유는 모듈 docstring 에 있다.
+    **The Apprentice license does not support FBX export** (verified); the call is rejected
+    before any node is created. Verification stops at the header because Houdini's geometry
+    readers cannot read FBX.
 
     Args:
-        path: 내보낼 노드 경로. OBJ 노드(서브트리 통째로) 또는 SOP(그것만).
-        file_path: 저장할 .fbx 경로. $HIP 사용 가능.
-        comment: 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로.
-            예: "FBX of castle props for Unity"
-        overwrite: 이미 있는 파일을 덮어쓸 때 True.
-        frame_range: [start, end] 또는 [start, end, step]. 생략하면 현재 프레임만.
-        ascii_format: True 면 텍스트 FBX(`exportkind`)로 쓴다. 디버깅용이고 파일이
-            커진다. 기본은 바이너리. (ROP 의 기본값은 ASCII 라 여기서 끈다.)
-        convert_units: True 면 Houdini 단위(기본 미터)를 FBX 기본 단위 센티미터로
-            바꾼다(`convertunits`). Unreal·Maya 로 보낼 때 크기가 1/100 로 보이면 켠다.
-        axis: 축 체계(`axissystem`, `convertaxis` 를 켠다). yupright(Y-up 오른손,
-            Maya·Unity), yupleft(Y-up 왼손), zupright(Z-up 오른손, 3ds Max·Unreal
-            쪽), currentup(Houdini 그대로). 생략하면 변환하지 않는다.
-        deforms_as_vertex_cache: True 면 Deform SOP 이 있는 오브젝트를 스킨 대신
-            버텍스 캐시로 쓴다(`deformsasvcs`). frame_range 가 있어야 의미가 있다.
-        background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
-            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
+        path: Path of the node to export: an OBJ node (whole subtree) or a SOP (only that).
+        file_path: Output .fbx path. $HIP is allowed.
+        comment: Comment for the created ROP; stored in the scene, so write it in English,
+            e.g. "FBX of castle props for Unity".
+        overwrite: True to overwrite an existing file.
+        frame_range: [start, end] or [start, end, step]. Default: the current frame only.
+        ascii_format: True writes text FBX (`exportkind`); for debugging, and the file gets
+            larger. Default is binary (the ROP defaults to ASCII, so it is switched off here).
+        convert_units: True converts Houdini units (meters by default) to the FBX default
+            centimeters (`convertunits`). Turn it on if the size looks 1/100 in Unreal or Maya.
+        axis: Axis system (`axissystem`; turns on `convertaxis`). yupright (Y-up right-handed,
+            Maya/Unity), yupleft (Y-up left-handed), zupright (Z-up right-handed, 3ds Max /
+            Unreal side), currentup (keep Houdini's). Default: no conversion.
+        deforms_as_vertex_cache: True exports objects with a Deform SOP as a vertex cache
+            instead of a skin (`deformsasvcs`). Only meaningful with frame_range.
+        background: True writes in a separate hython process and returns immediately (no
+            verification). The scene must have been saved once (a copy of the current session
+            is cooked; the user's .hip is not saved). Check with job_status and probe_file.
     """
-    require_commercial("FBX", "export_gltf(.glb) 나 export_usd")
+    require_commercial("FBX", "export_gltf (.glb) or export_usd")
     node = require_node(path)
     note = rop.require_comment(comment)
     target = paths.prepare_output(file_path, overwrite)
     if suffix_of(target) != ".fbx":
-        raise ValueError(f"{target.name} 은 .fbx 가 아닙니다. FBX 확장자(.fbx)를 주세요.")
+        raise ValueError(f"{target.name} is not an .fbx file. Use the FBX extension (.fbx).")
     if not isinstance(node, (hou.ObjNode, hou.SopNode)):
         raise ValueError(
-            f"{path} 는 {node.type().category().name()} 노드입니다. OBJ 노드나 SOP 을 주세요."
+            f"{path} is a {node.type().category().name()} node. Pass an OBJ node or a SOP."
         )
     window = rop.parse_range(frame_range)
     rop.guard_foreground(window, background, "export_fbx")
@@ -354,10 +358,10 @@ def export_fbx(
         "frames": range_info,
     }
     if background:
-        job = rop.launch(driver, f"{node.path()} FBX 내보내기", window, [target.as_posix()])
+        job = rop.launch(driver, f"FBX export of {node.path()}", window, [target.as_posix()])
         return {**base, "job": job, "verified": False}
 
-    rop.render_foreground(driver, f"{node.path()} FBX 내보내기")
+    rop.render_foreground(driver, f"FBX export of {node.path()}")
     verification = _verify_fbx(target, ascii_format)
     return {
         **base,
@@ -385,17 +389,17 @@ def read_gltf(target: Path) -> dict[str, Any]:
     if data[:4] == b"glTF":
         container = "glb"
         if len(data) < 20:
-            return {"opened": False, "error": "glb 헤더가 잘렸습니다."}
+            return {"opened": False, "error": "The glb header is truncated."}
         chunk_length, chunk_type = struct.unpack_from("<I4s", data, 12)
         if chunk_type != b"JSON":
-            return {"opened": False, "error": f"glb 첫 청크가 JSON 이 아닙니다: {chunk_type!r}"}
+            return {"opened": False, "error": f"The first glb chunk is not JSON: {chunk_type!r}"}
         raw = data[20 : 20 + chunk_length]
     else:
         raw = data
     try:
         doc = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        return {"opened": False, "error": f"glTF JSON 을 읽지 못했습니다: {str(exc)[:200]}"}
+        return {"opened": False, "error": f"Could not read the glTF JSON: {str(exc)[:200]}"}
 
     accessors = doc.get("accessors", [])
 
@@ -481,7 +485,7 @@ def _verify_gltf(
 ) -> dict[str, Any]:
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
-        result["error"] = "파일이 생기지 않았습니다. ROP 에러와 출력 경로를 확인하세요."
+        result["error"] = "The file was not created. Check the ROP errors and the output path."
         return result
     summary = read_gltf(target)
     if not summary.get("opened"):
@@ -499,8 +503,8 @@ def _verify_gltf(
         # (22.0.368 실측). 뷰어는 scene.nodes 만 그리므로 빈 장면으로 보인다.
         mismatches.append({
             "field": "scene_roots", "expected": ">0", "actual": 0,
-            "hint": "뿌리 오브젝트가 메시 없는 null 입니다. 지오메트리 오브젝트를 뿌리로 "
-                    "두거나 그 SOP 을 path 로 주세요.",
+            "hint": "The root object is a null without a mesh. Make a geometry object the "
+                    "root, or pass that SOP as path.",
         })
     if expected_node is not None and expected_node not in summary["node_names"]:
         mismatches.append({
@@ -525,46 +529,48 @@ def export_gltf(
     draco_compression: bool = False,
     background: bool = False,
 ) -> dict[str, Any]:
-    """SOP 이나 OBJ 를 glTF ROP 으로 .gltf/.glb 로 내보내고, 파일을 읽어 확인한다.
+    """Export a SOP or OBJ to .gltf/.glb through a glTF ROP and read the file back to verify.
 
-    게임엔진·웹 뷰어로 보내는 기본 경로다. `/out` 에 `<노드>_gltf` glTF ROP(`gltf`)을
-    만들거나 다시 쓴다. SOP 이면 Use SOP Path 로 그 SOP 만, OBJ 면 그 오브젝트와
-    그 아래 부모로 연결된 오브젝트를 내보낸다. 서브넷이면 그 안 뿌리 오브젝트가
-    하나일 때만 받는다 — Houdini glTF ROP 은 뿌리가 여럿이면 마지막 하나만 쓰기
-    때문이다(여럿이면 거절하고 대안을 알려 준다). ROP 은 comment 를 달고 씬에 남는다.
+    The default route to game engines and web viewers. Creates (or reuses) a `<node>_gltf`
+    glTF ROP (`gltf`) in `/out`. A SOP is exported alone through Use SOP Path; an OBJ is
+    exported together with objects parented under it. A subnet is accepted only if it holds
+    a single root object, because the Houdini glTF ROP writes only the last root when there
+    are several (with several, the call is rejected and alternatives are given). The ROP
+    keeps its comment and stays in the scene.
 
-    검증: glTF JSON(glb 는 JSON 청크)을 읽어 메시·POSITION·삼각형 수를 세고, 소스가
-    폴리곤뿐이면 삼각형 수를 대조한다(glTF 는 삼각형만 담는다). 버텍스는 UV·노멀
-    이음새에서 쪼개지므로 점 수는 대조하지 않는다. OBJ 면 그 이름의 glTF 노드가
-    있는지, scene 에 뿌리 노드가 걸렸는지도 본다. Apprentice 에서도 된다(실측).
+    Verification: the glTF JSON (the JSON chunk for glb) is read to count meshes, POSITIONs
+    and triangles; if the source is polygons only, the triangle count is compared (glTF
+    holds triangles only). Point counts are not compared because vertices split at UV and
+    normal seams. For an OBJ it also checks that a glTF node of that name exists and that a
+    root node is attached to the scene. Works on Apprentice too (verified).
 
-    KineFX 캐릭터(스켈레톤·스킨·클립)는 houdini_mcp_rig 가 맡는다.
+    KineFX characters (skeleton, skin, clips) are handled by the rig package.
 
     Args:
-        path: 내보낼 SOP 또는 OBJ 노드 경로. 예: /obj/castle/wall_body, /obj/castle
-        file_path: 저장할 경로. .glb(한 파일, 권장) 또는 .gltf(JSON + 옆에 .bin).
-        comment: 만들 ROP 에 달 코멘트. 씬에 저장되므로 영어로.
-            예: "glTF of castle props for the web viewer"
-        overwrite: 이미 있는 파일을 덮어쓸 때 True.
-        frame_range: [start, end] 또는 [start, end, step]. 주면 그 범위를 애니메이션
-            으로 담는다. 생략하면 현재 프레임만.
-        export_materials: False 면 머티리얼을 빼고 지오메트리만 쓴다.
-        draco_compression: True 면 Draco 로 메시를 압축한다. 받는 쪽이
-            KHR_draco_mesh_compression 을 지원해야 한다.
-        background: True 면 별도 hython 프로세스에서 쓰고 바로 돌아온다(검증 없음).
-            씬이 한 번은 저장돼 있어야 한다(현재 세션의 사본을 떠서
-            굽고 사용자의 .hip 은 저장하지 않는다). job_status·probe_file 로 확인한다.
+        path: Path of the SOP or OBJ node to export, e.g. /obj/castle/wall_body, /obj/castle.
+        file_path: Output path: .glb (single file, recommended) or .gltf (JSON plus a .bin next to it).
+        comment: Comment for the created ROP; stored in the scene, so write it in English,
+            e.g. "glTF of castle props for the web viewer".
+        overwrite: True to overwrite an existing file.
+        frame_range: [start, end] or [start, end, step]. If given, the range is stored as an
+            animation. Default: the current frame only.
+        export_materials: False drops materials and writes only geometry.
+        draco_compression: True compresses meshes with Draco; the receiver must support
+            KHR_draco_mesh_compression.
+        background: True writes in a separate hython process and returns immediately (no
+            verification). The scene must have been saved once (a copy of the current session
+            is cooked; the user's .hip is not saved). Check with job_status and probe_file.
     """
     node = require_node(path)
     note = rop.require_comment(comment)
     target = paths.prepare_output(file_path, overwrite)
     if suffix_of(target) not in GLTF_SUFFIXES:
         raise ValueError(
-            f"{target.name} 은 glTF 확장자가 아닙니다. .glb(한 파일) 나 .gltf 를 주세요."
+            f"{target.name} does not have a glTF extension. Use .glb (single file) or .gltf."
         )
     if not isinstance(node, (hou.ObjNode, hou.SopNode)):
         raise ValueError(
-            f"{path} 는 {node.type().category().name()} 노드입니다. SOP 이나 OBJ 노드를 주세요."
+            f"{path} is a {node.type().category().name()} node. Pass a SOP or an OBJ node."
         )
     window = rop.parse_range(frame_range)
     rop.guard_foreground(window, background, "export_gltf")
@@ -591,11 +597,11 @@ def export_gltf(
             if len(roots) > 1:
                 names = ", ".join(r.name() for r in roots[:8])
                 raise ValueError(
-                    f"{path} 아래 뿌리 오브젝트가 {len(roots)} 개입니다({names}). "
-                    f"Houdini glTF ROP 은 Root Object 아래 뿌리 오브젝트 중 마지막 하나만 "
-                    f"쓰므로 나머지가 조용히 빠집니다. 오브젝트마다 따로 export_gltf 를 "
-                    f"부르거나, 한 지오메트리 오브젝트에 부모로 연결하거나, Object Merge "
-                    f"SOP 으로 모은 SOP 을 path 로 주세요."
+                    f"{path} has {len(roots)} root objects ({names}). "
+                    f"The Houdini glTF ROP writes only the last root object under Root Object, "
+                    f"so the others would silently be dropped. Call export_gltf separately "
+                    f"per object, parent them to one geometry object, or pass a SOP that "
+                    f"gathers them with an Object Merge SOP as path."
                 )
         rop.set_parm_checked(driver, "usesoppath", 0)
         rop.set_parm_checked(driver, "objpath", node.path())
@@ -615,10 +621,10 @@ def export_gltf(
         "frames": range_info,
     }
     if background:
-        job = rop.launch(driver, f"{node.path()} glTF 내보내기", window, [target.as_posix()])
+        job = rop.launch(driver, f"glTF export of {node.path()}", window, [target.as_posix()])
         return {**base, "job": job, "verified": False}
 
-    rop.render_foreground(driver, f"{node.path()} glTF 내보내기")
+    rop.render_foreground(driver, f"glTF export of {node.path()}")
     # Draco 로 압축하면 POSITION 접근자는 그대로지만 대조 기준을 믿기 어렵다.
     # OBJ 를 줬으면 그 이름의 glTF 노드가 있어야 한다(다른 오브젝트가 대신 나가는 ROP 버그 감시).
     expected_node = (

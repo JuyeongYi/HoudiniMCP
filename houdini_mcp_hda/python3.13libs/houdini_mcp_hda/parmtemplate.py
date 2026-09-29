@@ -1,4 +1,4 @@
-"""`hou.ParmTemplate` 을 만들고 읽는 공통 헬퍼. 툴 모듈이 아니다.
+"""Shared helpers to build and read `hou.ParmTemplate`; not a tool module.
 
 `houdini_mcp_base.parmtemplate` 를 이 팩 안으로 복사한 것이다. 팩은 서로 완전히
 독립이어야 하므로 base 를 참조하지 않는다. 이 팩만의 필요(HDA 정의 파라미터의
@@ -23,15 +23,15 @@ import hou
 
 # 툴에서 받는 종류 이름 -> 설명. 에러 메시지에 그대로 쓴다.
 KINDS: dict[str, str] = {
-    "float": "실수. size 로 벡터가 된다 (3 이면 tx/ty/tz 처럼 성분이 셋)",
-    "int": "정수",
-    "string": "문자열. string_type 으로 파일/노드 경로가 된다",
-    "toggle": "체크박스. default 는 True/False",
-    "menu": "고정 메뉴. menu_items 가 필요하다",
-    "button": "누르면 script_callback 이 도는 버튼. script_callback 을 함께 주세요",
-    "ramp_float": "값 램프",
-    "ramp_color": "색 램프",
-    "separator": "구분선. 값이 없다",
+    "float": "float; size makes it a vector (size 3 gives components like tx/ty/tz)",
+    "int": "integer",
+    "string": "string; string_type makes it a file or node path",
+    "toggle": "checkbox; default is True/False",
+    "menu": "fixed menu; requires menu_items",
+    "button": "button that runs script_callback when pressed; pass script_callback too",
+    "ramp_float": "float ramp",
+    "ramp_color": "color ramp",
+    "separator": "divider line; has no value",
 }
 
 STRING_TYPES = {
@@ -92,8 +92,8 @@ def menu_index(items: list[str] | tuple[str, ...], value: Any) -> int:
     if isinstance(value, (list, tuple)):
         if len(value) != 1:
             raise ValueError(
-                f"menu 의 default 는 값 하나입니다: {value!r}. "
-                f"토큰 하나나 인덱스 하나를 주세요. 고를 수 있는 것: {', '.join(items)}"
+                f"A menu default is a single value: {value!r}. "
+                f"Pass one token or one index. Choices: {', '.join(items)}"
             )
         value = value[0]
     if isinstance(value, str):
@@ -101,20 +101,20 @@ def menu_index(items: list[str] | tuple[str, ...], value: Any) -> int:
             return items.index(value)
         if not value.strip().lstrip("-").isdigit():
             raise ValueError(
-                f"menu 에 {value!r} 토큰이 없습니다. 고를 수 있는 것: "
-                f"{', '.join(items) or '(없음)'} (토큰이나 0부터 세는 인덱스를 주세요)"
+                f"Menu has no token {value!r}. Choices: "
+                f"{', '.join(items) or '(none)'} (pass a token or a 0-based index)"
             )
         value = int(value)
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(
-            f"menu 의 default 는 토큰 문자열이나 인덱스여야 합니다: {value!r}. "
-            f"고를 수 있는 것: {', '.join(items)}"
+            f"A menu default must be a token string or an index: {value!r}. "
+            f"Choices: {', '.join(items)}"
         )
     index = int(value)
     if items and not 0 <= index < len(items):
         raise ValueError(
-            f"menu 인덱스 {index} 가 범위 밖입니다(0~{len(items) - 1}). "
-            f"고를 수 있는 것: {', '.join(f'{i}={t}' for i, t in enumerate(items))}"
+            f"Menu index {index} is out of range (0-{len(items) - 1}). "
+            f"Choices: {', '.join(f'{i}={t}' for i, t in enumerate(items))}"
         )
     return index
 
@@ -122,16 +122,16 @@ def menu_index(items: list[str] | tuple[str, ...], value: Any) -> int:
 def _kind_error(kind: str) -> ValueError:
     lines = [f"  {name:<12} {desc}" for name, desc in KINDS.items()]
     return ValueError(
-        f"쓸 수 없는 파라미터 종류입니다: {kind!r}\n"
-        + "쓸 수 있는 것:\n"
+        f"Unsupported parameter kind: {kind!r}\n"
+        + "Supported kinds:\n"
         + "\n".join(lines)
     )
 
 
 def _callback_language_error(language: str) -> ValueError:
     return ValueError(
-        f"script_callback_language 는 {', '.join(CALLBACK_LANGUAGES)} 중 하나여야 "
-        f"합니다: {language!r}"
+        f"script_callback_language must be one of {', '.join(CALLBACK_LANGUAGES)}: "
+        f"{language!r}"
     )
 
 
@@ -147,8 +147,8 @@ def _as_tuple(default: Any, size: int, cast) -> tuple:
         values = list(default)
         if len(values) != size:
             raise ValueError(
-                f"default 가 {len(values)}개인데 size 는 {size} 입니다. "
-                f"성분 수를 맞추거나 값을 하나만 주세요(모든 성분에 같은 값이 들어갑니다)."
+                f"default has {len(values)} values but size is {size}. "
+                f"Match the component count, or pass a single value (it fills every component)."
             )
         return tuple(cast(v) for v in values)
     return tuple(cast(default) for _ in range(size))
@@ -200,9 +200,9 @@ def build_parm_template(
     if kind not in KINDS:
         raise _kind_error(kind)
     if not name or not name.strip():
-        raise ValueError("name 이 비어 있습니다. 식에서 쓸 내부 이름을 주세요.")
+        raise ValueError("name is empty. Give the internal name used in expressions.")
     if size < 1:
-        raise ValueError(f"size 는 1 이상이어야 합니다: {size}")
+        raise ValueError(f"size must be at least 1: {size}")
 
     # 모든 서브클래스가 공통으로 받는 것만 여기 모은다.
     common: dict[str, Any] = {}
@@ -232,7 +232,7 @@ def build_parm_template(
     elif kind == "menu":
         if not menu_items:
             raise ValueError(
-                "menu 종류는 menu_items 가 필요합니다. 고를 값들을 목록으로 주세요."
+                "The menu kind requires menu_items. Pass the choices as a list."
             )
         template = hou.MenuParmTemplate(
             name,
@@ -245,7 +245,7 @@ def build_parm_template(
     elif kind == "string":
         if string_type not in STRING_TYPES:
             raise ValueError(
-                f"string_type 은 {', '.join(STRING_TYPES)} 중 하나여야 합니다: "
+                f"string_type must be one of {', '.join(STRING_TYPES)}: "
                 f"{string_type!r}"
             )
         template = hou.StringParmTemplate(

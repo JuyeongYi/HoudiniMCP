@@ -79,11 +79,11 @@ def summarize_attrib(geo: hou.Geometry, run_over: str, name: str) -> dict[str, A
 
         getter_name = _VALUE_GETTERS.get((cls, attrib.dataType()))
         if getter_name is None:
-            return {"class": cls, "count": count, "note": "문자열/딕셔너리 어트리뷰트라 통계를 내지 않습니다."}
+            return {"class": cls, "count": count, "note": "String/dict attribute: no statistics computed."}
 
         size = attrib.size()
         if count * size > MAX_SUMMARY_ELEMENTS:
-            return {"class": cls, "count": count, "note": "값이 너무 많아 통계를 생략했습니다."}
+            return {"class": cls, "count": count, "note": "Too many values: statistics skipped."}
 
         flat = getattr(geo, getter_name)(name)
         if not flat:
@@ -156,9 +156,9 @@ def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
         "name": name,
         "resolved": False,
         "reason": (
-            "다른 노드의 파라미터를 가리키는 경로로 보이지만 찾을 수 없습니다. "
-            "노드 경로와 파라미터 이름을 확인하세요. 다른 노드에 스페어 "
-            "파라미터를 대신 만들어 줄 수는 없습니다."
+            "Looks like a path to another node's parameter, but it was not found. "
+            "Check the node path and parameter name. Spare parameters cannot be "
+            "created on other nodes for you."
         ),
     }
 
@@ -230,8 +230,8 @@ def add_channel_parms(
                     "resolved": False,
                     "function": entry["function"],
                     "reason": (
-                        "유효한 파라미터 이름이 아닙니다(문자/숫자/밑줄만, 숫자로 "
-                        "시작할 수 없습니다). 스페어 파라미터를 만들지 않았습니다."
+                        "Not a valid parameter name (letters, digits and underscores "
+                        "only; cannot start with a digit). No spare parameter was created."
                     ),
                 }
             )
@@ -243,9 +243,9 @@ def add_channel_parms(
                     "name": name,
                     "functions": entry["mismatched"],
                     "reason": (
-                        f"같은 이름을 모양이 다른 함수({', '.join(entry['mismatched'])})로 "
-                        f"읽습니다. 파라미터 하나로 둘 다 맞출 수 없어 만들지 않았습니다. "
-                        f"코드에서 이름을 나누거나 함수를 하나로 맞추세요."
+                        f"The same name is read by functions of different shapes ({', '.join(entry['mismatched'])}). "
+                        f"One parameter cannot satisfy both, so none was created. "
+                        f"Split the name in the code or use a single function."
                     ),
                 }
             )
@@ -257,7 +257,7 @@ def add_channel_parms(
             to_add.append((name, template))
             continue
         if not existing.isSpare():
-            conflicts.append({"name": name, "reason": "노드 본래 파라미터라 건드리지 않았습니다."})
+            conflicts.append({"name": name, "reason": "Built-in node parameter; left untouched."})
             continue
         existing_template = existing.parmTemplate()
         if (existing_template.type(), existing_template.numComponents()) != (
@@ -268,9 +268,9 @@ def add_channel_parms(
                 {
                     "name": name,
                     "reason": (
-                        f"이미 다른 타입의 스페어 파라미터가 있습니다"
-                        f"({existing_template.type().name()}). remove_spare_parm 으로 "
-                        f"지우고 다시 부르세요."
+                        f"A spare parameter of a different type already exists "
+                        f"({existing_template.type().name()}). Delete it with remove_spare_parm "
+                        f"and call again."
                     ),
                 }
             )

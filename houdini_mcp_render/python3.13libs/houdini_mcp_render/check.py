@@ -1,4 +1,4 @@
-"""렌더를 걸기 전에 점검하는 툴.
+"""Check a stage before rendering (validate_render).
 
 렌더는 비싸다. 한 프레임에 몇 분이 걸리는데, 카메라가 안 걸렸거나 라이트가
 없어서 새까만 그림이 나오면 그 시간을 통째로 버린다. 걸기 전에 안다.
@@ -21,20 +21,20 @@ from ._usdrender import render_checks
 
 @tool()
 def validate_render(path: str, settings_prim: str | None = None) -> dict[str, Any]:
-    """렌더를 걸어도 되는 상태인지 스테이지를 훑어 점검한다.
+    """Scan the stage and check it is ready to render.
 
-    보는 것: RenderSettings 가 있는가, 카메라가 걸렸고 실제로 카메라인가,
-    해상도가 말이 되는가, 라이트가 있는가, 렌더할 지오메트리가 있는가,
-    머티리얼이 걸렸는가, 출력 경로에 쓸 수 있는가, RenderProduct 와
-    RenderVar(AOV)가 있는가.
+    Checks: a RenderSettings prim exists; the camera is set and really is a
+    camera; the resolution is sane; there are lights; there is geometry to
+    render; materials are assigned; the output path is writable; RenderProduct
+    and RenderVar (AOV) prims exist.
 
-    `errors` 가 비어 있지 않으면 렌더해 봐야 소용이 없다. `warnings` 는 그림이
-    나오기는 하지만 의도와 다를 수 있다는 뜻이다 (라이트 없음, 머티리얼 없음).
+    If `errors` is not empty, rendering is pointless. `warnings` mean an image
+    will come out but may not be what you intended (no lights, no materials).
 
     Args:
-        path: LOP 노드 경로, 또는 usdrender_rop / karma ROP 경로.
-            ROP 를 주면 그것이 가리키는 LOP 을 따라간다.
-        settings_prim: 점검할 RenderSettings 프림. 생략하면 스테이지 기본값.
+        path: LOP node path, or a usdrender_rop / karma ROP path. For a ROP,
+            the LOP it points to is followed.
+        settings_prim: RenderSettings prim to check. Defaults to the stage default.
     """
     node = _resolve_lop(path)
     stage = lop_stage(node)
@@ -74,6 +74,6 @@ def _resolve_lop(path: str) -> hou.LopNode:
             return display
 
     raise ValueError(
-        f"{path} 에서 렌더할 LOP 을 찾지 못했습니다 "
-        f"(type={node.type().name()}). /stage 아래의 LOP 경로를 직접 주세요."
+        f"Could not find a LOP to render from {path} "
+        f"(type={node.type().name()}). Pass a LOP path under /stage directly."
     )

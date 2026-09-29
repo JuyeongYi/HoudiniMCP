@@ -1,4 +1,4 @@
-"""노드를 만들지 않고 VEX 를 검증한다.
+"""Validate VEX without creating nodes (compile with vcc, optionally cross-check attributes).
 
 이 모듈의 툴은 **씬을 한 글자도 바꾸지 않는다.** 임시 디렉토리에 파일을 쓰고
 `vcc` 를 부르고 지우는 것이 전부다. 검증하려고 wrangle 을 만들어 쿡하던 기존
@@ -46,7 +46,7 @@ _OPINPUT = re.compile(r"^opinput(\d+)_(.+)$")
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -224,15 +224,15 @@ def check(
     """코드를 컴파일해 본다. 툴이 아니라 다른 모듈도 쓰는 공용 진입점."""
     if mode not in (MODE_SNIPPET, MODE_SOURCE):
         raise ValueError(
-            f"mode 는 {MODE_SNIPPET!r} 또는 {MODE_SOURCE!r} 여야 합니다: {mode!r}. "
-            f"wrangle 에 넣을 코드면 {MODE_SNIPPET!r}, 컨텍스트 함수까지 직접 쓴 "
-            f"VEX 파일이면 {MODE_SOURCE!r} 입니다."
+            f"mode must be {MODE_SNIPPET!r} or {MODE_SOURCE!r}: {mode!r}. "
+            f"Use {MODE_SNIPPET!r} for code that goes into a wrangle, "
+            f"{MODE_SOURCE!r} for a full VEX file with its own context function."
         )
     known = compiler.contexts()
     if context not in known:
         raise ValueError(
-            f"그런 VEX 컨텍스트가 없습니다: {context!r}. "
-            f"쓸 수 있는 것: {', '.join(known)}"
+            f"No such VEX context: {context!r}. "
+            f"Available: {', '.join(known)}"
         )
 
     bindings: list[snippet.Binding] = []
@@ -295,18 +295,18 @@ def _summary(result: dict[str, Any]) -> str:
     if errors:
         first = errors[0]
         where = (
-            f"{first['line']}행 {first['column']}열"
+            f"line {first['line']}, column {first['column']}"
             if first.get("scope") == compiler.SCOPE_CODE
-            else "바인딩 생성 구간"
+            else "the generated binding section"
         )
-        return f"에러 {len(errors)}개. 첫 에러는 {where}: {first['message']}"
-    parts = ["컴파일 성공"]
+        return f"{len(errors)} error(s). First error at {where}: {first['message']}"
+    parts = ["Compiled successfully"]
     if result["warnings"]:
-        parts.append(f"경고 {len(result['warnings'])}개")
+        parts.append(f"{len(result['warnings'])} warning(s)")
     if result.get("assumed_float"):
         parts.append(
-            f"접두사 없는 어트리뷰트 {len(result['assumed_float'])}개를 float 로 "
-            f"봤습니다. 아니면 접두사(v@, i@ …)를 붙이세요"
+            f"{len(result['assumed_float'])} attribute(s) without a prefix were assumed "
+            f"to be float; add a prefix (v@, i@ ...) if that is wrong"
         )
     return ". ".join(parts)
 
@@ -316,9 +316,9 @@ def format_errors(result: dict[str, Any]) -> str:
     lines = []
     for diagnostic in result["errors"]:
         if diagnostic.get("scope") == compiler.SCOPE_CODE:
-            head = f"  {diagnostic['line']}행 {diagnostic['column']}열: "
+            head = f"  line {diagnostic['line']}, column {diagnostic['column']}: "
         else:
-            head = "  (바인딩 생성 구간): "
+            head = "  (generated binding section): "
         lines.append(head + diagnostic["message"])
         if diagnostic.get("source"):
             lines.append(f"      | {diagnostic['source']}")
@@ -338,46 +338,46 @@ def validate_vex(
     input_path: str | None = None,
     run_over: ElementClass = "point",
 ) -> dict[str, Any]:
-    """wrangle 코드를 컴파일해서 검증한다. 노드를 만들지 않고 씬도 안 건드린다.
+    """Compile-check wrangle code with vcc. Creates no nodes and leaves the scene untouched.
 
-    Houdini 의 VEX 컴파일러(`$HFS/bin/vcc`)를 직접 부른다. 그래서 입력
-    지오메트리가 없어도, 씬이 비어 있어도 검증된다. 에러는 줄·열 번호와 그 줄의
-    원문까지 함께 준다.
+    Calls Houdini's VEX compiler (`$HFS/bin/vcc`) directly, so it works with no
+    input geometry and an empty scene. Errors come with line and column numbers
+    plus the source text of that line.
 
-    받는 것은 정확히는 VEX 가 아니라 **VEXpression** 이다 - wrangle 의 코드
-    파라미터 라벨이 그것이고, `@P` 같은 바인딩이 여기 속한다. VEX 자체에는
-    `@` 가 없어서 vcc 가 그대로는 못 읽으므로, 이 툴이 먼저 순수 VEX 로
-    옮긴 뒤 컴파일한다. 순수 VEX 를 직접 쓸 때는 mode="source" 를 준다.
+    The input is strictly a **VEXpression** (the wrangle snippet parm), where
+    bindings like `@P` live. Plain VEX has no `@`, so the tool first translates
+    the snippet to plain VEX, then compiles. For plain VEX pass mode="source".
 
-    wrangle 에 넣을 코드를 쓸 때는 이것을 먼저 통과시킨다. create_wrangle 과
-    update_wrangle 은 어차피 내부에서 이 검증을 거치므로, 코드를 여러 번 고칠
-    계획이면 여기서 먼저 다듬는 편이 싸다.
+    Run wrangle code through this first. create_wrangle and update_wrangle run
+    the same check internally, so if you expect several rounds of edits, refine
+    the code here first (cheaper).
 
-    반환값의 bindings 는 코드가 건드리는 어트리뷰트와 읽기/쓰기 여부다.
-    channels 는 `chf("scale")` 처럼 스페어 파라미터를 요구하는 호출이다.
+    In the result, `bindings` lists the attributes the code touches and whether
+    they are read or written; `channels` lists calls like `chf("scale")` that
+    need spare parameters.
 
-    input_path 를 주면 코드가 읽는 어트리뷰트가 그 노드에 실제로 있는지도
-    대조한다(cross_check). 컴파일이 통과해도 wrangle 이 조용히 틀리는 가장
-    흔한 이유가 없는 어트리뷰트를 읽는 것이다 - VEX 는 없는 어트리뷰트를 0 으로
-    읽고 넘어가므로 에러가 나지 않는다. 대조는 정적 분석(translate)만 쓰므로
-    코드가 컴파일에 실패해도 함께 된다 - 문법이 깨진 채로도 무엇을 읽으려
-    했는지는 알 수 있다.
+    With input_path, also checks that the attributes the code reads exist on
+    that node (`cross_check`). The most common silent wrangle bug that still
+    compiles is reading a missing attribute: VEX reads it as 0 without an
+    error. The check uses static analysis only, so it works even when the code
+    fails to compile.
 
     Args:
-        code: 검증할 코드. mode 에 따라 VEXpression 이거나 순수 VEX 소스다.
-        mode: "snippet" 이면 wrangle 에 넣는 VEXpression(`@P.y += 1;`)으로
-            본다. "source" 면 컨텍스트 함수까지 직접 쓴 순수 VEX 파일로 본다.
-        context: VEX 컨텍스트. wrangle 스니펫은 전부 "cvex" 다. 셰이더 소스를
-            볼 때만 "surface" 등으로 바꾼다. list_vex_contexts 로 목록을 본다.
-        attrib_types: 접두사를 쓰지 않은 어트리뷰트의 타입을 직접 지정한다.
-            예: {"myvec": "vector"}. 주지 않으면 Houdini 와 같은 규칙으로
-            추론하고, 모르는 이름은 float 로 본다.
-        include_dirs: `#include "..."` 를 찾을 추가 디렉토리.
-        input_path: 코드가 읽는 어트리뷰트를 대조할 입력 노드 경로. 보통
-            wrangle 의 첫 입력이다. 쿡되지 않았으면 쿡한다. 생략하면 대조 없이
-            정적 분석 결과(bindings, channels)만 돌려준다.
-        run_over: input_path 를 줄 때, 코드가 도는 요소. "point", "prim",
-            "vertex", "detail". 여기서 먼저 찾고 없으면 다른 클래스에서 찾는다.
+        code: Code to check: a VEXpression or plain VEX source, per mode.
+        mode: "snippet" treats it as a wrangle VEXpression (`@P.y += 1;`).
+            "source" treats it as a plain VEX file with its own context function.
+        context: VEX context. Wrangle snippets are all "cvex"; change to
+            "surface" etc. only for shader source. See list_vex_contexts.
+        attrib_types: Explicit types for unprefixed attributes, e.g.
+            {"myvec": "vector"}. Otherwise inferred with Houdini's rules;
+            unknown names are treated as float.
+        include_dirs: Extra directories to search for `#include "..."`.
+        input_path: Input node path to check read attributes against, usually
+            the wrangle's first input. Cooked if not yet cooked. Omit to get
+            only the static analysis (bindings, channels).
+        run_over: With input_path: the element class the code runs over:
+            "point", "prim", "vertex" or "detail". Searched first, then the
+            other classes.
     """
     result = check(
         code,
@@ -393,7 +393,7 @@ def validate_vex(
     element_class: str = RUN_OVER_ALIASES.get(run_over, run_over)
     if element_class not in ELEMENT_CLASSES:
         raise ValueError(
-            f"run_over 는 {', '.join(ELEMENT_CLASSES)} 중 하나여야 합니다: "
+            f"run_over must be one of {', '.join(ELEMENT_CLASSES)}: "
             f"{element_class!r}"
         )
 
@@ -402,15 +402,15 @@ def validate_vex(
         node.cook()
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{input_path} 를 쿡하지 못해 어트리뷰트를 읽을 수 없습니다. "
-            f"먼저 그 노드의 에러를 고치세요. ({str(exc).splitlines()[0]})"
+            f"Could not cook {input_path}, so its attributes cannot be read. "
+            f"Fix that node's errors first. ({str(exc).splitlines()[0]})"
         ) from exc
     attribs = geometry_attribs(node)
     if not attribs:
         result["input"] = {
             "path": node.path(),
             "comment": node.comment(),
-            "note": "지오메트리를 내놓는 노드가 아니라 대조하지 못했습니다.",
+            "note": "Not a geometry-producing node; cross-check skipped.",
         }
         return result
 

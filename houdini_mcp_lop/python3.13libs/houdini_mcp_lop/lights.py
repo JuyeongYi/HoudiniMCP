@@ -1,4 +1,4 @@
-"""UsdLux 라이트.
+"""UsdLux lights: list, inspect, create, edit and link.
 
 라이트를 **프림으로** 다룬다. 노드 파라미터로 찾지 않는다 - 레퍼런스로 들어온
 라이트나 다른 DCC 가 만든 라이트는 LOP 노드가 아예 없기 때문이다.
@@ -64,8 +64,8 @@ def _require_light(prim, primpath: str):
 
     if not prim.HasAPI(UsdLux.LightAPI):
         raise ValueError(
-            f"{primpath} 는 라이트가 아닙니다(타입 {prim.GetTypeName()}). "
-            f"list_lights 로 실제 라이트 경로를 확인하세요."
+            f"{primpath} is not a light (type {prim.GetTypeName()}). "
+            f"Find real light paths with list_lights."
         )
     return UsdLux.LightAPI(prim)
 
@@ -81,14 +81,14 @@ def _collection_brief(collection) -> dict[str, Any]:
 
 @tool()
 def list_lights(lop: str = DEFAULT_LOP, limit: int = 200) -> dict[str, Any]:
-    """스테이지의 라이트 전부 - 타입, 세기, 색, 위치.
+    """List all lights on the stage: type, intensity, color, position.
 
-    `UsdLux.LightAPI` 가 붙은 프림을 찾는다. 그래서 LOP 노드로 만든 라이트뿐
-    아니라 레퍼런스로 들어온 라이트, 다른 DCC 가 만든 라이트도 다 나온다.
+    Finds prims with `UsdLux.LightAPI`, so lights referenced in or made by other DCCs
+    appear as well as lights made by LOP nodes.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        limit: 돌려줄 라이트 수 상한.
+        lop: LOP node or LOP network path.
+        limit: Maximum number of lights returned.
     """
     from pxr import Usd, UsdLux
 
@@ -115,20 +115,20 @@ def list_lights(lop: str = DEFAULT_LOP, limit: int = 200) -> dict[str, Any]:
 
 @tool()
 def light_info(lop: str = DEFAULT_LOP, primpath: str = "") -> dict[str, Any]:
-    """라이트 하나의 전부 - 세기, 색, 모양, 셰이핑, 그림자, 링킹, 변환.
+    """Show everything about one light: intensity, color, shape, shaping, shadow, linking, transform.
 
-    `shaping` 과 `shadow` 의 키는 set_light 가 받는 별칭과 같다(cone_angle,
-    shadow_enable ...). 읽은 이름 그대로 set_light 에 넣으면 된다.
+    Keys in `shaping` and `shadow` are the same aliases set_light accepts (cone_angle,
+    shadow_enable ...), so read names can be passed to set_light as they are.
 
     Args:
-        lop: LOP 노드 또는 LOP 네트워크 경로.
-        primpath: 라이트 프림 경로. list_lights 로 찾는다.
+        lop: LOP node or LOP network path.
+        primpath: Light prim path. Find it with list_lights.
     """
     from pxr import UsdGeom, UsdLux
 
     if not primpath:
         raise ValueError(
-            "라이트 프림 경로를 주세요. 경로를 모르면 list_lights 를 먼저 부릅니다."
+            "Pass the light prim path. If you don't know it, call list_lights first."
         )
 
     node = resolve_lop(lop)
@@ -187,35 +187,36 @@ def create_light(
     properties: dict[str, Any] | None = None,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """UsdLux 라이트를 만든다(light / domelight LOP).
+    """Create a UsdLux light (light / domelight LOP).
 
-    이름은 역할이 드러나게 짓는다 - `light1` 이 아니라 `key_light`,
-    `rim_light`, `env_dome` 처럼. 프림 경로도 마찬가지다.
+    Name lights by role, e.g. `key_light`, `rim_light`, `env_dome`, not `light1`; the
+    same goes for prim paths.
 
-    값은 USD 이름을 인코딩한 파라미터로 걸고 짝 `_control` 을 set 으로 올린다.
-    만든 뒤 스테이지에서 실제 값을 읽어 돌려주므로, 세기가 걸렸는지 바로 알 수
-    있다. 빈 LOP 네트워크를 주면 입력 없이 만든다.
+    Values are set on parameters with the USD name encoded, and the paired `_control`
+    is raised to set. After creation the actual values are read back from the stage, so
+    you can see at once whether the intensity took. An empty LOP network creates the
+    light with no input.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로. 네트워크를 주면 디스플레이 노드 뒤에 붙는다.
-        light_type: distant, sphere, point, disk, rect, cylinder, dome 중 하나.
-        primpath: 만들 라이트 프림 경로. 예: /lights/key_light
-        comment: 이 라이트가 무엇을 하는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        intensity: 세기.
-        exposure: 노출(스톱). 세기에 2^exposure 가 곱해진다.
-        color: RGB. 예: [1.0, 0.95, 0.9]
-        translate: 위치 [x, y, z].
-        rotate: 회전 [rx, ry, rz] (도). 라이트는 로컬 -Z 로 비춘다.
-        texture: 돔/렉트 라이트의 텍스처(HDRI) 파일 경로.
-        properties: 그 밖의 속성. set_light 와 같은 어휘 - 별칭(cone_angle,
-            shadow_enable, radius ...) 이나 USD 이름(inputs:shaping:cone:angle).
-            예: {"radius": 0.2, "shadow_color": [0.1, 0.1, 0.2]}
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node path. A network path attaches after its display node.
+        light_type: One of distant, sphere, point, disk, rect, cylinder, dome.
+        primpath: Light prim path to create, e.g. /lights/key_light.
+        comment: What this light does. Stored as the node comment (English).
+        intensity: Intensity.
+        exposure: Exposure in stops; intensity is multiplied by 2^exposure.
+        color: RGB, e.g. [1.0, 0.95, 0.9].
+        translate: Position [x, y, z].
+        rotate: Rotation [rx, ry, rz] in degrees. Lights shine along local -Z.
+        texture: Texture (HDRI) file for dome/rect lights.
+        properties: Other properties, same vocabulary as set_light: aliases (cone_angle,
+            shadow_enable, radius ...) or USD names (inputs:shaping:cone:angle),
+            e.g. {"radius": 0.2, "shadow_color": [0.1, 0.1, 0.2]}.
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     if light_type not in LIGHT_TYPES:
         raise ValueError(
-            f"그런 라이트 종류가 없습니다: {light_type!r}. "
-            f"{', '.join(sorted(LIGHT_TYPES))} 중 하나를 주세요."
+            f"Unknown light type: {light_type!r}. "
+            f"Use one of: {', '.join(sorted(LIGHT_TYPES))}."
         )
 
     node_type, token = LIGHT_TYPES[light_type]
@@ -253,32 +254,31 @@ def set_light(
     properties: dict[str, Any] | None = None,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """이미 있는 라이트 프림의 속성을 바꾼다. `pythonscript` LOP 을 끼워 넣는다.
+    """Change properties of an existing light prim by inserting a `pythonscript` LOP.
 
-    라이트를 만든 LOP 노드를 찾아 파라미터를 고치는 방식이 아니다. 그래서
-    레퍼런스로 들어온 라이트나 다른 DCC 가 만든 라이트도 그대로 고칠 수 있다.
+    It does not look up the LOP node that made the light and edit its parameters, so
+    lights referenced in or made by other DCCs can be edited too.
 
-    속성 이름은 light_info 가 돌려주는 것과 같다. 별칭 - intensity, exposure,
-    color, diffuse, specular, normalize, color_temperature,
-    enable_color_temperature, radius, width, height, length, angle, texture,
-    cone_angle, cone_softness, focus, focus_tint, ies_file, ies_normalize,
-    ies_angle_scale, shadow_enable, shadow_color, shadow_distance,
-    shadow_falloff, shadow_falloff_gamma - 또는 `inputs:` 로 시작하는 USD 이름.
-    셰이핑·섀도 속성은 ShapingAPI / ShadowAPI 가 없으면 함께 적용한다.
+    Property names match those returned by light_info. Aliases: intensity, exposure,
+    color, diffuse, specular, normalize, color_temperature, enable_color_temperature,
+    radius, width, height, length, angle, texture, cone_angle, cone_softness, focus,
+    focus_tint, ies_file, ies_normalize, ies_angle_scale, shadow_enable, shadow_color,
+    shadow_distance, shadow_falloff, shadow_falloff_gamma; or a USD name starting with
+    `inputs:`. Shaping/shadow properties also apply ShapingAPI / ShadowAPI if missing.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        primpath: 고칠 라이트 프림 경로.
-        comment: 왜 이렇게 바꾸는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        properties: 속성 이름과 값. 예: {"intensity": 5.0, "color": [1, 0.9, 0.8],
-            "cone_angle": 30, "inputs:karma:light:spread": 0.5}
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node path.
+        primpath: Light prim to edit.
+        comment: Why it is changed. Stored as the node comment (English).
+        properties: Property names and values, e.g. {"intensity": 5.0,
+            "color": [1, 0.9, 0.8], "cone_angle": 30, "inputs:karma:light:spread": 0.5}.
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     if not properties:
         raise ValueError(
-            "바꿀 속성을 주세요. 예: {\"intensity\": 5.0, \"exposure\": 1.0}. "
-            f"쓸 수 있는 별칭: {', '.join(sorted(LIGHT_PROPERTIES))}. "
-            f"'inputs:' 로 시작하는 USD 이름도 됩니다."
+            "Pass the properties to change, e.g. {\"intensity\": 5.0, \"exposure\": 1.0}. "
+            f"Available aliases: {', '.join(sorted(LIGHT_PROPERTIES))}. "
+            f"USD names starting with 'inputs:' also work."
         )
 
     node = resolve_lop(lop)
@@ -305,10 +305,9 @@ def set_light(
             defined = api_attribute(usd_name)
             if not defined:
                 raise ValueError(
-                    f"{primpath}({prim_type}) 에 {usd_name!r} 속성이 없고, 그것을 "
-                    f"정의하는 API 스키마도 찾지 못했습니다. light_info 의 "
-                    f"properties 나 usd_schema_info(name=\"{prim_type}\") 로 이름을 "
-                    f"확인하세요."
+                    f"{primpath} ({prim_type}) has no attribute {usd_name!r}, and no API "
+                    f"schema defining it was found. Check names in the properties of "
+                    f"light_info or with usd_schema_info(name=\"{prim_type}\")."
                 )
             type_name = defined[0]["type"]
             api = defined[0]["api"]
@@ -376,21 +375,21 @@ def set_light_link(
     link: LinkKind = "light",
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """라이트가 비출(또는 그림자를 드리울) 지오메트리를 정한다 - 라이트 링킹.
+    """Set which geometry a light illuminates (or casts shadows from): light linking.
 
-    UsdLux 라이트에 내장된 `collection:lightLink` / `collection:shadowLink` 를
-    `pythonscript` LOP 으로 건다. include 를 주면 그 프림들(과 자손)만 비추고,
-    생략하면 전부 비추되 exclude 를 뺀다. 건 뒤 스테이지의 지오메트리가 실제로
-    포함되는지 계산해 돌려준다.
+    Authors the light's built-in `collection:lightLink` / `collection:shadowLink` with a
+    `pythonscript` LOP. With include, only those prims (and descendants) are lit; if
+    omitted, everything is lit except exclude. Afterwards, which stage geometry is
+    actually included is computed and returned.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        light: 라이트 프림 경로. list_lights 로 찾는다.
-        comment: 왜 이렇게 링크하는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        include: 비출 프림 경로 목록. 예: ["/world/hero"]. 생략하면 전부.
-        exclude: 뺄 프림 경로 목록. 예: ["/world/ground"].
-        link: "light"(조명) 또는 "shadow"(그림자 드리우기).
-        node_name: 만들 노드 이름. 생략하면 라이트 이름에서 짓는다.
+        lop: Input LOP node path.
+        light: Light prim path. Find it with list_lights.
+        comment: Why it is linked this way. Stored as the node comment (English).
+        include: Prim paths to illuminate, e.g. ["/world/hero"]. Omit for everything.
+        exclude: Prim paths to leave out, e.g. ["/world/ground"].
+        link: "light" (illumination) or "shadow" (shadow casting).
+        node_name: Name of the created node. Omit to derive it from the light name.
     """
     from pxr import Usd, UsdGeom, UsdLux
 

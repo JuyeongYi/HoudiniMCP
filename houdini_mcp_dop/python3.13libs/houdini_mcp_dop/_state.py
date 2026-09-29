@@ -169,15 +169,15 @@ def field_volumes(obj: hou.DopObject, name: str) -> list[hou.Volume]:
     """필드의 볼륨 프림들. 스칼라는 1개, 벡터는 3개(MAC 스태거)다."""
     if name not in obj.subData():
         raise ValueError(
-            f"{obj.name()} 에 {name!r} 필드가 없습니다. "
-            f"있는 필드: {', '.join(field_names(obj)) or '(없음)'}"
+            f"{obj.name()} has no field {name!r}. "
+            f"Existing fields: {', '.join(field_names(obj)) or '(none)'}"
         )
     geo = obj.fieldGeometry(name)
     if geo is None:
         raise ValueError(
-            f"{obj.name()} 의 {name!r} 는 볼륨 필드가 아닙니다 "
+            f"{name!r} on {obj.name()} is not a volume field "
             f"({obj.findSubData(name).dataType()}). "
-            f"list_dop_fields 로 필드 종류를 확인하세요."
+            f"Check the field kinds with list_dop_fields."
         )
     return [prim for prim in geo.prims() if isinstance(prim, hou.Volume)]
 

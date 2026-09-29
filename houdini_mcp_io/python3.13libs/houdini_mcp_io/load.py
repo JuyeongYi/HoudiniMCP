@@ -1,4 +1,4 @@
-"""들이는 툴 — 파일을 씬으로, 그리고 들이기 전에 파일을 열어 본다.
+"""Import tools: bring files into the scene, and open a file to inspect it before importing.
 
 모듈 이름이 `import` 가 아닌 이유는 그것이 파이썬 예약어라 모듈로 쓸 수 없기
 때문이다.
@@ -74,8 +74,8 @@ READER_SETUP = {"gltf": {"importnodegeometryas": 1}}
 가 1점 1프림) 펼친 지오메트리로 바꿔야 점·프림 요약이 뜻을 갖는다."""
 
 FBX_ROUTES = (
-    "씬 FBX(카메라·라이트·오브젝트 계층)는 import_fbx, 캐릭터 FBX(스켈레톤·스킨·"
-    "애니메이션)는 houdini_mcp_rig 의 import_character 를 쓰세요."
+    "For scene FBX (cameras, lights, object hierarchy) use import_fbx; for character FBX "
+    "(skeleton, skin, animation) use import_character (rig package)."
 )
 
 MAX_LISTED = 40
@@ -111,14 +111,14 @@ def _probe_usd(target: Path, detail: bool) -> dict[str, Any]:
     try:
         from pxr import Usd, UsdGeom
     except ImportError as exc:  # pragma: no cover - 번들에 항상 있다
-        return {"opened": False, "error": f"pxr 를 읽지 못했습니다: {exc}"}
+        return {"opened": False, "error": f"pxr could not be imported: {exc}"}
 
     try:
         stage = Usd.Stage.Open(str(target))
     except Exception as exc:
-        return {"opened": False, "error": f"USD 로 열리지 않습니다: {str(exc).strip()[:400]}"}
+        return {"opened": False, "error": f"The file does not open as USD: {str(exc).strip()[:400]}"}
     if stage is None:
-        return {"opened": False, "error": "USD 로 열리지 않습니다(스테이지가 None)."}
+        return {"opened": False, "error": "The file does not open as USD (stage is None)."}
 
     type_counts: dict[str, int] = {}
     paths: list[str] = []
@@ -162,7 +162,7 @@ def _probe_alembic(target: Path, detail: bool) -> dict[str, Any]:
     if not info.get("available"):
         return {"opened": False, "error": info.get("reason")}
     if not info.get("ok"):
-        return {"opened": False, "error": f"abcinfo 실패: {info.get('stderr', '')[:300]}"}
+        return {"opened": False, "error": f"abcinfo failed: {info.get('stderr', '')[:300]}"}
     parsed = parse_abcinfo(info.get("stdout", ""))
     result: dict[str, Any] = {"opened": True, **parsed}
     counted = alembic_points(target)
@@ -179,7 +179,7 @@ def _probe_geometry(target: Path) -> dict[str, Any]:
     try:
         geo.loadFromFile(str(target))
     except hou.Error as exc:
-        return {"opened": False, "error": f"Houdini 로 읽지 못했습니다: {str(exc)[:300]}"}
+        return {"opened": False, "error": f"Houdini could not read it: {str(exc)[:300]}"}
     summary = geometry_summary(geo)
     summary["opened"] = True
     summary["groups"] = {
@@ -197,8 +197,8 @@ def _probe_fbx(target: Path) -> dict[str, Any]:
         "opened": False,
         **header,
         "note": (
-            "Houdini 의 지오메트리 리더(File SOP·loadFromFile)는 FBX 를 읽지 못해 헤더만 "
-            f"봤습니다. {FBX_ROUTES}"
+            "Houdini's geometry readers (File SOP, loadFromFile) cannot read FBX, so only "
+            f"the header was checked. {FBX_ROUTES}"
         ),
     }
 
@@ -209,8 +209,8 @@ def _probe_gltf(target: Path) -> dict[str, Any]:
     info = read_gltf(target)
     if info.get("opened"):
         info["note"] = (
-            "import_geometry 가 glTF SOP 으로 펼쳐 들입니다. KineFX 캐릭터(skins>0)면 "
-            "houdini_mcp_rig 쪽 툴을 쓰세요."
+            "import_geometry brings it in as flattened geometry through the glTF SOP. For a "
+            "KineFX character (skins > 0) use the rig package tools."
         )
     return info
 
@@ -219,7 +219,7 @@ def _probe_hda(target: Path) -> dict[str, Any]:
     try:
         definitions = hou.hda.definitionsInFile(str(target))
     except hou.OperationFailed as exc:
-        return {"opened": False, "error": f"HDA 로 읽지 못했습니다: {str(exc)[:300]}"}
+        return {"opened": False, "error": f"Could not read it as an HDA: {str(exc)[:300]}"}
     return {
         "opened": True,
         "definition_count": len(definitions),
@@ -231,39 +231,39 @@ def _probe_hda(target: Path) -> dict[str, Any]:
             }
             for d in definitions[:MAX_LISTED]
         ],
-        "note": "HDA 의 내부 구조·파라미터는 houdini_mcp_hda 의 툴이 다룹니다.",
+        "note": "Internal structure and parameters of an HDA are handled by the hda package tools.",
     }
 
 
 @tool()
 def probe_file(file_path: str, detail: bool = False) -> dict[str, Any]:
-    """파일을 **실제로 열어** 안에 무엇이 들었는지 돌려준다.
+    """**Actually open** a file and report what is in it.
 
-    확장자로 추측하지 않는다. 포맷마다 맞는 리더를 쓴다.
+    Never guesses from the extension; each format is read with its proper reader.
 
-    - USD: `pxr` 로 스테이지를 열어 프림 수·종류, up axis, default prim,
-      시간 범위, 서브레이어
-    - Alembic: `$HFS/bin/abcinfo` 로 오브젝트 계층과 타입
-      (파이썬 바인딩이 번들에 없다)
-    - 지오메트리(.bgeo/.geo/.obj/.ply/.stl/.vdb 등): `hou.Geometry` 로 읽어
-      점·프림·어트리뷰트·그룹
-    - glTF(.gltf/.glb): JSON 을 읽어 메시·노드·머티리얼·애니메이션·스킨 수
-    - FBX: 헤더(바이너리/ASCII, 버전)만. Houdini 지오메트리 리더가 FBX 를 못 읽는다.
-      씬 FBX 는 import_fbx, 캐릭터 FBX 는 houdini_mcp_rig 의 import_character 로 간다
-    - HDA: 안에 든 정의 목록
-    - 이미지: 여기서는 종류만 알려 준다. 해상도·채널·컬러스페이스는
-      `image_info`(houdini_mcp_render)가 읽는다
-    - 씬(.hip): 열지 않고 크기만. 내용을 보려면 import_scene 을 쓴다
+    - USD: opens the stage with `pxr` and reports prim count and types, up axis, default
+      prim, time range and sublayers
+    - Alembic: object hierarchy and types via `$HFS/bin/abcinfo` (the bundle has no Python binding)
+    - Geometry (.bgeo/.geo/.obj/.ply/.stl/.vdb etc.): read with `hou.Geometry` for points,
+      prims, attributes and groups
+    - glTF (.gltf/.glb): reads the JSON for mesh, node, material, animation and skin counts
+    - FBX: header only (binary/ASCII, version), because Houdini's geometry readers cannot
+      read FBX. Scene FBX goes to import_fbx, character FBX to import_character (rig package)
+    - HDA: the list of definitions inside
+    - Images: only the kind is reported here; resolution, channels and color space are read
+      by `image_info` (render package)
+    - Scene (.hip): not opened, size only; use import_scene to see the content
 
-    $F4 나 <UDIM> 이 든 경로를 주면 실제로 몇 장 있는지 세고 첫 파일을 연다.
+    For a path containing $F4 or <UDIM> it counts how many files really exist and opens the
+    first one.
 
-    임포트하기 전에 이걸 부르면, 비어 있거나 잘못된 파일을 씬에 들이는 왕복이
-    없어진다.
+    Calling this before an import avoids the round trip of importing an empty or wrong file
+    into the scene.
 
     Args:
-        file_path: 열어 볼 파일 경로. $HIP 같은 Houdini 변수를 써도 된다.
-        detail: True 면 더 깊게 본다(USD 는 해석된 레이어 목록, Alembic 은
-            어트리뷰트와 페이스셋까지). 느려진다.
+        file_path: Path of the file to inspect. Houdini variables such as $HIP are allowed.
+        detail: True looks deeper (resolved layer list for USD; attributes and face sets for
+            Alembic). Slower.
     """
     raw = file_path
     files, is_sequence = paths.resolve_files(raw)
@@ -280,9 +280,9 @@ def probe_file(file_path: str, detail: bool = False) -> dict[str, Any]:
     if not files:
         result["exists"] = False
         result["error"] = (
-            f"그런 파일이 없습니다: {result['resolved']}. "
-            f"list_dependencies 로 씬이 참조하는 경로를 확인하거나, 경로의 "
-            f"Houdini 변수($HIP, $JOB)가 제대로 풀리는지 보세요."
+            f"No such file: {result['resolved']}. "
+            f"Check the paths the scene references with list_dependencies, or check "
+            f"that the Houdini variables in the path ($HIP, $JOB) resolve correctly."
         )
         return result
 
@@ -308,24 +308,24 @@ def probe_file(file_path: str, detail: bool = False) -> dict[str, Any]:
         result["content"] = {
             "opened": False,
             "note": (
-                "이미지 내용은 image_info(houdini_mcp_render)가 읽습니다. "
-                "해상도·채널·비트뎁스·컬러스페이스가 필요하면 그쪽을 부르세요."
+                "Image content is read by image_info (render package). "
+                "Call it for resolution, channels, bit depth and color space."
             ),
         }
     elif kind == "scene":
         result["content"] = {
             "opened": False,
             "note": (
-                "씬 파일은 열어야 내용을 알 수 있습니다. 현재 씬에 합치려면 "
-                "import_scene, 통째로 열려면 load_scene(houdini_mcp_base)을 쓰세요."
+                "A scene file has to be opened to know its content. To merge it into the "
+                "current scene use import_scene; to open it whole use load_scene."
             ),
         }
     else:
         result["content"] = {
             "opened": False,
             "note": (
-                f"{suffix_of(target)!r} 는 이 툴이 아는 포맷이 아닙니다. "
-                f"크기와 수정 시각만 확인했습니다."
+                f"{suffix_of(target)!r} is not a format this tool knows. "
+                f"Only size and modification time were checked."
             ),
         }
     return result
@@ -345,34 +345,33 @@ def import_geometry(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """디스크의 지오메트리 파일을 SOP 으로 들인다(파일 -> SOP). 쿡해서 무엇이 들어왔는지 돌려준다.
+    """Import a geometry file from disk as a SOP (file -> SOP) and cook it to report what came in.
 
-    방향이 반대인 것과 헷갈리지 않는다: 씬에 있는 SOP 을 USD 스테이지로 올리는 것은
-    houdini_mcp_lop 의 `import_sop` 이다(SOP -> 스테이지). 이 툴은 파일을 읽을 뿐이다.
+    Not to be confused with the opposite direction: bringing a SOP in the scene onto a USD
+    stage (SOP -> stage) is `import_sop` (lop package). This tool only reads files.
 
-    확장자에 맞는 리더를 고른다 — `.abc` 는 Alembic SOP, `.usd` 는 USD Import
-    SOP, `.gltf`/`.glb` 는 glTF SOP(펼친 지오메트리), 나머지는 File SOP. 기존
-    구현들은 무조건 File SOP 을 만들어서, Alembic 을 읽으면 옵션(로드 모드·오브젝트
-    필터)에 손댈 수 없었다.
+    Picks the reader by extension: `.abc` uses the Alembic SOP, `.usd` the USD Import SOP,
+    `.gltf`/`.glb` the glTF SOP (flattened geometry), anything else the File SOP.
 
-    `.fbx` 는 거절한다. File SOP 은 FBX 를 읽지 못한다(실측). 씬 FBX 는
-    import_fbx, 캐릭터 FBX 는 houdini_mcp_rig 의 import_character 를 쓴다.
+    `.fbx` is rejected because the File SOP cannot read FBX (verified). Use import_fbx for
+    scene FBX and import_character (rig package) for character FBX.
 
-    만들고 끝내지 않고 쿡해서 점·프림·어트리뷰트를 돌려준다. 파일이 비어 있거나
-    경로가 틀렸으면 그 자리에서 드러난다.
+    After creating the node it cooks it and returns points, prims and attributes, so an
+    empty file or a wrong path shows up immediately.
 
-    parent 가 /obj 처럼 오브젝트 네트워크면 지오메트리 컨테이너를 먼저 만든다.
-    SOP 네트워크를 주면 그 안에 바로 만든다.
+    If parent is an object network such as /obj, a geometry container is created first. If
+    it is a SOP network, the node is created directly inside it.
 
-    노드 이름은 역할이 드러나게 짓는다 — `file1` 이 아니라 `scanned_wall_cache`.
+    Name the node after its role, e.g. `scanned_wall_cache`, not `file1`.
 
     Args:
-        parent: 노드를 만들 네트워크 경로. 예: /obj 또는 /obj/castle
-        file_path: 읽을 파일 경로. $HIP 같은 Houdini 변수를 써도 된다.
-        comment: 이 노드가 왜 있는지 영어로. 씬을 여는 사람이 읽는다.
-        name: 노드 이름. 생략하면 Houdini 가 짓는다. 역할이 드러나게 지으세요.
-        display: 기존 SOP 네트워크에 넣을 때 True 면 표시·렌더 플래그를 리더로 옮긴다. 기본
-            False. parent 가 /obj 라 새 geo 를 만들 때는 늘 표시한다.
+        parent: Path of the network to create the node in, e.g. /obj or /obj/castle.
+        file_path: Path of the file to read. Houdini variables such as $HIP are allowed.
+        comment: Why this node exists, in English; read by whoever opens the scene.
+        name: Node name. Default: chosen by Houdini. Pick a name that shows the role.
+        display: When adding to an existing SOP network, True moves the display and render
+            flags to the reader. Default False. When parent is /obj and a new geo is created,
+            it is always displayed.
     """
     require_comment(comment)
     parent_node = require_node(parent)
@@ -380,15 +379,15 @@ def import_geometry(
     files, is_sequence = paths.resolve_files(file_path)
     if not files and not is_sequence:
         raise ValueError(
-            f"그런 파일이 없습니다: {paths.to_path(file_path).as_posix()}. "
-            f"probe_file 로 경로가 제대로 풀리는지 먼저 확인하세요."
+            f"No such file: {paths.to_path(file_path).as_posix()}. "
+            f"Check with probe_file that the path resolves correctly."
         )
 
     suffix = suffix_of(files[0] if files else paths.to_path(file_path))
     if suffix == ".fbx":
         raise ValueError(
-            f"import_geometry 는 .fbx 를 읽지 못합니다 — File SOP 이 FBX 를 읽지 못해 "
-            f"스켈레톤·계층을 조용히 잃습니다. {FBX_ROUTES}"
+            f"import_geometry cannot read .fbx: the File SOP cannot read FBX and would "
+            f"silently lose skeleton and hierarchy. {FBX_ROUTES}"
         )
     sop_type = READER_SOPS.get(suffix, "file")
 
@@ -402,9 +401,9 @@ def import_geometry(
         host = parent_node
     else:
         raise ValueError(
-            f"{parent} 안에는 SOP 을 만들 수 없습니다"
-            f"(자식 카테고리: {category.name() if category else '없음'}). "
-            f"/obj 나 지오메트리 오브젝트 안(예: /obj/castle)을 주세요."
+            f"Cannot create a SOP inside {parent} "
+            f"(child category: {category.name() if category else 'none'}). "
+            f"Pass /obj or a geometry object (e.g. /obj/castle)."
         )
 
     try:
@@ -413,7 +412,7 @@ def import_geometry(
         if container is not None:
             container.destroy()
         raise ValueError(
-            f"{host.path()} 안에 {sop_type!r} 노드를 만들지 못했습니다: {exc}"
+            f"Could not create a {sop_type!r} node in {host.path()}: {exc}"
         ) from exc
 
     reader.parm(READER_FILE_PARM[sop_type]).set(paths.to_parm(file_path))
@@ -458,8 +457,8 @@ def import_geometry(
         result["geometry"] = geometry_summary(geo)
         if geo.pointCount() == 0 and geo.primCount() == 0:
             result["note"] = (
-                "읽기는 했는데 지오메트리가 비어 있습니다. probe_file 로 파일 안에 "
-                "무엇이 들었는지 확인하세요."
+                "The file was read but the geometry is empty. Check what the file "
+                "contains with probe_file."
             )
     return result
 
@@ -519,43 +518,44 @@ def import_fbx(
     import_materials: bool = True,
     convert_units: bool = False,
 ) -> dict[str, Any]:
-    """씬 FBX(카메라·라이트·오브젝트 계층·애니메이션)를 /obj 로 들이고, 무엇이 들어왔는지 센다.
+    """Import a scene FBX (cameras, lights, object hierarchy, animation) into /obj and count what came in.
 
-    `hou.hipFile.importFBX` 를 쓴다(File > Import > FBX 와 같다). 기본은 서브넷 하나에
-    담아 현재 씬과 섞이지 않게 한다. 들어온 오브젝트를 종류별로 세고(geometry,
-    cameras, lights, nulls, bones), 지오메트리 오브젝트는 점·프림 수까지 돌려준다.
+    Uses `hou.hipFile.importFBX` (same as File > Import > FBX). By default everything goes
+    into one subnet so it does not mix with the current scene. Imported objects are counted
+    by kind (geometry, cameras, lights, nulls, bones), and geometry objects come with point
+    and prim counts.
 
-    캐릭터 FBX(KineFX 스켈레톤·스킨·애니메이션 클립)는 여기가 아니라
-    houdini_mcp_rig 의 import_character 로 간다. 이 툴로 들이면 옛 방식의 bone
-    오브젝트가 되어 KineFX 툴로 이어지지 않는다. 결과에 bones 가 보이면 그쪽을 쓰라는
-    hint 를 준다.
+    Character FBX (KineFX skeleton, skin, animation clips) does not go through here but
+    through import_character (rig package). Importing it with this tool yields old-style
+    bone objects that do not connect to KineFX tools; if the result shows bones, a hint
+    points to that tool.
 
-    File SOP 과 import_geometry 는 FBX 를 읽지 못한다(실측).
+    The File SOP and import_geometry cannot read FBX (verified).
 
     Args:
-        file_path: 들일 .fbx 경로. $HIP 같은 Houdini 변수를 써도 된다.
-        comment: 들어온 서브넷(또는 최상위 노드들)에 달 코멘트. 영어로.
-            예: "Layout cameras and lights from the client FBX"
-        as_subnet: True(기본)면 /obj 아래 서브넷 하나에 담는다. False 면 /obj 에 바로
-            풀어 놓는다 — 이름이 겹치면 Houdini 가 바꾼다.
-        name: 서브넷 이름. 생략하면 파일 이름에서 짓는다(예: layout_fbx). 역할이
-            드러나게 지으세요.
-        import_animation: False 면 애니메이션 없이 들인다.
-        import_materials: False 면 머티리얼을 들이지 않는다.
-        convert_units: True 면 FBX 단위(보통 cm)를 Houdini 단위로 바꾼다. 들여 보니
-            100배 크면 켠다.
+        file_path: Path of the .fbx to import. Houdini variables such as $HIP are allowed.
+        comment: Comment for the imported subnet (or top-level nodes), in English,
+            e.g. "Layout cameras and lights from the client FBX".
+        as_subnet: True (default) puts everything in one subnet under /obj. False unpacks
+            straight into /obj; Houdini renames on name clashes.
+        name: Subnet name. Default: derived from the file name (e.g. layout_fbx). Pick a
+            name that shows the role.
+        import_animation: False imports without animation.
+        import_materials: False skips materials.
+        convert_units: True converts FBX units (usually cm) to Houdini units. Turn it on if
+            the import turns out 100x too large.
     """
     require_comment(comment)
     target = paths.to_path(file_path)
     if not target.is_file():
         raise ValueError(
-            f"그런 파일이 없습니다: {target.as_posix()}. probe_file 로 경로가 풀리는지 먼저 "
-            f"확인하세요."
+            f"No such file: {target.as_posix()}. Check with probe_file that the path "
+            f"resolves."
         )
     if suffix_of(target) != ".fbx":
         raise ValueError(
-            f"{target.name} 은 .fbx 가 아닙니다. 지오메트리 파일은 import_geometry, .hip 은 "
-            f"import_scene 을 쓰세요."
+            f"{target.name} is not an .fbx file. Use import_geometry for geometry files and "
+            f"import_scene for .hip files."
         )
     obj = hou.node("/obj")
     before = {child.path() for child in obj.children()}
@@ -572,8 +572,8 @@ def import_fbx(
         )
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{target.name} 를 들이지 못했습니다: {str(exc)[:300]} probe_file 로 FBX 헤더를 "
-            f"확인하세요."
+            f"Could not import {target.name}: {str(exc)[:300]} Check the FBX header with "
+            f"probe_file."
         ) from exc
 
     if as_subnet and subnet is not None:
@@ -601,11 +601,11 @@ def import_fbx(
     }
     if summary["counts"].get("bones"):
         result["hint"] = (
-            "bone 오브젝트가 들어왔습니다. 캐릭터 리그라면 houdini_mcp_rig 의 "
-            "import_character 로 KineFX 스켈레톤·스킨으로 들이는 편이 이후 툴과 이어집니다."
+            "Bone objects were imported. For a character rig, importing it as a KineFX "
+            "skeleton and skin with import_character (rig package) connects to the later tools."
         )
     if not roots:
-        result["note"] = "FBX 에서 들어온 오브젝트가 없습니다. probe_file 로 파일을 확인하세요."
+        result["note"] = "No objects came in from the FBX. Check the file with probe_file."
     return result
 
 
@@ -621,27 +621,27 @@ def import_scene(
     node_pattern: str = "*",
     overwrite_on_conflict: bool = False,
 ) -> dict[str, Any]:
-    """다른 .hip 의 노드를 현재 씬에 합친다. 무엇이 들어왔는지 세어 준다.
+    """Merge nodes from another .hip into the current scene and count what came in.
 
-    `load_scene`(houdini_mcp_base)은 현재 씬을 **버리고** 연다. 이 툴은 현재 씬을
-    지키면서 노드만 들여온다 — 에셋을 모아 하나의 씬으로 조립할 때 쓴다.
+    `load_scene` **discards** the current scene and opens the file. This tool keeps the
+    current scene and only brings nodes in, for assembling assets into one scene.
 
-    이름이 겹칠 때 말없이 덮어쓰지 않는다. 덮어쓰려면 overwrite_on_conflict 를
-    켜야 한다. 켜지 않으면 Houdini 가 이름을 바꿔서 들인다.
+    Name clashes are never overwritten silently: overwrite_on_conflict must be turned on to
+    overwrite; otherwise Houdini renames the incoming nodes.
 
-    합치기 전후의 노드 수를 세어 실제로 무엇이 늘었는지 돌려준다.
+    Node counts before and after merging show what actually grew.
 
     Args:
-        file_path: 합칠 .hip / .hipnc / .hiplc 경로.
-        node_pattern: 이 패턴에 맞는 노드만 들인다. 기본은 전부.
-        overwrite_on_conflict: 같은 경로의 노드를 덮어쓴다. 되돌리기 어려우므로
-            명시적으로 요구한다.
+        file_path: Path of the .hip / .hipnc / .hiplc to merge.
+        node_pattern: Only nodes matching this pattern are brought in. Default: all.
+        overwrite_on_conflict: Overwrite nodes with the same path. Hard to undo, so it must
+            be requested explicitly.
     """
     # hou.hipFile 은 `$HIP` 원문을 받지 않는다(실측).
     target = paths.to_path(file_path)
     if not target.is_file():
         raise ValueError(
-            f"그런 파일이 없습니다: {target}. 경로와 확장자(.hip/.hipnc/.hiplc)를 확인하세요."
+            f"No such file: {target}. Check the path and extension (.hip/.hipnc/.hiplc)."
         )
 
     before = _network_census()
@@ -657,8 +657,8 @@ def import_scene(
         warnings = str(warning)[:1500]
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{target} 를 합치지 못했습니다: {str(exc)[:300]} "
-            f"probe_file 로 파일이 읽히는지 먼저 확인하세요."
+            f"Could not merge {target}: {str(exc)[:300]} "
+            f"Check first with probe_file that the file can be read."
         ) from exc
 
     after = _network_census()

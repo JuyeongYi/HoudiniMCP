@@ -1,4 +1,4 @@
-"""헤어·그룸 범용 검사 팩 - 스트랜드 통계, 그룸 체인 배선 검증, 카드 적합도.
+"""General hair/groom inspection pack: strand statistics, groom-chain wiring validation, hair-card fit.
 
 컨텍스트를 가리지 않는 그룸 범용 툴만 둔다. 특정 논문의 파이프라인을 단계별 툴로
 굳히지 않는다 — 헤어 카드 추출 파이프라인(Zheng 외, ACM TOG 44(6), 2025,

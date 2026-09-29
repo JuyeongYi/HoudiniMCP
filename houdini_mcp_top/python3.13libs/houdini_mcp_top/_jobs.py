@@ -1,4 +1,4 @@
-"""백그라운드 TOP 쿡 - hython 프로세스를 띄우고 잡 파일 규약으로 상태를 남긴다. 툴이 아니다.
+"""Background TOP cook helpers: spawn a hython process and record its state in the shared job-file format (no tools).
 
 잡 파일 규약(모든 팩 공통, base `jobs` 모듈이 읽는 형식): 띄운 직후
 `<tempdir>/houdini_mcp_jobs/<job_id>.json` 에 job/pack/kind/node/pid/log/
@@ -117,8 +117,8 @@ def hython() -> Path:
     found = shutil.which("hython", path=str(Path(hfs) / "bin")) if hfs else None
     if not found:
         raise RuntimeError(
-            f"hython 을 $HFS/bin 에서 찾지 못했습니다 ({hfs or '$HFS 없음'}). "
-            f"Houdini 설치를 확인하거나 background=False 로 이 세션에서 쿡하세요."
+            f"hython was not found in $HFS/bin ({hfs or '$HFS is unset'}). "
+            f"Check the Houdini installation, or cook in this session with background=False."
         )
     return Path(found)
 
@@ -128,8 +128,8 @@ def require_saved_scene() -> str:
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
-            "씬을 한 번도 저장하지 않아 백그라운드로 쿡할 수 없습니다. 저장 위치를 묻는 "
-            "대화상자가 떠 Houdini 가 멈춥니다. save_scene 으로 한 번 저장한 뒤 다시 부르세요."
+            "The scene was never saved, so it cannot be cooked in the background "
+            "(a save-location dialog would freeze Houdini). Save it once with save_scene, then call again."
         )
     return path
 
@@ -187,7 +187,7 @@ def launch(node: hou.TopNode, mode: str) -> dict[str, Any]:
         )
     except OSError as exc:
         handle.close()
-        raise ValueError(f"{exe} 을 띄우지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not launch {exe}: {exc}") from exc
     handle.close()
     record = {
         "job": job_id,
@@ -215,12 +215,12 @@ def read_job(job_id: str) -> dict[str, Any]:
     if not path.is_file():
         known = sorted(entry.stem for entry in JOB_DIR.glob(f"{PACK}-*.json")) if JOB_DIR.is_dir() else []
         raise ValueError(
-            f"그런 TOP 잡이 없습니다: {job_id}. cook_top(background=True) 가 돌려준 job 을 주세요. "
-            f"있는 TOP 잡: {known[-10:] or '없음'}"
+            f"No such TOP job: {job_id}. Pass the job returned by cook_top(background=True). "
+            f"Known TOP jobs: {known[-10:] or 'none'}"
         )
     record = json.loads(path.read_text(encoding="utf-8"))
     if record.get("pack") != PACK:
-        raise ValueError(f"{job_id} 는 {record.get('pack')} 의 잡입니다. base 의 job_status 로 보세요.")
+        raise ValueError(f"{job_id} is a job of {record.get('pack')}. Inspect it with job_status.")
     return record
 
 
@@ -324,8 +324,8 @@ def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
         summary = _read_summary(summary_path)
         if summary is None:
             state["error"] = (
-                "process exited without summary - hython 이 요약을 남기지 못하고 끝났습니다"
-                "(라이선스 없음, 크래시, 강제 종료 등). log_tail 을 보고 고친 뒤 다시 거세요."
+                "process exited without summary - hython ended without writing a summary "
+                "(no license, crash, forced kill, ...). Read log_tail, fix the cause and cook again."
             )
     if summary is not None:
         state["summary"] = summary

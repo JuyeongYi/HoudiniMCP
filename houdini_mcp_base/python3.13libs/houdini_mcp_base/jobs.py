@@ -1,4 +1,4 @@
-"""백그라운드 작업 상태와 취소 - 어느 팩이 띄웠든 한 곳에서 본다.
+"""Background job status and cancellation, in one place whichever pack started the job.
 
 `run_rop(background=True)`, `write_cache(background=True)`, 그리고 다른 팩의
 백그라운드 렌더·시뮬은 띄운 직후 잡 파일을 남긴다(팩 독립을 지키면서 상태를
@@ -173,7 +173,7 @@ def _status(record: dict[str, Any], detailed: bool) -> dict[str, Any]:
         if missing:
             out["missing_outputs"] = missing[:20]
         if state in ("failed", "finished_missing_outputs"):
-            out["next"] = "log_tail 에서 에러를 보고, 고친 뒤 같은 툴로 다시 띄우세요."
+            out["next"] = "Read the error in log_tail, fix it, then start the job again with the same tool."
     return out
 
 
@@ -187,10 +187,10 @@ def _summary(record: dict[str, Any]) -> tuple[Any, str | None]:
         return None, None
     try:
         if path.stat().st_size > MAX_SUMMARY_BYTES:
-            return None, f"요약 파일이 {MAX_SUMMARY_BYTES // 1024}KB 를 넘어 싣지 않았습니다: {path.as_posix()}"
+            return None, f"Summary file exceeds {MAX_SUMMARY_BYTES // 1024} KB and was not included: {path.as_posix()}"
         return json.loads(path.read_text(encoding="utf-8")), None
     except (OSError, ValueError) as exc:
-        return None, f"요약 파일을 읽지 못했습니다({exc}): {path.as_posix()}"
+        return None, f"Could not read the summary file ({exc}): {path.as_posix()}"
 
 
 def _records() -> list[dict[str, Any]]:
@@ -207,27 +207,28 @@ def _records() -> list[dict[str, Any]]:
 
 @tool(affinity=AFFINITY_ANY)
 def job_status(job: str | None = None, pack: str | None = None) -> dict[str, Any]:
-    """백그라운드 작업(ROP·캐시·렌더·시뮬·TOP 쿡)의 상태. 끝났는지, 몇 %인지, 파일이 생겼는지.
+    """Status of background jobs (ROP, cache, render, sim, TOP cook): finished or not, percent done, output files present.
 
-    `run_rop(background=True)`, `write_cache(background=True)` 와 다른 팩의 백그라운드
-    작업(start_render, cook_top(background=True) 등)이 돌려준 job 을 준다. job 을
-    생략하면 최근 작업 목록을 준다. 끊으려면 `cancel_job`.
+    Takes the job id returned by `run_rop(background=True)`, `write_cache(background=True)`
+    and background tools of other packages (start_render (render package),
+    cook_top(background=True) (top package), etc.). Omit job to list recent jobs. To stop one,
+    use `cancel_job`.
 
     state: running / finished / finished_missing_outputs / failed / cancelled / exited / unknown.
-    failed 면 log_tail 에 이유가 있다. 잡이 결과 요약 파일을 남기는 경우(TOP 쿡의 워크아이템
-    상태·실패 목록) job 을 주면 그 내용을 `summary` 로 그대로 싣는다.
+    If failed, the reason is in log_tail. When the job writes a result summary file (e.g. TOP cook
+    work-item status and failure list), passing job includes its content verbatim as `summary`.
 
     Args:
-        job: 작업 id. 예: houdini_mcp_base-1a2b3c4d. 생략하면 목록.
-        pack: 목록을 이 팩의 작업으로 거른다. 예: houdini_mcp_render
+        job: Job id. Example: houdini_mcp_base-1a2b3c4d. Omit to list jobs.
+        pack: Filter the list to this pack's jobs. Example: houdini_mcp_render
     """
     records = _records()
     if job:
         for record in records:
             if record.get("job") == job:
                 return _status(record, detailed=True)
-        known = ", ".join(r.get("job", "") for r in records[:10]) or "(없음)"
-        raise ValueError(f"그런 작업이 없습니다: {job}. 최근 작업: {known}. job 을 비우면 목록을 줍니다.")
+        known = ", ".join(r.get("job", "") for r in records[:10]) or "(none)"
+        raise ValueError(f"No such job: {job}. Recent jobs: {known}. Omit job to list them.")
     if pack:
         records = [r for r in records if r.get("pack") == pack]
     shown = records[:MAX_JOBS_LISTED]
@@ -336,48 +337,49 @@ def _kill_tree(pid: int) -> tuple[bool, str]:
     try:
         group = os.getpgid(pid)
     except ProcessLookupError:
-        return False, "이미 끝난 프로세스입니다."
+        return False, "The process has already ended."
     # 띄울 때 start_new_session 으로 그룹 리더가 된 프로세스만 그룹째 끊는다. 아니면
     # (다른 방식으로 띄운 잡) 그룹이 Houdini 자신의 것일 수 있으므로 그 프로세스만 끊는다.
     try:
         if group == pid:
             os.killpg(group, signal.SIGTERM)
-            return True, f"SIGTERM 을 프로세스 그룹 {group} 에 보냈습니다."
+            return True, f"Sent SIGTERM to process group {group}."
         os.kill(pid, signal.SIGTERM)
-        return True, f"SIGTERM 을 프로세스 {pid} 에 보냈습니다(그룹 리더가 아니라 자식은 남을 수 있습니다)."
+        return True, f"Sent SIGTERM to process {pid} (it is not a group leader, so children may survive)."
     except ProcessLookupError:
-        return False, "이미 끝난 프로세스입니다."
+        return False, "The process has already ended."
 
 
 @tool(affinity=AFFINITY_ANY)
 def cancel_job(job: str) -> dict[str, Any]:
-    """백그라운드 작업을 끊는다. 어느 팩이 띄웠든 - ROP·캐시·렌더(start_render)·TOP 쿡.
+    """Cancel a background job, whichever pack started it: ROP, cache, render (start_render), TOP cook.
 
-    프로세스와 그 아래 자식(husk, PDG 워크아이템 프로세스)까지 끊는다. 끊기 전까지 쓴
-    파일은 남는다. 잡 파일에 cancelled 를 적으므로 이후 `job_status(job)` 는
-    state=cancelled 를 준다. 이미 끝난 잡이면 아무것도 하지 않고 그렇게 알린다.
-    pid 가 이미 다른 프로세스에 재사용됐으면(잡보다 늦게 생긴 프로세스) 끊지 않는다.
+    Kills the process and its children (husk, PDG work-item processes). Files written before
+    the cancel stay. It records cancelled in the job file, so `job_status(job)` afterwards
+    reports state=cancelled. If the job already finished, nothing happens and the result says
+    so. If the pid was already reused by another process (one started after the job), it is
+    not killed.
 
-    이 세션 안에서 도는 쿡(TOP 의 in-process 쿡)은 잡이 아니다 - 그것은 그 팩의 툴
-    (cook_top(mode="cancel"))로 멈춘다.
+    An in-process cook running inside this session (TOP's in-process cook) is not a job;
+    stop it with that pack's tool (cook_top(mode="cancel") (top package)).
 
     Args:
-        job: 백그라운드 툴이 돌려준 잡 id. 예: houdini_mcp_render-1a2b3c4d.
-            모르면 job_status() 로 목록을 본다.
+        job: Job id returned by a background tool. Example: houdini_mcp_render-1a2b3c4d.
+            If unknown, list jobs with job_status().
     """
     path = rop.job_dir() / f"{job}.json"
     if not path.is_file():
-        known = ", ".join(r.get("job", "") for r in _records()[:10]) or "(없음)"
-        raise ValueError(f"그런 작업이 없습니다: {job}. 최근 작업: {known}. job_status() 로 목록을 보세요.")
+        known = ", ".join(r.get("job", "") for r in _records()[:10]) or "(none)"
+        raise ValueError(f"No such job: {job}. Recent jobs: {known}. List them with job_status().")
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise ValueError(f"잡 파일을 읽지 못했습니다: {path.as_posix()} ({exc})") from exc
+        raise ValueError(f"Could not read the job file: {path.as_posix()} ({exc})") from exc
     if not record.get("pid"):
-        raise ValueError(f"{job} 의 잡 파일에 pid 가 없어 끊을 수 없습니다: {path.as_posix()}")
+        raise ValueError(f"The job file of {job} has no pid, so it cannot be cancelled: {path.as_posix()}")
     pid = int(record["pid"])
     if record.get("cancelled"):
-        return {"job": job, "cancelled": False, "state": "cancelled", "note": "이미 끊은 잡입니다."}
+        return {"job": job, "cancelled": False, "state": "cancelled", "note": "This job was already cancelled."}
     if not _owned_alive(record):
         status = _status(record, detailed=False)
         return {
@@ -385,8 +387,8 @@ def cancel_job(job: str) -> dict[str, Any]:
             "cancelled": False,
             "state": status["state"],
             "note": (
-                "프로세스가 이미 끝났습니다(또는 pid 가 다른 프로세스에 재사용됐습니다). 끊을 것이 없습니다. "
-                f"job_status('{job}') 로 결과와 log_tail 을 보세요."
+                "The process has already ended (or its pid was reused by another process). Nothing to cancel. "
+                f"See the result and log_tail with job_status('{job}')."
             ),
         }
     ok, detail = _kill_tree(pid)
@@ -402,5 +404,5 @@ def cancel_job(job: str) -> dict[str, Any]:
         "cancelled": ok,
         "pid": pid,
         "detail": detail,
-        "next": f"job_status('{job}') 로 이미 쓴 출력과 로그를 확인하세요.",
+        "next": f"Check the outputs already written and the log with job_status('{job}').",
     }

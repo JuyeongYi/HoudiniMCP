@@ -1,4 +1,4 @@
-"""파라미터의 식을 키프레임으로 굽고, **구운 값이 원래와 같은지 검증한다.**
+"""Bake parameter expressions into keyframes and verify the baked values match the original.
 
 base 의 `set_expression` / `set_keyframes` 는 하나씩 건다. 여기는 이미 걸린
 식을 프레임마다 평가해 키로 굳히는 일괄 작업이고, 굽기 전후 값을 맞춰 보는
@@ -36,34 +36,33 @@ def bake_channels(
     interpolation: str = "linear",
     keep_expression: bool = False,
 ) -> dict[str, Any]:
-    """파라미터에 걸린 식을 키프레임으로 굽는다 — CHOP 노드를 만들지 않는다. 값이 보존됐는지 확인해서 준다.
+    """Bake expressions on parameters into keyframes (no CHOP node is created) and verify the values are preserved.
 
-    식은 씬의 다른 부분에 묶여 있다. 참조하는 노드를 지우거나 다른 씬으로
-    가져가면 깨진다. 구워 두면 값만 남아 독립적이 된다.
+    Baked keys no longer depend on the nodes an expression referenced, so the
+    result survives deleting them or moving to another scene.
 
-    돌려주는 `verified.max_error` 가 굽기 전후의 최대 차이다. step 을 1 보다
-    크게 주면 그만큼 커진다 — 곡선이 심하면 step 을 1 로 두거나 보간을
-    바꾼다.
+    `verified.max_error` is the largest difference before vs after baking. It
+    grows with step > 1; for sharp curves use step 1 or change the interpolation.
 
     Args:
-        parms: 구울 파라미터 경로들. 예: ["/obj/cam/tx", "/obj/cam/rz"]
-        start_frame: 시작 프레임. 생략하면 씬의 전역 시작.
-        end_frame: 끝 프레임(포함). 생략하면 씬의 전역 끝.
-        step: 키 간격(프레임). 1 이면 매 프레임.
-        interpolation: constant / linear / cubic / bezier / ease. 기본 linear.
-        keep_expression: True 면 식을 지우지 않고 키만 더한다. 보통 False 다.
+        parms: Parameter paths to bake, e.g. ["/obj/cam/tx", "/obj/cam/rz"].
+        start_frame: First frame. Defaults to the scene's global start.
+        end_frame: Last frame (inclusive). Defaults to the scene's global end.
+        step: Key spacing in frames. 1 = every frame.
+        interpolation: constant, linear, cubic, bezier or ease. Default linear.
+        keep_expression: If True, add keys without deleting the expression. Usually False.
     """
     if interpolation not in c.INTERPOLATIONS:
         raise ValueError(
-            f"interpolation 은 {', '.join(c.INTERPOLATIONS)} 중 하나여야 합니다: "
+            f"interpolation must be one of {', '.join(c.INTERPOLATIONS)}: "
             f"{interpolation!r}"
         )
     if step <= 0.0:
-        raise ValueError(f"step 은 0 보다 커야 합니다: {step}")
+        raise ValueError(f"step must be greater than 0: {step}")
     if not parms:
         raise ValueError(
-            "parms 가 비어 있습니다. 구울 파라미터 경로를 주세요. "
-            "list_animated_parms 가 식이 걸린 파라미터를 알려 줍니다."
+            "parms is empty. Pass the parameter paths to bake. "
+            "list_animated_parms lists parameters that have expressions."
         )
 
     playback = hou.playbar.frameRange()
@@ -71,14 +70,14 @@ def bake_channels(
     last = float(playback[1]) if end_frame is None else float(end_frame)
     if last < first:
         raise ValueError(
-            f"end_frame({last}) 이 start_frame({first}) 보다 앞입니다. 순서를 바꾸세요."
+            f"end_frame ({last}) is before start_frame ({first}). Swap them."
         )
 
     frames = numpy.arange(first, last + step * 0.5, step, dtype=numpy.float64)
     if frames.size > MAX_BAKE_FRAMES:
         raise ValueError(
-            f"프레임이 {frames.size}개라 한 번에 구울 수 없습니다(상한 "
-            f"{MAX_BAKE_FRAMES}). 구간을 나누거나 step 을 키우세요."
+            f"{frames.size} frames is too many to bake at once (limit "
+            f"{MAX_BAKE_FRAMES}). Split the range or increase step."
         )
 
     results = []
@@ -109,8 +108,8 @@ def bake_channels(
             parm.setKeyframes(keys)
         except hou.PermissionError as exc:
             raise ValueError(
-                f"{parm.path()} 에 키를 걸 수 없습니다: {exc} "
-                f"파라미터 잠금(lock_parm)이나 HDA 잠금을 먼저 푸세요."
+                f"Cannot set keys on {parm.path()}: {exc} "
+                f"Unlock the parameter (lock_parm) or the HDA first."
             ) from exc
 
         after = numpy.array(
@@ -144,8 +143,8 @@ def bake_channels(
         "all_match": not mismatched,
         "mismatched_parms": mismatched,
         "hint": (
-            "구운 값이 원래 식과 다릅니다. step 을 1 로 줄이거나 "
-            "interpolation 을 linear 로 바꾸세요."
+            "Baked values differ from the original expression. Reduce step to 1 "
+            "or set interpolation to linear."
             if mismatched
             else None
         ),

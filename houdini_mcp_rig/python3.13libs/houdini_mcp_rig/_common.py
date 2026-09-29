@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Shared helpers for the whole pack (no tools here).
 
 다섯 가지를 모아 뒀다. 이 팩은 다른 툴 팩을 import 하지 않으므로(팩 독립) 필요한
 헬퍼는 전부 여기와 `_output.py` 에 있다.
@@ -58,13 +58,13 @@ def require_sop(path: str) -> hou.SopNode:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No such node: {path}. "
+            f"Check the parent network with list_children first."
         )
     if not isinstance(node, hou.SopNode):
         raise ValueError(
-            f"{path} 는 SOP 이 아니라 {node.type().category().name()} 노드입니다. "
-            f"SOP 경로를 주세요. 예: /obj/character/skeleton"
+            f"{path} is a {node.type().category().name()} node, not a SOP. "
+            f"Pass a SOP path, e.g. /obj/character/skeleton"
         )
     return node
 
@@ -76,15 +76,15 @@ def geometry_of(node: hou.SopNode) -> hou.Geometry:
     except hou.Error as exc:
         detail = " ".join(node.errors()) or str(exc)
         raise ValueError(
-            f"{node.path()} ({node.type().name()}) 쿡에 실패했습니다: {detail} "
-            f"파라미터와 입력 연결을 고친 뒤 다시 부르세요."
+            f"{node.path()} ({node.type().name()}) failed to cook: {detail} "
+            f"Fix its parameters and input connections, then call again."
         ) from exc
 
     geo = node.geometry()
     if geo is None:
         raise ValueError(
-            f"{node.path()} 의 지오메트리를 읽지 못했습니다. "
-            f"입력이 연결돼 있는지 확인하세요."
+            f"Could not read geometry from {node.path()}. "
+            f"Check that its inputs are connected."
         )
     return geo
 
@@ -98,8 +98,8 @@ def geometry_at(path: str) -> tuple[hou.SopNode, hou.Geometry]:
 def require_comment(comment: str) -> None:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 노드가 무엇을 위한 것인지 영어로 적어 주세요. "
-            "Capture tube skin to 3 joints, 2 influences 처럼 구체적으로."
+            "comment is empty. State why this node exists, specifically, e.g. "
+            "'Capture tube skin to 3 joints, 2 influences'."
         )
 
 
@@ -121,7 +121,7 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
         tuple_parm = node.parmTuple(name)
         if tuple_parm is None:
             raise ValueError(
-                f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다. "
+                f"{node.type().name()} has no parameter {name!r}. "
                 f"{_parm_hint(node, name)}"
             )
         tuple_parm.set(tuple(value))
@@ -132,8 +132,8 @@ def _parm_hint(node: hou.Node, name: str) -> str:
     names = sorted({p.name() for p in node.parms()} | {t.name() for t in node.parmTuples()})
     close = difflib.get_close_matches(name, names, n=5, cutoff=0.5)
     if close:
-        return f"비슷한 이름: {', '.join(close)}."
-    return f"있는 것 일부: {', '.join(names[:12])}. 전체는 list_parms 로 보세요."
+        return f"Similar names: {', '.join(close)}."
+    return f"Some existing names: {', '.join(names[:12])}. See list_parms for all."
 
 
 def build(
@@ -161,8 +161,8 @@ def build(
         node = parent.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{parent.path()} 안에 {node_type!r} 노드를 만들지 못했습니다. "
-            f"node_type_info 로 그 네트워크에서 쓸 수 있는 타입인지 확인하세요. ({exc})"
+            f"Could not create a {node_type!r} node in {parent.path()}. "
+            f"Check with node_type_info that the type is valid in that network. ({exc})"
         ) from exc
 
     node.setInput(0, source, source_output)
@@ -200,10 +200,10 @@ def same_parent_hint(first: hou.Node, second: hou.Node) -> None:
     """
     if first.parent().path() != second.parent().path():
         raise ValueError(
-            f"{first.path()} 와 {second.path()} 가 다른 네트워크에 있습니다 "
+            f"{first.path()} and {second.path()} are in different networks "
             f"({first.parent().path()} vs {second.parent().path()}). "
-            f"Houdini 는 네트워크를 건너 입력을 잇지 못합니다. 같은 geo 노드 안으로 "
-            f"옮기거나 object_merge 로 끌어온 뒤 다시 부르세요."
+            f"Houdini cannot wire inputs across networks. Move them into the same geo "
+            f"node or pull one in with an object_merge, then call again."
         )
 
 
@@ -316,8 +316,8 @@ class Skeleton:
         close = [n for n in self.names if lowered in n.lower()][:8]
         hint = ", ".join(close) if close else ", ".join(self.names[:10])
         raise ValueError(
-            f"조인트 {name!r} 가 없습니다. list_joints 로 이름을 확인하세요. "
-            f"비슷한 이름: {hint}"
+            f"No joint {name!r}. Check names with list_joints. "
+            f"Similar names: {hint}"
         )
 
     def descendants(self, index: int, inclusive: bool = True) -> list[int]:
@@ -356,11 +356,11 @@ def read_skeleton(geo: hou.Geometry, path: str = "") -> Skeleton:
     알려 주고 실패한다.
     """
     if geo.findPointAttrib(NAME_ATTRIB) is None:
-        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(없음)"
+        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(none)"
         raise ValueError(
-            f"{path or '이 지오메트리'} 는 스켈레톤이 아닙니다. 조인트 이름이 담긴 "
-            f"점 어트리뷰트 {NAME_ATTRIB!r} 가 없습니다. 있는 점 어트리뷰트: {existing}. "
-            f"create_skeleton 으로 만들거나 kinefx::rigdoctor 를 거친 노드를 주세요."
+            f"{path or 'This geometry'} is not a skeleton: it has no point attribute "
+            f"{NAME_ATTRIB!r} holding joint names. Point attributes present: {existing}. "
+            f"Build one with create_skeleton or pass a node downstream of kinefx::rigdoctor."
         )
 
     names = list(geo.pointStringAttribValues(NAME_ATTRIB))
@@ -473,17 +473,16 @@ def read_capture(geo: hou.Geometry, path: str = "") -> Capture:
     """스킨 지오메트리에서 캡처 웨이트를 numpy 로 읽는다."""
     attrib = geo.findPointAttrib(BONE_CAPTURE)
     if attrib is None:
-        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(없음)"
+        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(none)"
         raise ValueError(
-            f"{path or '이 지오메트리'} 에 스킨 웨이트({BONE_CAPTURE})가 없습니다. "
-            f"있는 점 어트리뷰트: {existing}. capture_skin 으로 먼저 스켈레톤에 "
-            f"붙이세요."
+            f"{path or 'This geometry'} has no skin weights ({BONE_CAPTURE}). "
+            f"Point attributes present: {existing}. Bind it to a skeleton with "
+            f"capture_skin first."
         )
     if attrib.size() % 2:
         raise ValueError(
-            f"{BONE_CAPTURE} 의 크기가 {attrib.size()} 라 인덱스/웨이트 쌍으로 "
-            f"나눌 수 없습니다. 어트리뷰트가 손상됐습니다. capture_skin 으로 다시 "
-            f"캡처하세요."
+            f"{BONE_CAPTURE} has size {attrib.size()}, which cannot be split into "
+            f"index/weight pairs. The attribute is corrupt; recapture with capture_skin."
         )
 
     raw = point_floats(geo, BONE_CAPTURE, attrib.size())

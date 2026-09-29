@@ -1,4 +1,4 @@
-"""VEXpression(`@P.y += 1;`)을 vcc 가 먹을 수 있는 순수 VEX 로 옮긴다.
+"""Translate a VEXpression (`@P.y += 1;`) into plain VEX that vcc can compile.
 
 wrangle 에 쓰는 것은 VEX 가 아니라 **VEXpression** 이다. 지어낸 이름이 아니라
 wrangle 의 `snippet` 파라미터 라벨이 Houdini 안에서 그대로 `VEXpression` 이다
@@ -314,8 +314,8 @@ def translate(
         unknown = sorted(set(attrib_types.values()) - set(DEFAULTS))
         if unknown:
             raise ValueError(
-                f"모르는 VEX 타입입니다: {', '.join(unknown)}. "
-                f"쓸 수 있는 것: {', '.join(sorted(DEFAULTS))}"
+                f"Unknown VEX type: {', '.join(unknown)}. "
+                f"Available: {', '.join(sorted(DEFAULTS))}"
             )
 
     masked = mask(code)

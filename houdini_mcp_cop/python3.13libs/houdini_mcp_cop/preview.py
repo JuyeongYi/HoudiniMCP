@@ -1,4 +1,4 @@
-"""COP 노드의 결과 이미지를 보고 수치로 읽는다.
+"""View COP node results as images (cop_preview) and read layer statistics (cop_layer_info).
 
     cop_preview     노드 출력 여러 개를 한 장의 그림으로 (composite view 대신)
     cop_layer_info  출력마다 해상도, 채널, 저장형, 데이터 성격, 채널별 값 범위
@@ -61,15 +61,15 @@ def _resolve(spec: str) -> tuple[hou.CopNode, int]:
     path, _, output = spec.partition(":")
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     if not isinstance(node, hou.CopNode):
         category = node.type().category().name()
         hint = ""
         if category == "CopNet" or node.type().name() == "copnet":
-            hint = " copnet 자체가 아니라 그 안의 노드 경로를 주세요."
+            hint = " Pass a node inside the copnet, not the copnet itself."
         elif category == "Cop2":
-            hint = " 옛 COP2(cop2net) 는 다루지 않습니다. Copernicus(copnet) 노드를 주세요."
-        raise ValueError(f"{path} 는 Copernicus COP 노드가 아닙니다({category}).{hint}")
+            hint = " Legacy COP2 (cop2net) is not supported. Pass a Copernicus (copnet) node."
+        raise ValueError(f"{path} is not a Copernicus COP node ({category}).{hint}")
     # file COP 처럼 읽은 파일의 레이어로 출력이 정해지는 노드는 쿡 전에는 출력이
     # 비어 있다(실측). 출력 목록을 보기 전에 쿡한다.
     try:
@@ -79,11 +79,11 @@ def _resolve(spec: str) -> tuple[hou.CopNode, int]:
     labels = list(node.outputLabels())
     if not labels:
         hint = (
-            " file COP 은 filename 을 건 뒤 `addaovs` 버튼을 눌러야 파일 레이어가 출력으로 생깁니다."
+            " A file COP needs filename set and the `addaovs` button pressed before the file's layers become outputs."
             if node.type().name() == "file"
-            else " Cop/output 같은 끝 노드가 아니라 이미지를 내는 노드(예: 그 앞 노드)를 주세요."
+            else " Pass a node that produces an image (e.g. the node before it), not an end node such as Cop/output."
         )
-        raise ValueError(f"{path} 에는 출력이 없습니다.{hint}")
+        raise ValueError(f"{path} has no outputs.{hint}")
     if not output:
         index = 0
     elif output.isdigit():
@@ -94,7 +94,7 @@ def _resolve(spec: str) -> tuple[hou.CopNode, int]:
         index = -1
     if not 0 <= index < len(labels):
         listed = ", ".join(f"{i}={name}" for i, name in enumerate(labels))
-        raise ValueError(f"{path} 에 '{output}' 출력이 없습니다. 출력: {listed}")
+        raise ValueError(f"{path} has no output '{output}'. Outputs: {listed}")
     return node, index
 
 
@@ -104,12 +104,12 @@ def _layer(node: hou.CopNode, index: int, frame: float | None) -> hou.ImageLayer
         layer = node.layer(index) if frame is None else node.layerAtFrame(float(frame), index)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{node.path()} 의 {index}번 출력({data_type})을 이미지 레이어로 읽지 못했습니다: {exc}. "
-            f"지오메트리나 VDB 출력은 이미지가 아닙니다."
+            f"Could not read output {index} ({data_type}) of {node.path()} as an image layer: {exc}. "
+            f"Geometry and VDB outputs are not images."
         ) from exc
     if layer is None:
-        errors = "; ".join(node.errors()) or "쿡 에러 없음"
-        raise ValueError(f"{node.path()} 의 {index}번 출력이 비어 있습니다({errors}).")
+        errors = "; ".join(node.errors()) or "no cook errors"
+        raise ValueError(f"Output {index} of {node.path()} is empty ({errors}).")
     return layer
 
 
@@ -130,7 +130,7 @@ def _pixels(layer: hou.ImageLayer) -> numpy.ndarray:
     storage = _enum_name(layer.storageType())
     dtype = _DTYPES.get(storage)
     if dtype is None:
-        raise ValueError(f"지원하지 않는 저장형입니다: {storage}")
+        raise ValueError(f"Unsupported storage type: {storage}")
     data = numpy.frombuffer(layer.allBufferElements(), dtype=dtype)
     pixels = data.reshape(height, width, channels).astype(numpy.float64)
     if storage in _FIXED_SCALE:
@@ -195,35 +195,36 @@ def cop_preview(
     columns: int = 4,
     normalize: Literal["auto", "on", "off"] = "auto",
 ) -> Any:
-    """COP 노드가 만든 이미지를 그림으로 본다. composite view 를 대신한다.
+    """View the images COP nodes produce, as one contact sheet (a replacement for the composite view).
 
-    텍스처나 마스크를 만들었으면 재질에 붙이기 전에 반드시 이 툴로 본다. 크기,
-    대비, 반복 무늬, 노멀 방향은 수치만으로 판단할 수 없다. 여러 노드를 한 장에
-    나란히 놓으므로 단계별로 무엇이 바뀌는지 비교할 수 있다. 칸마다 아래에 이름,
-    해상도, 채널, 값 범위, 표시 방식을 적는다.
+    Always look at textures and masks with this tool before assigning them to a
+    material; size, contrast, tiling and normal direction cannot be judged from
+    numbers alone. Several nodes are placed side by side so you can compare
+    stages. Each tile is captioned with name, resolution, channels, value range
+    and display mode.
 
-    표시 방식(normalize="auto"):
-    - Mono/RGB 색 데이터는 0..1 로 자르고 RGB 는 sRGB 로 보여 준다
-    - 위치·UV·벡터처럼 0..1 밖으로 퍼지는 값은 채널별 범위로 늘린다
-    - ID 는 값마다 다른 색으로 칠한다
-    - 2채널은 R, G 로, 4채널은 알파를 빼고 보여 준다
+    Display (normalize="auto"):
+    - Mono/RGB color data is clamped to 0..1 and RGB is shown as sRGB.
+    - Values that spread outside 0..1 (position, UV, vectors) are stretched per channel.
+    - ID is painted with a different color per value.
+    - 2-channel data is shown as R, G; 4-channel data drops alpha.
 
     Args:
-        nodes: COP 노드 경로들. 출력을 고르려면 ":" 뒤에 이름이나 번호를 붙인다.
-            최대 16개. 예: ["/img/tex/noise1", "/img/tex/worley1:dist2"]
-        frame: 볼 프레임. 생략하면 현재 프레임.
-        tile_size: 칸 하나의 한 변 픽셀. 이미지 비율은 유지한다.
-        columns: 한 줄의 칸 수.
-        normalize: "auto", "on"(항상 범위로 늘림), "off"(항상 0..1 로 자름).
+        nodes: COP node paths. Append ":" plus an output name or number to pick an
+            output. Max 16, e.g. ["/img/tex/noise1", "/img/tex/worley1:dist2"].
+        frame: Frame to view. Defaults to the current frame.
+        tile_size: Side length of one tile in pixels; image aspect is kept.
+        columns: Tiles per row.
+        normalize: "auto", "on" (always stretch to range) or "off" (always clamp to 0..1).
     """
     if not nodes:
-        raise ValueError('nodes 가 비어 있습니다. 예: ["/img/tex/noise1"]')
+        raise ValueError('nodes is empty. Example: ["/img/tex/noise1"]')
     if len(nodes) > MAX_TILES:
-        raise ValueError(f"노드가 {len(nodes)}개입니다. 한 장에 최대 {MAX_TILES}개까지 봅니다.")
+        raise ValueError(f"{len(nodes)} nodes given. One sheet shows at most {MAX_TILES}; split the list.")
     columns = max(1, min(int(columns), len(nodes)))
     rows = -(-len(nodes) // columns)
     if tile_size < 64 or max(tile_size * columns, tile_size * rows) > MAX_SIDE:
-        raise ValueError(f"칸 {tile_size} 는 64 이상, 전체 한 변은 {MAX_SIDE} 이하가 되게 주세요.")
+        raise ValueError(f"tile_size {tile_size} must be at least 64 and the whole sheet at most {MAX_SIDE} px per side; lower tile_size or columns.")
 
     import OpenImageIO as oiio
 
@@ -266,22 +267,23 @@ def cop_preview(
     with tempfile.TemporaryDirectory(prefix="hmcp_cop_") as tmp:
         output = Path(tmp) / "cop_preview.png"
         if not sheet.write(str(output), "uint8"):
-            raise RuntimeError(f"미리보기 이미지를 쓰지 못했습니다: {sheet.geterror()}")
+            raise RuntimeError(f"Could not write the preview image: {sheet.geterror()}")
         return image_result(output.read_bytes(), "png")
 
 
 @tool()
 def cop_layer_info(path: str, frame: float | None = None) -> dict[str, Any]:
-    """COP 노드의 출력마다 레이어 정보를 수치로 돌려준다.
+    """Return numeric layer info for every output of a COP node.
 
-    해상도, 채널 수, 저장형(Float32 등), 데이터 성격(typeInfo: Raw, Color,
-    OffsetNormal, Position, ID ...), 데이터/표시 창, 채널별 최소·최대·평균을 준다.
-    텍스처 값이 의도한 범위에 들어가는지(예: 알베도 0..1, 거칠기 0.3..0.9) 확인하거나,
-    어느 출력이 이미지인지 알 때 쓴다. 그림은 cop_preview 로 본다.
+    Gives resolution, channel count, storage type (Float32 etc.), data kind
+    (typeInfo: Raw, Color, OffsetNormal, Position, ID ...), data/display windows
+    and per-channel min/max/mean. Use it to check that texture values fall in the
+    intended range (e.g. albedo 0..1, roughness 0.3..0.9) or to find which
+    outputs are images. For pictures use cop_preview.
 
     Args:
-        path: COP 노드 경로. 예: "/img/tex/worley1"
-        frame: 볼 프레임. 생략하면 현재 프레임.
+        path: COP node path, e.g. "/img/tex/worley1".
+        frame: Frame to read. Defaults to the current frame.
     """
     node, _ = _resolve(path)
     outputs = []

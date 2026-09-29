@@ -1,4 +1,4 @@
-"""툴 팩을 만드는 법을 보여주는 최소 예시.
+"""Minimal example showing how to write a tool pack.
 
 새 팩을 만들 때 이 팩을 복사해서 시작하면 된다. 필요한 파일은 넷뿐이다.
 
@@ -47,24 +47,24 @@ _COLORS: dict[str, tuple[float, float, float]] = {
 @tool()
 @undoable("Add sticky note")
 def add_sticky_note(parent: str, text: str, color: NoteColor = "yellow") -> dict[str, Any]:
-    """네트워크에 스티키 노트를 붙인다(예시 팩의 예시 툴).
+    """Add a sticky note to a network (example tool of the example pack).
 
-    씬을 바꾸는 툴의 모양을 보여 준다. `@undoable` 로 호출 하나가 Undo 하나가 되고,
-    고정된 선택지는 Literal 로 스키마에 enum 으로 나간다. 노트 글은 씬에 저장되므로
-    영어로 쓴다.
+    Shows the shape of a scene-changing tool: `@undoable` makes one call one undo step,
+    and a fixed choice set as Literal goes out as an enum in the schema. The note text
+    is stored in the scene, so write it in English.
 
     Args:
-        parent: 노트를 붙일 네트워크 경로. 예: /obj/geo1
-        text: 노트에 적을 글(영어).
-        color: 노트 색. yellow, blue, green, red 중 하나.
+        parent: Path of the network to put the note in, e.g. /obj/geo1.
+        text: Note text (English).
+        color: Note color: yellow, blue, green or red.
     """
     import hou
 
     network = hou.node(parent)
     if network is None:
-        raise ValueError(f"노드가 없습니다: {parent}. 네트워크 경로를 확인하세요(예: /obj).")
+        raise ValueError(f"No node at {parent}. Check the network path (e.g. /obj).")
     if color not in _COLORS:
-        raise ValueError(f"color 는 {', '.join(_COLORS)} 중 하나입니다: {color!r}")
+        raise ValueError(f"color must be one of {', '.join(_COLORS)}: {color!r}")
     note = network.createStickyNote()
     note.setText(text)
     note.setColor(hou.Color(_COLORS[color]))

@@ -1,4 +1,4 @@
-"""워크아이템을 파고든다 - 왜 실패했는지, 무엇을 받고 무엇을 냈는지.
+"""Dig into work items: why they failed, what they received and produced.
 
     failed_work_items  실패 항목을 같은 원인끼리 묶어 커맨드·종료 코드·로그 꼬리와 함께
     work_item_info     워크아이템 하나의 어트리뷰트, 출력 파일, 커맨드, 로그
@@ -24,24 +24,25 @@ def failed_work_items(
     tail_lines: int = 20,
     job: str | None = None,
 ) -> dict[str, Any]:
-    """실패한 워크아이템을 원인별로 묶어 커맨드·종료 코드·로그 꼬리와 함께 준다.
+    """Group failed work items by cause, with command, exit code and log tail.
 
-    로그에서 에러처럼 보이는 마지막 줄을 원인으로 잡고, 숫자만 다른 같은 원인은 한
-    그룹으로 묶는다. 그룹마다 대표 항목 하나만 커맨드·로그 경로·로그 꼬리·어트리뷰트를
-    싣고, 나머지는 노드와 인덱스만 준다. 한 항목을 더 보려면 work_item_info 를 쓴다.
+    The last error-looking log line is taken as the cause; causes that differ only
+    in numbers form one group. Only one representative item per group carries the
+    command, log path, log tail and attributes; the rest give just node and
+    index. To look at another item use work_item_info.
 
-    in-process 스크립트(pythonscript 등)가 예외를 내면 워크아이템이 지워지고 노드
-    에러만 남는다. 그래서 `node_errors` 도 함께 준다 - failed_count 가 0 인데 쿡이
-    안 됐으면 여기를 본다.
+    When an in-process script (pythonscript etc.) raises, the work item is removed
+    and only a node error remains, so `node_errors` is returned too; check it when
+    failed_count is 0 but the cook did not succeed.
 
     Args:
-        path: TOP 노드 또는 TOP 네트워크 경로. 네트워크면 안의 모든 노드를 본다.
-            job 을 주면 생략한다.
-        limit: 돌려줄 원인 그룹의 최대 수. 많은 순으로 자른다. job 이면 요약에 담긴
-            20개 안에서만 자를 수 있다.
-        tail_lines: 대표 항목마다 실을 로그 끝 줄 수(빈 줄 제외). job 이면 요약에 담긴
-            20줄 안에서만 줄일 수 있다.
-        job: 백그라운드 잡 id. 주면 그 프로세스가 끝나며 남긴 요약에서 읽는다.
+        path: TOP node or TOP network path. For a network, all nodes inside are inspected.
+            Omit it when job is given.
+        limit: Maximum number of cause groups returned, most frequent first. For a
+            job it can only trim within the 20 stored in the summary.
+        tail_lines: Log lines per representative item (blank lines excluded). For a
+            job it can only shorten within the 20 stored lines.
+        job: Background job id. If given, reads the summary the process wrote when it finished.
     """
     if job:
         state = _jobs.job_state(_jobs.read_job(job))
@@ -54,13 +55,13 @@ def failed_work_items(
                 "finished": False,
                 "progress": state["progress"],
                 "log_tail": state["log_tail"],
-                "note": "잡이 아직 끝나지 않았습니다. base 의 job_status(job=...) 로 진행을 보고 끝난 뒤 다시 부르세요.",
+                "note": "The job has not finished. Follow progress with job_status(job=...) and call again when it is done.",
             }
         if "error" in summary:
             return {"job": job, "finished": True, "error": summary["error"], "log_tail": state["log_tail"]}
         return {"job": job, "finished": True, **_trim(summary["failures"], limit, tail_lines)}
     if not path:
-        raise ValueError("path(TOP 노드나 네트워크) 나 job(백그라운드 잡 id) 중 하나를 주세요.")
+        raise ValueError("Pass either path (a TOP node or network) or job (a background job id).")
     return _pdg.failures(_pdg.top_node(path), limit=limit, tail_lines=tail_lines)
 
 
@@ -90,22 +91,22 @@ def _find_item(path: str, index: int | None, item_id: int | None) -> tuple[Any, 
             candidates.append((item, child.path()))
     if item_id is not None:
         raise ValueError(
-            f"{path} 아래에 id {item_id} 인 워크아이템이 없습니다. 다시 쿡하면 id 가 바뀝니다. "
-            f"failed_work_items 나 top_status 로 지금의 항목을 확인하세요."
+            f"No work item with id {item_id} under {path}. Ids change on every recook. "
+            f"Check the current items with failed_work_items or top_status."
         )
     if _pdg.is_network(node):
         raise ValueError(
-            f"{path} 는 네트워크라 index 로 고를 수 없습니다(노드마다 index 가 0 부터). "
-            f"노드 경로와 index 를 주거나 id 를 주세요."
+            f"{path} is a network, so index cannot select an item (each node counts from 0). "
+            f"Pass a node path with index, or pass id."
         )
     for item, node_path in candidates:
         if item.index == index:
             return item, node_path
     indexes = sorted({item.index for item, _ in candidates})
     if not indexes:
-        raise ValueError(f"{path} 에 워크아이템이 없습니다. cook_top(mode='generate') 로 먼저 만드세요.")
+        raise ValueError(f"{path} has no work items. Create them first with cook_top(mode='generate').")
     raise ValueError(
-        f"{path} 에 index {index} 인 워크아이템이 없습니다. 있는 index: {indexes[:30]}"
+        f"{path} has no work item with index {index}. Available indexes: {indexes[:30]}"
         f"{' ...' if len(indexes) > 30 else ''}"
     )
 
@@ -117,20 +118,20 @@ def work_item_info(
     id: int | None = None,  # noqa: A002 - PDG 가 쓰는 이름 그대로 둔다
     tail_lines: int = 30,
 ) -> dict[str, Any]:
-    """워크아이템 하나의 어트리뷰트, 출력 파일, 커맨드, 의존, 로그를 준다.
+    """Return one work item's attributes, output files, command, dependencies and log.
 
-    index 는 노드 안의 순번(0 부터)이고 id 는 그래프 전체에서 유일한 번호다.
-    failed_work_items 가 주는 node/index/id 를 그대로 넣으면 된다. 다시 쿡하면 id 는
-    바뀌므로 오래된 id 대신 index 를 쓴다.
+    index is the position within a node (from 0); id is unique across the whole
+    graph. Pass the node/index/id given by failed_work_items as they are. Ids
+    change on recook, so prefer index over an old id.
 
     Args:
-        path: TOP 노드 경로(index 로 고를 때). id 로 고를 때는 네트워크 경로도 된다.
-        index: 노드 안의 워크아이템 순번. id 와 둘 중 하나를 준다.
-        id: 워크아이템 id(그래프 전체에서 유일).
-        tail_lines: 실을 로그 끝 줄 수(빈 줄 제외). 0 이면 로그를 싣지 않는다.
+        path: TOP node path (when selecting by index). A network path is also fine when selecting by id.
+        index: Work item position within the node. Give this or id.
+        id: Work item id (unique across the graph).
+        tail_lines: Number of log tail lines (blank lines excluded). 0 omits the log.
     """
     if (index is None) == (id is None):
-        raise ValueError("index 와 id 중 정확히 하나를 주세요. 예: work_item_info(path, index=3)")
+        raise ValueError("Pass exactly one of index and id, e.g. work_item_info(path, index=3).")
     item, node_path = _find_item(path, index, id)
     text = _pdg.log_text(item) if tail_lines > 0 else ""
     info = _pdg.item_brief(item, node_path)

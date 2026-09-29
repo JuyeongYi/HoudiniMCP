@@ -1,4 +1,4 @@
-"""USD 스키마 레지스트리 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""USD schema registry helpers (no tools; not in TOOL_MODULES).
 
 `Usd.SchemaRegistry` 에서 스키마 목록·정의·속성 타입을 꺼낸다. schema 모듈의
 usd_schema_info 와, 새 어트리뷰트의 타입을 추정해야 하는 attrs·lights 가 함께

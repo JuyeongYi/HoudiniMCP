@@ -176,7 +176,7 @@ class IoToolsTest(unittest.TestCase):
         self.assertEqual(obj["meshes"], 1)
         self.assertEqual(obj["node_names"], ["castle"])
         self.assertEqual(obj["objpath"], "/obj/castle")
-        self.assertIn("뿌리 오브젝트가 2 개", self.result["gltf_multi_root"]["error"])
+        self.assertIn("has 2 root objects", self.result["gltf_multi_root"]["error"])
         self.assertEqual(self.result["gltf_single_root"], {"verified": True, "meshes": 1})
 
     def test_alembic_fbx_license(self) -> None:

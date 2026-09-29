@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Helpers shared by the io pack (no tools here).
 
 경로 전개·시퀀스 글롭·`$HFS/bin` 실행은 `_paths`, ROP 만들기·실행은 `_rop` 이
 맡는다(팩 독립 - base 에서 복사했다). 여기에는 세 가지가 남았다.
@@ -77,8 +77,8 @@ def require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No node at {path}. "
+            f"Check the parent network with list_children first."
         )
     return node
 
@@ -87,8 +87,8 @@ def require_sop(path: str) -> hou.SopNode:
     node = require_node(path)
     if not isinstance(node, hou.SopNode):
         raise ValueError(
-            f"{path} 는 SOP 이 아니라 {node.type().category().name()} 노드입니다. "
-            f"내보낼 지오메트리가 있는 SOP 경로를 주세요. 예: /obj/castle/wall_body"
+            f"{path} is a {node.type().category().name()} node, not a SOP. "
+            f"Pass the path of a SOP that holds the geometry to export, e.g. /obj/castle/wall_body"
         )
     return node
 
@@ -100,15 +100,15 @@ def cooked_geometry(node: hou.SopNode) -> hou.Geometry:
     except hou.Error as exc:
         errors = " ".join(node.errors()) or str(exc)
         raise ValueError(
-            f"{node.path()} ({node.type().name()}) 쿡에 실패해 내보낼 수 없습니다: "
-            f"{errors} 파라미터와 입력 연결을 고친 뒤 다시 부르세요."
+            f"Cannot export: cook of {node.path()} ({node.type().name()}) failed: "
+            f"{errors} Fix the parameters and input connections, then call again."
         ) from exc
 
     geo = node.geometry()
     if geo is None:
         raise ValueError(
-            f"{node.path()} 에 지오메트리가 없습니다. "
-            f"입력이 연결돼 있는지, 이 SOP 이 지오메트리를 내는지 확인하세요."
+            f"{node.path()} has no geometry. "
+            f"Check that its inputs are connected and that this SOP outputs geometry."
         )
     return geo
 
@@ -133,8 +133,8 @@ def require_commercial(feature: str, tool_hint: str) -> None:
     name = license_name()
     if name.startswith("Apprentice"):
         raise ValueError(
-            f"{name} 라이선스는 {feature} 내보내기를 지원하지 않습니다. "
-            f"{tool_hint} 를 쓰거나, Core/FX/Indie 라이선스로 여세요."
+            f"The {name} license does not support {feature} export. "
+            f"Use {tool_hint} instead, or open Houdini with a Core/FX/Indie license."
         )
 
 
@@ -198,14 +198,14 @@ def verify_native_file(target: Path, expected: dict[str, Any]) -> dict[str, Any]
     """
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
-        result["error"] = "파일이 생기지 않았습니다."
+        result["error"] = "The file was not created."
         return result
 
     check = hou.Geometry()
     try:
         check.loadFromFile(str(target))
     except hou.Error as exc:
-        result["error"] = f"다시 읽지 못했습니다: {exc}"
+        result["error"] = f"Could not re-read the file: {exc}"
         return result
 
     actual = geometry_summary(check)
@@ -229,15 +229,15 @@ def verify_native_file(target: Path, expected: dict[str, Any]) -> dict[str, Any]
     )
     if empty:
         result["note"] = (
-            "쓴 파일에 점도 프리미티브도 없습니다. 원본 SOP 이 비어 있는지, "
-            "포맷이 이 지오메트리를 담을 수 있는지 확인하세요"
-            "(.vdb 는 볼륨만, .stl 은 폴리곤만 담습니다)."
+            "The written file has no points or primitives. Check whether the source SOP is empty "
+            "and whether the format can hold this geometry "
+            "(.vdb holds only volumes, .stl only polygons)."
         )
     elif lossy and issues:
         result["note"] = (
-            f"{suffix_of(target)} 는 왕복하면 수가 달라지는 것이 정상입니다"
-            f"(.stl 은 삼각화, .obj/.ply 는 어트리뷰트 유실, .vdb 는 볼륨만). "
-            f"mismatches 는 참고용입니다."
+            f"Counts changing on a round trip is normal for {suffix_of(target)} "
+            f"(.stl triangulates, .obj/.ply lose attributes, .vdb holds only volumes). "
+            f"mismatches is informational."
         )
     return result
 
@@ -250,8 +250,8 @@ def verify_native_file(target: Path, expected: dict[str, Any]) -> dict[str, Any]
 def require_comment(comment: str) -> None:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 노드가 무엇을 위한 것인지 영어로 적어 주세요. "
-            "Import scanned wall geometry from bgeo cache 처럼 구체적으로."
+            "comment is empty. Say in English what this node is for, "
+            "concretely, e.g. 'Import scanned wall geometry from bgeo cache'."
         )
 
 

@@ -1,4 +1,4 @@
-"""COP 팩 안에서만 쓰는 작은 헬퍼들.
+"""Small helpers used only inside the COP pack (ROP reuse, frame range, name sanitizing). No tools here.
 
 팩은 서로 완전히 독립이라 `houdini_mcp_base` 를 import 하지 않는다(저장소 규칙).
 여기 있는 `ensure_rop`/`set_range` 는 `houdini_mcp_base/rop.py` 에서 이 팩에
@@ -50,13 +50,13 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
     """
     network = hou.node(parent)
     if network is None:
-        raise ValueError(f"그런 네트워크가 없습니다: {parent}")
+        raise ValueError(f"No such network: {parent}")
     existing = network.node(name)
     if existing is not None:
         if existing.type().name() != node_type:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. "
-                f"{node_type} 이 아니라서 다시 쓸 수 없습니다."
+                f"{existing.path()} is a {existing.type().name()}, not {node_type}, "
+                f"so it cannot be reused. Pass a different name."
             )
         existing.setComment(comment)
         existing.setGenericFlag(hou.nodeFlag.DisplayComment, True)
@@ -82,9 +82,9 @@ def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: fl
     if end is None:
         end = start
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"step 은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     if trange is not None:
         trange.set(1)
     for parm_name, value in zip(FRAME_PARMS, (start, end, step)):

@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Shared helpers for the CHOP pack (node/track resolution, bulk sample reads, build, analysis). No tools here.
 
 네 가지를 모아 뒀다.
 
@@ -49,8 +49,8 @@ def require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No such node: {path}. "
+            f"Check the parent network first with list_children."
         )
     return node
 
@@ -60,9 +60,9 @@ def require_chop(path: str) -> hou.ChopNode:
     node = require_node(path)
     if not isinstance(node, hou.ChopNode):
         raise ValueError(
-            f"{path} 는 CHOP 이 아니라 {node.type().category().name()} 노드입니다. "
-            f"CHOP 경로를 주세요. 예: /obj/motion/noise_shake. "
-            f'CHOP 네트워크가 아직 없으면 create_node(node_type="chopnet") 로 먼저 만드세요.'
+            f"{path} is a {node.type().category().name()} node, not a CHOP. "
+            f"Pass a CHOP path, e.g. /obj/motion/noise_shake. "
+            f'If no CHOP network exists yet, create one first with create_node(node_type="chopnet").'
         )
     return node
 
@@ -72,9 +72,9 @@ def require_chop_parent(path: str) -> hou.Node:
     node = require_node(path)
     if node.childTypeCategory() != hou.chopNodeTypeCategory():
         raise ValueError(
-            f"{path} 안에는 CHOP 을 만들 수 없습니다 "
-            f"({node.childTypeCategory().name()} 네트워크입니다). "
-            f'create_node(node_type="chopnet") 로 CHOP 네트워크를 먼저 만들고 그 경로를 주세요.'
+            f"Cannot create CHOPs inside {path} "
+            f"(it is a {node.childTypeCategory().name()} network). "
+            f'Create a CHOP network with create_node(node_type="chopnet") and pass its path.'
         )
     return node
 
@@ -86,8 +86,8 @@ def resolve_parm(ref: str) -> hou.Parm:
     """
     if not ref.startswith("/"):
         raise ValueError(
-            f"파라미터 참조는 절대 경로여야 합니다: {ref!r}. "
-            f"/obj/box/tx 처럼 노드 경로에 파라미터 이름을 붙여 주세요."
+            f"A parameter reference must be an absolute path: {ref!r}. "
+            f"Append the parameter name to the node path, e.g. /obj/box/tx."
         )
     candidate = ref.rsplit(":", 1)
     path = "/".join(candidate) if len(candidate) == 2 else ref
@@ -100,20 +100,20 @@ def resolve_parm(ref: str) -> hou.Parm:
     if tuple_parm is not None:
         components = ", ".join(p.path() for p in tuple_parm)
         raise ValueError(
-            f"{ref!r} 는 벡터 파라미터입니다. 성분 경로로 주세요: {components}"
+            f"{ref!r} is a vector parameter. Pass a component path instead: {components}"
         )
 
     node_path, _, parm_name = path.rpartition("/")
     node = hou.node(node_path)
     if node is None:
         raise ValueError(
-            f"{ref!r} 에서 노드 {node_path!r} 를 찾지 못했습니다. "
-            f"find_nodes 로 노드 경로를 먼저 확인하세요."
+            f"Node {node_path!r} from {ref!r} was not found. "
+            f"Check the node path first with find_nodes."
         )
     names = sorted(p.name() for p in node.parms())
     raise ValueError(
-        f"{node_path} 에 파라미터 {parm_name!r} 가 없습니다. "
-        f"list_parms 로 확인하세요. 있는 것 일부: {', '.join(names[:12])}"
+        f"{node_path} has no parameter {parm_name!r}. "
+        f"Check with list_parms. Some existing ones: {', '.join(names[:12])}"
     )
 
 
@@ -128,8 +128,8 @@ def cooked_tracks(node: hou.ChopNode, output_index: int = 0) -> tuple[hou.Track,
     except hou.Error as exc:
         detail = " ".join(node.errors()) or str(exc)
         raise ValueError(
-            f"{node.path()} ({node.type().name()}) 쿡에 실패했습니다: {detail} "
-            f"파라미터와 입력 연결을 고친 뒤 다시 부르세요."
+            f"{node.path()} ({node.type().name()}) failed to cook: {detail} "
+            f"Fix the parameters and input connections, then call again."
         ) from exc
 
 
@@ -140,8 +140,8 @@ def pick_tracks(
     tracks = cooked_tracks(node, output_index)
     if not tracks:
         raise ValueError(
-            f"{node.path()} 에 채널이 없습니다. 입력이 연결돼 있는지, "
-            f"scope 파라미터가 채널을 전부 걸러내지 않는지 확인하세요."
+            f"{node.path()} has no channels. Check that its input is connected "
+            f"and that the scope parameter does not filter out every channel."
         )
     if channels is None:
         return list(tracks)
@@ -152,8 +152,8 @@ def pick_tracks(
         track = by_name.get(name)
         if track is None:
             raise ValueError(
-                f"{node.path()} 에 채널 {name!r} 가 없습니다. "
-                f"있는 채널: {', '.join(by_name) or '(없음)'}"
+                f"{node.path()} has no channel {name!r}. "
+                f"Available channels: {', '.join(by_name) or '(none)'}"
             )
         picked.append(track)
     return picked
@@ -199,8 +199,8 @@ def frames_of(indices: numpy.ndarray, start: float, step: float) -> list[float]:
 def require_comment(comment: str) -> None:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 노드가 무엇을 위한 것인지 영어로 적어 주세요. "
-            "Lag camera shake, 0.2s attack 처럼 구체적으로."
+            "comment is empty. Say in English what this node is for, "
+            "concretely, e.g. 'Lag camera shake, 0.2s attack'."
         )
 
 
@@ -223,10 +223,10 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
         if tuple_parm is None:
             names = sorted(p.name() for p in node.parms())
             close = difflib.get_close_matches(name, names, n=5)
-            hint = f" 비슷한 이름: {', '.join(close)}." if close else ""
+            hint = f" Similar names: {', '.join(close)}." if close else ""
             raise ValueError(
-                f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다.{hint} "
-                f"list_parms 로 전체 목록을 확인하세요."
+                f"{node.type().name()} has no parameter {name!r}.{hint} "
+                f"See the full list with list_parms."
             )
         tuple_parm.set(tuple(value))
 
@@ -249,8 +249,8 @@ def build(
         node = parent.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{parent.path()} 안에 {node_type!r} CHOP 을 만들지 못했습니다. "
-            f"list_node_types 로 CHOP 카테고리에 있는 타입인지 확인하세요. ({exc})"
+            f"Could not create a {node_type!r} CHOP in {parent.path()}. "
+            f"Check with list_node_types that it is a type in the CHOP category. ({exc})"
         ) from exc
 
     for index, upstream in enumerate(inputs):
@@ -400,15 +400,15 @@ def loop_verdict(
     if values.size < 3:
         return {
             "loops": False,
-            "reason": "샘플이 3개 미만이라 판정할 수 없습니다.",
+            "reason": "Fewer than 3 samples; cannot judge.",
         }
 
     finite = values[numpy.isfinite(values)]
     if finite.size != values.size:
         return {
             "loops": False,
-            "reason": f"NaN/inf 샘플이 {values.size - finite.size}개 있습니다. "
-            f'channel_stats(sections=["spikes"]) 로 위치를 확인하세요.',
+            "reason": f"{values.size - finite.size} NaN/inf samples found. "
+            f'Locate them with channel_stats(sections=["spikes"]).',
         }
 
     span = float(values.max() - values.min())
@@ -427,13 +427,13 @@ def loop_verdict(
     reasons = []
     if not value_ok:
         reasons.append(
-            f"끝 값이 첫 값과 {value_gap:.6g} 만큼 다릅니다 "
-            f"(값 범위의 {value_ratio * 100:.2f}%)"
+            f"Last value differs from the first by {value_gap:.6g} "
+            f"({value_ratio * 100:.2f}% of the value range)"
         )
     if not slope_ok:
         reasons.append(
-            f"들어오는 기울기 {slope_in:.6g} 와 나가는 기울기 {slope_out:.6g} 가 "
-            f"다릅니다 (값 범위의 {slope_ratio * 100:.2f}%)"
+            f"Incoming slope {slope_in:.6g} and outgoing slope {slope_out:.6g} "
+            f"differ ({slope_ratio * 100:.2f}% of the value range)"
         )
 
     return {
@@ -450,7 +450,7 @@ def loop_verdict(
         "slope_gap_ratio": slope_ratio,
         "tolerance": tolerance,
         "reason": "; ".join(reasons)
-        or "첫 샘플과 끝 샘플이 값과 기울기 모두 이어집니다.",
+        or "First and last samples are continuous in both value and slope.",
     }
 
 
@@ -469,7 +469,7 @@ def analyze(
     count = int(values.size)
     result: dict[str, Any] = {"samples": count}
     if count == 0:
-        result["reason"] = "샘플이 없습니다. 입력과 프레임 범위를 확인하세요."
+        result["reason"] = "No samples. Check the input and the frame range."
         return result
 
     finite_mask = numpy.isfinite(values)
@@ -485,7 +485,7 @@ def analyze(
 
     finite = values[finite_mask]
     if finite.size == 0:
-        result["reason"] = "모든 샘플이 NaN/inf 입니다. 상류 노드를 확인하세요."
+        result["reason"] = "All samples are NaN/inf. Check the upstream nodes."
         return result
 
     # NaN 을 끼워 넣고 nanargmin 으로 찾으면 비유한 샘플을 건너뛴 위치가 나온다.
@@ -564,13 +564,13 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
     """
     network = hou.node(parent)
     if network is None:
-        raise ValueError(f"그런 네트워크가 없습니다: {parent}")
+        raise ValueError(f"No such network: {parent}")
     existing = network.node(name)
     if existing is not None:
         if existing.type().name() != node_type:
             raise ValueError(
-                f"{existing.path()} 는 {existing.type().name()} 입니다. "
-                f"{node_type} 이 아니라서 다시 쓸 수 없습니다. name 을 다른 것으로 주세요."
+                f"{existing.path()} is a {existing.type().name()}, not {node_type}, "
+                f"so it cannot be reused. Pass a different name."
             )
         existing.setComment(comment)
         existing.setGenericFlag(hou.nodeFlag.DisplayComment, True)
@@ -601,9 +601,9 @@ def set_range(
     if end is None:
         end = start
     if end < start:
-        raise ValueError(f"end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"end ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"step 은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"step must be greater than 0: {step:g}")
     if trange is not None:
         trange.set(1)
     for parm_name, value in zip(FRAME_PARMS, (start, end, step)):

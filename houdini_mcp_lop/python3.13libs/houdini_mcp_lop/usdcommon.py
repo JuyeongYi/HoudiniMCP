@@ -1,4 +1,4 @@
-"""LOP 툴들이 공유하는 헬퍼. 여기에는 툴이 없다.
+"""Helpers shared by the LOP tools (no tools here): node/stage resolution, JSON conversion, authoring via pythonscript LOPs.
 
 핵심은 다섯이다.
 
@@ -52,8 +52,8 @@ def resolve_lop(path: str) -> hou.LopNode:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+            f"No such node: {path}. "
+            f"Pass a LOP node path or a LOP network path (usually /stage)."
         )
 
     if isinstance(node, hou.LopNode):
@@ -63,15 +63,15 @@ def resolve_lop(path: str) -> hou.LopNode:
         display = node.displayNode()
         if display is None:
             raise ValueError(
-                f"{path} 아래에 디스플레이 플래그가 켜진 LOP 노드가 없습니다. "
-                f"노드를 만들고 디스플레이 플래그를 켜거나, LOP 노드 경로를 "
-                f"직접 주세요."
+                f"{path} has no LOP node with the display flag set. "
+                f"Create a node and turn on its display flag, or pass a LOP node "
+                f"path directly."
             )
         return display
 
     raise ValueError(
-        f"{path} 은 LOP 노드가 아닙니다(타입 {node.type().name()}). "
-        f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+        f"{path} is not a LOP node (type {node.type().name()}). "
+        f"Pass a LOP node path or a LOP network path (usually /stage)."
     )
 
 
@@ -82,10 +82,9 @@ def stage_of(node: hou.LopNode, frame: float | None = None):
     """
     stage = node.stage(frame=frame) if frame is not None else node.stage()
     if stage is None:
-        errors = "\n".join(node.errors()) or "(에러 메시지 없음)"
+        errors = "\n".join(node.errors()) or "(no error message)"
         raise ValueError(
-            f"{node.path()} 가 스테이지를 내놓지 못했습니다. 쿡 에러를 먼저 "
-            f"고치세요:\n{errors}"
+            f"{node.path()} produced no stage. Fix its cook errors first:\n{errors}"
         )
     return stage
 
@@ -96,14 +95,14 @@ def prim_at(stage, primpath: str):
 
     if not Sdf.Path.IsValidPathString(primpath):
         raise ValueError(
-            f"USD 프림 경로가 아닙니다: {primpath!r}. "
-            f"'/world/ball' 처럼 슬래시로 시작하는 절대 경로를 주세요."
+            f"Not a USD prim path: {primpath!r}. "
+            f"Pass an absolute path starting with a slash, like '/world/ball'."
         )
     prim = stage.GetPrimAtPath(primpath)
     if not prim:
         raise ValueError(
-            f"스테이지에 그런 프림이 없습니다: {primpath}. "
-            f"list_prims 나 find_prims 로 실제 경로를 먼저 확인하세요."
+            f"No such prim on the stage: {primpath}. "
+            f"Check real paths first with list_prims or find_prims."
         )
     return prim
 
@@ -277,16 +276,16 @@ def resolve_target(path: str) -> tuple[hou.Node, hou.LopNode | None]:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+            f"No such node: {path}. "
+            f"Pass a LOP node path or a LOP network path (usually /stage)."
         )
     if isinstance(node, hou.LopNode):
         return node.parent(), node
     if node.childTypeCategory() == hou.lopNodeTypeCategory():
         return node, node.displayNode()
     raise ValueError(
-        f"{path} 은 LOP 노드도 LOP 네트워크도 아닙니다(타입 {node.type().name()}). "
-        f"LOP 노드 경로나 LOP 네트워크 경로(보통 /stage)를 주세요."
+        f"{path} is neither a LOP node nor a LOP network (type {node.type().name()}). "
+        f"Pass a LOP node path or a LOP network path (usually /stage)."
     )
 
 
@@ -432,13 +431,13 @@ def _parm_hint(node: hou.Node, usd_name: str) -> str:
     close = difflib.get_close_matches(usd_name, decoded, n=5, cutoff=0.5)
     listed = ", ".join(
         f"{name} (parm {hou.text.encode(name)})" for name in close
-    ) or "(비슷한 것 없음)"
+    ) or "(nothing similar)"
     return (
-        f"{node.type().name()} 에 USD 속성 {usd_name!r} 에 해당하는 파라미터가 "
-        f"없습니다. LOP 파라미터 이름은 USD 이름을 punycode 로 인코딩한 것입니다"
+        f"{node.type().name()} has no parameter for USD attribute {usd_name!r}. "
+        f"LOP parameter names are the USD names punycode-encoded "
         f"(hou.text.encode: {usd_name!r} -> {hou.text.encode(usd_name)!r}). "
-        f"가까운 것: {listed}. 이 노드 종류에 없는 속성이면 set_usd_attribute 로 "
-        f"스테이지에 직접 거세요."
+        f"Closest: {listed}. If this node type lacks the attribute, author it "
+        f"directly on the stage with set_usd_attribute."
     )
 
 
@@ -456,8 +455,8 @@ def set_usd_parm(node: hou.Node, usd_name: str, value: Any) -> dict[str, Any]:
             raise ValueError(_parm_hint(node, usd_name))
         if len(target) != len(value):
             raise ValueError(
-                f"{usd_name!r} 는 값이 {len(target)} 개인 파라미터입니다. "
-                f"받은 값: {list(value)!r}"
+                f"{usd_name!r} is a parameter with {len(target)} components. "
+                f"Received: {list(value)!r}"
             )
         target.set(tuple(value))
     else:
@@ -466,8 +465,8 @@ def set_usd_parm(node: hou.Node, usd_name: str, value: Any) -> dict[str, Any]:
             tuple_parm = node.parmTuple(encoded)
             if tuple_parm is not None:
                 raise ValueError(
-                    f"{usd_name!r} 는 벡터 파라미터입니다. 리스트로 주세요 "
-                    f"(성분 {len(tuple_parm)} 개)."
+                    f"{usd_name!r} is a vector parameter. Pass a list "
+                    f"({len(tuple_parm)} components)."
                 )
             raise ValueError(_parm_hint(node, usd_name))
         target.set(value)
@@ -500,13 +499,13 @@ def expand_pattern(
         paths = [str(p) for p in rule.expandedPaths(node)]
     except hou.Error as exc:
         raise ValueError(
-            f"패턴을 풀지 못했습니다: {pattern!r} ({exc}). "
-            f"'/world/ball' 이나 '/world/**' 이나 '%type:Mesh' 같은 형태로 주세요."
+            f"Could not expand the pattern: {pattern!r} ({exc}). "
+            f"Use a form like '/world/ball', '/world/**' or '%type:Mesh'."
         ) from exc
     if not paths:
         raise ValueError(
-            f"{node.path()} 스테이지에서 {pattern!r} 에 맞는 프림이 없습니다. "
-            f"find_prims 나 list_prims 로 실제 경로를 먼저 확인하세요."
+            f"No prim on the {node.path()} stage matches {pattern!r}. "
+            f"Check real paths first with find_prims or list_prims."
         )
     return paths
 
@@ -571,7 +570,7 @@ def set_xform_parms(
             continue
         if len(values) != 3:
             raise ValueError(
-                f"translate 와 rotate 는 값이 셋이어야 합니다: {values!r}"
+                f"translate and rotate must each have exactly three values: {values!r}"
             )
         for value, parm in zip(values, parms):
             node.parm(parm).set(float(value))

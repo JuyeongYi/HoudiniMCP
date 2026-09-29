@@ -1,4 +1,4 @@
-"""렌더 팩이 공유하는 Houdini 헬퍼. 여기에는 툴이 없다.
+"""Houdini helpers shared by the render pack. No tools here.
 
 경로 전개와 `$HFS/bin` 조회는 `_paths` 에 있다(base 에서 복사 - 팩은 서로 import 하지 않는다).
 
@@ -18,7 +18,7 @@ MAX_TEXT = 1200
 def require_node(path: str) -> hou.Node:
     node = hou.node(path)
     if node is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     return node
 
 
@@ -27,8 +27,8 @@ def require_lop(path: str) -> hou.LopNode:
     node = require_node(path)
     if not isinstance(node, hou.LopNode):
         raise ValueError(
-            f"{path} 는 LOP 노드가 아닙니다 (category={node.type().category().name()}). "
-            f"/stage 아래의 LOP 경로를 주세요. 예: /stage/karmarendersettings1"
+            f"{path} is not a LOP node (category={node.type().category().name()}). "
+            f"Pass a LOP path under /stage, e.g. /stage/karmarendersettings1"
         )
     return node
 
@@ -43,14 +43,14 @@ def lop_stage(node: hou.LopNode):
         node.cook(force=False)
     except hou.OperationFailed as exc:
         raise RuntimeError(
-            f"{node.path()} 를 쿡하지 못했습니다: {str(exc).splitlines()[0][:MAX_TEXT]}. "
-            f"node_errors 로 원인을 보세요."
+            f"Could not cook {node.path()}: {str(exc).splitlines()[0][:MAX_TEXT]}. "
+            f"See the cause with node_errors."
         ) from exc
     stage = node.stage()
     if stage is None:
         raise RuntimeError(
-            f"{node.path()} 의 스테이지를 읽지 못했습니다. 노드가 쿡되는지 "
-            f"cook_node 로 먼저 확인하세요."
+            f"Could not read the stage of {node.path()}. First check that the "
+            f"node cooks, with cook_node."
         )
     return stage
 
@@ -60,13 +60,13 @@ def writable_dir(path: Path) -> tuple[bool, str]:
     parent = path.parent
     if parent.exists():
         if not parent.is_dir():
-            return False, f"{parent} 가 디렉토리가 아닙니다."
-        return True, "이미 있습니다."
+            return False, f"{parent} is not a directory."
+        return True, "It already exists."
     # USD Render ROP 의 mkpath(husk --make-output-path)가 만들어 준다. 만들 수 있는 자리인지만 본다.
     for ancestor in parent.parents:
         if ancestor.exists():
-            return True, f"{ancestor} 아래에 새로 만들어집니다."
-    return False, f"{parent} 를 만들 수 있는 상위 디렉토리가 없습니다."
+            return True, f"It will be created under {ancestor}."
+    return False, f"No parent directory exists under which {parent} could be created."
 
 
 def clip(text: str, limit: int = MAX_TEXT) -> str:

@@ -1,7 +1,8 @@
-"""머티리얼·룩데브 전문 툴 팩.
+"""Material and look-dev tools: create, texture, assign, validate and save shaders.
 
-셰이더를 만들고, 잇고, 할당하고, 텍스처를 붙이는 것을 담는다. 노드를 만들고
-잇는 데서 끝내지 않고 Houdini 22 에 번들된 전문 라이브러리로 결과를 확인한다.
+Goes beyond creating and wiring nodes: results are checked with the specialist
+libraries bundled with Houdini 22 (MaterialX validation, OIIO texture inspection,
+UsdShade binding queries, OCIO colour spaces).
 
     MaterialX 1.39.5   셰이더 그래프 검증과 프리셋 저장 포맷
     OpenImageIO 2.5    텍스처를 붙이기 전에 파일을 열어 해상도·채널·용도 확인

@@ -89,8 +89,8 @@ def require_resolved(raw: str | Path) -> None:
     if names:
         listed = ", ".join(f"${name}" for name in names)
         raise ValueError(
-            f"경로를 풀 수 없습니다: {to_parm(raw)}. {listed} 가 비어 있어 경로에서 "
-            f"사라집니다. 변수 이름을 확인하거나 절대 경로를 주세요."
+            f"Cannot resolve path: {to_parm(raw)}. {listed} expands to an empty string "
+            f"and vanishes from the path. Check the variable name or pass an absolute path."
         )
 
 
@@ -151,7 +151,7 @@ def require_hfs_bin(name: str) -> Path:
     found = shutil.which(name, path=str(Path(hfs) / "bin")) if hfs else None
     if found is None:
         raise RuntimeError(
-            f"{name} 을(를) $HFS/bin 에서 찾지 못했습니다 ({hfs or '$HFS 없음'}). "
-            f"Houdini 설치가 온전한지 확인하세요."
+            f"{name} not found in $HFS/bin ({hfs or '$HFS is unset'}). "
+            f"Check that the Houdini installation is intact."
         )
     return Path(found)

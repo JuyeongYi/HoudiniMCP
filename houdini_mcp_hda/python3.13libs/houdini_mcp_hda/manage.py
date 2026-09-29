@@ -1,4 +1,4 @@
-"""HDA 라이브러리를 세션에 설치·해제·리로드하고 무엇이 들어 있는지 읽는다.
+"""Install, uninstall and reload HDA libraries in the session and read what they contain.
 
 기존 구현들은 `installFile` 을 부르고 끝냈다. 여기서는 **설치하기 전에 파일 안을
 읽어**, 어떤 타입이 들어오는지와 이미 있는 타입을 덮어쓰는지를 함께 돌려준다.
@@ -76,8 +76,8 @@ def _file_definitions(path: Path) -> list[hou.HDADefinition]:
         return list(hou.hda.definitionsInFile(str(path)))
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{path} 를 HDA 라이브러리로 읽지 못했습니다: {exc} "
-            f"올바른 .hda/.otl 파일인지 확인하세요."
+            f"Could not read {path} as an HDA library: {exc} "
+            f"Check that it is a valid .hda/.otl file."
         ) from exc
 
 
@@ -108,22 +108,24 @@ def _existing_type(definition: hou.HDADefinition) -> str | None:
 @tool()
 @undoable("Install HDA library")
 def install_hda(file_path: str) -> dict[str, Any]:
-    """.hda 라이브러리를 이 세션에 설치한다. 무엇이 들어오는지 함께 돌려준다.
+    """Install an .hda library into this session and report what came in.
 
-    설치 전에 파일 안의 정의를 읽어, 같은 타입 이름이 이미 다른 파일에서 오고
-    있으면 `replaces` 로 알려 준다. 모르고 남의 에셋을 덮는 일을 막기 위해서다.
-
-    이 설치는 세션에만 남는다. Houdini 를 다시 띄우면 사라지므로, 계속 쓰려면
-    패키지 JSON 이나 `$HOUDINI_OTLSCAN_PATH` 로 붙인다.
+    The definitions in the file are read first; a type name that already comes
+    from another file is listed in `replaces`, so you do not overwrite someone
+    else's asset unknowingly. The install lasts for the session only; to keep it
+    across restarts, add it via a package JSON or `$HOUDINI_OTLSCAN_PATH`.
 
     Args:
-        file_path: .hda 또는 .otl 파일 경로.
+        file_path: .hda or .otl file path.
+
+    Returns:
+        File, definitions now installed, `replaces` and loaded file count.
     """
     path = require_hda_file(file_path)
     definitions = _file_definitions(path)
     if not definitions:
         raise ValueError(
-            f"{path} 안에 디지털 에셋 정의가 없습니다. 빈 라이브러리입니다."
+            f"{path} contains no digital asset definitions (empty library)."
         )
 
     replaces = [
@@ -135,7 +137,7 @@ def install_hda(file_path: str) -> dict[str, Any]:
     try:
         hou.hda.installFile(str(path))
     except hou.OperationFailed as exc:
-        raise ValueError(f"{path} 를 설치하지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not install {path}: {exc}") from exc
 
     return {
         "file": path.as_posix(),
@@ -149,17 +151,19 @@ def install_hda(file_path: str) -> dict[str, Any]:
 @tool()
 @undoable("Uninstall HDA library")
 def uninstall_hda(file_path: str, force: bool = False) -> dict[str, Any]:
-    """.hda 라이브러리를 이 세션에서 뺀다. 파일은 그대로 둔다.
+    """Remove an .hda library from this session; the file itself is kept.
 
-    씬에 그 에셋 인스턴스가 남아 있으면 정의 없는 껍데기가 된다. 그래서 기본적
-    으로는 인스턴스가 있으면 거부하고 어느 노드가 걸리는지 알려 준다. 그래도
-    빼야 하면 `force=True` 를 준다.
-
-    hip 파일 안에 박힌 정의를 빼려면 file_path 에 "Embedded" 를 준다.
+    Instances left in the scene would become shells without a definition, so by
+    default this refuses while instances exist and lists the blocking nodes.
+    Pass `force=True` to uninstall anyway. To remove definitions embedded in the
+    hip file, pass "Embedded" as file_path.
 
     Args:
-        file_path: .hda 파일 경로. 또는 "Embedded".
-        force: True 면 인스턴스가 있어도 해제한다.
+        file_path: .hda file path, or "Embedded".
+        force: If True, uninstall even when instances exist.
+
+    Returns:
+        File, uninstalled type names, broken instances and loaded file count.
     """
     embedded = file_path.strip() == "Embedded"
     path = Path("Embedded") if embedded else require_hda_file(file_path)
@@ -178,14 +182,14 @@ def uninstall_hda(file_path: str, force: bool = False) -> dict[str, Any]:
             f"{item['type_name']}: {', '.join(item['paths'][:5])}" for item in blocking
         )
         raise ValueError(
-            f"{path} 를 해제하면 씬에 있는 인스턴스가 깨집니다. {where}. "
-            f"그 노드들을 먼저 지우거나 force=True 로 다시 부르세요."
+            f"Uninstalling {path} would break instances in the scene: {where}. "
+            f"Delete those nodes first, or call again with force=True."
         )
 
     try:
         hou.hda.uninstallFile(str(path))
     except hou.OperationFailed as exc:
-        raise ValueError(f"{path} 를 해제하지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not uninstall {path}: {exc}") from exc
 
     return {
         "file": path.as_posix(),
@@ -199,20 +203,23 @@ def uninstall_hda(file_path: str, force: bool = False) -> dict[str, Any]:
 @tool()
 @undoable("Reload HDA library")
 def reload_hda(file_path: str) -> dict[str, Any]:
-    """.hda 파일을 디스크에서 다시 읽는다. 씬의 인스턴스가 새 정의로 갱신된다.
+    """Re-read an .hda file from disk; scene instances update to the new definition.
 
-    이 세션 밖에서 파일이 바뀌었을 때 쓴다 — 다른 사람이 고쳤거나,
-    `collapse_hda` 로 디렉토리에서 다시 접었을 때다. 이 세션 안에서 툴로 고친
-    것은 이미 반영돼 있으므로 부를 필요가 없다.
+    Use it when the file changed outside this session (edited by someone else,
+    or re-folded from a directory with `collapse_hda`). Changes made by tools in
+    this session are already applied, so no reload is needed for them.
 
     Args:
-        file_path: .hda 파일 경로.
+        file_path: .hda file path.
+
+    Returns:
+        File and its definitions with instance counts.
     """
     path = require_hda_file(file_path)
     try:
         hou.hda.reloadFile(str(path))
     except hou.OperationFailed as exc:
-        raise ValueError(f"{path} 를 리로드하지 못했습니다: {exc}") from exc
+        raise ValueError(f"Could not reload {path}: {exc}") from exc
 
     definitions = _file_definitions(path)
     return {
@@ -229,15 +236,18 @@ def reload_hda(file_path: str) -> dict[str, Any]:
 def list_installed_hdas(
     pattern: str | None = None, category: str | None = None, limit: int = 60
 ) -> dict[str, Any]:
-    """이 세션에 설치된 HDA 라이브러리와 그 안의 에셋들을 나열한다.
+    """List the HDA libraries installed in this session and the assets inside them.
 
-    번들 에셋까지 수백 개가 나올 수 있으므로 pattern 으로 좁힌다. 패턴은 타입
-    이름과 파일 경로 양쪽에 글롭으로 맞춰 본다.
+    Bundled assets can add up to hundreds, so narrow with `pattern` (a glob
+    matched against both the type name and the file path).
 
     Args:
-        pattern: 글롭 패턴. 예: "*brick*", "*/castle/*"
-        category: 노드 카테고리로 거른다. 예: Sop, Object, Lop
-        limit: 돌려줄 라이브러리 최대 개수.
+        pattern: Glob pattern. E.g. "*brick*", "*/castle/*"
+        category: Filter by node category. E.g. Sop, Object, Lop
+        limit: Maximum number of libraries to return.
+
+    Returns:
+        Libraries with their definitions, totals and a truncated flag.
     """
     matched: list[dict[str, Any]] = []
     total_files = 0
@@ -278,17 +288,19 @@ def list_installed_hdas(
 
 @tool()
 def hda_info(target: str) -> dict[str, Any]:
-    """HDA 정의 하나를 자세히 읽는다 — 메타데이터·옵션·섹션·인스턴스까지.
+    """Read one HDA definition in detail: metadata, options, sections and instances.
 
-    `node_info` 는 인스턴스 노드를 설명하고, 이것은 그 노드가 어느 **정의**에서
-    왔는지를 설명한다. 고치기 전에 여기서 라이브러리 경로와 버전을 확인한다.
-
-    타입 이름의 버전(`::1.0`)과 정의 메타데이터의 `version` 은 별개다. 둘 다
-    돌려주므로 어긋나 있으면 바로 보인다.
+    `node_info` describes an instance node; this describes the **definition** it
+    came from. Check the library path and version here before editing. The
+    version in the type name (`::1.0`) and the definition metadata `version` are
+    separate; both are returned so a mismatch is visible.
 
     Args:
-        target: HDA 인스턴스의 노드 경로거나 노드 타입 이름
+        target: HDA instance node path or node type name
             (Sop/ns::brick_maker::1.0).
+
+    Returns:
+        Definition summary, version, icon, inputs, sections, options and instances.
     """
     definition = require_definition(target)
     options = definition.options()
@@ -383,8 +395,8 @@ def _build_tools_shelf(category: str, submenu: list[str], hidden: bool) -> str:
     net_type = TAB_MENU_CONTEXT.get(category)
     if net_type is None:
         raise ValueError(
-            f"{category} 카테고리는 Tab 메뉴 위치를 알 수 없습니다. "
-            f"쓸 수 있는 것: {', '.join(sorted(TAB_MENU_CONTEXT))}"
+            f"Unknown Tab menu context for category {category}. "
+            f"Supported categories: {', '.join(sorted(TAB_MENU_CONTEXT))}"
         )
     viewer_name = VIEWER_CONTEXT_NAME.get(category, "viewer")
     submenu_tag = (
@@ -434,35 +446,33 @@ def set_hda_options(
     label: str | None = None,
     icon: str | None = None,
 ) -> dict[str, Any]:
-    """이미 있는 HDA 정의의 메타데이터를 고친다. `create_hda` 는 구울 때만 이걸 정했다.
+    """Edit the metadata of an existing HDA definition (inputs, label, icon, Tab menu placement).
 
-    `min_inputs`/`max_inputs` 를 잘못 잡아도 지금까지는 다시 굽는 것 말고
-    길이 없었다(`setMinNumInputs`/`setMaxNumInputs` 가 있는데도).
+    `create_hda` sets these only when baking; use this to change them later
+    without re-baking. Only arguments you pass are changed; at least one is required.
 
-    `hidden`/`tab_submenu` 는 정의 안의 `Tools.shelf` 섹션을 표준 템플릿으로
-    다시 써서 반영한다 - 손으로 커스터마이즈한 Tools.shelf 가 있으면 그 내용은
-    사라진다. 그럴 때는 `hda_sections`/`get_hda_section` 으로 먼저 백업하고
-    `set_hda_section` 으로 직접 관리하세요.
-
-    `hidden` 은 두 가지를 같이 한다: Tools.shelf 를 다시 써서 **다음** 설치/
-    리로드에도 남게 하고, `hou.NodeType.setHidden()` 도 함께 불러 **이번
-    세션**에 바로 반영한다(HOM 에 `NodeType.hidden()`/`setHidden()` 이 있다 -
-    실측으로 확인했다. 단 `ophide` 와 같은 성격이라 세션에만 남고 Tools.shelf
-    처럼 파일에 저장되지 않는다). 결과의 `session_hidden` 이 이 세션에서
-    `nt.hidden()` 이 지금 뭘 돌려주는지다. Tab 메뉴에 실제로 반영됐는지는 GUI
-    에서 확인하세요.
+    `hidden` / `tab_submenu` rewrite the definition's `Tools.shelf` section from
+    a standard template, so a hand-customized Tools.shelf is lost; back it up
+    first with `hda_sections` / `get_hda_section` and manage it yourself with
+    `set_hda_section` in that case. `hidden` also calls
+    `hou.NodeType.setHidden()` so it takes effect in **this session** at once
+    (session-only, not saved to the file); `session_hidden` in the result shows
+    what `hidden()` returns now. Verify the Tab menu in the GUI.
 
     Args:
-        target: HDA 인스턴스의 노드 경로거나 노드 타입 이름.
-        preferred: True 면 같은 이름의 여러 버전 중 이 정의를 기본으로 쓴다.
-        hidden: True 면 Tab 메뉴에서 숨긴다. False 면 보이게 한다.
-        tab_submenu: Tab 메뉴 하위 경로. 예: ["Krafton", "Walls"]. 빈 목록을
-            주면 최상위에 둔다.
-        min_inputs: 최소 입력 개수.
-        max_inputs: 최대 입력 개수.
-        label: Tab 메뉴/노드 헤더에 뜨는 이름. 영어로. `create_hda` 의 label 과
-            같은 자리(`setDescription`)다.
-        icon: 아이콘 이름. 예: SOP_box
+        target: HDA instance node path or node type name.
+        preferred: If True, prefer this definition among versions of the same name.
+        hidden: True hides it from the Tab menu; False shows it.
+        tab_submenu: Tab menu submenu path. E.g. ["Krafton", "Walls"]; an empty
+            list puts it at top level.
+        min_inputs: Minimum number of inputs.
+        max_inputs: Maximum number of inputs.
+        label: Name shown in the Tab menu and node header, in English (same
+            slot as `create_hda`'s label).
+        icon: Icon name. E.g. SOP_box
+
+    Returns:
+        Definition summary, the changed values, saved file and session_hidden.
     """
     definition = require_definition(target)
     changed: dict[str, Any] = {}
@@ -502,8 +512,8 @@ def set_hda_options(
 
     if not changed:
         raise ValueError(
-            "바꿀 값을 하나도 주지 않았습니다. preferred/hidden/tab_submenu/"
-            "min_inputs/max_inputs/label/icon 중 하나 이상을 주세요."
+            "No value to change was given. Pass at least one of preferred / hidden / "
+            "tab_submenu / min_inputs / max_inputs / label / icon."
         )
 
     saved = persist(definition)

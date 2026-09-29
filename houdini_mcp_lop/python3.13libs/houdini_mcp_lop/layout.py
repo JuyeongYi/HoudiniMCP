@@ -1,4 +1,4 @@
-"""레이아웃 쓰기 - 프림 변환, 활성/비활성, SOP 지오메트리 들여오기.
+"""Layout edits: prim transforms, activate/deactivate, importing SOP geometry.
 
 Solaris 레이아웃의 기본 동작을 전용 툴로 둔다. 전부 노드로 남는다.
 
@@ -102,44 +102,44 @@ def set_prim_transform(
     frame: float | None = None,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """프림을 이 위치·회전·크기로 놓는다(절대값). `pythonscript` LOP 을 끼워 넣는다.
+    """Place a prim at this position/rotation/scale (absolute) by inserting a `pythonscript` LOP.
 
-    이것은 스테이지 위 **USD 프림**의 xformOp 을 건다. OBJ 네트워크의 노드
-    변환은 houdini_mcp_base 의 `set_transform`, SOP 지오메트리의 점 좌표는
-    houdini_mcp_sop 의 `transform_geometry` 를 쓴다 - 셋은 서로 다른 계층(USD
-    프림 / OBJ 노드 / SOP 지오메트리)을 건드리므로 겹치지 않는다.
+    This sets the xformOps of a **USD prim** on the stage. For an OBJ network node's
+    transform use `set_transform` (base); for SOP point positions use `transform_geometry`
+    (sop package). The three act on different layers (USD prim / OBJ node / SOP geometry).
 
-    주지 않은 성분은 지금 값을 그대로 둔다. `XformCommonAPI`(translate,
-    rotateXYZ, scale)로 쓰며, 기존 변환이 그 형식과 맞지 않으면(행렬 하나 등)
-    변환 스택을 새로 짠다 - 그래도 결과 위치는 준 값과 지금 값으로 정해진다.
-    결과에 전후 로컬 t/r/s 와 월드 위치가 붙는다.
+    Components you omit keep their current values. Authored through `XformCommonAPI`
+    (translate, rotateXYZ, scale); if the existing transform does not fit that form (e.g. a
+    single matrix op), the xform op stack is rebuilt, and the resulting placement is still
+    determined by the given and current values. The result includes before/after local
+    t/r/s and the world position.
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        primpath: 옮길 프림 경로. 예: /world/props/chair
-        comment: 왜 옮기는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        translate: 위치 [x, y, z].
-        rotate: 회전 [rx, ry, rz] (도, XYZ 순서).
-        scale: 크기 [sx, sy, sz].
-        space: "local"(부모 기준 값) 또는 "world"(월드에서 이 값이 되게 부모
-            변환을 역으로 계산해 로컬로 건다).
-        frame: 이 시각의 시간 샘플로 건다. 생략하면 default 값.
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node path.
+        primpath: Prim to move, e.g. /world/props/chair.
+        comment: Why it is moved. Stored as the node comment (English).
+        translate: Position [x, y, z].
+        rotate: Rotation [rx, ry, rz] in degrees, XYZ order.
+        scale: Scale [sx, sy, sz].
+        space: "local" (values relative to the parent) or "world" (the values are
+            world-space; the parent transform is inverted to compute the local values).
+        frame: Author as a time sample at this time. Omit for the default value.
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     from pxr import UsdGeom
 
     if translate is None and rotate is None and scale is None:
-        raise ValueError("translate, rotate, scale 중 하나 이상을 주세요.")
+        raise ValueError("Pass at least one of translate, rotate, scale.")
     for label, values in (("translate", translate), ("rotate", rotate), ("scale", scale)):
         if values is not None and len(values) != 3:
-            raise ValueError(f"{label} 는 값이 셋이어야 합니다: {values!r}")
+            raise ValueError(f"{label} must have exactly three values: {values!r}")
 
     node = resolve_lop(lop)
     prim = prim_at(stage_of(node, frame), primpath)
     if not prim.IsA(UsdGeom.Xformable):
         raise ValueError(
-            f"{primpath}({prim.GetTypeName() or '타입 없음'}) 는 변환을 가질 수 없는 "
-            f"프림입니다. Xform·Mesh·Camera·라이트처럼 Xformable 인 프림을 주세요."
+            f"{primpath} ({prim.GetTypeName() or 'no type'}) cannot have a transform. "
+            f"Pass an Xformable prim such as Xform, Mesh, Camera or a light."
         )
 
     local, parent_world = _transforms(prim, frame)
@@ -196,19 +196,19 @@ def set_prim_active(
     comment: str,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """프림을 비활성화하거나 다시 활성화한다. `configureprimitive` LOP 을 끼워 넣는다.
+    """Deactivate or reactivate prims by inserting a `configureprimitive` LOP.
 
-    비활성 프림은 자식까지 통째로 스테이지에서 빠진다(지우는 것과 같지만 되돌릴
-    수 있다). 보이지만 않게 하려면 이것이 아니라 visibility 를 쓴다
-    (set_usd_attribute(name="visibility", value="invisible")).
+    An inactive prim drops out of the stage together with its children (like deleting,
+    but reversible). To merely hide it, use visibility instead:
+    set_usd_attribute(name="visibility", value="invisible").
 
     Args:
-        lop: 입력이 될 LOP 노드 경로.
-        primpath: 프림 경로 또는 프림 패턴. 예: "/world/old_tree",
-            "/world/props/* & %type:Mesh". 비활성 프림도 찾는다.
-        active: False 면 비활성화, True 면 다시 활성화.
-        comment: 왜 끄거나 켜는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node path.
+        primpath: Prim path or prim pattern, e.g. "/world/old_tree",
+            "/world/props/* & %type:Mesh". Inactive prims are matched too.
+        active: False deactivates, True reactivates.
+        comment: Why it is toggled. Stored as the node comment (English).
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     node = resolve_lop(lop)
     targets = expand_pattern(node, primpath, include_inactive=True)
@@ -254,16 +254,15 @@ def _sop_source(sop_path: str) -> hou.SopNode:
     node = hou.node(sop_path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {sop_path}. /obj/<geo>/<sop> 같은 SOP 노드 "
-            f"경로를 주세요."
+            f"No such node: {sop_path}. Pass a SOP node path like /obj/<geo>/<sop>."
         )
     if isinstance(node, hou.SopNode):
         return node
     if isinstance(node, hou.ObjNode) and node.displayNode() is not None:
         return node.displayNode()
     raise ValueError(
-        f"{sop_path} 는 SOP 노드가 아닙니다(타입 {node.type().name()}). "
-        f"SOP 노드나 디스플레이 SOP 가 있는 geo 오브젝트 경로를 주세요."
+        f"{sop_path} is not a SOP node (type {node.type().name()}). "
+        f"Pass a SOP node, or a geo object that has a display SOP."
     )
 
 
@@ -276,32 +275,32 @@ def import_sop(
     comment: str,
     node_name: str | None = None,
 ) -> dict[str, Any]:
-    """살아있는 **SOP 노드**의 지오메트리를 스테이지로 들여온다. `sopimport` LOP 을
-    끼워 넣는다. 인자로 받는 것은 디스크의 파일이 아니라 SOP 노드 경로다 - 디스크의
-    지오메트리 파일(.abc/.usd/.gltf/...)을 먼저 SOP 으로 읽으려면
-    houdini_mcp_io 의 `import_geometry` 를 쓰고, 그 결과 SOP 경로를 여기 `sop_path`
-    로 넘기세요.
+    """Import the geometry of a live **SOP node** into the stage by inserting a `sopimport` LOP.
 
-    지오메트리는 `primpath` 아래로 온다(예: /world/rock -> /world/rock/mesh_0).
-    `path` / `name` 프림 어트리뷰트가 있으면 그 계층을 따른다. 들여온 뒤 그
-    아래의 타입별 개수와 점·폴리곤 수를 돌려준다. 빈 LOP 네트워크를 주면 입력
-    없이 만든다.
+    Takes a SOP node path, not a file on disk. To load a geometry file
+    (.abc/.usd/.gltf/...) into SOPs first, use `import_geometry` (io package) and pass
+    the resulting SOP path as `sop_path`.
 
-    USD 로 넘어가지 않는 것은 먼저 경고한다: 프리미티브 없는 점(파티클로 만들어야
-    한다), Houdini 볼륨(VDB 로 바꿔야 한다).
+    Geometry lands under `primpath` (e.g. /world/rock -> /world/rock/mesh_0), following
+    the `path` / `name` primitive attributes if present. After import, per-type counts
+    and point/polygon counts under it are returned. An empty LOP network creates the
+    node with no input.
+
+    Content that does not carry over to USD is warned about: points without primitives
+    (make them particles) and Houdini volumes (convert to VDB).
 
     Args:
-        lop: 입력이 될 LOP 노드 또는 네트워크 경로(보통 /stage).
-        sop_path: 들여올 SOP 노드 경로. geo 오브젝트를 주면 그 디스플레이 SOP.
-        primpath: 지오메트리를 담을 프림 경로. 예: /world/rock
-        comment: 무엇을 들여오는지. 노드 코멘트로 남는다. 영어로 쓴다.
-        node_name: 만들 노드 이름. 생략하면 프림 이름에서 짓는다.
+        lop: Input LOP node or network path (usually /stage).
+        sop_path: SOP node to import. A geo object uses its display SOP.
+        primpath: Prim path that will hold the geometry, e.g. /world/rock.
+        comment: What is imported. Stored as the node comment (English).
+        node_name: Name of the created node. Omit to derive it from the prim name.
     """
     sop = _sop_source(sop_path)
     geometry = sop.geometry()
     if geometry is None:
-        errors = "\n".join(sop.errors()) or "(에러 메시지 없음)"
-        raise ValueError(f"{sop.path()} 가 지오메트리를 내놓지 못했습니다:\n{errors}")
+        errors = "\n".join(sop.errors()) or "(no error message)"
+        raise ValueError(f"{sop.path()} produced no geometry:\n{errors}")
 
     source = {
         "sop": sop.path(),

@@ -1,4 +1,4 @@
-"""MotionClip — 스켈레톤 애니메이션을 한 덩어리로 다룬다.
+"""Bake skeleton animation into a MotionClip and summarize it.
 
 KineFX 애니메이션은 SOP 스켈레톤이 시간에 따라 바뀌는 것이다. 그것을 한 번에
 들고 다니는 형식이 MotionClip 이다. 소유권은 이 팩이다(데이터가 SOP 스켈레톤이라서).
@@ -51,17 +51,17 @@ def _clip_samples(geo: hou.Geometry, path: str) -> tuple[list[hou.Prim], numpy.n
     """MotionClip 의 packed 프림과 시간 배열. MotionClip 이 아니면 알려 주고 실패한다."""
     if geo.findPrimAttrib("time") is None or geo.findGlobalAttrib(CLIPINFO_ATTRIB) is None:
         hint = (
-            "스켈레톤이라면 skeleton_to_motionclip 으로 먼저 MotionClip 을 만드세요."
+            "If this is a skeleton, create a MotionClip first with skeleton_to_motionclip."
             if geo.findPointAttrib(NAME_ATTRIB) is not None
-            else "kinefx::motionclip 노드의 출력을 주세요."
+            else "Pass the output of a kinefx::motionclip node."
         )
         raise ValueError(
-            f"{path} 는 MotionClip 이 아닙니다(프림 어트리뷰트 time 이나 detail clipinfo 가 "
-            f"없습니다). {hint}"
+            f"{path} is not a MotionClip (it lacks the prim attribute time or the detail "
+            f"clipinfo). {hint}"
         )
     prims = [p for p in geo.prims() if isinstance(p, hou.PackedPrim)]
     if not prims:
-        raise ValueError(f"{path} 의 MotionClip 에 샘플(packed 프림)이 없습니다.")
+        raise ValueError(f"The MotionClip at {path} has no samples (packed prims).")
     times = numpy.array([float(p.attribValue("time")) for p in prims])
     order = numpy.argsort(times)
     return [prims[i] for i in order], times[order]
@@ -83,8 +83,8 @@ def summarize_clip(path: str, limit: int = 10) -> dict[str, Any]:
         sample = prims[int(index)].getEmbeddedGeometry()
         if sample.pointCount() != skeleton.count:
             raise ValueError(
-                f"{path} 의 샘플마다 조인트 수가 다릅니다({skeleton.count} vs "
-                f"{sample.pointCount()}). MotionClip 의 Use First Frame for Topology 를 켜세요."
+                f"Joint count differs between samples of {path} ({skeleton.count} vs "
+                f"{sample.pointCount()}). Turn on Use First Frame for Topology on the MotionClip."
             )
         positions.append(point_floats(sample, "P", 3))
         if has_xform:
@@ -139,16 +139,16 @@ def summarize_clip(path: str, limit: int = 10) -> dict[str, Any]:
 
 @tool()
 def motionclip_info(path: str, limit: int = 10) -> dict[str, Any]:
-    """MotionClip 을 요약한다 — 샘플 수, 프레임 범위, 루트 이동, 가장 많이 움직이는 조인트.
+    """Summarize a MotionClip: sample count, frame range, root travel, most-moving joints.
 
-    샘플을 하나씩 보내지 않는다. 클립이 몇 프레임이고, 어느 조인트가 얼마나
-    움직이며(첫 샘플 기준 최대 이동·회전), 루트가 얼마나 이동하는지를 준다.
-    움직이지 않는 조인트 수로 애니메이션이 제대로 들어왔는지 바로 알 수 있다.
+    Does not dump samples. Reports how many frames the clip spans, which joints move
+    and how much (max offset/rotation from the first sample), and how far the root
+    travels. The static joint count shows at a glance whether the animation came in.
 
     Args:
-        path: kinefx::motionclip 처럼 MotionClip 을 내는 SOP 경로.
-            스켈레톤을 주면 skeleton_to_motionclip 을 먼저 쓰라고 알려 준다.
-        limit: 가장 많이 움직이는 조인트를 몇 개까지 보여줄지. 최대 50.
+        path: SOP path that outputs a MotionClip, such as kinefx::motionclip. Passing a
+            plain skeleton fails with a hint to use skeleton_to_motionclip first.
+        limit: Max most-moving joints shown. Max 50.
     """
     return summarize_clip(path, limit)
 
@@ -162,22 +162,26 @@ def skeleton_to_motionclip(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """애니메이션 스켈레톤을 MotionClip 으로 굽는다(kinefx::motionclip) 그리고 요약한다.
+    """Bake an animated skeleton into a MotionClip (kinefx::motionclip) and summarize it.
 
-    MotionClip 은 애니메이션 전체를 지오메트리 한 덩어리로 들고 다닌다. 블렌드·
-    시퀀스·리타임 같은 KineFX 모션 노드의 입력이 된다.
+    A MotionClip carries the whole animation as one geometry chunk and feeds KineFX
+    motion nodes (blend, sequence, retime).
 
-    범위를 주지 않으면 입력의 clipinfo(FBX 로 들여온 애니메이션에 붙는다) 범위를
-    쓴다. 둘 다 없으면 재생 범위 전체를 쿡하지 않고 범위를 달라고 되묻는다.
+    Without frame_range, the input's clipinfo range (attached to FBX-imported animation)
+    is used. If neither exists it refuses and asks for a range rather than cooking the
+    whole playback range.
 
     Args:
-        path: 애니메이션 스켈레톤 SOP 경로. 예: import_character 의 <name>_animated_pose.
-        comment: 이 클립이 무엇인지 영어로. 예: Walk cycle clip for retarget
-        frame_range: [start, end] 또는 [start, end, step]. step 이 1 이 아니면 샘플
-            레이트를 씬 fps / step 으로 건다.
-        name: 노드 이름. 생략하면 Houdini 가 정한다. 역할이 드러나게 짓는다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        path: SOP path of the animated skeleton, e.g. import_character's <name>_animated_pose.
+        comment: What this clip is, in English. E.g. "Walk cycle clip for retarget".
+        frame_range: [start, end] or [start, end, step]. If step is not 1 the sample
+            rate is set to scene fps / step.
+        name: Node name. Houdini picks one if omitted; name it by role.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Node info, requested_range and the clip summary as in motionclip_info.
     """
     require_comment(comment)
     source = require_sop(path)
@@ -192,9 +196,9 @@ def skeleton_to_motionclip(
             frames = (float(start), float(end), 1.0)
         else:
             raise ValueError(
-                f"frame_range 가 없고 {path} 에 clipinfo 도 없습니다. 재생 범위 전체"
-                f"({hou.playbar.frameRange()[0]:g}~{hou.playbar.frameRange()[1]:g})를 쿡하지 "
-                f"않고 멈춥니다. [start, end] 를 주세요."
+                f"frame_range is missing and {path} has no clipinfo. Not cooking the whole "
+                f"playback range ({hou.playbar.frameRange()[0]:g}-{hou.playbar.frameRange()[1]:g}). "
+                f"Pass [start, end]."
             )
 
     node = build(source, "kinefx::motionclip", comment, name=name, display=display)

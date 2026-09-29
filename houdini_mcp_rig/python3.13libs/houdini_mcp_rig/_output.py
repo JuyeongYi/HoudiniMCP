@@ -1,4 +1,6 @@
-"""디스크 출력 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""Disk-output helpers (ROP path and frame-range handling; no tools here).
+
+디스크 출력 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
 
 팩은 서로 독립이라(`CLAUDE.md` "팩은 서로 완전히 독립이다") base 의 `rop.py`,
 `paths.py` 를 import 하지 않고 이 팩이 쓰는 부분만 옮겨 왔다. 코드 중복은 허용이다.
@@ -55,8 +57,9 @@ def require_resolved(raw: str, what: str) -> None:
             missing.append(name)
     if missing:
         raise ValueError(
-            f"{what} 경로 {raw!r} 의 변수 {', '.join('$' + n for n in missing)} 가 "
-            f"풀리지 않습니다(빈 문자열이 됩니다). 절대 경로나 $HIP 기준 경로를 주세요."
+            f"The {what} path {raw!r} uses {', '.join('$' + n for n in missing)}, which "
+            f"does not resolve (it expands to an empty string). Pass an absolute path or a "
+            f"$HIP-relative path."
         )
 
 
@@ -80,7 +83,7 @@ def set_values(node: hou.Node, values: dict[str, float]) -> None:
         parm = node.parm(name)
         if parm is None:
             raise ValueError(
-                f"{node.type().name()} 에 {name} 파라미터가 없습니다. 노드 타입을 확인하세요."
+                f"{node.type().name()} has no parameter {name}. Check the node type."
             )
         parm.deleteAllKeyframes()
         parm.set(value)
@@ -95,13 +98,13 @@ def parse_range(frame_range: Sequence[float] | None) -> tuple[float, float, floa
         values.append(1.0)
     if len(values) != 3:
         raise ValueError(
-            f"frame_range 는 [start, end] 또는 [start, end, step] 이어야 합니다: {list(frame_range)}"
+            f"frame_range must be [start, end] or [start, end, step]: {list(frame_range)}"
         )
     start, end, step = values
     if end < start:
-        raise ValueError(f"frame_range 의 end({end:g}) 가 start({start:g}) 보다 앞입니다.")
+        raise ValueError(f"frame_range end ({end:g}) is before start ({start:g}).")
     if step <= 0:
-        raise ValueError(f"frame_range 의 step 은 0보다 커야 합니다: {step:g}")
+        raise ValueError(f"frame_range step must be greater than 0: {step:g}")
     return start, end, step
 
 

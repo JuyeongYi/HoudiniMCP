@@ -1,4 +1,4 @@
-"""모든 작업의 토대가 되는 툴 팩.
+"""Foundation tools used in every context: scene and node inspection, node creation and wiring, parameters, errors, geometry stats, viewport, ROPs and scripting.
 
 어떤 컨텍스트에서 무엇을 하든 쓰이는 것들을 담는다. 모듈로만 나눈다.
 

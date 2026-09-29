@@ -1,4 +1,4 @@
-"""렌더 설정을 읽는 툴들.
+"""Read render settings from the stage (render_settings, list_renderers).
 
 노드 파라미터가 아니라 **스테이지에 찍힌 UsdRender 프림**을 읽는다. Karma 는
 USD 렌더 델리게이트라, 실제로 렌더에 쓰이는 것은 `karmarendersettings` 의
@@ -31,18 +31,19 @@ _RENDERERS_CACHE: dict[str, Any] | None = None
 
 @tool()
 def render_settings(path: str, settings_prim: str | None = None) -> dict[str, Any]:
-    """LOP 노드가 만든 스테이지의 렌더 설정을 UsdRender 스키마로 읽는다.
+    """Read the render settings of a LOP node's stage through the UsdRender schema.
 
-    해상도·카메라·출력 경로·AOV 목록이 전부 한 번에 나온다. 노드 파라미터가
-    아니라 실제로 렌더에 쓰일 값이므로, 파라미터를 걸었는데 반영이 안 될 때
-    여기서 확인하면 된다.
+    Returns resolution, camera, output path and the AOV list in one call. These
+    are the values the render will actually use, not node parameters, so check
+    here when a parameter you set does not seem to take effect.
 
-    델리게이트 전용 설정(`karma:global:samplesperpixel` 등)은 스키마 밖이라
-    `renderer_settings` 에 "실제로 값이 찍힌 것"만 담아 돌려준다.
+    Delegate-specific settings (`karma:global:samplesperpixel` etc.) are outside
+    the schema, so `renderer_settings` contains only those that actually have a
+    value authored.
 
     Args:
-        path: LOP 노드 경로. 예: /stage/karma_settings
-        settings_prim: 읽을 RenderSettings 프림 경로. 생략하면 스테이지 기본값.
+        path: LOP node path, e.g. /stage/karma_settings.
+        settings_prim: RenderSettings prim path to read. Defaults to the stage default.
     """
     node = require_lop(path)
     stage = lop_stage(node)
@@ -58,15 +59,15 @@ def render_settings(path: str, settings_prim: str | None = None) -> dict[str, An
 
 @tool()
 def list_renderers() -> dict[str, Any]:
-    """이 설치본에서 husk 로 최종 렌더에 쓸 수 있는 Hydra 렌더 델리게이트.
+    """List the Hydra render delegates this installation can use for final renders with husk.
 
-    `husk --list-renderers` 를 그대로 물어본다. 이름을 추측하지 않는다 -
-    `start_render` 의 `renderer` 인자에 넣을 수 있는 값은 여기서 supported 인 것이다
-    (예: BRAY_HdKarma). 지원되지 않는다고 표시된 델리게이트는 husk 로 최종 렌더를 낼
-    수 없다 - **뷰포트 전용 델리게이트**(예: Storm)는 여기 나와도 `start_render` 가
-    받지 않는다. 뷰포트에서 어느 델리게이트로 보고 있는지/바꾸는 것은 이 툴이 아니라
-    base 의 `set_viewport_renderer(name=None)` 이다(조회는 name 생략). 결과는 세션
-    동안 캐시한다.
+    Asks `husk --list-renderers` directly; names are not guessed. The values
+    accepted by the `renderer` argument of `start_render` are the ones marked
+    supported here (e.g. BRAY_HdKarma). Delegates marked unsupported cannot
+    produce a final render with husk; **viewport-only delegates** (e.g. Storm)
+    may be listed but `start_render` rejects them. To see or change which
+    delegate the viewport uses, use base `set_viewport_renderer(name=None)`
+    (omit name to query), not this tool. The result is cached for the session.
     """
     global _RENDERERS_CACHE
     if _RENDERERS_CACHE is not None:
@@ -85,8 +86,8 @@ def list_renderers() -> dict[str, Any]:
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            "husk --list-renderers 가 120초 안에 끝나지 않았습니다. "
-            "라이선스 서버가 응답하는지 확인하세요."
+            "husk --list-renderers did not finish within 120 seconds. "
+            "Check that the license server is responding."
         ) from exc
 
     renderers = []
@@ -108,7 +109,7 @@ def list_renderers() -> dict[str, Any]:
 
     if not renderers:
         raise RuntimeError(
-            f"델리게이트 목록을 읽지 못했습니다. husk 출력: "
+            f"Could not read the delegate list. husk output: "
             f"{clip(proc.stdout + proc.stderr)}"
         )
 

@@ -1,4 +1,4 @@
-"""팩 전체가 쓰는 헬퍼. 툴은 여기 없다.
+"""Helpers shared by the whole pack. No tools here.
 
 네 가지를 모아 뒀다.
 
@@ -87,13 +87,13 @@ def require_sop(path: str) -> hou.SopNode:
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No such node: {path}. "
+            f"Check the parent network first with list_children."
         )
     if not isinstance(node, hou.SopNode):
         raise ValueError(
-            f"{path} 는 SOP 이 아니라 {node.type().category().name()} 노드입니다. "
-            f"SOP 경로를 주세요. 예: /obj/castle/wall_body"
+            f"{path} is a {node.type().category().name()} node, not a SOP. "
+            f"Pass a SOP path, e.g. /obj/castle/wall_body"
         )
     return node
 
@@ -108,8 +108,8 @@ def geometry_of(node: hou.SopNode) -> hou.Geometry:
     geo = node.geometry()
     if geo is None:
         raise ValueError(
-            f"{node.path()} 의 지오메트리를 읽지 못했습니다. "
-            f"{_errors_text(node) or '입력이 연결돼 있는지 확인하세요.'}"
+            f"Could not read geometry from {node.path()}. "
+            f"{_errors_text(node) or 'Check that its inputs are connected.'}"
         )
     return geo
 
@@ -123,8 +123,8 @@ def geometry_at(path: str) -> tuple[hou.SopNode, hou.Geometry]:
 def _cook_failure(node: hou.SopNode, exc: Exception) -> str:
     detail = _errors_text(node) or str(exc)
     return (
-        f"{node.path()} ({node.type().name()}) 쿡에 실패했습니다: {detail} "
-        f"파라미터와 입력 연결을 고친 뒤 다시 부르세요."
+        f"{node.path()} ({node.type().name()}) failed to cook: {detail} "
+        f"Fix its parameters and input connections, then call again."
     )
 
 
@@ -207,8 +207,8 @@ def build(
         node = parent.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{parent.path()} 안에 {node_type!r} 노드를 만들지 못했습니다. "
-            f"node_type_info 로 그 네트워크에서 쓸 수 있는 타입인지 확인하세요. ({exc})"
+            f"Could not create a {node_type!r} node in {parent.path()}. "
+            f"Check with node_type_info that the type exists in that network. ({exc})"
         ) from exc
 
     node.setFirstInput(source)
@@ -233,8 +233,8 @@ def build(
 def require_comment(comment: str) -> None:
     if not comment or not comment.strip():
         raise ValueError(
-            "comment 가 비어 있습니다. 이 노드가 무엇을 위한 것인지 영어로 적어 주세요. "
-            'Bevel wall top edges, 0.05 offset 처럼 구체적으로.'
+            "comment is empty. State in English what this node is for, "
+            'concretely, e.g. "Bevel wall top edges, 0.05 offset".'
         )
 
 
@@ -259,14 +259,14 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
         tuple_parm = node.parmTuple(name)
         if tuple_parm is None:
             raise ValueError(
-                f"{node.type().name()} 에 파라미터 {name!r} 가 없습니다. "
-                f"list_parms 로 이 노드의 파라미터 이름을 확인하세요."
+                f"{node.type().name()} has no parameter {name!r}. "
+                f"List its parameter names with list_parms."
             )
         components = [p.name() for p in tuple_parm]
         if not isinstance(value, (list, tuple)) or len(value) != len(components):
             raise ValueError(
-                f"{name!r} 는 값 {len(components)}개짜리 벡터 파라미터입니다. "
-                f"리스트로 주거나 성분 이름으로 거세요: {', '.join(components)}"
+                f"{name!r} is a vector parameter with {len(components)} values. "
+                f"Pass a list, or set its components instead: {', '.join(components)}"
             )
         tuple_parm.set(tuple(value))
 
@@ -280,13 +280,13 @@ def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
     """
     parm = node.parm(parm_name)
     if parm is None:
-        raise ValueError(f"{node.type().name()} 에 파라미터 {parm_name!r} 가 없습니다.")
+        raise ValueError(f"{node.type().name()} has no parameter {parm_name!r}.")
     items = parm.parmTemplate().menuItems()
     usable = [item for item in items if item != "_separator_"]
     if token not in usable:
         raise ValueError(
-            f"{parm_name} 에 {token!r} 은 쓸 수 없습니다. "
-            f"쓸 수 있는 값: {', '.join(usable)}"
+            f"{token!r} is not valid for {parm_name}. "
+            f"Valid values: {', '.join(usable)}"
         )
     try:
         parm.set(token)
@@ -302,7 +302,7 @@ def set_group_type(node: hou.Node, parm_name: str, kind: str) -> None:
     """
     parm = node.parm(parm_name)
     if parm is None:
-        raise ValueError(f"{node.type().name()} 에 파라미터 {parm_name!r} 가 없습니다.")
+        raise ValueError(f"{node.type().name()} has no parameter {parm_name!r}.")
     wanted = _GROUP_ALIASES.get(kind, kind)
     items = [item for item in parm.parmTemplate().menuItems() if item != "_separator_"]
     for item in items:
@@ -311,8 +311,8 @@ def set_group_type(node: hou.Node, parm_name: str, kind: str) -> None:
             return
     usable = [_GROUP_ALIASES.get(item, item) for item in items]
     raise ValueError(
-        f"{node.type().name()} 의 그룹 타입으로 {kind!r} 은 쓸 수 없습니다. "
-        f"쓸 수 있는 값: {', '.join(usable)}"
+        f"{kind!r} is not a valid group type for {node.type().name()}. "
+        f"Valid values: {', '.join(usable)}"
     )
 
 
@@ -398,9 +398,9 @@ def rollback_on_error(arg: str) -> Callable[[F], F]:
                 _restore_flag(render, "setRenderFlag")
                 if removed and isinstance(exc, ValueError):
                     raise ValueError(
-                        f"{exc} (이 호출이 만든 노드 {', '.join(removed)} 는 지웠고 "
-                        f"디스플레이 플래그를 되돌렸습니다. 인자를 고쳐 같은 툴을 다시 "
-                        f"부르세요.)"
+                        f"{exc} (Nodes created by this call were removed: "
+                        f"{', '.join(removed)}; the display flag was restored. "
+                        f"Fix the arguments and call the same tool again.)"
                     ) from exc
                 raise
 
@@ -470,14 +470,14 @@ def find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
     else:
         if owner not in _BULK:
             raise ValueError(
-                f"owner 는 {', '.join(OWNERS)} 중 하나여야 합니다: {owner!r}"
+                f"owner must be one of {', '.join(OWNERS)}: got {owner!r}"
             )
         attrib = getattr(geo, _BULK[owner][4])(name)
         existing = [a.name() for a in _owner_attribs(geo, owner)]
     if attrib is None:
         raise ValueError(
-            f"{owner} 어트리뷰트 {name!r} 가 없습니다. "
-            f"이 지오메트리의 {owner} 어트리뷰트: {', '.join(existing) or '(없음)'}"
+            f"No {owner} attribute {name!r}. "
+            f"{owner} attributes on this geometry: {', '.join(existing) or '(none)'}"
         )
     return attrib
 
@@ -509,8 +509,8 @@ def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
         array = numpy.frombuffer(raw, dtype=numpy.int32)
     else:
         raise ValueError(
-            f"{name!r} 는 {str(data_type).rsplit('.', 1)[-1]} 어트리뷰트라 통계를 낼 수 "
-            f"없습니다. 수치(Float/Int) 어트리뷰트를 주세요."
+            f"{name!r} is a {str(data_type).rsplit('.', 1)[-1]} attribute; statistics "
+            f"need a numeric (Float/Int) attribute."
         )
 
     size = attrib.size()
@@ -523,6 +523,6 @@ def vec3(value: Vec3 | None, default: tuple[float, float, float]) -> tuple[float
         return default
     if len(value) != 3:
         raise ValueError(
-            f"값 3개(x, y, z)가 필요합니다. 받은 것: {list(value)} ({len(value)}개)"
+            f"Expected 3 values (x, y, z); got {list(value)} ({len(value)} values)"
         )
     return tuple(float(v) for v in value)

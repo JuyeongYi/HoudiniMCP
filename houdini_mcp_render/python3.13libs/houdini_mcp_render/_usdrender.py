@@ -1,4 +1,4 @@
-"""USD 스테이지에서 렌더 설정을 읽고, 렌더 전에 점검하는 헬퍼. 툴은 없다.
+"""Helpers that read render settings from a USD stage and check it before rendering. No tools.
 
 파라미터 이름을 하드코딩하지 않는 이유가 여기 있다. `karmarendersettings` 의
 파라미터 이름은 버전이 올라가면 바뀌지만, 스테이지에 찍히는 `UsdRender`
@@ -44,15 +44,15 @@ def resolve_settings(stage, prim_path: str | None = None) -> UsdRender.Settings:
         if not prim or not prim.IsValid():
             found = find_settings_prims(stage)
             raise ValueError(
-                f"스테이지에 그런 프림이 없습니다: {prim_path}. "
-                f"RenderSettings 후보: {', '.join(found) or '없음'}"
+                f"No such prim on the stage: {prim_path}. "
+                f"RenderSettings candidates: {', '.join(found) or 'none'}"
             )
         settings = UsdRender.Settings(prim)
         if not settings:
             raise ValueError(
-                f"{prim_path} 는 RenderSettings 프림이 아닙니다 "
+                f"{prim_path} is not a RenderSettings prim "
                 f"(type={prim.GetTypeName()}). "
-                f"RenderSettings 후보: {', '.join(find_settings_prims(stage)) or '없음'}"
+                f"RenderSettings candidates: {', '.join(find_settings_prims(stage)) or 'none'}"
             )
         return settings
 
@@ -65,12 +65,12 @@ def resolve_settings(stage, prim_path: str | None = None) -> UsdRender.Settings:
         return UsdRender.Settings(stage.GetPrimAtPath(Sdf.Path(found[0])))
     if not found:
         raise ValueError(
-            "스테이지에 RenderSettings 프림이 없습니다. set_render_settings 로 "
-            "Karma Render Settings LOP 을 만들어 붙이세요."
+            "There is no RenderSettings prim on the stage. Create and attach a "
+            "Karma Render Settings LOP with set_render_settings."
         )
     raise ValueError(
-        f"RenderSettings 가 여럿인데 스테이지 기본값이 없습니다: {', '.join(found)}. "
-        f"settings_prim 으로 하나를 지정하세요."
+        f"There are several RenderSettings prims but no stage default: {', '.join(found)}. "
+        f"Pick one with settings_prim."
     )
 
 
@@ -186,7 +186,7 @@ def _renderer_attrs(prim, limit: int = 40) -> dict[str, Any]:
             continue
         out[name] = _plain(value_now(attr))
         if len(out) >= limit:
-            out["…"] = "더 있습니다"
+            out["…"] = "more exist"
             break
     return out
 
@@ -260,8 +260,8 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["resolution"] = _plain(resolution)
     if not resolution or min(resolution) <= 0:
         errors.append(
-            f"해상도가 잘못됐습니다: {_plain(resolution)}. RenderSettings 의 "
-            f"resolution 을 1 이상으로 두세요."
+            f"Invalid resolution: {_plain(resolution)}. Set the RenderSettings "
+            f"resolution to at least 1."
         )
 
     # 3. 카메라
@@ -275,21 +275,21 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["cameras_on_stage"] = cameras[:MAX_LISTED]
     if not camera_targets:
         errors.append(
-            "RenderSettings 가 카메라를 가리키지 않습니다. 스테이지의 카메라: "
-            f"{', '.join(cameras) or '하나도 없습니다 - camera LOP 을 만드세요'}"
+            "RenderSettings does not point to a camera. Cameras on the stage: "
+            f"{', '.join(cameras) or 'none - create one with a camera LOP (lop package: create_camera)'}"
         )
     else:
         for target in camera_targets:
             prim = stage.GetPrimAtPath(Sdf.Path(target))
             if not prim or not prim.IsValid():
                 errors.append(
-                    f"RenderSettings 가 가리키는 카메라가 스테이지에 없습니다: {target}. "
-                    f"쓸 수 있는 카메라: {', '.join(cameras) or '없음'}"
+                    f"The camera RenderSettings points to is not on the stage: {target}. "
+                    f"Available cameras: {', '.join(cameras) or 'none'}"
                 )
             elif not prim.IsA(UsdGeom.Camera):
                 errors.append(
-                    f"{target} 는 카메라가 아닙니다 (type={prim.GetTypeName()}). "
-                    f"쓸 수 있는 카메라: {', '.join(cameras) or '없음'}"
+                    f"{target} is not a camera (type={prim.GetTypeName()}). "
+                    f"Available cameras: {', '.join(cameras) or 'none'}"
                 )
 
     # 4. 라이트 - 없으면 husk 가 헤드라이트를 만들거나 새까맣게 나온다
@@ -302,9 +302,9 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["light_count"] = len(lights)
     if not lights:
         warnings.append(
-            "라이트가 하나도 없습니다. husk 는 기본값(--headlight distant)으로 "
-            "임시 헤드라이트를 만들지만 의도한 그림은 아닙니다. domelight 나 "
-            "distantlight LOP 을 붙이세요."
+            "There are no lights. husk creates a temporary headlight by default "
+            "(--headlight distant), but that is not the intended picture. Add a "
+            "domelight or distantlight LOP."
         )
 
     # 5. 렌더할 지오메트리
@@ -316,8 +316,8 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["gprim_count"] = len(gprims)
     if not gprims:
         errors.append(
-            "렌더할 지오메트리(Gprim)가 스테이지에 없습니다. sopimport 나 "
-            "reference LOP 으로 무언가를 올리세요."
+            "There is no geometry (Gprim) to render on the stage. Bring something "
+            "in with a sopimport or reference LOP."
         )
 
     # 6. 머티리얼 바인딩
@@ -330,9 +330,9 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
     facts["unbound_count"] = len(unbound)
     if unbound:
         warnings.append(
-            f"머티리얼이 안 걸린 지오메트리가 {len(unbound)}개 있습니다 "
-            f"(예: {', '.join(unbound[:3])}). Karma 는 기본 회색으로 렌더합니다. "
-            f"assign_material 로 걸어 주세요."
+            f"{len(unbound)} geometry prim(s) have no material bound "
+            f"(e.g. {', '.join(unbound[:3])}). Karma renders them default grey. "
+            f"Assign one with assign_material (mat package)."
         )
 
     # 7. 출력 경로
@@ -342,8 +342,8 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
         name = info.get("product_name")
         if not name:
             errors.append(
-                f"RenderProduct {path} 에 출력 경로(productName)가 없습니다. "
-                f"set_render_settings(output=...) 로 출력 경로를 거세요."
+                f"RenderProduct {path} has no output path (productName). "
+                f"Set an output path with set_render_settings(output=...)."
             )
         else:
             resolved = paths.to_path(str(name))
@@ -352,18 +352,18 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             info["output_writable"] = ok
             info["output_note"] = reason
             if not ok:
-                errors.append(f"출력 경로에 쓸 수 없습니다: {resolved} - {reason}")
+                errors.append(f"Cannot write to the output path: {resolved} - {reason}")
             if not info.get("vars"):
                 warnings.append(
-                    f"RenderProduct {path} 에 RenderVar(AOV)가 없습니다. "
-                    f"최소한 beauty 하나는 있어야 그림이 나옵니다."
+                    f"RenderProduct {path} has no RenderVar (AOV). "
+                    f"At least a beauty var is needed to get a picture."
                 )
         products.append(info)
     facts["products"] = products
     if not products:
         errors.append(
-            "RenderSettings 에 RenderProduct 가 없습니다. 어디에 쓸지가 정해지지 "
-            "않았습니다. set_render_settings(output=...) 로 출력 경로를 거세요."
+            "RenderSettings has no RenderProduct, so nothing says where to write. "
+            "Set an output path with set_render_settings(output=...)."
         )
 
     # 8. 프레임 범위

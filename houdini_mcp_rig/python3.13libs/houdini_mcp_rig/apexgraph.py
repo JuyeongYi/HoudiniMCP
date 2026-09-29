@@ -1,4 +1,4 @@
-"""APEX 리그 그래프를 읽고, APEX 스크립트로 쓰고, 컴파일 에러를 돌려받는다.
+"""Read APEX rig graphs, write them as APEX script, and get compile errors back.
 
 Houdini 20 부터 리깅의 중심은 APEX 그래프다. 조사한 기존 MCP 구현 다섯 중
 **어느 것도 apex 를 건드리지 않는다** — 전부 KineFX SOP 노드를 놓는 수준에
@@ -72,19 +72,19 @@ def _load_graph(path: str) -> tuple[hou.SopNode, hou.Geometry, apex.Graph]:
     node, geo = geometry_at(path)
     missing = [name for name in GRAPH_ATTRIBS if geo.findPointAttrib(name) is None]
     if missing:
-        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(없음)"
+        existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(none)"
         raise ValueError(
-            f"{path} 는 APEX 그래프를 내지 않습니다. 그래프 지오메트리에 있어야 할 "
-            f"점 어트리뷰트 {', '.join(missing)} 가 없습니다. 있는 것: {existing}. "
-            f"apex::graph, apex::buildfkgraph, apex::autorigcomponent 같은 노드의 "
-            f"출력을 주거나, build_fk_rig 로 먼저 그래프를 만드세요."
+            f"{path} does not output an APEX graph: it lacks the point attributes "
+            f"{', '.join(missing)} that graph geometry carries. Present: {existing}. "
+            f"Pass the output of a node such as apex::graph, apex::buildfkgraph or "
+            f"apex::autorigcomponent, or build a graph first with build_fk_rig."
         )
 
     graph = apex.Graph()
     if not graph.loadFromGeometry(geo):
         raise ValueError(
-            f"{path} 의 지오메트리를 APEX 그래프로 읽지 못했습니다. 그래프가 손상됐거나 "
-            f"버전이 맞지 않습니다. 상류 노드의 에러를 node_errors 로 확인하세요."
+            f"Could not read the geometry of {path} as an APEX graph. The graph is "
+            f"corrupt or from an incompatible version. Check upstream errors with node_errors."
         )
     return node, geo, graph
 
@@ -137,19 +137,19 @@ def apex_graph_info(
     limit: int = 50,
     parms: bool = True,
 ) -> dict[str, Any]:
-    """APEX 리그 그래프의 구조를 요약한다 — 노드·와이어·포트 수, 콜백 분포, 에러. 노드 목록도 준다.
+    """Summarize an APEX rig graph: node/wire/port counts, callback distribution, errors; optionally list nodes.
 
-    기본은 요약만 준다. 그래프가 무엇으로 이루어져 있는지, 어디가 잘못됐는지를
-    먼저 본다. nodes=True 면 노드를 콜백·태그·파라미터와 함께 나열한다(이름 패턴으로
-    좁힐 수 있다 — 리그에서 특정 조인트나 컨트롤을 찾을 때). 내용 전체는
-    apex_rig_script 로 코드로 본다.
+    Returns the summary by default, to see what the graph consists of and what is
+    wrong. With nodes=True it also lists nodes with callback, tags and parameters
+    (filter by name pattern to find a specific joint or control). For the full content
+    read it as code with apex_rig_script.
 
     Args:
-        path: APEX 그래프를 내보내는 SOP 노드 경로.
-        nodes: 노드 목록(node_list)을 함께 줄지.
-        pattern: nodes=True 일 때 노드 이름 패턴. APEX 매칭 문법. 예: arm_*, *ik*
-        limit: nodes=True 일 때 돌려줄 노드 수 상한. 최대 200.
-        parms: nodes=True 일 때 파라미터와 포트 이름까지 함께 줄지.
+        path: SOP node path that outputs the APEX graph.
+        nodes: Also return the node list (node_list).
+        pattern: With nodes=True, node name pattern (APEX matching syntax), e.g. arm_*, *ik*.
+        limit: With nodes=True, max nodes returned. Max 200.
+        parms: With nodes=True, also return parameters and port names.
     """
     node, geo, graph = _load_graph(path)
     node_ids = list(graph.allNodes())
@@ -192,17 +192,18 @@ def apex_graph_info(
 
 @tool()
 def apex_rig_script(path: str) -> dict[str, Any]:
-    """APEX 그래프를 APEX 스크립트 코드로 디컴파일해서 돌려준다.
+    """Decompile an APEX graph into APEX script code.
 
-    이 팩에서 가장 값어치 있는 조회다. 리그 그래프를 노드 목록으로 받으면 무엇을
-    하는 리그인지 알 수 없지만, 코드로 받으면 바로 읽힌다. 조인트가 어떻게
-    이어져 있고 어떤 콜백이 무슨 값으로 불리는지가 한 화면에 들어온다.
+    The best way to read a rig graph: a node list does not reveal what the rig does,
+    but code shows how joints connect and which callbacks are called with which values.
+    Edit the code and recompile it with apex_script_apply. Output is truncated at
+    60000 characters; narrow big rigs with apex_graph_info(nodes=True, pattern=...).
 
         root_xform, root_localxform = TransformObject(restlocal=Matrix4(...), __name='root')
         mid_xform, mid_localxform = TransformObject(parent=root_xform, ...)
 
     Args:
-        path: APEX 그래프를 내보내는 SOP 노드 경로.
+        path: SOP node path that outputs the APEX graph.
     """
     node, geo, graph = _load_graph(path)
     try:
@@ -210,8 +211,8 @@ def apex_rig_script(path: str) -> dict[str, Any]:
         code = decompiler.generateCode()
     except Exception as exc:  # 디컴파일러는 별별 예외를 낸다
         raise ValueError(
-            f"{path} 의 그래프를 코드로 되돌리지 못했습니다: {type(exc).__name__}: {exc} "
-            f"apex_graph_info(nodes=True) 로 노드를 직접 나열해서 보세요."
+            f"Could not decompile the graph of {path}: {type(exc).__name__}: {exc} "
+            f"List the nodes directly with apex_graph_info(nodes=True) instead."
         ) from exc
 
     text = code if isinstance(code, str) else str(code)
@@ -240,21 +241,20 @@ def apex_callbacks(
     include_hidden: bool = False,
     kind: Literal["callback", "subgraph"] = "callback",
 ) -> dict[str, Any]:
-    """APEX 콜백·서브그래프 레지스트리를 검색한다. 리그 그래프에서 쓸 수 있는 연산 목록이다.
+    """Search the APEX callback/subgraph registry: the operations usable in a rig graph.
 
-    무엇을 쓸 수 있는지 모르면 리그를 짤 수 없으므로, 패턴으로 찾아 이름을 먼저
-    고르고 apex_callback_info 로 시그니처를 본다. kind="subgraph" 는 리그 컴포넌트
-    같은 서브그래프(component::FKIK, component::FBIK 등)의 이름을 준다. 등록 개수는
-    total_registered / total_subgraphs 로 본다.
+    Find a name by pattern first, then read its signature with apex_callback_info.
+    kind="subgraph" lists subgraphs such as rig components (component::FKIK,
+    component::FBIK). Registered counts are in total_registered / total_subgraphs.
 
     Args:
-        pattern: 이름 패턴. 예: *ik*, fbik::*, Transform*, component::*
-        limit: 돌려줄 개수 상한. 최대 200.
-        include_hidden: 내부용으로 숨겨진 콜백까지 포함할지. kind="callback" 에만 쓴다.
-        kind: callback(콜백 연산) 또는 subgraph(서브그래프·리그 컴포넌트).
+        pattern: Name pattern, e.g. *ik*, fbik::*, Transform*, component::*.
+        limit: Max entries returned. Max 200.
+        include_hidden: Include internal hidden callbacks. Only for kind="callback".
+        kind: "callback" (callback operations) or "subgraph" (subgraphs / rig components).
     """
     if kind not in ("callback", "subgraph"):
-        raise ValueError(f"kind 는 callback 또는 subgraph 입니다: {kind!r}")
+        raise ValueError(f"kind must be 'callback' or 'subgraph': {kind!r}")
     registry = apex.callbackRegistry()
     limit = max(1, min(int(limit), MAX_CALLBACKS))
     subgraphs = {str(n) for n in registry.subGraphNames()}
@@ -291,19 +291,22 @@ def _registry_entry(registry: Any, name: str, kind: str) -> dict[str, Any]:
 
 @tool()
 def apex_callback_info(name: str) -> dict[str, Any]:
-    """APEX 콜백 또는 서브그래프 하나의 시그니처 — 입력·출력 이름과 타입, 파라미터 기본값.
+    """Signature of one APEX callback or subgraph: input/output names and types, parameter defaults.
+
+    A `*` prefix on a port name marks an in-place argument (the same value is both
+    input and output).
 
     Args:
-        name: 콜백이나 서브그래프 이름. apex_callbacks 로 찾은 이름을 그대로 준다.
+        name: Callback or subgraph name, exactly as found with apex_callbacks.
     """
     registry = apex.callbackRegistry()
     is_subgraph = name in {str(n) for n in registry.subGraphNames()}
     if not is_subgraph and name not in set(registry.callbackDefinitions()):
         close = [str(n) for n in registry.findMatchingNames(f"*{name}*")][:10]
-        hint = ", ".join(close) if close else "(비슷한 이름 없음)"
+        hint = ", ".join(close) if close else "(no similar names)"
         raise ValueError(
-            f"등록된 APEX 콜백·서브그래프에 {name!r} 가 없습니다. 비슷한 이름: {hint}. "
-            f"apex_callbacks 로 패턴 검색을 먼저 하세요."
+            f"{name!r} is not a registered APEX callback or subgraph. Similar names: {hint}. "
+            f"Search by pattern with apex_callbacks first."
         )
 
     signature = registry.getSignature(name)
@@ -353,22 +356,24 @@ def _parm_entry(parm: apex.Parm) -> dict[str, Any]:
 def build_fk_rig(skeleton: str, comment: str, name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """스켈레톤에서 APEX FK 리그 그래프를 만든다 — `apex::buildfkgraph` 노드 래퍼다.
+    """Build an APEX FK rig graph from a skeleton (wraps `apex::buildfkgraph`).
 
-    `apex::buildfkgraph` 가 조인트마다 `TransformObject` 콜백 노드를 놓고
-    부모-자식으로 잇는다. 이것이 APEX 리그의 출발점이다. 결과는 apex_rig_script 로
-    코드로 읽고, 고친 코드는 apex_script_apply 로 다시 컴파일한다.
-
-    `apex::buildfkgraph` 은 입력이 둘이다 — 0번이 바탕 그래프, 1번이 스켈레톤이다
-    (실측 확인). 바탕 그래프로 쓸 빈 `apex::graph` 노드도 함께 만든다.
+    `apex::buildfkgraph` places a `TransformObject` callback node per joint and links
+    them parent to child, the starting point of an APEX rig. Read the result with
+    apex_rig_script and recompile edited code with apex_script_apply. An empty
+    `apex::graph` node is also created as the base graph (input 0; input 1 is the
+    skeleton).
 
     Args:
-        skeleton: 스켈레톤 SOP 경로. transform 어트리뷰트가 있어야 한다
-            (create_skeleton 이나 kinefx::rigdoctor 를 거친 것).
-        comment: 이 리그가 무엇인지 영어로. 예: FK rig for test tube character
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        skeleton: SOP path of the skeleton; needs a transform attribute (from
+            create_skeleton or a node downstream of kinefx::rigdoctor).
+        comment: What this rig is, in English. E.g. "FK rig for test tube character".
+        name: Node name. Houdini picks one if omitted.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Node info plus base_graph, graph node count, callbacks used and graph errors.
     """
     require_comment(comment)
     skeleton_node = require_sop(skeleton)
@@ -393,9 +398,9 @@ def build_fk_rig(skeleton: str, comment: str, name: str | None = None,
     graph = apex.Graph()
     if not graph.loadFromGeometry(geo):
         raise ValueError(
-            f"{node.path()} 가 APEX 그래프를 내지 않았습니다. 스켈레톤에 transform "
-            f"어트리뷰트가 있는지 skeleton_info 로 확인하세요 — "
-            f"kinefx::rigdoctor 의 Initialize Transforms 가 켜져 있어야 합니다."
+            f"{node.path()} did not output an APEX graph. Check with skeleton_info that "
+            f"the skeleton has a transform attribute; kinefx::rigdoctor needs "
+            f"Initialize Transforms on."
         )
 
     node_ids = list(graph.allNodes())
@@ -421,32 +426,35 @@ def apex_script_apply(
     path: str, code: str, comment: str, name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그래프를 돌려준다.
+    """Write code into an APEX Script SOP, compile it, and return errors and the resulting graph.
 
-    apex_rig_script 가 그래프를 코드로 돌려주면, 고친 코드를 여기 넣어 다시
-    그래프로 만든다. 디컴파일 -> 수정 -> 재컴파일 루프를 닫는 쓰기 툴이다. 문법
-    에러·그래프 에러를 줄 번호와 함께 돌려주므로 고쳐서 다시 부르면 된다.
+    Closes the decompile -> edit -> recompile loop started by apex_rig_script. Syntax
+    and graph errors come back with line numbers; fix and call again.
 
-    APEX 스크립트는 파이썬 문법이다. 콜백은 함수처럼 부른다:
+    APEX script is Python syntax; callbacks are called like functions:
         a = Value_Float(1.0)
         b = a + 2.0
-    쓸 수 있는 콜백과 서브그래프는 apex_callbacks / apex_callback_info 로 찾는다.
+    Find usable callbacks and subgraphs with apex_callbacks / apex_callback_info.
 
     Args:
-        path: 이미 있는 apex::script SOP 이면 그 코드를 바꾼다. 다른 SOP 이면 그 뒤에
-            apex::script 를 만들어 입력 0 에 잇는다. geo 네트워크면 입력 없이 만든다.
-        code: APEX 스크립트 코드 전체. 기존 코드를 대체한다.
-        comment: 이 스크립트가 무엇을 하는지 영어로. 예: Add IK solver to arm chain
-        name: 새로 만들 때의 노드 이름. 역할이 드러나게 짓는다.
-        display: True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다.
+        path: An existing apex::script SOP has its code replaced. Any other SOP gets a
+            new apex::script wired to input 0 after it. A geo network gets one with no input.
+        code: The whole APEX script, replacing any existing code.
+        comment: What this script does, in English. E.g. "Add IK solver to arm chain".
+        name: Node name when creating a new one; name it by role.
+        display: True moves the display/render flags to the result node. Default
+            False leaves the currently displayed node alone.
+
+    Returns:
+        Node info plus created, ok, errors, error_lines (1-based lines within code),
+        and on success graph stats (node count, callbacks, errors, warnings).
     """
     require_comment(comment)
     target = hou.node(path)
     if target is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. apex::script SOP, 다른 SOP, 또는 geo 네트워크 "
-            f"경로를 주세요."
+            f"No such node: {path}. Pass an apex::script SOP, another SOP, or a geo "
+            f"network path."
         )
 
     created = False
@@ -466,8 +474,8 @@ def apex_script_apply(
         created = True
     else:
         raise ValueError(
-            f"{path} 는 SOP 도 geo 네트워크도 아닙니다. apex::script 를 둘 곳을 주세요. "
-            f"예: /obj/character 또는 /obj/character/rig_skeleton"
+            f"{path} is neither a SOP nor a geo network. Say where to put apex::script, "
+            f"e.g. /obj/character or /obj/character/rig_skeleton"
         )
 
     node.parm("snippet").set(code)

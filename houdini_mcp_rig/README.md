@@ -1,89 +1,57 @@
 # houdini_mcp_rig
 
-English: [README.en.md](README.en.md)
+> Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change the
+> tool docstrings and regenerate. For the full pack list and installation see the
+> [repository README](../README.md).
 
-> 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
-> [저장소 README](../README.md) 를 본다.
-
-| 항목 | 값 |
+| Item | Value |
 |---|---|
-| 패키지 JSON | `packages/houdini_mcp_rig.json` |
+| Package JSON | `packages/houdini_mcp_rig.json` |
 | requires | `houdini_mcp` |
-| 툴 | 25개 |
-| 모듈 (`TOOL_MODULES`) | `skeleton`, `skin`, `apexgraph`, `character`, `motion`, `retarget`, `check` |
+| Tools | 25 |
+| Modules (`TOOL_MODULES`) | `skeleton`, `skin`, `apexgraph`, `character`, `motion`, `retarget`, `check` |
 
-## 개요
+## Overview
 
-```text
-리깅 툴 팩 — 스켈레톤 · 스킨 웨이트 · APEX 리그 그래프 · 캐릭터 FBX · 모션 · 리타깃 · 리그 검증.
+Rigging tools: skeletons, skin weights, APEX rig graphs, character FBX, motion clips, retargeting, rig validation.
 
-    skeleton   조인트를 만들고 계층을 읽고 포즈를 건다(kinefx::rigpose)
-    skin       스킨 웨이트를 만들고 numpy 로 분석하고 고치고 디폼한다
-    apexgraph  APEX 리그 그래프를 읽고 코드로 되돌리고, APEX 스크립트로 다시 쓴다
-    character  FBX 캐릭터를 들여오고(3출력 검증) ROP 으로 내보낸다
-    motion     스켈레톤 애니메이션을 MotionClip 으로 굽고 요약한다
-    retarget   rigmatchpose -> mappoints -> fullbodyik 체인을 만들고 결과를 잰다
-    check      validate_rig — 리그가 맞는지 검사한다
+## Tools
 
-이 팩이 기존 구현과 갈라지는 지점은 둘이다.
+Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).
 
-1. **검증한다.** 조사한 기존 MCP 구현 다섯 중 리그가 맞는지 보는 것이 하나도
-   없다. `validate_rig` 가 계층·이름·조인트 방향·웨이트 합·바인드 포즈를
-   numpy 로 한 번에 검사하고, 지적마다 다음에 무엇을 할지 알려 준다.
-   `retarget_report` 는 리타깃 결과를 프레임별로 잰다.
-2. **APEX 를 쓴다.** 기존 다섯은 전부 KineFX SOP 노드를 놓는 수준에 머문다.
-   `apex_rig_script` 는 리그 그래프를 APEX 스크립트 코드로 디컴파일하고,
-   `apex_script_apply` 는 고친 코드를 다시 컴파일해 에러를 돌려준다.
-
-**경계** — KineFX 애니메이션(FBX 캐릭터 임포트·MotionClip·리타깃·캐릭터 FBX
-내보내기)은 이 팩이 맡는다. 데이터가 SOP 스켈레톤이기 때문이다. CHOP 채널과 그
-분석(channel_stats 등)은 `houdini_mcp_chop` 이 맡는다.
-
-다른 툴 팩(`houdini_mcp_base` 포함)을 import 하지 않는다. 필요한 헬퍼는
-`_common.py`, `_output.py` 에 있다.
-
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
-```
-
-## 툴 목록
-
-Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶인다(`@undoable`).
-
-| 툴 | 모듈 | 설명 | Undo |
+| Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`create_skeleton`](#create_skeleton) | `skeleton` | 조인트 목록으로 KineFX 스켈레톤을 만든다. | ✓ |
-| [`skeleton_info`](#skeleton_info) | `skeleton` | 스켈레톤 전체를 한눈에 — 조인트 수, 루트, 깊이, 본 길이, 어트리뷰트. |  |
-| [`list_joints`](#list_joints) | `skeleton` | 조인트를 계층 정보와 함께 나열한다. |  |
-| [`joint_info`](#joint_info) | `skeleton` | 조인트 하나를 자세히 — 계층 경로, 월드 위치, 회전행렬, 자식, 본 길이. |  |
-| [`pose_joints`](#pose_joints) | `skeleton` | 조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다. | ✓ |
-| [`compare_poses`](#compare_poses) | `skeleton` | 두 스켈레톤의 짝지은 조인트가 얼마나 벌어졌는지 한 프레임에서 비교한다. |  |
-| [`capture_skin`](#capture_skin) | `skin` | 메시를 스켈레톤에 붙이고, 붙은 결과를 통계로 돌려준다. | ✓ |
-| [`weight_stats`](#weight_stats) | `skin` | 스킨 웨이트 전체의 분포를 통계로 돌려준다. |  |
-| [`find_unweighted_points`](#find_unweighted_points) | `skin` | 어디에도 붙지 않은 점을 찾는다. 디폼할 때 제자리에 남는 점들이다. |  |
-| [`joint_influence`](#joint_influence) | `skin` | 조인트 하나가 어느 점을 얼마나 끌고 있는지 본다. |  |
-| [`deform_skin`](#deform_skin) | `skin` | 스킨을 포즈에 맞춰 디폼하고, 실제로 움직였는지 측정해서 돌려준다. | ✓ |
-| [`fix_weights`](#fix_weights) | `skin` | 스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다. | ✓ |
-| [`apex_graph_info`](#apex_graph_info) | `apexgraph` | APEX 리그 그래프의 구조를 요약한다 — 노드·와이어·포트 수, 콜백 분포, 에러. 노드 목록도 준다. |  |
-| [`apex_rig_script`](#apex_rig_script) | `apexgraph` | APEX 그래프를 APEX 스크립트 코드로 디컴파일해서 돌려준다. |  |
-| [`apex_callbacks`](#apex_callbacks) | `apexgraph` | APEX 콜백·서브그래프 레지스트리를 검색한다. 리그 그래프에서 쓸 수 있는 연산 목록이다. |  |
-| [`apex_callback_info`](#apex_callback_info) | `apexgraph` | APEX 콜백 또는 서브그래프 하나의 시그니처 — 입력·출력 이름과 타입, 파라미터 기본값. |  |
-| [`build_fk_rig`](#build_fk_rig) | `apexgraph` | 스켈레톤에서 APEX FK 리그 그래프를 만든다 — `apex::buildfkgraph` 노드 래퍼다. | ✓ |
-| [`apex_script_apply`](#apex_script_apply) | `apexgraph` | APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그래프를 돌려준다. | ✓ |
-| [`import_character`](#import_character) | `character` | FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오고 세 출력을 검증한다. | ✓ |
-| [`export_character_fbx`](#export_character_fbx) | `character` | 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 FBX 로 내보낸다. ROP FBX Character Output 을 쓴다. | ✓ |
-| [`motionclip_info`](#motionclip_info) | `motion` | MotionClip 을 요약한다 — 샘플 수, 프레임 범위, 루트 이동, 가장 많이 움직이는 조인트. |  |
-| [`skeleton_to_motionclip`](#skeleton_to_motionclip) | `motion` | 애니메이션 스켈레톤을 MotionClip 으로 굽는다(kinefx::motionclip) 그리고 요약한다. | ✓ |
-| [`retarget_skeleton`](#retarget_skeleton) | `retarget` | 원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다. | ✓ |
-| [`retarget_report`](#retarget_report) | `retarget` | 리타깃 결과가 원본 모션을 따라가는지 프레임별로 잰다 — 회전 오차, 루트 이동, 발 미끄러짐. |  |
-| [`validate_rig`](#validate_rig) | `check` | 리그가 맞는지 검사한다. 이 팩의 간판이다. |  |
+| [`create_skeleton`](#create_skeleton) | `skeleton` | Create a KineFX skeleton from a joint list. | ✓ |
+| [`skeleton_info`](#skeleton_info) | `skeleton` | Summarize a whole skeleton: joint count, roots, depth, bone lengths, attributes. |  |
+| [`list_joints`](#list_joints) | `skeleton` | List joints with hierarchy info: name, parent, depth, child count, world position. |  |
+| [`joint_info`](#joint_info) | `skeleton` | Detail for one joint: chain to root, world position, rotation matrix, children, bone length. |  |
+| [`pose_joints`](#pose_joints) | `skeleton` | Rotate or translate joints; descendants follow via FK. | ✓ |
+| [`compare_poses`](#compare_poses) | `skeleton` | Compare paired joints of two skeletons at one frame: how far apart are they. |  |
+| [`capture_skin`](#capture_skin) | `skin` | Bind a mesh to a skeleton and return statistics on the result. | ✓ |
+| [`weight_stats`](#weight_stats) | `skin` | Report skin weight distribution: weight sums, influences per point, per-joint load. |  |
+| [`find_unweighted_points`](#find_unweighted_points) | `skin` | Find points bound to no joint (they stay in place when deformed). |  |
+| [`joint_influence`](#joint_influence) | `skin` | Show which points one joint drives and how strongly. |  |
+| [`deform_skin`](#deform_skin) | `skin` | Deform skin to a pose and measure whether it actually moved. | ✓ |
+| [`fix_weights`](#fix_weights) | `skin` | Fix skin weights: smooth, prune small weights, cap influences, normalize; returns before/after summaries. | ✓ |
+| [`apex_graph_info`](#apex_graph_info) | `apexgraph` | Summarize an APEX rig graph: node/wire/port counts, callback distribution, errors; optionally list nodes. |  |
+| [`apex_rig_script`](#apex_rig_script) | `apexgraph` | Decompile an APEX graph into APEX script code. |  |
+| [`apex_callbacks`](#apex_callbacks) | `apexgraph` | Search the APEX callback/subgraph registry: the operations usable in a rig graph. |  |
+| [`apex_callback_info`](#apex_callback_info) | `apexgraph` | Signature of one APEX callback or subgraph: input/output names and types, parameter defaults. |  |
+| [`build_fk_rig`](#build_fk_rig) | `apexgraph` | Build an APEX FK rig graph from a skeleton (wraps `apex::buildfkgraph`). | ✓ |
+| [`apex_script_apply`](#apex_script_apply) | `apexgraph` | Write code into an APEX Script SOP, compile it, and return errors and the resulting graph. | ✓ |
+| [`import_character`](#import_character) | `character` | Import an FBX character (skin + skeleton + animation) into KineFX and verify its three outputs. | ✓ |
+| [`export_character_fbx`](#export_character_fbx) | `character` | Export a character (skin + skeleton + animation) to FBX through a ROP FBX Character Output. | ✓ |
+| [`motionclip_info`](#motionclip_info) | `motion` | Summarize a MotionClip: sample count, frame range, root travel, most-moving joints. |  |
+| [`skeleton_to_motionclip`](#skeleton_to_motionclip) | `motion` | Bake an animated skeleton into a MotionClip (kinefx::motionclip) and summarize it. | ✓ |
+| [`retarget_skeleton`](#retarget_skeleton) | `retarget` | Build a KineFX retarget chain that moves a source skeleton's animation onto a target skeleton. | ✓ |
+| [`retarget_report`](#retarget_report) | `retarget` | Measure per frame whether a retargeted result follows the source motion: rotation error, root travel, foot sliding. |  |
+| [`validate_rig`](#validate_rig) | `check` | Validate a rig with numeric checks; run it before moving to the next rigging step. |  |
 
-## 모듈별 상세
+## Details by module
 
 ### `skeleton`
 
-스켈레톤을 만들고 읽고 포즈를 건다.
+Create, read and pose KineFX skeletons.
 
 #### create_skeleton
 
@@ -91,15 +59,15 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, name: str | None = None, display: bool = False)
 ```
 
-조인트 목록으로 KineFX 스켈레톤을 만든다.
+Create a KineFX skeleton from a joint list.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | 필수 | 스켈레톤을 만들 부모 네트워크. 보통 /obj 아래 geo 노드. |
-| `joints` | `Sequence[dict[str, Any]]` | 필수 | 조인트 목록. 각각 다음 키를 갖는다. name     - 조인트 이름 (영어). 반드시 유일해야 한다. position - 월드 위치 [x, y, z]. parent   - 부모 조인트 이름. 루트는 생략하거나 null. |
-| `comment` | `str` | 필수 | 이 스켈레톤이 무엇인지 영어로. 예: Three joint test skeleton |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `parent` | `str` | required | Parent network to build in, usually a geo node under /obj. |
+| `joints` | `Sequence[dict[str, Any]]` | required | Joint list. Each item has these keys: name     - Joint name (English), must be unique. position - World position [x, y, z]. parent   - Parent joint name. Omit or null for a root. |
+| `comment` | `str` | required | What this skeleton is, in English. E.g. "Three joint test skeleton". |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### skeleton_info
 
@@ -107,13 +75,13 @@ create_skeleton(parent: str, joints: Sequence[dict[str, Any]], comment: str, nam
 skeleton_info(path: str, attributes: bool = False, limit: int = 12)
 ```
 
-스켈레톤 전체를 한눈에 — 조인트 수, 루트, 깊이, 본 길이, 어트리뷰트.
+Summarize a whole skeleton: joint count, roots, depth, bone lengths, attributes.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 스켈레톤을 내보내는 SOP 노드 경로. |
-| `attributes` | `bool` | `False` | 점 어트리뷰트의 역할과 값 예시까지 줄지. |
-| `limit` | `int` | `12` | attributes=True 일 때 어트리뷰트마다 보여줄 조인트 수. 최대 40. |
+| `path` | `str` | required | SOP node path that outputs the skeleton. |
+| `attributes` | `bool` | `False` | Also return point attribute roles and sample values. |
+| `limit` | `int` | `12` | With attributes=True, joints sampled per attribute. Max 40. |
 
 #### list_joints
 
@@ -121,13 +89,13 @@ skeleton_info(path: str, attributes: bool = False, limit: int = 12)
 list_joints(path: str, pattern: str = '*', limit: int = 200)
 ```
 
-조인트를 계층 정보와 함께 나열한다.
+List joints with hierarchy info: name, parent, depth, child count, world position.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 스켈레톤을 내보내는 SOP 노드 경로. |
-| `pattern` | `str` | `'*'` | 이름 패턴. Houdini 글로브를 쓴다. 예: arm_*, *_L |
-| `limit` | `int` | `200` | 돌려줄 조인트 수 상한. 최대 400. |
+| `path` | `str` | required | SOP node path that outputs the skeleton. |
+| `pattern` | `str` | `'*'` | Name pattern (Houdini glob), e.g. arm_*, *_L. Default all. |
+| `limit` | `int` | `200` | Max joints returned. Max 400. |
 
 #### joint_info
 
@@ -135,12 +103,12 @@ list_joints(path: str, pattern: str = '*', limit: int = 200)
 joint_info(path: str, joint: str)
 ```
 
-조인트 하나를 자세히 — 계층 경로, 월드 위치, 회전행렬, 자식, 본 길이.
+Detail for one joint: chain to root, world position, rotation matrix, children, bone length.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 스켈레톤을 내보내는 SOP 노드 경로. |
-| `joint` | `str` | 필수 | 조인트 이름. list_joints 로 확인한다. |
+| `path` | `str` | required | SOP node path that outputs the skeleton. |
+| `joint` | `str` | required | Joint name; look it up with list_joints. |
 
 #### pose_joints
 
@@ -148,16 +116,16 @@ joint_info(path: str, joint: str)
 pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str | None = None, space: Literal['local', 'world'] = 'local', display: bool = False)
 ```
 
-조인트를 돌리거나 옮긴다. 자손이 FK 로 함께 따라온다.
+Rotate or translate joints; descendants follow via FK.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 스켈레톤을 내보내는 SOP 노드 경로. transform 어트리뷰트가 있어야 한다. |
-| `poses` | `Sequence[dict[str, Any]]` | 필수 | 포즈 목록. 각각 다음 키를 갖는다. joint     - 조인트 이름. rotate    - [rx, ry, rz] 도 단위, XYZ 순서. 생략하면 0. translate - [tx, ty, tz]. 생략하면 0. |
-| `comment` | `str` | 필수 | 이 포즈가 무엇인지 영어로. 예: Bend elbow 45 degrees |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 pose. 역할이 드러나게 짓는다. |
-| `space` | `Literal['local', 'world']` | `'local'` | local 또는 world. 위 설명 참고. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `path` | `str` | required | SOP node path that outputs the skeleton. Needs a transform attribute. |
+| `poses` | `Sequence[dict[str, Any]]` | required | Pose list. Each item has these keys: joint     - Joint name. rotate    - [rx, ry, rz] in degrees, XYZ order. Default 0. translate - [tx, ty, tz]. Default 0. |
+| `comment` | `str` | required | What this pose is, in English. E.g. "Bend elbow 45 degrees". |
+| `name` | `str \| None` | `None` | Node name. Default "pose"; name it by role. |
+| `space` | `Literal['local', 'world']` | `'local'` | "local" or "world" (see above). |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### compare_poses
 
@@ -165,18 +133,18 @@ pose_joints(path: str, poses: Sequence[dict[str, Any]], comment: str, name: str 
 compare_poses(path: str, reference: str, limit: int = 20, mapping: dict[str, str] | None = None)
 ```
 
-두 스켈레톤의 짝지은 조인트가 얼마나 벌어졌는지 한 프레임에서 비교한다.
+Compare paired joints of two skeletons at one frame: how far apart are they.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 비교할 스켈레톤 SOP 경로. |
-| `reference` | `str` | 필수 | 기준이 되는 스켈레톤 SOP 경로. 보통 바인드 포즈. |
-| `limit` | `int` | `20` | 많이 움직인 조인트를 몇 개까지 보여줄지. 최대 100. |
-| `mapping` | `dict[str, str] \| None` | `None` | {path 쪽 조인트: reference 쪽 조인트}. 생략하면 같은 이름끼리. |
+| `path` | `str` | required | SOP path of the skeleton to compare. |
+| `reference` | `str` | required | SOP path of the reference skeleton, usually the bind pose. |
+| `limit` | `int` | `20` | Max most-moved joints shown. Max 100. |
+| `mapping` | `dict[str, str] \| None` | `None` | {joint on path: joint on reference}. Default pairs same names. |
 
 ### `skin`
 
-스킨 웨이트를 만들고 읽고 적용한다.
+Create, analyze, fix and apply skin weights (boneCapture).
 
 #### capture_skin
 
@@ -184,19 +152,19 @@ compare_poses(path: str, reference: str, limit: int = 20, mapping: dict[str, str
 capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, method: Literal['proximity', 'biharmonic'] = 'proximity', max_influences: int = 4, dropoff: float | None = None, normalize: bool = True, display: bool = False)
 ```
 
-메시를 스켈레톤에 붙이고, 붙은 결과를 통계로 돌려준다.
+Bind a mesh to a skeleton and return statistics on the result.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `mesh` | `str` | 필수 | 스킨이 될 메시 SOP 경로. |
-| `skeleton` | `str` | 필수 | 스켈레톤 SOP 경로. 바인드 포즈여야 한다. |
-| `comment` | `str` | 필수 | 무엇을 캡처하는지 영어로. 예: Capture body mesh to spine joints |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `method` | `Literal['proximity', 'biharmonic']` | `'proximity'` | proximity(거리 기반, 빠름) 또는 biharmonic(메시 내부를 풀어 매끄럽지만 느림). |
-| `max_influences` | `int` | `4` | 점 하나에 붙일 조인트 수 상한. |
-| `dropoff` | `float \| None` | `None` | 거리 감쇠. 생략하면 노드 기본값. |
-| `normalize` | `bool` | `True` | 웨이트 합을 1로 맞출지. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `mesh` | `str` | required | SOP path of the mesh to skin. |
+| `skeleton` | `str` | required | SOP path of the skeleton; must be in the bind pose. |
+| `comment` | `str` | required | What is being captured, in English. E.g. "Capture body mesh to spine joints". |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `method` | `Literal['proximity', 'biharmonic']` | `'proximity'` | "proximity" (distance based, fast) or "biharmonic" (solves inside the mesh; smoother but slow). |
+| `max_influences` | `int` | `4` | Max joints bound per point. |
+| `dropoff` | `float \| None` | `None` | Distance falloff. Node default if omitted. |
+| `normalize` | `bool` | `True` | Normalize weights to sum to 1. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### weight_stats
 
@@ -204,12 +172,12 @@ capture_skin(mesh: str, skeleton: str, comment: str, name: str | None = None, me
 weight_stats(path: str, top: int = 12)
 ```
 
-스킨 웨이트 전체의 분포를 통계로 돌려준다.
+Report skin weight distribution: weight sums, influences per point, per-joint load.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | boneCapture 를 가진 SOP 노드 경로. |
-| `top` | `int` | `12` | 영향이 큰 조인트를 몇 개까지 보여줄지. 최대 100. |
+| `path` | `str` | required | SOP node path carrying boneCapture. |
+| `top` | `int` | `12` | Max highest-influence joints shown. Max 100. |
 
 #### find_unweighted_points
 
@@ -217,12 +185,12 @@ weight_stats(path: str, top: int = 12)
 find_unweighted_points(path: str, limit: int = 20)
 ```
 
-어디에도 붙지 않은 점을 찾는다. 디폼할 때 제자리에 남는 점들이다.
+Find points bound to no joint (they stay in place when deformed).
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | boneCapture 를 가진 SOP 노드 경로. |
-| `limit` | `int` | `20` | 점을 몇 개까지 보여줄지. 최대 100. |
+| `path` | `str` | required | SOP node path carrying boneCapture. |
+| `limit` | `int` | `20` | Max points listed per group. Max 100. |
 
 #### joint_influence
 
@@ -230,13 +198,13 @@ find_unweighted_points(path: str, limit: int = 20)
 joint_influence(path: str, joint: str, limit: int = 20)
 ```
 
-조인트 하나가 어느 점을 얼마나 끌고 있는지 본다.
+Show which points one joint drives and how strongly.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | boneCapture 를 가진 SOP 노드 경로. |
-| `joint` | `str` | 필수 | 조인트 이름. weight_stats 의 top_joints 에서 확인한다. |
-| `limit` | `int` | `20` | 웨이트가 큰 점을 몇 개까지 보여줄지. 최대 100. |
+| `path` | `str` | required | SOP node path carrying boneCapture. |
+| `joint` | `str` | required | Joint name; see top_joints from weight_stats. |
+| `limit` | `int` | `20` | Max highest-weight points shown. Max 100. |
 
 #### deform_skin
 
@@ -244,16 +212,16 @@ joint_influence(path: str, joint: str, limit: int = 20)
 deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
-스킨을 포즈에 맞춰 디폼하고, 실제로 움직였는지 측정해서 돌려준다.
+Deform skin to a pose and measure whether it actually moved.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `rest` | `str` | 필수 | 캡처된 메시 SOP 경로 (boneCapture 를 가진 것). |
-| `capture_pose` | `str` | 필수 | 바인드 포즈 스켈레톤 SOP 경로. |
-| `animated_pose` | `str` | 필수 | 목표 포즈 스켈레톤 SOP 경로. |
-| `comment` | `str` | 필수 | 무엇을 디폼하는지 영어로. 예: Deform body to bent elbow pose |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `rest` | `str` | required | SOP path of the captured mesh (carrying boneCapture). |
+| `capture_pose` | `str` | required | SOP path of the bind-pose skeleton. |
+| `animated_pose` | `str` | required | SOP path of the target-pose skeleton. |
+| `comment` | `str` | required | What is deformed, in English. E.g. "Deform body to bent elbow pose". |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### fix_weights
 
@@ -261,23 +229,23 @@ deform_skin(rest: str, capture_pose: str, animated_pose: str, comment: str, name
 fix_weights(path: str, comment: str, normalize: bool = True, prune_below: float | None = None, max_influences: int | None = None, smooth_iterations: int = 0, smooth_strength: float = 0.5, name: str | None = None, display: bool = False)
 ```
 
-스킨 웨이트를 고친다 — 스무딩, 작은 웨이트 버리기, 영향 수 제한, 합 1 정규화. 전후 요약을 준다.
+Fix skin weights: smooth, prune small weights, cap influences, normalize; returns before/after summaries.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | boneCapture 를 가진 스킨 SOP 경로. |
-| `comment` | `str` | 필수 | 무엇을 고치는지 영어로. 예: Clean up weights to 4 influences for game |
-| `normalize` | `bool` | `True` | 점마다 웨이트 합을 1 로 맞출지. |
-| `prune_below` | `float \| None` | `None` | 이보다 작은 웨이트를 0 으로 버린다. 0 을 주면 음수만 버린다. 예: 0.01 |
-| `max_influences` | `int \| None` | `None` | 점 하나에 남길 조인트 수 상한. 큰 웨이트부터 남긴다. |
-| `smooth_iterations` | `int` | `0` | 이웃 평균을 몇 번 반복할지. 0 이면 스무딩하지 않는다. 최대 50. |
-| `smooth_strength` | `float` | `0.5` | 한 번에 이웃 쪽으로 섞는 비율. 0~1. 기본 0.5. |
-| `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 fix_weights. 역할이 드러나게 짓는다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `path` | `str` | required | SOP path of the skin carrying boneCapture. |
+| `comment` | `str` | required | What is fixed, in English. E.g. "Clean up weights to 4 influences for game". |
+| `normalize` | `bool` | `True` | Normalize each point's weights to sum to 1. |
+| `prune_below` | `float \| None` | `None` | Zero weights smaller than this; 0 drops only negatives. E.g. 0.01. |
+| `max_influences` | `int \| None` | `None` | Max joints kept per point, largest weights first. |
+| `smooth_iterations` | `int` | `0` | Neighbour-average passes; 0 disables smoothing. Max 50. |
+| `smooth_strength` | `float` | `0.5` | Fraction blended toward neighbours per pass, in (0, 1]. Default 0.5. |
+| `name` | `str \| None` | `None` | Node name prefix. Default "fix_weights"; name it by role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 ### `apexgraph`
 
-APEX 리그 그래프를 읽고, APEX 스크립트로 쓰고, 컴파일 에러를 돌려받는다.
+Read APEX rig graphs, write them as APEX script, and get compile errors back.
 
 #### apex_graph_info
 
@@ -285,15 +253,15 @@ APEX 리그 그래프를 읽고, APEX 스크립트로 쓰고, 컴파일 에러�
 apex_graph_info(path: str, nodes: bool = False, pattern: str = '*', limit: int = 50, parms: bool = True)
 ```
 
-APEX 리그 그래프의 구조를 요약한다 — 노드·와이어·포트 수, 콜백 분포, 에러. 노드 목록도 준다.
+Summarize an APEX rig graph: node/wire/port counts, callback distribution, errors; optionally list nodes.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | APEX 그래프를 내보내는 SOP 노드 경로. |
-| `nodes` | `bool` | `False` | 노드 목록(node_list)을 함께 줄지. |
-| `pattern` | `str` | `'*'` | nodes=True 일 때 노드 이름 패턴. APEX 매칭 문법. 예: arm_*, *ik* |
-| `limit` | `int` | `50` | nodes=True 일 때 돌려줄 노드 수 상한. 최대 200. |
-| `parms` | `bool` | `True` | nodes=True 일 때 파라미터와 포트 이름까지 함께 줄지. |
+| `path` | `str` | required | SOP node path that outputs the APEX graph. |
+| `nodes` | `bool` | `False` | Also return the node list (node_list). |
+| `pattern` | `str` | `'*'` | With nodes=True, node name pattern (APEX matching syntax), e.g. arm_*, *ik*. |
+| `limit` | `int` | `50` | With nodes=True, max nodes returned. Max 200. |
+| `parms` | `bool` | `True` | With nodes=True, also return parameters and port names. |
 
 #### apex_rig_script
 
@@ -301,11 +269,11 @@ APEX 리그 그래프의 구조를 요약한다 — 노드·와이어·포트 �
 apex_rig_script(path: str)
 ```
 
-APEX 그래프를 APEX 스크립트 코드로 디컴파일해서 돌려준다.
+Decompile an APEX graph into APEX script code.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | APEX 그래프를 내보내는 SOP 노드 경로. |
+| `path` | `str` | required | SOP node path that outputs the APEX graph. |
 
 #### apex_callbacks
 
@@ -313,14 +281,14 @@ APEX 그래프를 APEX 스크립트 코드로 디컴파일해서 돌려준다.
 apex_callbacks(pattern: str = '*', limit: int = 50, include_hidden: bool = False, kind: Literal['callback', 'subgraph'] = 'callback')
 ```
 
-APEX 콜백·서브그래프 레지스트리를 검색한다. 리그 그래프에서 쓸 수 있는 연산 목록이다.
+Search the APEX callback/subgraph registry: the operations usable in a rig graph.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `pattern` | `str` | `'*'` | 이름 패턴. 예: *ik*, fbik::*, Transform*, component::* |
-| `limit` | `int` | `50` | 돌려줄 개수 상한. 최대 200. |
-| `include_hidden` | `bool` | `False` | 내부용으로 숨겨진 콜백까지 포함할지. kind="callback" 에만 쓴다. |
-| `kind` | `Literal['callback', 'subgraph']` | `'callback'` | callback(콜백 연산) 또는 subgraph(서브그래프·리그 컴포넌트). |
+| `pattern` | `str` | `'*'` | Name pattern, e.g. *ik*, fbik::*, Transform*, component::*. |
+| `limit` | `int` | `50` | Max entries returned. Max 200. |
+| `include_hidden` | `bool` | `False` | Include internal hidden callbacks. Only for kind="callback". |
+| `kind` | `Literal['callback', 'subgraph']` | `'callback'` | "callback" (callback operations) or "subgraph" (subgraphs / rig components). |
 
 #### apex_callback_info
 
@@ -328,11 +296,11 @@ APEX 콜백·서브그래프 레지스트리를 검색한다. 리그 그래프�
 apex_callback_info(name: str)
 ```
 
-APEX 콜백 또는 서브그래프 하나의 시그니처 — 입력·출력 이름과 타입, 파라미터 기본값.
+Signature of one APEX callback or subgraph: input/output names and types, parameter defaults.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `name` | `str` | 필수 | 콜백이나 서브그래프 이름. apex_callbacks 로 찾은 이름을 그대로 준다. |
+| `name` | `str` | required | Callback or subgraph name, exactly as found with apex_callbacks. |
 
 #### build_fk_rig
 
@@ -340,14 +308,14 @@ APEX 콜백 또는 서브그래프 하나의 시그니처 — 입력·출력 이
 build_fk_rig(skeleton: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
-스켈레톤에서 APEX FK 리그 그래프를 만든다 — `apex::buildfkgraph` 노드 래퍼다.
+Build an APEX FK rig graph from a skeleton (wraps `apex::buildfkgraph`).
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `skeleton` | `str` | 필수 | 스켈레톤 SOP 경로. transform 어트리뷰트가 있어야 한다 (create_skeleton 이나 kinefx::rigdoctor 를 거친 것). |
-| `comment` | `str` | 필수 | 이 리그가 무엇인지 영어로. 예: FK rig for test tube character |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `skeleton` | `str` | required | SOP path of the skeleton; needs a transform attribute (from create_skeleton or a node downstream of kinefx::rigdoctor). |
+| `comment` | `str` | required | What this rig is, in English. E.g. "FK rig for test tube character". |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### apex_script_apply
 
@@ -355,19 +323,19 @@ build_fk_rig(skeleton: str, comment: str, name: str | None = None, display: bool
 apex_script_apply(path: str, code: str, comment: str, name: str | None = None, display: bool = False)
 ```
 
-APEX Script SOP 에 코드를 쓰고 컴파일해서 에러와 만들어진 그래프를 돌려준다.
+Write code into an APEX Script SOP, compile it, and return errors and the resulting graph.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 이미 있는 apex::script SOP 이면 그 코드를 바꾼다. 다른 SOP 이면 그 뒤에 apex::script 를 만들어 입력 0 에 잇는다. geo 네트워크면 입력 없이 만든다. |
-| `code` | `str` | 필수 | APEX 스크립트 코드 전체. 기존 코드를 대체한다. |
-| `comment` | `str` | 필수 | 이 스크립트가 무엇을 하는지 영어로. 예: Add IK solver to arm chain |
-| `name` | `str \| None` | `None` | 새로 만들 때의 노드 이름. 역할이 드러나게 짓는다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `path` | `str` | required | An existing apex::script SOP has its code replaced. Any other SOP gets a new apex::script wired to input 0 after it. A geo network gets one with no input. |
+| `code` | `str` | required | The whole APEX script, replacing any existing code. |
+| `comment` | `str` | required | What this script does, in English. E.g. "Add IK solver to arm chain". |
+| `name` | `str \| None` | `None` | Node name when creating a new one; name it by role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 ### `character`
 
-FBX 캐릭터를 들여오고 내보낸다.
+Import FBX characters into KineFX and export them through a ROP.
 
 #### import_character
 
@@ -375,16 +343,16 @@ FBX 캐릭터를 들여오고 내보낸다.
 import_character(fbx_file: str, comment: str, parent: str = '/obj', name: str | None = None, animation_file: str | None = None, display: bool = False)
 ```
 
-FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오고 세 출력을 검증한다.
+Import an FBX character (skin + skeleton + animation) into KineFX and verify its three outputs.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `fbx_file` | `str` | 필수 | 들여올 .fbx 경로. $HIP 같은 Houdini 변수를 써도 된다. |
-| `comment` | `str` | 필수 | 이 캐릭터가 무엇인지 영어로. 예: Hero character from rigging dept |
-| `parent` | `str` | `'/obj'` | 만들 곳. /obj 면 geo 노드를 새로 만들고, geo 노드 경로면 그 안에 만든다. |
-| `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 파일 이름에서 딴다. 역할이 드러나게 짓는다. |
-| `animation_file` | `str \| None` | `None` | 애니메이션을 다른 .fbx 에서 가져올 때 그 경로. 생략하면 fbx_file 의 애니메이션을 쓴다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 rest 출력 널로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. parent 가 /obj 라 새 geo 를 만들 때는 그 안에 보던 노드가 없으므로 늘 표시한다. |
+| `fbx_file` | `str` | required | .fbx to import. Houdini variables such as $HIP are allowed. |
+| `comment` | `str` | required | What this character is, in English. E.g. "Hero character from rigging dept". |
+| `parent` | `str` | `'/obj'` | Where to build. /obj creates a new geo node; a geo node path builds inside it. |
+| `name` | `str \| None` | `None` | Node name prefix. Defaults to the file name; name it by role. |
+| `animation_file` | `str \| None` | `None` | .fbx to take the animation from, if different. Defaults to the animation in fbx_file. |
+| `display` | `bool` | `False` | True moves the display/render flags to the rest-output null. Default False leaves the currently displayed node alone. When parent is /obj a new geo is created with nothing displayed yet, so it is always displayed. |
 
 #### export_character_fbx
 
@@ -392,21 +360,21 @@ FBX 캐릭터(스킨 + 스켈레톤 + 애니메이션)를 KineFX 로 들여오�
 export_character_fbx(path: str, file: str, comment: str, frame_range: Sequence[float] | None = None, capture_pose: str | None = None, animated_pose: str | None = None, name: str | None = None)
 ```
 
-캐릭터(스킨 + 스켈레톤 + 애니메이션)를 FBX 로 내보낸다. ROP FBX Character Output 을 쓴다.
+Export a character (skin + skeleton + animation) to FBX through a ROP FBX Character Output.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 스킨 메시 SOP(boneCapture 를 가진 것). 또는 출력이 셋인 캐릭터 노드 (fbxcharacterimport 등) — 그러면 capture_pose/animated_pose 없이 세 출력을 잇는다. |
-| `file` | `str` | 필수 | 쓸 .fbx 경로. $HIP/export/hero.fbx 처럼. |
-| `comment` | `str` | 필수 | 이 내보내기가 무엇인지 영어로. 예: Export retargeted walk for game |
-| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 정적 캐릭터면 생략한다. |
-| `capture_pose` | `str \| None` | `None` | 바인드 포즈 스켈레톤 SOP. path 가 출력 하나짜리면 필수. |
-| `animated_pose` | `str \| None` | `None` | 애니메이션 스켈레톤 SOP. 생략하면 바인드 포즈 한 장을 내보낸다. |
-| `name` | `str \| None` | `None` | ROP 노드 이름. 생략하면 fbx_character_out. 같은 이름이 있으면 다시 쓴다. |
+| `path` | `str` | required | Skin mesh SOP (carrying boneCapture), or a three-output character node (fbxcharacterimport etc.), in which case the three outputs are wired without capture_pose/animated_pose. |
+| `file` | `str` | required | .fbx path to write, e.g. $HIP/export/hero.fbx. |
+| `comment` | `str` | required | What this export is, in English. E.g. "Export retargeted walk for game". |
+| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. Omit for a static character. |
+| `capture_pose` | `str \| None` | `None` | Bind-pose skeleton SOP. Required when path has a single output. |
+| `animated_pose` | `str \| None` | `None` | Animated skeleton SOP. If omitted, a single bind-pose frame is exported. |
+| `name` | `str \| None` | `None` | ROP node name. Default "fbx_character_out"; reused if it exists. |
 
 ### `motion`
 
-MotionClip — 스켈레톤 애니메이션을 한 덩어리로 다룬다.
+Bake skeleton animation into a MotionClip and summarize it.
 
 #### motionclip_info
 
@@ -414,12 +382,12 @@ MotionClip — 스켈레톤 애니메이션을 한 덩어리로 다룬다.
 motionclip_info(path: str, limit: int = 10)
 ```
 
-MotionClip 을 요약한다 — 샘플 수, 프레임 범위, 루트 이동, 가장 많이 움직이는 조인트.
+Summarize a MotionClip: sample count, frame range, root travel, most-moving joints.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | kinefx::motionclip 처럼 MotionClip 을 내는 SOP 경로. 스켈레톤을 주면 skeleton_to_motionclip 을 먼저 쓰라고 알려 준다. |
-| `limit` | `int` | `10` | 가장 많이 움직이는 조인트를 몇 개까지 보여줄지. 최대 50. |
+| `path` | `str` | required | SOP path that outputs a MotionClip, such as kinefx::motionclip. Passing a plain skeleton fails with a hint to use skeleton_to_motionclip first. |
+| `limit` | `int` | `10` | Max most-moving joints shown. Max 50. |
 
 #### skeleton_to_motionclip
 
@@ -427,19 +395,19 @@ MotionClip 을 요약한다 — 샘플 수, 프레임 범위, 루트 이동, 가
 skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | None = None, name: str | None = None, display: bool = False)
 ```
 
-애니메이션 스켈레톤을 MotionClip 으로 굽는다(kinefx::motionclip) 그리고 요약한다.
+Bake an animated skeleton into a MotionClip (kinefx::motionclip) and summarize it.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 애니메이션 스켈레톤 SOP 경로. 예: import_character 의 <name>_animated_pose. |
-| `comment` | `str` | 필수 | 이 클립이 무엇인지 영어로. 예: Walk cycle clip for retarget |
-| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. step 이 1 이 아니면 샘플 레이트를 씬 fps / step 으로 건다. |
-| `name` | `str \| None` | `None` | 노드 이름. 생략하면 Houdini 가 정한다. 역할이 드러나게 짓는다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `path` | `str` | required | SOP path of the animated skeleton, e.g. import_character's <name>_animated_pose. |
+| `comment` | `str` | required | What this clip is, in English. E.g. "Walk cycle clip for retarget". |
+| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. If step is not 1 the sample rate is set to scene fps / step. |
+| `name` | `str \| None` | `None` | Node name. Houdini picks one if omitted; name it by role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 ### `retarget`
 
-리타깃 — 한 스켈레톤의 애니메이션을 다른 스켈레톤으로 옮기고 결과를 잰다.
+Retarget animation from one skeleton to another and measure the result.
 
 #### retarget_skeleton
 
@@ -447,16 +415,16 @@ skeleton_to_motionclip(path: str, comment: str, frame_range: Sequence[float] | N
 retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str] | None = None, name: str | None = None, display: bool = False)
 ```
 
-원본 스켈레톤의 애니메이션을 대상 스켈레톤으로 옮기는 KineFX 리타깃 체인을 만든다.
+Build a KineFX retarget chain that moves a source skeleton's animation onto a target skeleton.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str` | 필수 | 애니메이션이 있는 원본 스켈레톤 SOP. 예: 모캡 FBX 의 animated_pose. |
-| `target` | `str` | 필수 | 옮겨 받을 대상 스켈레톤 SOP. 레스트(바인드) 포즈. 예: capture_pose. |
-| `comment` | `str` | 필수 | 이 리타깃이 무엇인지 영어로. 예: Retarget mocap kicks onto hero |
-| `mapping` | `dict[str, str] \| None` | `None` | {대상 조인트: 원본 조인트}. 생략하면 같은 이름, 그다음 네임스페이스· 대소문자·기호를 무시한 이름으로 짝을 짓는다. 체계가 다르면 반드시 준다. |
-| `name` | `str \| None` | `None` | 노드 이름 앞머리. 생략하면 retarget. 역할이 드러나게 짓는다. |
-| `display` | `bool` | `False` | True 면 표시·렌더 플래그를 결과 노드로 옮긴다. 기본 False - 지금 보이는 노드를 바꾸지 않는다. |
+| `source` | `str` | required | SOP path of the animated source skeleton, e.g. a mocap FBX's animated_pose. |
+| `target` | `str` | required | SOP path of the target skeleton in rest (bind) pose, e.g. capture_pose. |
+| `comment` | `str` | required | What this retarget is, in English. E.g. "Retarget mocap kicks onto hero". |
+| `mapping` | `dict[str, str] \| None` | `None` | {target joint: source joint}. If omitted, pairs by identical name, then by name ignoring namespace/case/symbols. Required when the naming schemes differ. |
+| `name` | `str \| None` | `None` | Node name prefix. Default "retarget"; name it by role. |
+| `display` | `bool` | `False` | True moves the display/render flags to the result node. Default False leaves the currently displayed node alone. |
 
 #### retarget_report
 
@@ -464,20 +432,20 @@ retarget_skeleton(source: str, target: str, comment: str, mapping: dict[str, str
 retarget_report(source: str, target: str, mapping: dict[str, str] | None = None, frame_range: Sequence[float] | None = None, feet: Sequence[str] | None = None, contact_tolerance: float = 0.02)
 ```
 
-리타깃 결과가 원본 모션을 따라가는지 프레임별로 잰다 — 회전 오차, 루트 이동, 발 미끄러짐.
+Measure per frame whether a retargeted result follows the source motion: rotation error, root travel, foot sliding.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str` | 필수 | 원본 애니메이션 스켈레톤 SOP. |
-| `target` | `str` | 필수 | 리타깃된 대상 스켈레톤 SOP. 예: retarget_skeleton 의 <name>_out. |
-| `mapping` | `dict[str, str] \| None` | `None` | {대상 조인트: 원본 조인트}. 생략하면 대상의 mapping 어트리뷰트 (mappoints 가 단 것), 그다음 같은 이름으로 짝짓는다. |
-| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] 또는 [start, end, step]. 생략하면 원본 clipinfo 범위, 없으면 재생 범위. 최대 120 프레임만 고르게 평가한다. |
-| `feet` | `Sequence[str] \| None` | `None` | 미끄러짐을 잴 대상 조인트 이름들. 생략하면 이름에 foot/ankle/toe/ball 이 든 조인트(최대 4개). |
-| `contact_tolerance` | `float` | `0.02` | 접지 판정 높이. 대상 키에 대한 비율(0.02 = 2%). |
+| `source` | `str` | required | SOP path of the source animated skeleton. |
+| `target` | `str` | required | SOP path of the retargeted skeleton, e.g. retarget_skeleton's <name>_out. |
+| `mapping` | `dict[str, str] \| None` | `None` | {target joint: source joint}. If omitted, uses the target's mapping attribute (set by mappoints), then identical names. |
+| `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. Defaults to the source clipinfo range, else the playback range. At most 120 frames are sampled evenly. |
+| `feet` | `Sequence[str] \| None` | `None` | Target joint names to measure sliding on. Default: joints whose names contain foot/ankle/toe/ball (up to 4). |
+| `contact_tolerance` | `float` | `0.02` | Ground-contact height as a fraction of target height (0.02 = 2%). |
 
 ### `check`
 
-리그가 맞는지 검증한다.
+Validate that a rig is correct: hierarchy, names, joint orientation, skin weights, bind pose.
 
 #### validate_rig
 
@@ -485,10 +453,10 @@ retarget_report(source: str, target: str, mapping: dict[str, str] | None = None,
 validate_rig(skeleton: str, skin: str | None = None, max_influences: int = 4)
 ```
 
-리그가 맞는지 검사한다. 이 팩의 간판이다.
+Validate a rig with numeric checks; run it before moving to the next rigging step.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `skeleton` | `str` | 필수 | 스켈레톤 SOP 경로. |
-| `skin` | `str \| None` | `None` | boneCapture 를 가진 스킨 메시 SOP 경로. 생략하면 스켈레톤만 본다. |
-| `max_influences` | `int` | `4` | 점 하나에 허용할 영향 조인트 수. 게임 엔진은 보통 4다. |
+| `skeleton` | `str` | required | SOP path of the skeleton. |
+| `skin` | `str \| None` | `None` | SOP path of the skin mesh carrying boneCapture. If omitted, only the skeleton is checked. |
+| `max_influences` | `int` | `4` | Max influences allowed per point. Game engines usually use 4. |

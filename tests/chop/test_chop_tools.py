@@ -176,7 +176,7 @@ class ChopToolsTest(unittest.TestCase):
         # 천천히 올라가다가 한 번에 떨어진다 — 부호가 반대여야 한다.
         self.assertGreater(saw["slope_in"], 0.0)
         self.assertLess(saw["slope_out"], 0.0)
-        self.assertIn("기울기", saw["reason"])
+        self.assertIn("slope", saw["reason"])
 
     def test_sine_is_not_a_constant(self) -> None:
         """루프 판정이 상수 채널로 통과해 버리면 시험이 되지 않는다."""
@@ -325,7 +325,7 @@ class ChopToolsTest(unittest.TestCase):
 
     def test_not_a_chop_message_says_what_to_do(self) -> None:
         message = self.result["not_a_chop_message"]
-        self.assertIn("CHOP 이 아니라", message)
+        self.assertIn("not a CHOP", message)
         self.assertIn('create_node(node_type="chopnet")', message)
 
     def test_wrong_format_message_points_at_the_other_tool(self) -> None:

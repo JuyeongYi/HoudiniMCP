@@ -1,4 +1,4 @@
-"""COP 네트워크의 구조를 짓기 전/후에 확인한다.
+"""Validate a Copernicus network: cook errors, type mismatches and unconnected inputs.
 
     validate_cop_network  이미 지은 copnet 을 훑어 에러·경고·연결 안 된 입력·타입 불일치를 모은다
 
@@ -35,45 +35,41 @@ _UNTYPED_PROXIES = ("input", "output")
 def _require_cop_network(path: str) -> hou.Node:
     net = hou.node(path)
     if net is None:
-        raise ValueError(f"그런 노드가 없습니다: {path}")
+        raise ValueError(f"No such node: {path}")
     try:
         child_category = net.childTypeCategory()
     except AttributeError:
         child_category = None
     if child_category is None or child_category.name() != "Cop":
         raise ValueError(
-            f"{path} 는 COP 네트워크가 아닙니다({net.type().name()}). copnet 경로를 주세요. "
-            f"예: /img/tex. 노드 하나가 아니라 그것을 담은 네트워크를 줘야 합니다."
+            f"{path} is not a COP network ({net.type().name()}). Pass a copnet path, "
+            f"e.g. /img/tex: the network that contains the nodes, not a single node."
         )
     return net
 
 
 @tool()
 def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
-    """copnet 하나를 훑어 연결 실수를 모아 알린다. subnet/block 안에 중첩된 COP
-    노드도 재귀적으로 본다(직속 자식만 보면 한 단계 아래가 깨져 있어도 ok=True 가
-    나올 수 있다).
+    """Scan a copnet and report wiring mistakes. COP nodes nested in subnets/blocks are checked recursively.
 
-    본다:
-    - 각 노드의 쿡 에러·경고 (`cook=True` 면 먼저 쿡해서 최신 상태로 만든다)
-    - 데이터 타입이 맞지 않는 연결 - `isInputCompatible` 로 Houdini 자체 판정을
-      쓴다. Mono -> RGB 같은 자동 변환은 통과시키고, Geometry -> Mono 처럼 실제로
-      안 되는 것만 잡는다
-    - 연결되지 않은 입력 - 필수인지는 알 수 없어 정보로만 준다(`mask`, `size_ref`
-      처럼 비어 있어도 되는 입력이 흔하다)
-    - copnet 안의 `rop_image`(ROP) 는 이미지 COP 이 아니라 타입 대조 없이 에러·경고와
-      빈 입력만 본다. `output`/`input` 노드도 타입 대조만 건너뛴다(Houdini 판정이 틀린다).
-      같은 이유로 `node_type_info(category="Cop", type_name="rop_image")` 의 `ports` 에도
-      이미지 데이터 타입은 안 붙는다 - 파일로 굽는 것은 `export_cop_layers` 를 쓴다
-    - `nodes` 에 실제로 본 노드 경로를 준다
-
-    `dcc-mcp-houdini` 의 같은 이름 툴과 달리 캐시된 에러만 읽지 않고 실제로
-    타입을 대조한다(설계 문서 참고).
+    Checks:
+    - Cook errors and warnings of every node (`cook=True` cooks first for fresh state).
+    - Connections with mismatched data types, using Houdini's own
+      `isInputCompatible`. Automatic conversions such as Mono -> RGB pass; only
+      real mismatches such as Geometry -> Mono are flagged.
+    - Unconnected inputs, reported as information only (some inputs such as
+      `mask` or `size_ref` are often left empty).
+    - `rop_image` ROPs inside a copnet are not image COPs: only errors, warnings
+      and empty inputs are checked. `output`/`input` nodes also skip only the type
+      check (Houdini's answer is wrong for them). `node_type_info(category="Cop",
+      type_name="rop_image")` likewise has no image data types in `ports`; to write
+      files use `export_cop_layers`.
+    - `nodes` lists the node paths that were actually inspected.
 
     Args:
-        path: copnet 경로. 예: "/img/tex"
-        cook: True 면 검사 전에 자식 노드를 쿡해 최신 에러를 받는다. False 면
-            마지막으로 쿡된 상태(캐시)만 본다 - 빠르지만 오래된 에러일 수 있다.
+        path: copnet path, e.g. "/img/tex".
+        cook: If True, cook the children first to get current errors. If False,
+            only the last cooked (cached) state is read: faster but may be stale.
     """
     net = _require_cop_network(path)
     # 직속 자식만이 아니라 subnet/block 처럼 사용자가 실제로 만든 중첩 네트워크
@@ -94,7 +90,7 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
         if child.type().category().name() == "Cop"
     ]
     if not nodes:
-        raise ValueError(f"{path} 안에 COP 노드가 없습니다.")
+        raise ValueError(f"{path} contains no COP nodes.")
 
     issues: list[dict[str, Any]] = []
     disconnected: list[dict[str, Any]] = []
@@ -141,10 +137,10 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
                 "source_output": out_idx,
                 "source_type": source_type,
                 "detail": (
-                    f"{node.path()} 입력 {idx}({dest_name}, {dest_type}) 에 "
-                    f"{source.path()}:{out_idx}({source_type}) 를 이었는데 타입이 맞지 않습니다. "
-                    f"node_type_info(category=\"Cop\", type_name=...) 로 두 노드의 커넥터 타입을 "
-                    f"맞는 것끼리 다시 이으세요."
+                    f"{node.path()} input {idx} ({dest_name}, {dest_type}) is wired to "
+                    f"{source.path()}:{out_idx} ({source_type}) but the types do not match. "
+                    f"Check both nodes' connector types with node_type_info(category=\"Cop\", type_name=...) "
+                    f"and reconnect compatible ones."
                 ),
             })
         for idx, name in enumerate(input_names):

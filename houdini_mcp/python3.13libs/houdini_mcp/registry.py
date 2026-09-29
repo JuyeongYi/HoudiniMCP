@@ -60,10 +60,10 @@ class ToolSpec:
 
     def __post_init__(self) -> None:
         if not self.name:
-            raise ValueError("툴 이름이 비어 있습니다.")
+            raise ValueError("Tool name must not be empty.")
         if self.affinity not in (AFFINITY_MAIN, AFFINITY_ANY):
             raise ValueError(
-                f"affinity 는 {AFFINITY_MAIN!r} 또는 {AFFINITY_ANY!r} 여야 합니다: "
+                f"affinity must be {AFFINITY_MAIN!r} or {AFFINITY_ANY!r}: "
                 f"{self.affinity!r}"
             )
 
@@ -89,8 +89,8 @@ class ToolRegistry:
     def register(self, spec: ToolSpec, *, replace: bool = False) -> None:
         if spec.name in self._tools and not replace:
             raise ValueError(
-                f"이미 등록된 툴입니다: {spec.name!r}. "
-                f"의도한 교체라면 replace=True 를 쓰세요."
+                f"Tool already registered: {spec.name!r}. "
+                f"Pass replace=True to replace it intentionally."
             )
         self._tools[spec.name] = spec
         self._notify()

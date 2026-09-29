@@ -1,4 +1,4 @@
-"""CHOP 뒤에 필터를 건다.
+"""Apply filters after a CHOP, with before/after channel statistics.
 
 CHOP 네트워크(chopnet)나 CHOP 노드를 만드는 것은 `houdini_mcp_base` 의
 `create_node` 몫이다(`create_node(node_type="chopnet")`, CHOP 노드는
@@ -26,37 +26,37 @@ FILTERS: dict[str, dict[str, Any]] = {
     "lag": {
         "type": "lag",
         "strength": ("lag1", "lag2"),
-        "doc": "값이 목표를 뒤따라오게 한다. strength 는 초 단위 지연이다.",
+        "doc": "Makes the value trail its target. strength is the lag in seconds.",
     },
     "smooth": {
         "type": "filter",
         "strength": ("width",),
-        "doc": "이동 평균으로 고른다. strength 는 창 너비(프레임)다.",
+        "doc": "Smooths with a moving average. strength is the window width in frames.",
     },
     "limit": {
         "type": "limit",
         "strength": (),
-        "doc": "값을 min/max 로 자르거나 양자화한다. parms 로 min/max 를 준다.",
+        "doc": "Clamps or quantizes values to min/max. Pass min/max via parms.",
     },
     "shift": {
         "type": "shift",
         "strength": ("scroll",),
-        "doc": "채널을 시간축으로 민다. strength 는 미는 양이다.",
+        "doc": "Shifts the channel along the time axis. strength is the shift amount.",
     },
     "resample": {
         "type": "resample",
         "strength": ("rate",),
-        "doc": "샘플레이트를 바꾼다. strength 는 새 rate 다.",
+        "doc": "Changes the sample rate. strength is the new rate.",
     },
     "spring": {
         "type": "spring",
         "strength": ("springk",),
-        "doc": "스프링으로 뒤따라오며 오버슈트한다. strength 는 스프링 상수다.",
+        "doc": "Follows with a spring and overshoots. strength is the spring constant.",
     },
     "jiggle": {
         "type": "jiggle",
         "strength": ("stiff",),
-        "doc": "2차 진동을 더한다. strength 는 강성이다.",
+        "doc": "Adds secondary oscillation. strength is the stiffness.",
     },
 }
 FILTER_NAMES = tuple(FILTERS)
@@ -72,42 +72,42 @@ def apply_chop_filter(
     strength: float | None = None,
     parms: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """CHOP 뒤에 필터를 달고 **전후 통계를 비교해서** 돌려준다.
+    """Add a filter CHOP after a CHOP and return before/after channel statistics.
 
-    lag / smooth / limit / shift / resample / spring / jiggle 을 받는다.
-    `smooth` 는 Filter CHOP 이다 — Houdini 에 smooth CHOP 은 없다.
+    Accepts lag / smooth / limit / shift / resample / spring / jiggle.
+    `smooth` is a Filter CHOP (Houdini has no smooth CHOP).
 
-    `strength` 는 필터마다 다른 파라미터로 간다(단위도 다르다).
+    `strength` maps to a different parameter per filter (units differ too):
 
-        lag        lag1, lag2 (초 단위 지연)
-        smooth     width (창 너비, 프레임)
-        limit      없음 — parms 로 min/max 를 직접 준다
-        shift      scroll (미는 양, 프레임)
-        resample   rate (새 샘플레이트)
-        spring     springk (스프링 상수)
-        jiggle     stiff (강성)
+        lag        lag1, lag2 (lag in seconds)
+        smooth     width (window width, frames)
+        limit      none - pass min/max via parms
+        shift      scroll (shift amount, frames)
+        resample   rate (new sample rate)
+        spring     springk (spring constant)
+        jiggle     stiff (stiffness)
 
-    정확한 파라미터 이름이 더 필요하면 `node_type_info("Chop", <타입>)` 로
-    확인한다. 돌려주는 `settings` 가 실제로 건 파라미터 이름과 값이고,
-    `comparison` 을 보면 필터가 실제로 무엇을 했는지 알 수 있다. 고르게 하는
-    필터는 std 가 줄고, 미는 필터는 std 가 그대로면서 첫 값이 바뀐다.
+    For other parameter names use `node_type_info("Chop", <type>)`. The result's
+    `settings` are the parameters actually set and `comparison` shows what the
+    filter did: smoothing filters lower std; shifting keeps std but changes the
+    first value.
 
     Args:
-        path: 필터를 걸 CHOP 경로.
-        filter: lag, smooth, limit, shift, resample, spring, jiggle 중 하나.
-        comment: 왜 이 필터를 거는지. 영어로 적는다.
-        name: 노드 이름. 생략하면 Houdini 가 정한다.
-        strength: 필터의 주 파라미터. 생략하면 노드 기본값. 어느 파라미터로
-            가는지는 위 표를 본다. limit 처럼 strength 가 없는 필터에 주면
-            에러가 난다 — parms 를 대신 쓴다.
-        parms: 세부 파라미터를 직접 덮어쓴다. 예: {"min": 0, "max": 1}
+        path: CHOP to filter.
+        filter: One of lag, smooth, limit, shift, resample, spring, jiggle.
+        comment: Why this filter is added. Write it in English.
+        name: Node name. Houdini picks one if omitted.
+        strength: The filter's main parameter (see the table above). Defaults
+            to the node default. Passing it for a filter without one (limit)
+            raises an error; use parms instead.
+        parms: Override detailed parameters directly, e.g. {"min": 0, "max": 1}.
     """
     if filter not in FILTERS:
         lines = "\n".join(
             f"  {key}: {spec['doc']}" for key, spec in FILTERS.items()
         )
         raise ValueError(
-            f"filter 는 {', '.join(FILTER_NAMES)} 중 하나여야 합니다: {filter!r}\n{lines}"
+            f"filter must be one of {', '.join(FILTER_NAMES)}: {filter!r}\n{lines}"
         )
 
     source = c.require_chop(path)
@@ -121,8 +121,8 @@ def apply_chop_filter(
     if strength is not None:
         if not spec["strength"]:
             raise ValueError(
-                f"{filter} 필터에는 strength 가 없습니다. "
-                f"parms 로 직접 주세요. {spec['doc']}"
+                f"The {filter} filter has no strength. "
+                f"Pass parms directly. {spec['doc']}"
             )
         settings.update({key: strength for key in spec["strength"]})
     if parms:

@@ -1,47 +1,35 @@
 # houdini_mcp_groom
 
-English: [README.en.md](README.en.md)
+> Generated from the code by `scripts/gen_pack_readmes.py`. Do not edit by hand: change the
+> tool docstrings and regenerate. For the full pack list and installation see the
+> [repository README](../README.md).
 
-> 이 파일은 `scripts/gen_pack_readmes.py` 가 코드에서 생성한다. 손으로 고치지 말고
-> 툴의 docstring 을 고친 뒤 다시 생성한다. 전체 팩 목록과 설치는
-> [저장소 README](../README.md) 를 본다.
-
-| 항목 | 값 |
+| Item | Value |
 |---|---|
-| 패키지 JSON | `packages/houdini_mcp_groom.json` |
+| Package JSON | `packages/houdini_mcp_groom.json` |
 | requires | `houdini_mcp` |
-| 툴 | 3개 |
-| 모듈 (`TOOL_MODULES`) | `cards`, `groom`, `strands` |
+| Tools | 3 |
+| Modules (`TOOL_MODULES`) | `cards`, `groom`, `strands` |
 
-## 개요
+## Overview
 
-```text
-헤어·그룸 범용 검사 팩 - 스트랜드 통계, 그룸 체인 배선 검증, 카드 적합도.
+General hair/groom inspection pack: strand statistics, groom-chain wiring validation, hair-card fit.
 
-컨텍스트를 가리지 않는 그룸 범용 툴만 둔다. 특정 논문의 파이프라인을 단계별 툴로
-굳히지 않는다 — 헤어 카드 추출 파이프라인(Zheng 외, ACM TOG 44(6), 2025,
-arXiv:2505.18805)은 HDA 로 굽고, 이 팩은 그 결과를 수치로 검사한다.
-팩 루트의 `ocl/*.cl` 커널은 그 HDA 가 쓸 원본이다.
+## Tools
 
-TOOL_MODULES 에 모듈 이름만 적는다. register_pack 이 하나씩 격리해서 읽으므로
-모듈 하나가 깨져도 나머지 툴은 등록된다.
-```
+Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).
 
-## 툴 목록
-
-Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶인다(`@undoable`).
-
-| 툴 | 모듈 | 설명 | Undo |
+| Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`card_fit_report`](#card_fit_report) | `cards` | 헤어 카드 메시가 원본 스트랜드를 얼마나 덮는지(거리 통계·커버리지)를 잰다. |  |
-| [`groom_chain_info`](#groom_chain_info) | `groom` | 그룸 체인의 Guides/Skin/Skin VDB 3스트림 배선을 검증하고 위반 지점을 리포트한다. |  |
-| [`strand_stats`](#strand_stats) | `strands` | 가이드·헤어 커브의 수, 길이 분포, 점 수, 폭 범위, 루트 퍼짐, 이상치를 요약한다. |  |
+| [`card_fit_report`](#card_fit_report) | `cards` | Measure how well a hair-card mesh covers the source strands (distance statistics, coverage). |  |
+| [`groom_chain_info`](#groom_chain_info) | `groom` | Validate the Guides/Skin/Skin VDB 3-stream wiring of a groom chain and report violations. |  |
+| [`strand_stats`](#strand_stats) | `strands` | Summarize guide/hair curves: count, length distribution, points per curve, width range, root spread, anomalies. |  |
 
-## 모듈별 상세
+## Details by module
 
 ### `cards`
 
-헤어 카드가 원본 스트랜드를 얼마나 덮는지 잰다.
+Measure how well hair cards cover the source strands.
 
 #### card_fit_report
 
@@ -49,19 +37,19 @@ Undo 열이 ✓ 인 툴은 씬을 바꾸며, 호출 하나가 Undo 하나로 묶
 card_fit_report(cards_path: str, strands_path: str, tolerance: float | None = None, card_attrib: str | None = None, skin_path: str | None = None)
 ```
 
-헤어 카드 메시가 원본 스트랜드를 얼마나 덮는지(거리 통계·커버리지)를 잰다.
+Measure how well a hair-card mesh covers the source strands (distance statistics, coverage).
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `cards_path` | `str` | 필수 | 카드 폴리곤 메시를 내는 SOP 경로. 예: /obj/haircard/cards_out |
-| `strands_path` | `str` | 필수 | 원본 스트랜드(커브)를 내는 SOP 경로. |
-| `tolerance` | `float \| None` | `None` | 이 거리 안이면 덮였다고 본다(씬 단위). 생략하면 스트랜드 bbox 대각선의 1%. |
-| `card_attrib` | `str \| None` | `None` | 카드 번호가 든 int 프림 어트리뷰트. 생략하면 연결된 폴리곤 덩어리 하나를 카드 하나로 본다. |
-| `skin_path` | `str \| None` | `None` | 두상(스킨) 메시 SOP 경로. 주면 스킨 쪽을 향한 카드를 센다. |
+| `cards_path` | `str` | required | Path of the SOP that outputs the card polygon mesh, e.g. /obj/haircard/cards_out. |
+| `strands_path` | `str` | required | Path of the SOP that outputs the source strands (curves). |
+| `tolerance` | `float \| None` | `None` | Distance (scene units) within which a strand counts as covered. Default: 1% of the strands bbox diagonal. |
+| `card_attrib` | `str \| None` | `None` | Int prim attribute holding the card number. Default: each connected polygon piece is one card. |
+| `skin_path` | `str \| None` | `None` | Path of the head (skin) mesh SOP. If given, cards facing the skin are counted. |
 
 ### `groom`
 
-그룸 체인의 3스트림(Guides / Skin / Skin VDB) 배선 검증.
+Groom-chain 3-stream (Guides / Skin / Skin VDB) wiring validation.
 
 #### groom_chain_info
 
@@ -69,15 +57,15 @@ card_fit_report(cards_path: str, strands_path: str, tolerance: float | None = No
 groom_chain_info(path: str)
 ```
 
-그룸 체인의 Guides/Skin/Skin VDB 3스트림 배선을 검증하고 위반 지점을 리포트한다.
+Validate the Guides/Skin/Skin VDB 3-stream wiring of a groom chain and report violations.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 그룸 노드 경로(그 노드와 상류 체인 전체를 본다) 또는 그룸 노드가 든 네트워크 경로(/obj/groom 처럼 — 안의 그룸 노드를 전부 본다). |
+| `path` | `str` | required | A groom node path (that node and its whole upstream chain are checked) or the path of a network containing groom nodes (e.g. /obj/groom; all groom nodes inside are checked). |
 
 ### `strands`
 
-스트랜드(가이드·헤어 커브) 통계.
+Strand (guide / hair curve) statistics.
 
 #### strand_stats
 
@@ -85,11 +73,11 @@ groom_chain_info(path: str)
 strand_stats(path: str, output: int = 0, group: str | None = None, width_attribs: Sequence[str] = DEFAULT_WIDTH_ATTRIBS)
 ```
 
-가이드·헤어 커브의 수, 길이 분포, 점 수, 폭 범위, 루트 퍼짐, 이상치를 요약한다.
+Summarize guide/hair curves: count, length distribution, points per curve, width range, root spread, anomalies.
 
-| 인자 | 타입 | 기본값 | 설명 |
+| Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | 필수 | 커브를 내는 SOP 노드 경로. 예: /obj/groom/guide_groom |
-| `output` | `int` | `0` | 몇 번째 출력을 볼지. 그룸 노드는 0=Guides, 1=Skin, 2=Skin VDB. |
-| `group` | `str \| None` | `None` | 이 프림 그룹의 가닥만 본다. 생략하면 전부. |
-| `width_attribs` | `Sequence[str]` | `DEFAULT_WIDTH_ATTRIBS` | 폭·두께로 볼 float 어트리뷰트 이름들(점 또는 프림). 없는 이름은 건너뛴다. group 과 무관하게 지오메트리 전체 기준이다. |
+| `path` | `str` | required | Path of the SOP that outputs the curves, e.g. /obj/groom/guide_groom. |
+| `output` | `int` | `0` | Which output to read. Groom nodes: 0=Guides, 1=Skin, 2=Skin VDB. |
+| `group` | `str \| None` | `None` | Only inspect strands in this prim group. Default: all. |
+| `width_attribs` | `Sequence[str]` | `DEFAULT_WIDTH_ATTRIBS` | Names of float attributes to treat as width/thickness (point or prim). Missing names are skipped. Always measured over the whole geometry, regardless of group. |

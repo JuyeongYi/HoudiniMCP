@@ -1,4 +1,4 @@
-r"""외부 ffmpeg 을 찾고 부르는 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+r"""Helpers that locate and run the external ffmpeg. No tools - not in TOOL_MODULES.
 
 `FFMPEG_BIN_PATH` 환경변수가 가리키는 bin 디렉토리의 ffmpeg / ffprobe 를 쓴다.
 변수가 없으면 영상 툴은 아무것도 하기 전에 멈춘다.
@@ -56,26 +56,26 @@ def require_ffmpeg() -> FFmpeg:
     raw = os.environ.get(ENV_VAR, "").strip()
     if not raw:
         raise RuntimeError(
-            f"{ENV_VAR} 환경변수가 없어 영상 툴을 쓸 수 없습니다. ffmpeg 과 ffprobe 가 든 "
-            f"bin 디렉토리를 지정하고 Houdini 를 다시 띄우세요. 예: houdini.env 에 "
-            f'{ENV_VAR} = "C:/ffmpeg/bin" (Linux/macOS 는 "/usr/local/bin" 처럼). '
-            f"drawtext 필터와 libx264 가 든 빌드를 권합니다."
+            f"The {ENV_VAR} environment variable is not set, so the video tools are unavailable. "
+            f"Point it at the bin directory holding ffmpeg and ffprobe and restart Houdini. "
+            f'Example in houdini.env: {ENV_VAR} = "C:/ffmpeg/bin" (Linux/macOS: e.g. "/usr/local/bin"). '
+            f"A build with the drawtext filter and libx264 is recommended."
         )
     base = Path(raw)
     if base.is_file():
         base = base.parent
     if not base.is_dir():
         raise RuntimeError(
-            f"{ENV_VAR} 가 가리키는 디렉토리가 없습니다: {base.as_posix()}. "
-            f"ffmpeg 이 든 bin 디렉토리로 고치고 Houdini 를 다시 띄우세요."
+            f"The directory {ENV_VAR} points to does not exist: {base.as_posix()}. "
+            f"Fix it to the bin directory containing ffmpeg and restart Houdini."
         )
     # shutil.which 가 Windows 의 PATHEXT 를 봐서 .exe 를 찾아 준다.
     found = {name: shutil.which(name, path=str(base)) for name in ("ffmpeg", "ffprobe")}
     missing = [name for name, hit in found.items() if not hit]
     if missing:
         raise RuntimeError(
-            f"{base.as_posix()} 에 {', '.join(missing)} 이(가) 없습니다. {ENV_VAR} 를 "
-            f"ffmpeg 과 ffprobe 가 함께 든 bin 디렉토리로 지정하세요."
+            f"{', '.join(missing)} not found in {base.as_posix()}. Set {ENV_VAR} to a "
+            f"bin directory that contains both ffmpeg and ffprobe."
         )
     return FFmpeg(Path(str(found["ffmpeg"])), Path(str(found["ffprobe"])))
 
@@ -104,14 +104,14 @@ def run(
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(
-            f"{executable.name} 가 {timeout:g}초 안에 끝나지 않았습니다. 프레임 수나 "
-            f"해상도를 줄이세요."
+            f"{executable.name} did not finish within {timeout:g} s. Reduce the frame count "
+            f"or resolution."
         ) from exc
     except OSError as exc:
-        raise RuntimeError(f"{executable.as_posix()} 를 실행하지 못했습니다: {exc}") from exc
+        raise RuntimeError(f"Could not run {executable.as_posix()}: {exc}") from exc
     if proc.returncode != 0:
         tail = "\n".join(proc.stderr.strip().splitlines()[-12:])
-        raise RuntimeError(f"{executable.name} 가 실패했습니다 (exit {proc.returncode}):\n{tail}")
+        raise RuntimeError(f"{executable.name} failed (exit {proc.returncode}):\n{tail}")
     return proc
 
 
@@ -145,9 +145,8 @@ def require_filters(ff: FFmpeg, names: Sequence[str]) -> None:
     missing = [name for name in names if name not in filters(ff)]
     if missing:
         raise RuntimeError(
-            f"이 ffmpeg 에는 {', '.join(missing)} 필터가 없습니다: {ff.ffmpeg.as_posix()}. "
-            f"libfreetype 를 켜고 빌드한 ffmpeg(예: gyan.dev full build)으로 {ENV_VAR} 를 "
-            f"바꾸세요."
+            f"This ffmpeg lacks the {', '.join(missing)} filter: {ff.ffmpeg.as_posix()}. "
+            f"Point {ENV_VAR} at an ffmpeg built with libfreetype (e.g. the gyan.dev full build)."
         )
 
 
@@ -159,13 +158,13 @@ def encode_args(ff: FFmpeg, output: Path, crf: int) -> tuple[str, list[str]]:
     ext = output.suffix.lower()
     if ext not in CONTAINERS:
         raise ValueError(
-            f"{ext or '확장자 없음'} 로는 쓸 수 없습니다. {', '.join(CONTAINERS)} 중 하나로 주세요."
+            f"Cannot write {ext or 'a file without an extension'}. Use one of {', '.join(CONTAINERS)}."
         )
     have = encoders(ff)
     chosen = next((name for name in CONTAINERS[ext] if name in have), None)
     if chosen is None:
         raise RuntimeError(
-            f"이 ffmpeg 에는 {ext} 용 인코더({', '.join(CONTAINERS[ext])})가 없습니다: "
+            f"This ffmpeg has no encoder for {ext} ({', '.join(CONTAINERS[ext])}): "
             f"{ff.ffmpeg.as_posix()}"
         )
     args = ["-c:v", chosen, "-pix_fmt", "yuv420p"]
@@ -187,8 +186,8 @@ def filter_path(path: Path) -> str:
     text = path.as_posix()
     if "'" in text:
         raise ValueError(
-            f"작은따옴표가 든 경로는 ffmpeg 필터에 넣을 수 없습니다: {text}. "
-            f"따옴표가 없는 경로로 옮기세요."
+            f"A path containing a single quote cannot go into an ffmpeg filter: {text}. "
+            f"Move it to a path without quotes."
         )
     return "'" + text.replace("\\", "\\\\").replace(":", "\\:") + "'"
 
@@ -216,7 +215,7 @@ def find_font(text: str, font_file: str | None) -> Path | None:
     if font_file:
         path = Path(font_file)
         if not path.is_file():
-            raise ValueError(f"폰트 파일이 없습니다: {path.as_posix()}. .ttf/.ttc/.otf 경로를 주세요.")
+            raise ValueError(f"Font file not found: {path.as_posix()}. Pass a .ttf/.ttc/.otf path.")
         return path
     if text.isascii():
         return None
@@ -224,8 +223,8 @@ def find_font(text: str, font_file: str | None) -> Path | None:
         if candidate.is_file():
             return candidate
     raise ValueError(
-        f"라벨 {text!r} 에 ASCII 가 아닌 글자가 있는데 그 글자를 가진 폰트를 찾지 "
-        f"못했습니다. font_file 에 .ttf/.ttc/.otf 경로를 주세요. 폰트 없이 그리면 네모로 나옵니다."
+        f"Label {text!r} has non-ASCII characters but no font containing them was found. "
+        f"Pass a .ttf/.ttc/.otf path as font_file; without a font they render as boxes."
     )
 
 
@@ -294,7 +293,7 @@ def probe(ff: FFmpeg, path: Path, count_frames: bool = True) -> dict[str, Any]:
     data = json.loads(proc.stdout or "{}")
     streams = data.get("streams") or []
     if not streams:
-        raise RuntimeError(f"{path.as_posix()} 에서 영상 스트림을 찾지 못했습니다.")
+        raise RuntimeError(f"No video stream found in {path.as_posix()}.")
     stream = streams[0]
     fmt = data.get("format") or {}
     return {

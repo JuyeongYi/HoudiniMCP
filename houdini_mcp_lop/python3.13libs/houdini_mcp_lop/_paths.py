@@ -1,4 +1,4 @@
-r"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+r"""Path helpers (no tools; not in TOOL_MODULES).
 
 `houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
 (CLAUDE.md "팩은 서로 완전히 독립이다") base 를 import 하지 않는다. 코드 중복은
@@ -105,21 +105,21 @@ def _vars_hint(raw: str | Path) -> str:
     if not names:
         return ""
     listed = ", ".join(f"${name}" for name in names)
-    return f" {listed} 가 비어 있어 경로에서 사라졌습니다. 변수 이름을 확인하세요."
+    return f" {listed} expanded to an empty string and vanished from the path. Check the variable names."
 
 
 def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
-    """subject 는 조사까지 붙인 말이다("파일이")."""
+    """subject 는 명사구다("file")."""
     hint = _vars_hint(raw)
     if not hint:
         parent = resolved.parent
         if parent.is_dir():
             siblings = sorted(p.name for p in parent.iterdir())[:MAX_SIBLINGS]
             if siblings:
-                hint = f" 같은 디렉토리에 있는 것: {', '.join(siblings)}"
+                hint = f" Other entries in the same directory: {', '.join(siblings)}"
         else:
-            hint = f" 디렉토리 자체가 없습니다: {parent.as_posix()}"
-    return ValueError(f"그런 {subject} 없습니다: {resolved.as_posix()}.{hint}")
+            hint = f" The directory itself does not exist: {parent.as_posix()}"
+    return ValueError(f"No such {subject}: {resolved.as_posix()}.{hint}")
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
@@ -128,5 +128,5 @@ def require_file(raw: str | Path, frame: float | None = None) -> Path:
     if resolved.is_file():
         return resolved
     if resolved.exists():
-        raise ValueError(f"{resolved.as_posix()} 는 파일이 아니라 디렉토리입니다.")
-    raise _not_found(raw, resolved, "파일이")
+        raise ValueError(f"{resolved.as_posix()} is a directory, not a file.")
+    raise _not_found(raw, resolved, "file")

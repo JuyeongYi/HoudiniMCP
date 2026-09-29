@@ -1,4 +1,4 @@
-"""TOP 네트워크를 쿡하고 상태를 센다.
+"""Cook TOP networks (cook_top) and count work items by state (top_status).
 
     cook_top    generate / cook / dirty / cancel. 앞창(블로킹), 세션 비동기, 백그라운드 hython
     top_status  이 세션 그래프의 상태별 워크아이템 수, 진행률, 스케줄러, 노드 에러
@@ -41,8 +41,8 @@ def _result(node, mode: str, how: str) -> dict[str, Any]:
     result: dict[str, Any] = {"mode": mode, "how": how, "status": snap}
     if snap["failed"] or snap["node_errors"]:
         result["next"] = (
-            f"실패 {snap['failed']}개, 에러 난 노드 {len(snap['node_errors'])}개. "
-            f"failed_work_items(path='{node.path()}') 로 원인을 보세요."
+            f"{snap['failed']} failed work items, {len(snap['node_errors'])} nodes with errors. "
+            f"See the cause with failed_work_items(path='{node.path()}')."
         )
     return result
 
@@ -55,53 +55,58 @@ def cook_top(
     wait: bool = True,
     remove_outputs: bool = False,
 ) -> dict[str, Any]:
-    """TOP 노드나 TOP 네트워크를 쿡한다 - generate / cook / dirty / cancel.
+    """Cook a TOP node or TOP network: generate / cook / dirty / cancel.
 
-    네트워크(topnet) 경로를 주면 디스플레이 노드(주황 플래그)까지 쿡한다. 특정 노드
-    경로를 주면 그 노드와 그 위쪽만 쿡한다. TOP 네트워크를 짓는 것은 base 의
-    create_node / connect_nodes / set_parms 로 한다. 노드 이름은 역할이 드러나게 짓는다
-    (`render_frames`, `wedge_seeds` 처럼. `genericgenerator1` 은 쓰지 않는다).
+    A network (topnet) path cooks up to the display node (orange flag); a node
+    path cooks that node and everything upstream of it. Build TOP networks with
+    the base create_node / connect_nodes / set_parms, and give nodes role names
+    (`render_frames`, `wedge_seeds`; not `genericgenerator1`).
 
-    앞창 쿡(기본)은 메인 스레드를 잡는다. 120초를 넘길 쿡은 `wait=False`(이 세션 비동기,
-    top_status 로 폴링)나 `background=True`(별도 hython, base 의 job_status 로 폴링) 로
-    건다. 무엇이든 처음에는 워크아이템 몇 개로 시험 쿡부터 한다.
+    A foreground cook (default) blocks the main thread. For cooks over 120 s use
+    `wait=False` (async in this session, poll with top_status) or
+    `background=True` (separate hython, poll with the base job_status). Always
+    test with a few work items first.
 
-    실패한 항목이 있으면 결과의 `next` 가 failed_work_items 를 가리킨다.
+    If items failed, the result's `next` points to failed_work_items.
 
     Args:
-        path: TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1, /tasks/topnet1/render_frames.
-        mode: generate=워크아이템만 만들고 쿡하지 않는다(개수·어트리뷰트 확인용),
-            cook=생성하고 쿡한다, dirty=워크아이템을 지운다(네트워크면 전체, 노드면 그 노드),
-            cancel=이 세션에서 도는 쿡을 멈춘다(cancelCook). background=True 로 띄운
-            잡은 여기서 멈추지 않는다 - base 의 cancel_job(job=...) 을 쓴다.
-        background: True 면 지금 세션의 사본(saveAsBackup)을 잡 디렉토리에 떠 별도 hython
-            프로세스에서 쿡한다. 사용자 .hip 은 저장하지도 덮어쓰지도 않고 $HIP 은 원래 씬
-            디렉토리를 가리킨다. 저장하지 않은 변경도 사본에 들어간다. 완료를 기다리지 않고
-            job 을 돌려준다. mode 가 generate / cook 일 때만 쓴다. 한 번도 저장하지 않은
-            씬($HIP 이 없다)은 거절한다(save_scene 먼저).
-        wait: False 면 이 세션에서 비동기로 쿡을 걸고 바로 돌아온다. top_status 로 폴링한다.
-            background=False 인 cook / generate 에만 해당한다.
-        remove_outputs: mode=dirty 일 때 워크아이템이 디스크에 쓴 출력 파일도 지운다.
+        path: TOP node or TOP network path, e.g. /obj/topnet1, /tasks/topnet1/render_frames.
+        mode: generate = create work items without cooking (to check counts and
+            attributes); cook = generate and cook; dirty = clear work items (all
+            for a network, that node for a node); cancel = stop the cook running
+            in this session (cancelCook). Jobs started with background=True are
+            not stopped here; use the base cancel_job(job=...).
+        background: If True, snapshot the current session (saveAsBackup) into a
+            job directory and cook it in a separate hython process. The user's
+            .hip is neither saved nor overwritten and $HIP still points at the
+            original scene directory. Unsaved changes are included in the
+            snapshot. Returns a job without waiting for completion. Only for mode
+            generate / cook. A scene that was never saved (no $HIP) is refused;
+            run save_scene first.
+        wait: If False, start the cook asynchronously in this session and return
+            immediately; poll with top_status. Applies only to cook / generate
+            with background=False.
+        remove_outputs: With mode=dirty, also delete the output files the work items wrote to disk.
     """
     if mode not in MODES:
-        raise ValueError(f"mode 는 {', '.join(MODES)} 중 하나입니다: {mode!r}")
+        raise ValueError(f"mode must be one of {', '.join(MODES)}: {mode!r}")
 
     if not path:
         raise ValueError(
-            "path(TOP 노드나 네트워크 경로)를 주세요. 예: cook_top(path='/obj/topnet1'). "
-            "background=True 로 띄운 잡을 멈추려면 base 의 cancel_job(job=...) 을 씁니다."
+            "Pass path (a TOP node or network path), e.g. cook_top(path='/obj/topnet1'). "
+            "To stop a job started with background=True, use cancel_job(job=...)."
         )
 
     node = _pdg.top_node(path)
     if node.isScheduler():
         raise ValueError(
-            f"{path} 는 스케줄러 노드입니다. 쿡할 TOP 노드나 TOP 네트워크 경로를 주세요. "
-            f"스케줄러 설정은 list_schedulers 로 봅니다."
+            f"{path} is a scheduler node. Pass the TOP node or TOP network to cook. "
+            f"Scheduler settings are shown by list_schedulers."
         )
 
     if mode == "dirty":
         if background:
-            raise ValueError("dirty 는 이 세션의 그래프를 지우는 것이라 background 로 할 수 없습니다.")
+            raise ValueError("dirty clears this session's graph, so it cannot run with background=True.")
         if _pdg.is_network(node):
             node.dirtyAllWorkItems(remove_outputs)
         else:
@@ -110,13 +115,13 @@ def cook_top(
 
     if mode == "cancel":
         if background:
-            raise ValueError("백그라운드 잡은 cook_top 으로 멈추지 않습니다. base 의 cancel_job(job=...) 을 쓰세요.")
+            raise ValueError("cook_top cannot stop background jobs. Use cancel_job(job=...).")
         was_cooking = _pdg.is_cooking(node)
         node.cancelCook()
         result = _result(node, mode, "session")
         result["was_cooking"] = was_cooking
         if not was_cooking:
-            result["note"] = "이 세션에서 도는 쿡이 없었습니다. background=True 로 띄운 잡이면 base 의 cancel_job(job=...) 을 쓰세요."
+            result["note"] = "No cook was running in this session. For a job started with background=True use cancel_job(job=...)."
         return result
 
     if background:
@@ -129,22 +134,23 @@ def cook_top(
             "log": record["log"],
             "scene": record["scene"],
             "note": (
-                "별도 hython 이 지금 세션의 사본을 쿡합니다. 이 세션의 TOP 그래프에는 결과가 "
-                "생기지 않습니다. base 의 job_status(job=...) 로 진행·요약을, 끝나면 "
-                "failed_work_items(job=...) 로 실패를 보세요. 멈추려면 cancel_job(job=...)."
+                "A separate hython is cooking a snapshot of this session; results will not "
+                "appear in this session's TOP graph. Follow progress and the summary with "
+                "job_status(job=...), then inspect failures with failed_work_items(job=...). "
+                "Stop it with cancel_job(job=...)."
             ),
         }
 
     if _pdg.is_cooking(node):
         raise ValueError(
-            f"{node.path()} 의 네트워크가 이미 쿡 중입니다. top_status 로 진행을 보거나 "
-            f"cook_top(mode='cancel') 로 멈춘 뒤 다시 거세요."
+            f"The network of {node.path()} is already cooking. Check progress with top_status, "
+            f"or stop it with cook_top(mode='cancel') and cook again."
         )
     generate_only = mode == "generate"
     if not wait:
         node.cookWorkItems(block=False, generate_only=generate_only)
         result = _result(node, mode, "session_async")
-        result["note"] = "이 세션에서 비동기로 쿡을 걸었습니다. top_status 로 cooking 이 False 가 될 때까지 폴링하세요."
+        result["note"] = "Cook started asynchronously in this session. Poll top_status until cooking is False."
         return result
     node.cookWorkItems(block=True, generate_only=generate_only)
     return _result(node, mode, "session_blocking")
@@ -152,17 +158,18 @@ def cook_top(
 
 @tool()
 def top_status(path: str) -> dict[str, Any]:
-    """이 세션 TOP 노드·네트워크의 워크아이템 상태 개수, 진행률, 스케줄러, 노드 에러를 준다.
+    """Report work-item counts per state, progress, scheduler and node errors for a TOP node or network in this session.
 
-    네트워크 경로를 주면 안의 TOP 노드마다 상태별 개수와 합계를 준다. 개수만으로는
-    왜 실패했는지 모른다 - `failed` 가 0 이 아니면 failed_work_items 로 넘어간다.
-    in-process 스크립트가 예외를 내면 워크아이템이 남지 않고 노드 에러로만 남으므로
-    `node_errors` 도 본다.
+    For a network path it returns per-state counts and totals for each TOP node
+    inside. Counts do not say why something failed: if `failed` is not 0, move on
+    to failed_work_items. An in-process script that raises leaves no work item and
+    only a node error, so also check `node_errors`.
 
-    cook_top(background=True) 로 띄운 잡은 다른 프로세스에서 돌아 이 세션 그래프에
-    결과가 없다. 그 진행률·로그 꼬리·끝난 뒤 요약은 base 의 job_status(job=...) 로 본다.
+    Jobs started with cook_top(background=True) run in another process and have no
+    results in this session's graph; follow their progress, log tail and final
+    summary with job_status(job=...).
 
     Args:
-        path: TOP 노드 또는 TOP 네트워크 경로. 예: /obj/topnet1.
+        path: TOP node or TOP network path, e.g. /obj/topnet1.
     """
     return _pdg.status(_pdg.top_node(path))

@@ -1,4 +1,4 @@
-"""머티리얼을 들여다보고 검증하는 툴.
+"""Inspect and validate materials (list_materials, material_info, validate_material).
 
 `validate_material` 이 이 팩의 핵심이다. 기존 구현은 셰이더를 만들고 잇기만
 하고 그것이 유효한지 모른다. 여기서는 Houdini 에 번들된 MaterialX 1.39.5 로
@@ -93,18 +93,19 @@ def _usd_materials(lop_path: str, limit: int) -> list[dict[str, Any]]:
 def list_materials(
     root: str = "/", lop: str = "", max_results: int = 100
 ) -> dict[str, Any]:
-    """씬의 머티리얼을 나열한다. 코멘트와 계열을 함께 준다.
+    """List the materials in the scene, with comment and kind.
 
-    VOP 머티리얼은 머티리얼 플래그로 찾는다. 노드 이름이나 위치로 추측하지
-    않으므로 /mat 밖에 있는 것도 빠지지 않는다.
+    VOP materials are found by their material flag, not by node name or location,
+    so those outside /mat are included.
 
-    lop 을 주면 그 LOP 노드의 **컴포지션이 끝난 스테이지**에서 UsdShade.Material
-    프림을 읽는다. 레퍼런스나 서브레이어로 들어온 머티리얼도 보인다.
+    If lop is given, reads UsdShade.Material prims from the composed stage of that
+    LOP node instead, which also shows materials brought in by references or sublayers.
 
     Args:
-        root: 어디부터 훑을지. 기본은 씬 전체. 예: /mat, /obj/castle
-        lop: LOP 노드 경로를 주면 USD 머티리얼을 대신 읽는다. 예: /stage/assign_wood
-        max_results: 돌려줄 최대 개수.
+        root: Where to start searching. Default is the whole scene. e.g. /mat, /obj/castle.
+        lop: LOP node path; if given, USD materials are read from it instead.
+            e.g. /stage/assign_wood.
+        max_results: Maximum number of results to return.
     """
     if lop:
         materials = _usd_materials(lop, min(max_results, MAX_MATERIALS))
@@ -129,7 +130,7 @@ def list_materials(
     if total > len(materials):
         result["total"] = total
         result["truncated"] = True
-        result["hint"] = "root 를 좁히거나 max_results 를 올리세요."
+        result["hint"] = "Narrow root or raise max_results."
     return result
 
 
@@ -198,15 +199,14 @@ def _assignment_users(material_path: str) -> list[dict[str, Any]]:
 
 @tool()
 def material_info(path: str) -> dict[str, Any]:
-    """머티리얼 하나를 전부 본다 — 셰이더, 연결, 텍스처, 이 머티리얼을 거는 노드.
+    """Show everything about one material: shaders, connections, textures and the nodes that assign it.
 
-    여러 번 왕복하지 않고 한 번에 판단할 수 있게 다 담는다. 연결은 포트 이름
-    (from_output/to_input)으로 준다. 그래프 모양만 가볍게 볼 때는 base 의
-    `network_graph(path)`, 셰이더 노드 하나의 입력 이름·타입은 base `node_info` 의
-    ports 를 쓴다.
+    Returns it all in one call. Connections use port names (from_output/to_input).
+    For a light look at the graph shape use base `network_graph(path)`; for the
+    input names and types of a single shader node use the ports of base `node_info`.
 
     Args:
-        path: 머티리얼 노드 경로. 예: /mat/wall_stone
+        path: Material node path, e.g. /mat/wall_stone.
     """
     material = require_material(path)
     outputs = []
@@ -279,9 +279,10 @@ def _materialx_check(material: hou.VopNode) -> dict[str, Any]:
             "exportable": False,
             "non_materialx_nodes": offenders,
             "reason": (
-                "MaterialX 가 아닌 노드가 섞여 있어 문서로 내보낼 수 없습니다. "
-                "Karma Material Builder(kma_material_properties)가 대표적입니다. "
-                "MaterialX 호환이 필요하면 kind='materialx' 로 머티리얼을 만드세요."
+                "Non-MaterialX nodes are mixed in, so it cannot be exported as a "
+                "document. The Karma Material Builder (kma_material_properties) is "
+                "the typical cause. For MaterialX compatibility, create the material "
+                "with kind='materialx'."
             ),
         }
 
@@ -293,8 +294,8 @@ def _materialx_check(material: hou.VopNode) -> dict[str, Any]:
             return {
                 "exportable": False,
                 "reason": (
-                    "MaterialX 문서를 만들지 못했습니다. 그래프에 MaterialX 가 아닌 "
-                    "노드가 있거나 출력이 연결되지 않았을 수 있습니다."
+                    "Could not create the MaterialX document. The graph may contain "
+                    "non-MaterialX nodes or have an unconnected output."
                 ),
             }
         doc = mx.createDocument()
@@ -311,18 +312,18 @@ def _materialx_check(material: hou.VopNode) -> dict[str, Any]:
 
 @tool()
 def validate_material(path: str) -> dict[str, Any]:
-    """머티리얼이 실제로 유효한지 검증한다. MaterialX 라이브러리가 판정한다.
+    """Validate that a material is actually valid; the MaterialX library decides.
 
-    확인하는 것:
+    Checks:
 
-    - 모든 출력(surface, displacement)에 셰이더가 물려 있는가
-    - MaterialX 문서로 내보낼 수 있는가. 없다면 어느 노드 때문인가
-    - MaterialX 가 문서를 유효하다고 하는가 (타입·정의 검사)
-    - 참조하는 텍스처 파일이 실제로 있는가
-    - 노드에 에러·경고가 있는가
+    - every output (surface, displacement) has a shader attached
+    - it can be exported as a MaterialX document, and if not, which nodes prevent it
+    - MaterialX considers the document valid (type and definition checks)
+    - referenced texture files exist
+    - nodes have no errors or warnings
 
     Args:
-        path: 머티리얼 노드 경로. 예: /mat/wall_stone
+        path: Material node path, e.g. /mat/wall_stone.
     """
     material = require_material(path)
 
@@ -348,16 +349,16 @@ def validate_material(path: str) -> dict[str, Any]:
     for entry in outputs:
         if not entry["connected"]:
             problems.append(
-                f"출력 {entry['output']} 에 셰이더가 물려 있지 않습니다."
+                f"Output {entry['output']} has no shader attached."
             )
     for entry in missing_textures:
         problems.append(
-            f"텍스처 파일이 없습니다: {entry['raw']} ({entry['node']}/{entry['parm']})"
+            f"Texture file not found: {entry['raw']} ({entry['node']}/{entry['parm']})"
         )
 
     check = _materialx_check(material)
     if check.get("exportable") and not check.get("materialx_valid", True):
-        problems.append(f"MaterialX 검증 실패: {check.get('materialx_message')}")
+        problems.append(f"MaterialX validation failed: {check.get('materialx_message')}")
 
     errors = list(material.errors())
     warnings = list(material.warnings())

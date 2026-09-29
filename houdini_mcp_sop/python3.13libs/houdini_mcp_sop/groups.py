@@ -1,4 +1,4 @@
-"""그룹을 만드는 툴.
+"""Tools that create groups.
 
 그룹은 만들고 나서 **몇 개가 걸렸는지**가 전부다. 0개가 걸린 그룹은 뒤 공정을
 조용히 망가뜨린다. 그래서 create_group 은 반드시 멤버 수를 돌려준다.
@@ -49,44 +49,48 @@ def create_group(
     name: str | None = None,
     display: bool = False,
 ) -> dict[str, Any]:
-    """그룹을 만들고 **실제로 몇 개가 걸렸는지** 돌려준다(GroupCreate SOP).
+    """Create a group and return **how many elements it actually selected** (GroupCreate SOP).
 
-    세 가지 방식을 조합할 수 있다.
+    Three methods can be combined:
 
-    - pattern: 번호 범위나 표현식. 예: "0-5", "@Cd.r>0.5"
-    - bounding_box: 박스 안에 든 것만. (cx,cy,cz,sx,sy,sz) 6개.
-    - normal_direction: 이 방향을 normal_angle 안쪽으로 향하는 면만.
-      위를 보는 면을 고를 때 (0,1,0) 에 각도 45 같은 식으로 쓴다.
+    - pattern: number range or expression, e.g. "0-5", "@Cd.r>0.5"
+    - bounding_box: only elements inside the box, 6 values (cx,cy,cz,sx,sy,sz).
+    - normal_direction: only faces pointing within normal_angle of this direction.
+      To pick upward-facing faces use (0,1,0) with angle 45.
+
+    A group that selects nothing silently breaks later steps; `notes` warns if the
+    count is 0.
 
     Args:
-        path: 입력 SOP 경로.
-        comment: 이 그룹이 무엇을 위한 것인지. 필수. 영어로.
-            예: "Top faces of wall, for merlon placement"
-        group_name: 만들 그룹 이름. 역할이 드러나게, 영어로. 예: wall_top_faces
+        path: Input SOP path.
+        comment: Required. What this group is for, in English.
+            E.g. "Top faces of wall, for merlon placement"
+        group_name: Name of the group to create; show its role, in English,
+            e.g. wall_top_faces
         group_type: point / prim / edge / vertex.
-        pattern: 번호 범위나 표현식. 비우고 bounding_box 나 normal_direction 만
-            쓸 수도 있다. 에지는 "p0-1 p1-2" 처럼 점 쌍으로(mesh_report 의
-            samples 를 그대로 넣을 수 있다).
-        bounding_box: (중심x, 중심y, 중심z, 크기x, 크기y, 크기z) 6개.
-        normal_direction: 기준 방향 (x,y,z).
-        normal_angle: normal_direction 에서 몇 도까지 받아줄지.
-        keep_by_normals: normal_direction 을 쓸지. normal_direction 을 주면
-            자동으로 켜진다.
-        name: 노드 이름. 역할이 드러나게. 예: group_wall_top
-        display: True 면 표시·렌더 플래그를 새 노드로 옮긴다. 기본 False - 지금 보이는
-            노드를 바꾸지 않는다(합치는 노드의 플래그가 새 노드로 넘어가지 않게).
+        pattern: Number range or expression. May be empty when only bounding_box
+            or normal_direction is used. For edges use point pairs like
+            "p0-1 p1-2" (the samples from mesh_report can be passed as-is).
+        bounding_box: 6 values (center x,y,z then size x,y,z).
+        normal_direction: Reference direction (x,y,z).
+        normal_angle: Maximum angle in degrees from normal_direction to accept.
+        keep_by_normals: Whether to use normal_direction. Turned on automatically
+            when normal_direction is given.
+        name: Node name that shows its role, e.g. group_wall_top
+        display: If True, move the display/render flags to the new node. Default False
+            leaves the currently displayed node alone.
     """
     if group_type not in _GROUP_LISTS:
         raise ValueError(
-            f"group_type {group_type!r} 는 모릅니다. "
-            f"쓸 수 있는 값: {', '.join(_GROUP_LISTS)}"
+            f"Unknown group_type {group_type!r}. "
+            f"Valid values: {', '.join(_GROUP_LISTS)}"
         )
     if not group_name or not group_name.strip():
-        raise ValueError("group_name 이 비어 있습니다. 역할이 드러나는 이름을 주세요.")
+        raise ValueError("group_name is empty. Give a name that shows the group's role.")
     if bounding_box is not None and len(bounding_box) != 6:
         raise ValueError(
-            f"bounding_box 는 값 6개(중심 x,y,z + 크기 x,y,z)가 필요합니다. "
-            f"받은 것: {list(bounding_box)}"
+            f"bounding_box needs 6 values (center x,y,z + size x,y,z); "
+            f"got {list(bounding_box)}"
         )
     direction = vec3(normal_direction, (0.0, 1.0, 0.0))
 
@@ -120,9 +124,9 @@ def create_group(
     }
     if not counts.get(group_name, 0):
         result.setdefault("notes", []).append(
-            f"그룹 {group_name!r} 에 아무것도 걸리지 않았습니다. pattern/bounding_box/"
-            f"normal_direction 을 넓혀 보세요. list_attributes 로 표현식에 쓴 "
-            f"어트리뷰트가 실제로 있는지도 확인하세요."
+            f"Group {group_name!r} selected nothing. Widen pattern/bounding_box/"
+            f"normal_direction. Also check with list_attributes that the attributes "
+            f"used in the expression really exist."
         )
     return result
 

@@ -1,4 +1,4 @@
-"""렌더 결과 이미지를 실제로 읽는 헬퍼. OpenImageIO 를 쓴다. 툴은 없다.
+"""Helpers that actually read render result images with OpenImageIO. No tools.
 
 이 팩의 존재 이유가 이 파일이다. 렌더를 걸고 "끝났습니다" 로 돌려주면
 새까만 프레임이 나와도 아무도 모른다. 여기서 픽셀을 읽어 채널별 통계를 내고,
@@ -49,13 +49,13 @@ def open_buf(path: Path, subimage: int = 0) -> oiio.ImageBuf:
     buf = oiio.ImageBuf(str(path), int(subimage), 0)
     if not buf.initialized:
         raise ValueError(
-            f"이미지를 열지 못했습니다: {path} - {buf.geterror() or '원인 불명'}. "
-            f"렌더가 끝나기 전이거나 지원하지 않는 포맷일 수 있습니다."
+            f"Could not open image: {path} - {buf.geterror() or 'unknown cause'}. "
+            f"The render may not have finished, or the format may be unsupported."
         )
     # ImageBuf 는 게으르게 읽는다. 통계를 내려면 픽셀이 실제로 있어야 한다.
     if not buf.read():
         raise ValueError(
-            f"이미지 픽셀을 읽지 못했습니다: {path} - {buf.geterror() or '원인 불명'}"
+            f"Could not read image pixels: {path} - {buf.geterror() or 'unknown cause'}"
         )
     return buf
 
@@ -113,7 +113,7 @@ def channel_stats(buf: oiio.ImageBuf) -> list[dict[str, Any]]:
     stats = oiio.ImageBufAlgo.computePixelStats(buf)
     if stats is None:
         raise RuntimeError(
-            f"픽셀 통계를 내지 못했습니다: {buf.geterror() or '원인 불명'}"
+            f"Could not compute pixel statistics: {buf.geterror() or 'unknown cause'}"
         )
     names = list(spec.channelnames)
     out = []
@@ -140,53 +140,53 @@ def diagnose(buf: oiio.ImageBuf, stats: list[dict[str, Any]]) -> list[str]:
     if any(s["nan"] for s in stats):
         worst = max(stats, key=lambda s: s["nan"])
         notes.append(
-            f"NaN 이 있습니다 ({worst['channel']} 채널에 {worst['nan']}개). "
-            f"셰이더나 지오메트리에 0 나누기가 있을 수 있습니다."
+            f"Contains NaN ({worst['nan']} in channel {worst['channel']}). "
+            f"There may be a divide by zero in a shader or in the geometry."
         )
     if any(s["inf"] for s in stats):
         worst = max(stats, key=lambda s: s["inf"])
         notes.append(
-            f"무한대 값이 있습니다 ({worst['channel']} 채널에 {worst['inf']}개). "
-            f"라이트 세기나 이미시브가 과한지 보세요."
+            f"Contains infinite values ({worst['inf']} in channel {worst['channel']}). "
+            f"Check whether light intensity or emission is excessive."
         )
 
     if color and all(abs(s["max"]) < BLACK_EPS for s in color):
         notes.append(
-            "색 채널이 전부 0 입니다 - 완전히 새까만 이미지입니다. 라이트가 "
-            "없거나, 카메라가 지오메트리를 안 보고 있거나, 렌더가 중간에 "
-            "끊겼을 수 있습니다. validate_render 로 확인하세요."
+            "All colour channels are 0 - a completely black image. There may be no "
+            "lights, the camera may not be looking at the geometry, or the render "
+            "may have been cut off. Check with validate_render."
         )
     elif color and all(s["avg"] < DARK_EPS for s in color):
         notes.append(
-            f"거의 검습니다 (색 평균 {max(s['avg'] for s in color):.6f}). "
-            f"노출이나 라이트 세기를 올려 보세요."
+            f"Nearly black (colour mean {max(s['avg'] for s in color):.6f}). "
+            f"Try raising exposure or light intensity."
         )
 
     if alpha_index is not None and 0 <= alpha_index < len(stats):
         alpha = stats[alpha_index]
         if alpha["max"] < BLACK_EPS:
             notes.append(
-                "알파가 전부 0 입니다 - 카메라에 아무것도 안 잡혔다는 뜻입니다. "
-                "카메라 위치와 지오메트리의 purpose 를 확인하세요."
+                "Alpha is all 0 - the camera saw nothing. Check the camera "
+                "position and the purpose of the geometry."
             )
         elif alpha["min"] > 1.0 - BLACK_EPS and alpha["avg"] > 1.0 - BLACK_EPS:
-            notes.append("알파가 전부 1 입니다 - 화면 전체가 무언가로 덮여 있습니다.")
+            notes.append("Alpha is all 1 - the whole frame is covered by something.")
 
     constant = oiio.ImageBufAlgo.isConstantColor(buf)
     if constant is not None:
         notes.append(
-            f"이미지 전체가 한 가지 색입니다: "
+            f"The whole image is a single colour: "
             f"{[round(float(c), 6) for c in constant][:MAX_CHANNELS]}"
         )
 
     if color and max(s["max"] for s in color) > 1e4:
         notes.append(
-            f"값이 매우 큽니다 (최대 {max(s['max'] for s in color):.1f}). "
-            f"파이어플라이나 과한 이미시브일 수 있습니다."
+            f"Very large values (max {max(s['max'] for s in color):.1f}). "
+            f"Could be fireflies or excessive emission."
         )
 
     if not notes:
-        notes.append("특이사항 없습니다 - 값이 정상 범위에 있습니다.")
+        notes.append("Nothing unusual - values are in the normal range.")
     return notes
 
 
@@ -232,37 +232,37 @@ def usage_warnings(report: dict[str, Any], usage: str) -> list[str]:
     if usage == "normal":
         if channels < 3:
             warnings.append(
-                f"노멀맵인데 채널이 {channels} 개입니다. XYZ 를 담으려면 3채널이어야 "
-                f"합니다. 채널이 하나라면 노멀맵이 아니라 범프맵일 수 있습니다."
+                f"Normal map has {channels} channel(s); it needs 3 to hold XYZ. "
+                f"A single channel may be a bump map rather than a normal map."
             )
         if low_bits:
             warnings.append(
-                f"노멀맵이 {fmt} 입니다. 8비트 노멀맵은 밴딩이 생깁니다. "
-                f"16비트 이상(exr, 16bit png)을 쓰세요."
+                f"Normal map is {fmt}. 8-bit normal maps show banding. "
+                f"Use 16-bit or higher (exr, 16-bit png)."
             )
         if srgb_like:
             warnings.append(
-                f"노멀맵의 컬러스페이스가 {declared!r} 입니다. 노멀은 색이 아니므로 "
-                f"Raw 또는 linear 로 읽어야 합니다."
+                f"Normal map colour space is {declared!r}. Normals are not colour, "
+                f"so read them as Raw or linear."
             )
     elif usage == "scalar":
         if srgb_like:
             warnings.append(
-                f"러프니스·메탈니스 같은 스칼라 맵의 컬러스페이스가 {declared!r} 입니다. "
-                f"감마가 먹어 값이 틀어집니다. Raw 로 읽으세요."
+                f"Scalar map (roughness, metalness, etc.) colour space is {declared!r}. "
+                f"Gamma would distort the values. Read it as Raw."
             )
         if channels > 1:
             warnings.append(
-                f"스칼라 입력인데 채널이 {channels} 개입니다. 첫 채널만 쓰이거나 "
-                f"평균이 쓰입니다. 의도한 채널이 맞는지 확인하세요."
+                f"Scalar input but the image has {channels} channels. Only the first "
+                f"channel or an average is used. Check it is the channel you intend."
             )
     elif usage == "color":
         if channels < 3:
-            warnings.append(f"컬러 입력인데 채널이 {channels} 개입니다.")
+            warnings.append(f"Colour input but the image has {channels} channel(s).")
         if low_bits and declared and not srgb_like:
             warnings.append(
-                f"8비트 컬러 텍스처의 컬러스페이스가 {declared!r} 입니다. 8비트 컬러는 "
-                f"보통 sRGB 로 인코딩돼 있습니다."
+                f"8-bit colour texture colour space is {declared!r}. 8-bit colour is "
+                f"usually sRGB-encoded."
             )
     return warnings
 
@@ -296,7 +296,7 @@ def thumbnail_png(
     roi = oiio.ROI(0, int(width), 0, int(height), 0, 1, 0, spec.nchannels)
     small = oiio.ImageBufAlgo.resize(buf, roi=roi)
     if small is None or not small.initialized:
-        raise RuntimeError(f"썸네일을 만들지 못했습니다: {buf.geterror() or path}")
+        raise RuntimeError(f"Could not create the thumbnail: {buf.geterror() or path}")
 
     if exposure:
         scaled = oiio.ImageBufAlgo.mul(small, float(2.0**exposure))
@@ -315,7 +315,7 @@ def thumbnail_png(
         out = Path(tmp) / "preview.png"
         if not small.write(str(out), "uint8"):
             raise RuntimeError(
-                f"썸네일을 저장하지 못했습니다: {small.geterror() or '원인 불명'}"
+                f"Could not save the thumbnail: {small.geterror() or 'unknown cause'}"
             )
         return out.read_bytes()
 
@@ -327,14 +327,14 @@ def compare(a: Path, b: Path, fail_threshold: float, warn_threshold: float) -> d
     spec_a, spec_b = buf_a.spec(), buf_b.spec()
     if (spec_a.width, spec_a.height) != (spec_b.width, spec_b.height):
         raise ValueError(
-            f"해상도가 다릅니다: {spec_a.width}x{spec_a.height} vs "
-            f"{spec_b.width}x{spec_b.height}. 같은 해상도로 다시 렌더하거나 "
-            f"image_info 로 각각을 확인하세요."
+            f"Resolutions differ: {spec_a.width}x{spec_a.height} vs "
+            f"{spec_b.width}x{spec_b.height}. Re-render at the same resolution or "
+            f"inspect each with image_info."
         )
     if spec_a.nchannels != spec_b.nchannels:
         raise ValueError(
-            f"채널 수가 다릅니다: {spec_a.nchannels}({list(spec_a.channelnames)}) vs "
-            f"{spec_b.nchannels}({list(spec_b.channelnames)})."
+            f"Channel counts differ: {spec_a.nchannels} ({list(spec_a.channelnames)}) vs "
+            f"{spec_b.nchannels} ({list(spec_b.channelnames)})."
         )
 
     result = oiio.ImageBufAlgo.compare(

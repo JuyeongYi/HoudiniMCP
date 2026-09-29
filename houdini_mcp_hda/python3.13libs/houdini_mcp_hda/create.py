@@ -1,4 +1,4 @@
-"""서브넷을 디지털 에셋으로 굽고, 정의를 다른 파일로 옮긴다.
+"""Bake subnets into digital assets and copy definitions to other files.
 
 기존 구현들은 `createDigitalAsset` 을 부르고 `{"path": ...}` 만 돌려줬다.
 여기서는 **구운 결과를 확인해서** 돌려준다 — 어떤 타입 이름으로 등록됐는지,
@@ -46,43 +46,44 @@ def create_hda(
     min_inputs: int = 0,
     max_inputs: int = 0,
 ) -> dict[str, Any]:
-    """서브넷을 디지털 에셋(HDA)으로 굽는다.
+    """Bake a subnet into a digital asset (HDA).
 
-    서브넷 안의 노드들이 에셋의 내용물이 되고, 서브넷 노드 자체는 새 타입의
-    인스턴스로 바뀐다(경로는 그대로다). .hda 파일이 만들어지고 이 세션에
-    설치된다.
+    The nodes inside the subnet become the asset contents and the subnet node
+    itself becomes an instance of the new type (same path). The .hda file is
+    created and installed in this session.
 
-    굽기 전에 서브넷 안을 정리해 둔다 — SOP 이면 마지막에 `output` 노드를 두고,
-    바깥으로 내보낼 파라미터는 구운 뒤 `promote_parm` 으로 올린다.
-
-    이름은 역할이 드러나게 짓는다. `subnet1` 이 아니라 `brick_maker`,
-    `merlon_array` 처럼. namespace 를 주면 다른 스튜디오의 같은 이름과 부딪히지
-    않는다.
+    Tidy the subnet first: for SOPs end with an `output` node; promote outward
+    parameters after baking with `promote_parm`. Name the asset for its role
+    (`brick_maker`, `merlon_array`, not `subnet1`); a namespace avoids clashes
+    with same-named assets from other studios.
 
     Args:
-        path: 구울 서브넷 노드 경로. 예: /obj/castle/wall_builder
-        name: 노드 타입의 핵심 이름. `::` 를 넣지 않는다. 예: brick_maker
-        hda_file: 저장할 .hda 파일 경로. 없으면 만든다.
-        comment: 이 에셋이 무엇을 하는지. 영어로. 노드와 정의 양쪽에 달린다.
-        namespace: 타입 이름의 네임스페이스. 예: krafton
-        version: 타입 이름의 버전. 예: "1.0"
-        label: Tab 메뉴에 뜨는 이름. 영어로. 생략하면 Houdini 가 정한다.
-        icon: 아이콘 이름. 예: SOP_box
-        min_inputs: 최소 입력 개수.
-        max_inputs: 최대 입력 개수. 0 이면 입력이 없다.
+        path: Subnet node to bake. E.g. /obj/castle/wall_builder
+        name: Core type name, without `::`. E.g. brick_maker
+        hda_file: .hda file to write; created if missing.
+        comment: What the asset does, in English. Set on both node and definition.
+        namespace: Type name namespace. E.g. krafton
+        version: Type name version. E.g. "1.0"
+        label: Tab menu label, in English. Houdini picks one if omitted.
+        icon: Icon name. E.g. SOP_box
+        min_inputs: Minimum number of inputs.
+        max_inputs: Maximum number of inputs; 0 means no inputs.
+
+    Returns:
+        The baked node path, definition summary, inputs, interface and next step.
     """
     require_comment(comment)
     node = hou.node(path)
     if node is None:
         raise ValueError(
-            f"그런 노드가 없습니다: {path}. "
-            f"list_children 으로 부모 네트워크 안을 먼저 확인하세요."
+            f"No such node: {path}. "
+            f"Check the parent network with list_children first."
         )
     if not node.canCreateDigitalAsset():
         raise ValueError(
-            f"{path} ({node.type().name()}) 는 디지털 에셋으로 구울 수 없습니다. "
-            f"서브넷을 주세요. create_node 로 subnet 을 만들고 안에 노드를 넣은 "
-            f"뒤 다시 부르세요."
+            f"{path} ({node.type().name()}) cannot be baked into a digital asset. "
+            f"Pass a subnet: create one with create_node, put the nodes inside, "
+            f"then call again."
         )
 
     type_name = compose_type_name(name, namespace, version)
@@ -101,8 +102,8 @@ def create_hda(
         )
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{path} 를 {type_name!r} 로 굽지 못했습니다: {exc} "
-            f"같은 이름의 타입이 이미 있으면 version 을 올리거나 namespace 를 주세요."
+            f"Could not bake {path} as {type_name!r}: {exc} "
+            f"If a type with that name already exists, raise version or pass a namespace."
         ) from exc
 
     definition = asset.type().definition()
@@ -130,8 +131,8 @@ def create_hda(
         "interface": describe_group(group),
         "interface_parm_count": interface_parm_count(group),
         "next": (
-            "promote_parm 으로 내부 파라미터를 올리고 validate_hda 로 인스턴스를 "
-            "놓아 확인하세요."
+            "Promote inner parameters with promote_parm, then place an instance "
+            "with validate_hda to check it."
         ),
     }
 
@@ -147,23 +148,24 @@ def save_as_hda(
     label: str | None = None,
     install: bool = True,
 ) -> dict[str, Any]:
-    """이미 있는 HDA 정의를 다른 .hda 파일로 복사한다. 이름도 바꿀 수 있다.
+    """Copy an existing HDA definition to another .hda file, optionally renaming it.
 
-    버전을 올릴 때 쓴다 — `version="2.0"` 으로 복사하면 1.0 인스턴스는 그대로
-    두고 2.0 을 새로 만든다. 라이브러리를 배포용으로 한 파일에 모을 때도 쓴다
-    (같은 hda_file 로 여러 번 부르면 한 파일에 쌓인다).
-
-    원본 파일은 건드리지 않는다.
+    Use it to bump a version: copying with `version="2.0"` creates 2.0 and leaves
+    1.0 instances alone. Also collects several assets into one distributable
+    file (repeat calls with the same hda_file). The source file is untouched.
 
     Args:
-        target: 원본. HDA 인스턴스의 노드 경로거나 노드 타입 이름
+        target: Source: an HDA instance node path or a node type name
             (Sop/ns::brick_maker::1.0).
-        hda_file: 복사해 넣을 .hda 파일 경로. 없으면 만든다.
-        name: 새 핵심 이름. 생략하면 원본 이름 그대로.
-        namespace: 새 네임스페이스. 생략하면 원본 그대로.
-        version: 새 버전. 생략하면 원본 그대로.
-        label: Tab 메뉴 이름. 영어로.
-        install: True 면 복사한 뒤 그 파일을 이 세션에 설치한다.
+        hda_file: .hda file to copy into; created if missing.
+        name: New core name; keeps the source name if omitted.
+        namespace: New namespace; keeps the source one if omitted.
+        version: New version; keeps the source one if omitted.
+        label: Tab menu label, in English.
+        install: If True, install the copied file into this session.
+
+    Returns:
+        Source summary, destination file, new type name and the definitions now in the file.
     """
     definition = require_definition(target)
     source_file = definition.libraryFilePath()
@@ -187,8 +189,8 @@ def save_as_hda(
     )
     if new_name == definition.nodeTypeName() and same_file:
         raise ValueError(
-            f"원본과 같은 파일에 같은 이름으로 복사하려 합니다: {dest}. "
-            f"name / namespace / version 중 하나를 바꾸거나 다른 파일을 주세요."
+            f"Copying onto the same name in the source file: {dest}. "
+            f"Change name / namespace / version, or pass a different file."
         )
 
     try:
@@ -199,8 +201,8 @@ def save_as_hda(
         )
     except hou.OperationFailed as exc:
         raise ValueError(
-            f"{dest} 로 복사하지 못했습니다: {exc} "
-            f"디렉토리가 쓰기 가능한지 확인하세요."
+            f"Could not copy to {dest}: {exc} "
+            f"Check that the directory is writable."
         ) from exc
 
     if install:

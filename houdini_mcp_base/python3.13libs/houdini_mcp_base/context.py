@@ -1,4 +1,4 @@
-"""노드 트리와 의존 관계를 한 번에 읽어 컨텍스트로 만드는 툴들.
+"""Read node dependencies: what a node uses and what uses it, including indirect references.
 
 직접 연결(wire)만으로는 Houdini 씬의 의존 관계를 다 알 수 없다. 실측해 보면 이렇다.
 
@@ -188,19 +188,19 @@ Direction = Literal["uses", "used_by", "both"]
 def node_references(
     path: str, direction: Direction = "uses", root: str = "/", depth: int = 6
 ) -> dict[str, Any]:
-    """노드의 의존 관계를 본다 - 무엇을 쓰는지(uses), 누가 이것을 쓰는지(used_by).
+    """Show a node's dependencies: what it uses (uses) and what uses it (used_by).
 
-    직접 연결뿐 아니라 Object Merge 같은 노드 참조 파라미터와 파라미터 식까지
-    포함한다. 노드가 왜 그 결과를 내는지, 지우면 무엇이 깨지는지 추적할 때 쓴다.
+    Covers direct wires plus node-reference parameters (e.g. Object Merge) and parameter
+    expressions. Use it to trace why a node gives its result and what breaks if it is deleted.
 
-    used_by 는 Houdini 에 역방향 API 가 없어 root 아래를 훑는다. 넓게 잡으면 느리므로
-    필요하면 root 를 좁힌다.
+    Houdini has no reverse-reference API, so used_by scans everything under root. A wide
+    scope is slow; narrow root if needed.
 
     Args:
-        path: 노드 경로.
-        direction: uses(이 노드가 참조하는 것) / used_by(이 노드를 참조하는 것) / both.
-        root: used_by 를 찾을 때 훑을 범위. 기본은 씬 전체.
-        depth: used_by 를 찾을 때 몇 단계까지 들어갈지.
+        path: Node path.
+        direction: uses (what this node references) / used_by (what references this node) / both.
+        root: Scope to scan when looking for used_by. Default: the whole scene.
+        depth: How many levels to descend when looking for used_by.
     """
     node = _require(path)
     result: dict[str, Any] = {
@@ -232,5 +232,5 @@ def node_references(
         result["referenced_by_count"] = len(found)
         result["scanned"] = scanned
         if scanned >= MAX_SCAN:
-            result["truncated"] = f"{MAX_SCAN}개 노드까지만 훑었습니다. root 를 좁혀 다시 부르세요."
+            result["truncated"] = f"Only the first {MAX_SCAN} nodes were scanned. Narrow root and call again."
     return result

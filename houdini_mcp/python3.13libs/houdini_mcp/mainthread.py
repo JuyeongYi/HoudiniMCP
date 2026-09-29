@@ -86,8 +86,9 @@ def run_in_main_thread(
 
     if not done.wait(timeout):
         raise MainThreadTimeout(
-            f"메인 스레드가 {timeout}초 안에 {getattr(fn, '__name__', fn)!r} 을 "
-            f"실행하지 못했습니다. Houdini 가 다른 작업에 붙들려 있을 수 있습니다."
+            f"Houdini's main thread did not run {getattr(fn, '__name__', fn)!r} within "
+            f"{timeout} s; it may be busy with another task. Wait and retry, or run "
+            f"long cooks and renders in the background."
         )
 
     if "error" in result:

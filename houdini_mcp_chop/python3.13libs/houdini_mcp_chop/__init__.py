@@ -1,4 +1,4 @@
-"""CHOP 전문 툴 팩 — 채널을 값이 아니라 **분석 결과**로 다룬다.
+"""CHOP channel analysis, filtering, transfer (CHOP <-> parameters) and channel/audio files. Channels come back as analysis results (stats, spikes, loops), not raw sample lists. KineFX animation is in the rig package.
 
 KineFX 애니메이션(FBX 캐릭터 임포트·MotionClip·리타깃·캐릭터 FBX 내보내기)은
 이 팩의 몫이 아니다 — `houdini_mcp_rig` 가 스켈레톤·MotionClip·APEX 그래프와

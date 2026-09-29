@@ -1,4 +1,4 @@
-"""DOP 의 RBD 전문 팩 - 조각과 강체 시뮬을 진단한다.
+"""RBD specialist tools: inspect fracture pieces before a sim and read RBD simulations frame by frame. Targets Bullet RBD Solver DOPs inside a dopnet only.
 
     diagnose      rbd_piece_stats(시뮬 전 조각 점검), rbd_sim_report(프레임별 시뮬 읽기)
     constraints   rbd_constraint_stats(제약 종류·강도·조각별 연결 수)
