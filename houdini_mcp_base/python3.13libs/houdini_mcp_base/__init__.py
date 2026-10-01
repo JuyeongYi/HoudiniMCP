@@ -4,6 +4,7 @@
 
     info       씬·노드·그래프 조회 - 포트, 직접 연결과 간접 참조까지 한 그래프로
     edit       네트워크 종류를 가리지 않는 노드 생성·조작·연결·플래그·락
+    build      노드 여럿을 파라미터·연결까지 한 번에 원자적으로 만든다
     parms      파라미터 조회 - 이름·라벨 검색, 인스턴스 메뉴, 램프 값
     parmedit   파라미터 자체를 고친다 - 스페어, 링크, 잠금, 되돌리기, 버튼, 램프
     presets    노드 파라미터 프리셋 찾기·적용
@@ -18,6 +19,7 @@
     jobs       백그라운드 작업 상태·취소 - 어느 팩이 띄웠든 잡 파일로 본다
     viewport   뷰포트 캡처·시점·표시 옵션 - 만든 결과를 눈으로 확인한다
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
+    volumes    볼륨 필드를 위치로 읽고, 두 필드를 견준다 - SOP 볼륨·VDB 와 COP 레이어
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
     nodetypes  노드 타입 카탈로그와 도움말 - 무엇을 만들 수 있는지 먼저 본다
     scene      씬 파일 저장·열기, 프레임 범위
@@ -25,6 +27,7 @@
     takes      테이크 - 파라미터 변형을 갈라 두고 오간다
     diagnose   에러·경고 조회와 쿡, 안 쓰는 노드 정리
     anim       파라미터 식과 키프레임
+    history    Undo / Redo 와 쿡 업데이트 모드
     execute    툴로 안 되는 일을 하는 탈출구. 마지막 수단이다
 
 툴이 없는 모듈은 TOOL_MODULES 에 넣지 않는다.
@@ -47,6 +50,7 @@
 TOOL_MODULES = (
     "info",
     "edit",
+    "build",
     "parms",
     "parmedit",
     "presets",
@@ -56,6 +60,7 @@ TOOL_MODULES = (
     "analyze",
     "geometry",
     "geostats",
+    "volumes",
     "cache",
     "rop",
     "jobs",
@@ -68,5 +73,6 @@ TOOL_MODULES = (
     "takes",
     "diagnose",
     "anim",
+    "history",
     "execute",
 )

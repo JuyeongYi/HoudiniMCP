@@ -596,6 +596,158 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
                        start=1, end=3)
         out["compare_videos"] = compared["layout"] if compared else None
 
+    # --- create_network: 여럿을 한 번에, 전부 아니면 전무 ------------------
+    net = run("create_node", parent="/obj", node_type="geo", comment="create_network container",
+              name="net_regression")
+    npath = net["path"]
+    spec = [
+        {"type": "merge", "name": "merge_parts", "comment": "Join both parts",
+         "inputs": ["part_a", "part_b"], "display": True},
+        {"type": "box", "name": "part_a", "comment": "First part", "parms": {"size": [1, 2, 1]}},
+        {"type": "sphere", "name": "part_b", "comment": "Second part", "parms": {"type": "poly"}},
+    ]
+    dry = run("create_network", parent=npath, nodes=spec, dry_run=True)
+    out["network_dry_run"] = {"dry_run": dry.get("dry_run"), "left": len(hou.node(npath).children())} if dry else None
+    built = run("create_network", parent=npath, nodes=spec, report=True)
+    merged = hou.node(npath + "/merge_parts")
+    out["network_built"] = {
+        "children": sorted(c.name() for c in hou.node(npath).children()),
+        "inputs": [n.name() for n in merged.inputs()] if merged else None,
+        "display": merged.isDisplayFlagSet() if merged else None,
+        "comment": merged.comment() if merged else None,
+        "report_paths": [r["path"] for r in built.get("report", [])],
+        "report_points": built["report"][0]["after"]["points"] if built.get("report") else None,
+    } if built else None
+    before = len(hou.node(npath).children())
+    expect_error("network_bad_parm", "create_network", parent=npath, nodes=[
+        {"type": "box", "name": "ok_box", "comment": "Fine"},
+        {"type": "box", "name": "bad_box", "comment": "Typo in parm", "parms": {"sizzex": 2}},
+    ])
+    expect_error("network_bad_input", "create_network", parent=npath, nodes=[
+        {"type": "xform", "name": "move_it", "comment": "Dangling input", "inputs": ["nowhere"]},
+    ])
+    expect_error("network_no_comment", "create_network", parent=npath, nodes=[
+        {"type": "box", "name": "silent_box"},
+    ])
+    expect_error("network_name_taken", "create_network", parent=npath, nodes=[
+        {"type": "box", "name": "part_a", "comment": "Clash"},
+    ])
+    out["network_failures_left_nodes"] = len(hou.node(npath).children()) - before
+
+    # --- undo / redo -------------------------------------------------------
+    run("create_node", parent=npath, node_type="null", comment="Undo probe", name="undo_probe")
+    history = run("undo", steps=0)
+    out["undo_top_label"] = history["next_undo"][0] if history and history["next_undo"] else None
+    undone = run("undo")
+    out["undo"] = {"undone": undone["undone"], "gone": hou.node(npath + "/undo_probe") is None} if undone else None
+    redone = run("redo")
+    out["redo"] = {"redone": redone["redone"], "back": hou.node(npath + "/undo_probe") is not None} if redone else None
+    hou.node(npath).createNode("null", "by_hand")  # 사용자가 손으로 한 일 - 접두사가 없다
+    guarded = run("undo")
+    out["undo_guard"] = {
+        "undone": guarded["undone"], "note": guarded.get("note", ""),
+        "kept": hou.node(npath + "/by_hand") is not None,
+    } if guarded else None
+
+    # --- 업데이트 모드 -----------------------------------------------------
+    manual = run("set_update_mode", mode="manual")
+    restored = run("set_update_mode", mode="auto")
+    out["update_mode"] = {
+        "manual": manual["mode"] if manual else None,
+        "restored": restored["mode"] if restored else None,
+        "read": (run("set_update_mode") or {}).get("mode"),
+    }
+
+    # --- 콜백 --------------------------------------------------------------
+    cb = hou.node(npath).createNode("null", "callback_probe")
+    group = cb.parmTemplateGroup()
+    group.append(hou.FloatParmTemplate(
+        "gain", "Gain", 1,
+        script_callback="hou.pwd().setUserData('seen', str(kwargs['parm'].eval()))",
+        script_callback_language=hou.scriptLanguage.Python))
+    cb.setParmTemplateGroup(group)
+    run("set_parms", path=cb.path(), parms={"gain": 2.0})
+    silent = cb.userData("seen")
+    fired = run("set_parms", path=cb.path(), parms={"gain": 3.0}, run_callbacks=True)
+    out["callbacks"] = {"without": silent, "with": cb.userData("seen"),
+                        "listed": fired.get("callbacks") if fired else None}
+
+    # --- attrib_stats: 분위수, 노드 x 프레임 표 ------------------------------
+    pct = run("attrib_stats", path=npath + "/part_a", name="P", percentiles=[1, 50, 99.9])
+    out["percentile_keys"] = sorted(pct["magnitude"]["quantiles"]) if pct else None
+    table = run("attrib_stats", path=npath + "/part_a", name="P",
+                paths=[npath + "/part_b", npath + "/undo_probe"], frames=[1, 2])
+    out["stats_table"] = {
+        "rows": len(table["rows"]),
+        "errors": sum(1 for r in table["rows"] if "error" in r),
+        "has_p50": "p50" in table["rows"][0],
+    } if table else None
+
+    # --- 볼륨 --------------------------------------------------------------
+    vol = run("create_network", parent=npath, nodes=[
+        {"type": "isooffset", "name": "fog_density", "comment": "Fog volume of part_a",
+         "inputs": ["part_a"]},
+        {"type": "name", "name": "name_density", "comment": "Name the fog field",
+         "inputs": ["fog_density"], "parms": {"name1": "density"}},
+        {"type": "vdbfrompolygons", "name": "sdf_surface", "comment": "SDF of part_a",
+         "inputs": ["part_a"]},
+        {"type": "merge", "name": "fields", "comment": "Both fields on one node",
+         "inputs": ["name_density", "sdf_surface"]},
+    ])
+    fields_path = npath + "/fields"
+    sampled = run("sample_volume", path=fields_path, positions=[[0, 0, 0], [5, 5, 5]])
+    out["sample_volume"] = {
+        "fields": sorted(sampled["fields"]),
+        "inside": sampled["samples"][0],
+        "outside": sampled["samples"][1],
+    } if sampled and vol else None
+    # 복셀 중심이 아닌 위치에서는 읽는 방식마다 값이 다르다.
+    between = [[0.47, 0.01, 0.0]]
+    modes = {}
+    for mode in ("index", "linear", "smooth", "cubic"):
+        got = run("sample_volume", path=fields_path, positions=between, fields=["density"], sampling=mode)
+        modes[mode] = got["samples"][0]["density"] if got else None
+    out["sampling_modes"] = modes
+    voxel = sampled["samples"][0]["voxel"]["density"] if sampled else [0, 0, 0]
+    at_voxel = run("sample_volume", path=fields_path, positions=[voxel], fields=["density"],
+                   sampling="index", space="index")
+    out["sample_by_voxel_index"] = at_voxel["samples"][0]["density"] if at_voxel else None
+    expect_error("sample_pixel_space_on_sop", "sample_volume", path=fields_path, positions=[[0, 0]],
+                 space="pixel")
+    by_points = run("sample_volume", path=fields_path, from_points=npath + "/part_a", fields=["surface"])
+    out["sample_from_points"] = len(by_points["samples"]) if by_points else None
+    expect_error("sample_bad_field", "sample_volume", path=fields_path, positions=[[0, 0, 0]], fields=["temperature"])
+    compared = run("compare_volumes", path=fields_path, field="density", against="surface", bands=4)
+    out["compare_volumes"] = {
+        "bands": len(compared["bands"]),
+        "share_sum": round(sum(b.get("share", 0.0) for b in compared["bands"]), 2),
+        "inside_share": round(sum(b.get("share", 0.0) for b in compared["bands"] if b["against_range"][1] <= 1e-6), 2),
+        "correlation": compared.get("correlation"),
+    } if compared else None
+    copnet = hou.node("/obj").createNode("copnet", "layer_probe")
+    ramp = copnet.createNode("ramp", "gradient")
+    layer = run("sample_volume", path=ramp.path(), positions=[[0, 0], [1023, 0]], space="pixel",
+                sampling="index")
+    half = [[10.5, 0.0]]  # 두 픽셀 사이: index 는 한 픽셀 값, linear 는 둘의 평균
+    nearest = run("sample_volume", path=ramp.path(), positions=half, space="index", sampling="index")
+    blended = run("sample_volume", path=ramp.path(), positions=half, space="index", sampling="linear")
+    pixel10 = run("sample_volume", path=ramp.path(), positions=[[10, 0], [11, 0]], space="index", sampling="index")
+    centre = run("sample_volume", path=ramp.path(), positions=[[0.5, 0.5]], space="texture")
+    out["cop_sampling"] = {
+        "index": nearest["samples"][0]["ramp"][0],
+        "linear": blended["samples"][0]["ramp"][0],
+        "p10": pixel10["samples"][0]["ramp"][0],
+        "p11": pixel10["samples"][1]["ramp"][0],
+        "centre": centre["samples"][0]["ramp"][0],
+    } if nearest and blended and pixel10 and centre else None
+    expect_error("cop_cubic", "sample_volume", path=ramp.path(), positions=[[0, 0]], space="pixel",
+                 sampling="cubic")
+    out["sample_cop"] = {
+        "fields": sorted(layer["fields"]),
+        "left": layer["samples"][0],
+        "right": layer["samples"][1],
+    } if layer else None
+
     out["called"] = sorted(called)
     out["uncalled"] = sorted(registered - called)
     out["errors"] = errors

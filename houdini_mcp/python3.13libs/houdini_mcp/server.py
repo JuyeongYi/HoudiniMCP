@@ -56,6 +56,8 @@ Changing the scene.
 - Give every new node a comment saying why it exists, and a name that shows its role (not box1, geo2).
 - Strings that go into Houdini (node names, comments, string parameter values) are written in English.
 - Creating a SOP does not move the display flag unless you pass display=True.
+- Three or more connected nodes: build them with one create_network call (atomic, dry_run to
+  validate first). Took a wrong step: undo takes back your last tool call exactly.
 
 Run time.
 - Tools run on Houdini's main thread and are waited on for up to 120 seconds. Cooks, renders and
@@ -74,6 +76,7 @@ INSTRUCTION_TOOLS = (
     "list_node_types", "node_type_info", "parm_info", "list_parms", "list_attributes",
     "vex_function_info", "get_entries", "load_package", "unload_package", "describe_tool",
     "run_rop", "job_status",
+    "create_network", "undo",
     "run_python",
 )
 """INSTRUCTIONS 가 이름으로 부르는 툴. 다른 팩(base 등)의 것이라 이름이 바뀌면 여기도 고친다.

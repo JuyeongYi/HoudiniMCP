@@ -8,8 +8,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| Tools | 101 |
-| Modules (`TOOL_MODULES`) | `info`, `edit`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `execute` |
+| Tools | 107 |
+| Modules (`TOOL_MODULES`) | `info`, `edit`, `build`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `volumes`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `history`, `execute` |
 
 ## Overview
 
@@ -41,6 +41,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`set_node_appearance`](#set_node_appearance) | `edit` | Set a node's color, position and shape in the network view. | ✓ |
 | [`get_selection`](#get_selection) | `edit` | Nodes the user currently has selected in the network view. |  |
 | [`set_selection`](#set_selection) | `edit` | Change the network-view selection, by path list or by pattern/type. | ✓ |
+| [`create_network`](#create_network) | `build` | Create several nodes with their parameters and wiring in one atomic call. | ✓ |
 | [`list_parms`](#list_parms) | `parms` | List a node's parameters with name, label, type and current value, plus the node comment. |  |
 | [`parm_info`](#parm_info) | `parms` | One parameter in detail: default, range, menu items and kind, help, ramp keys. |  |
 | [`add_spare_parm`](#add_spare_parm) | `parmedit` | Add a spare parameter to a node. | ✓ |
@@ -72,6 +73,8 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`group_members`](#group_members) | `geostats` | List a group's members. Consecutive indices are folded into ranges like "12-340". |  |
 | [`prim_intrinsics`](#prim_intrinsics) | `geostats` | Read a primitive's intrinsics: area, volume, packed-geometry transform and the like. |  |
 | [`geometry_over_time`](#geometry_over_time) | `geostats` | Track element counts, bounding box, attribute ranges and NaNs across several frames at once. |  |
+| [`sample_volume`](#sample_volume) | `volumes` | Read volume fields at given positions, with a chosen sampling method. |  |
+| [`compare_volumes`](#compare_volumes) | `volumes` | Show how one volume field is distributed over the value bands of another field. |  |
 | [`write_cache`](#write_cache) | `cache` | Bake geometry to a disk cache (File Cache SOP) and verify that the files were written. | ✓ |
 | [`list_caches`](#list_caches) | `cache` | Find every cache node in the scene. |  |
 | [`cache_status`](#cache_status) | `cache` | Check whether a cache exists and whether it is stale. |  |
@@ -121,6 +124,9 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`get_keyframes`](#get_keyframes) | `anim` | List a parameter's keyframes. |  |
 | [`delete_keyframes`](#delete_keyframes) | `anim` | Delete keyframes. With a range, only that range. | ✓ |
 | [`list_animated_parms`](#list_animated_parms) | `anim` | Find parameters on a node that have keyframes or expressions. |  |
+| [`undo`](#undo) | `history` | Undo the most recent scene change(s), newest first. One tool call is one undo step. |  |
+| [`redo`](#redo) | `history` | Redo change(s) that were just undone, in the order they were originally made. |  |
+| [`set_update_mode`](#set_update_mode) | `history` | Read or set Houdini's cook update mode (Auto Update / On Mouse Up / Manual). |  |
 | [`run_python`](#run_python) | `execute` | Run Python inside Houdini. Use only when no dedicated tool can do the job. | ✓ |
 
 ## Details by module
@@ -253,7 +259,7 @@ Rename a node. Pick a name that shows its role; defaults like box1, geo2 make th
 #### set_parms
 
 ```python
-set_parms(path: str, parms: dict[str, ParmValue])
+set_parms(path: str, parms: dict[str, ParmValue], run_callbacks: bool = False)
 ```
 
 Set node parameters and return the values actually applied.
@@ -262,6 +268,7 @@ Set node parameters and return the values actually applied.
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
 | `parms` | `dict[str, ParmValue]` | required | Name/value pairs. E.g. {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}. |
+| `run_callbacks` | `bool` | `False` | Also run each parameter's callback script, as editing it in the UI does. Setting a value by script does not trigger callbacks, so turn this on for HDAs whose parameters rebuild something in a callback (a menu that fills other parameters, a preset selector). Callbacks that ran are listed in `callbacks`. |
 
 #### connect_nodes
 
@@ -398,6 +405,26 @@ Change the network-view selection, by path list or by pattern/type.
 | `root` | `str` | `'/obj'` | Network path where the pattern search starts. |
 | `node_type` | `str \| None` | `None` | Further filter the pattern matches by type; version suffixes are ignored. E.g. box, copytopoints. |
 | `clear_existing` | `bool` | `True` | Clear the existing selection before selecting. |
+
+### `build`
+
+Build several nodes, their parameters and their wiring in one atomic call.
+
+#### create_network
+
+```python
+create_network(parent: str, nodes: list[dict[str, Any]], dry_run: bool = False, layout: bool = True, report: bool = False)
+```
+
+Create several nodes with their parameters and wiring in one atomic call.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `parent` | `str` | required | Parent network path, e.g. /obj/castle. |
+| `nodes` | `list[dict[str, Any]]` | required | Node entries as described above. Max 64. |
+| `dry_run` | `bool` | `False` | Build, validate, then remove everything. Returns what would be created, or the same error a real call would raise. The scene is left unchanged. |
+| `layout` | `bool` | `True` | Arrange the new nodes after wiring. |
+| `report` | `bool` | `False` | Cook the end nodes of this call (those nothing else in the call reads) and return their point/prim counts and errors. |
 
 ### `parms`
 
@@ -825,7 +852,7 @@ Geometry analysis: attribute distribution stats, group members, prim intrinsics,
 #### attrib_stats
 
 ```python
-attrib_stats(path: str, name: str, owner: Owner = 'point', bins: int = 16, output: int = 0, frame: float | None = None)
+attrib_stats(path: str, name: str, owner: Owner = 'point', bins: int = 16, output: int = 0, frame: float | None = None, percentiles: list[float] | None = None, paths: list[str] | None = None, frames: list[float] | None = None)
 ```
 
 Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count.
@@ -838,6 +865,9 @@ Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN c
 | `bins` | `int` | `16` | Number of histogram bins. Max 64. |
 | `output` | `int` | `0` | Output port to read. Default 0. Use 1 for data on the second output, e.g. an RBD solver's constraints. |
 | `frame` | `float \| None` | `None` | Cook and read this frame. Default: current frame. |
+| `percentiles` | `list[float] \| None` | `None` | Percentiles to report, 0-100. Default [5, 25, 50, 75, 95]. E.g. [1, 50, 99, 99.9] to see outliers. Max 12. |
+| `paths` | `list[str] \| None` | `None` | More nodes to measure with the same settings (in addition to path). Max 16. |
+| `frames` | `list[float] \| None` | `None` | Frames to measure instead of `frame`. Max 48. Rows = nodes x frames, max 96. |
 
 #### group_members
 
@@ -886,6 +916,48 @@ Track element counts, bounding box, attribute ranges and NaNs across several fra
 | `frames` | `list[float]` | required | Frames to inspect. Max 48. E.g. [1, 12, 24, 48] |
 | `attribs` | `list[str] \| None` | `None` | Attributes whose ranges to report. Default ["v"] (if present). E.g. ["v", "pscale", "density"] |
 | `output` | `int` | `0` | Output port to read. Default 0. |
+
+### `volumes`
+
+Read volume fields at chosen positions, and relate one field to another.
+
+#### sample_volume
+
+```python
+sample_volume(path: str, positions: list[list[float]] | None = None, from_points: str | None = None, fields: list[str] | None = None, sampling: Sampling = 'linear', space: Space = 'world', output: int = 0, frame: float | None = None)
+```
+
+Read volume fields at given positions, with a chosen sampling method.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node, OBJ node (its display SOP is read), or Copernicus COP node. |
+| `positions` | `list[list[float]] \| None` | `None` | Where to read, in `space`. Max 500. |
+| `from_points` | `str \| None` | `None` | Instead of positions, a SOP whose point positions are used (world). |
+| `fields` | `list[str] \| None` | `None` | Field names to read. Default: all. E.g. ["density", "temperature"]. |
+| `sampling` | `Sampling` | `'linear'` | index / linear / smooth / cubic, as described above. |
+| `space` | `Space` | `'world'` | What the positions mean. world [x, y, z] (default). index = voxel index [i, j, k] for a SOP volume, buffer pixel index [x, y] for a COP. COP only: pixel [x, y] from the bottom-left, image [x, y] (-1..1 across the width), texture [u, v] (0..1). |
+| `output` | `int` | `0` | Output port of a SOP to read. Default 0. |
+| `frame` | `float \| None` | `None` | Cook and read this frame. Default: current frame. |
+
+#### compare_volumes
+
+```python
+compare_volumes(path: str, field: str, against: str, against_path: str | None = None, bands: int = 8, sampling: Sampling = 'linear', output: int = 0, frame: float | None = None)
+```
+
+Show how one volume field is distributed over the value bands of another field.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node or OBJ node holding `field`. |
+| `field` | `str` | required | The field being measured, e.g. density. |
+| `against` | `str` | required | The field whose value bands are used, e.g. temperature. |
+| `against_path` | `str \| None` | `None` | Node holding `against` if it is on another node. Default: same node. |
+| `bands` | `int` | `8` | Number of value bands. Max 32. |
+| `sampling` | `Sampling` | `'linear'` | How `against` is read at each voxel centre of `field`: index (its own voxel value, unblended), linear (default), smooth or cubic. Only matters when the two grids differ; see sample_volume. |
+| `output` | `int` | `0` | Output port to read. Default 0. |
+| `frame` | `float \| None` | `None` | Cook and read this frame. Default: current frame. |
 
 ### `cache`
 
@@ -1626,6 +1698,47 @@ Find parameters on a node that have keyframes or expressions.
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `path` | `str` | required | Node path. |
+
+### `history`
+
+Undo and redo scene changes, and switch the cook update mode.
+
+#### undo
+
+```python
+undo(steps: int = 1, allow_user_changes: bool = False)
+```
+
+Undo the most recent scene change(s), newest first. One tool call is one undo step.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `steps` | `int` | `1` | How many steps to undo. 0 = just list the history. Max 20. |
+| `allow_user_changes` | `bool` | `False` | Also undo steps the user made by hand. Ask the user first. |
+
+#### redo
+
+```python
+redo(steps: int = 1)
+```
+
+Redo change(s) that were just undone, in the order they were originally made.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `steps` | `int` | `1` | How many steps to redo. 0 = just list the history. Max 20. |
+
+#### set_update_mode
+
+```python
+set_update_mode(mode: UpdateMode | None = None)
+```
+
+Read or set Houdini's cook update mode (Auto Update / On Mouse Up / Manual).
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `mode` | `UpdateMode \| None` | `None` | auto / on_mouse_up / manual. Omit to only read the current mode. |
 
 ### `execute`
 

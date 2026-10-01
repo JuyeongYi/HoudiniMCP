@@ -115,6 +115,7 @@ class BaseToolsTest(unittest.TestCase):
             "viewport_snapshot", "make_video", "visualize_attribute", "list_node_types",
             "save_scene", "list_dependencies", "list_takes", "cook_node",
             "set_keyframes", "run_python", "cancel_job",
+            "create_network", "undo", "redo", "set_update_mode", "sample_volume", "compare_volumes",
         ):
             self.assertIn(expected, names)
 
@@ -361,6 +362,91 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["reloaded_has_regression"])
         self.assertIn("video", self.result["scene_info"])
 
+
+    def test_create_network_builds_and_wires(self) -> None:
+        built = self.result["network_built"]
+        self.assertEqual(built["children"], ["merge_parts", "part_a", "part_b"])
+        self.assertEqual(built["inputs"], ["part_a", "part_b"])  # 뒤에 나오는 노드를 앞에서 참조
+        self.assertTrue(built["display"])
+        self.assertEqual(built["comment"], "Join both parts")
+        self.assertEqual(len(built["report_paths"]), 1)  # 끝 노드만 쿡해서 보고한다
+        self.assertGreater(built["report_points"], 8)
+
+    def test_create_network_dry_run_leaves_nothing(self) -> None:
+        self.assertEqual(self.result["network_dry_run"], {"dry_run": True, "left": 0})
+
+    def test_create_network_is_atomic(self) -> None:
+        self.assertEqual(self.result["network_failures_left_nodes"], 0)
+        self.assertIn("bad_box", self.result["network_bad_parm"])
+        self.assertIn("nothing was created", self.result["network_bad_parm"])
+        self.assertIn("nowhere", self.result["network_bad_input"])
+        self.assertIn("comment", self.result["network_no_comment"])
+        self.assertIn("already exists", self.result["network_name_taken"])
+
+    def test_undo_and_redo_one_tool_call(self) -> None:
+        self.assertEqual(self.result["undo_top_label"], "MCP: Create node")
+        self.assertEqual(self.result["undo"], {"undone": ["MCP: Create node"], "gone": True})
+        self.assertEqual(self.result["redo"], {"redone": ["MCP: Create node"], "back": True})
+
+    def test_undo_stops_at_user_changes(self) -> None:
+        guard = self.result["undo_guard"]
+        self.assertEqual(guard["undone"], [])
+        self.assertTrue(guard["kept"])
+        self.assertIn("allow_user_changes", guard["note"])
+
+    def test_update_mode_round_trip(self) -> None:
+        self.assertEqual(self.result["update_mode"], {"manual": "manual", "restored": "auto", "read": "auto"})
+
+    def test_set_parms_runs_callbacks_only_when_asked(self) -> None:
+        callbacks = self.result["callbacks"]
+        self.assertIsNone(callbacks["without"])  # parm.set() 은 콜백을 부르지 않는다
+        self.assertEqual(callbacks["with"], "3.0")
+        self.assertEqual(callbacks["listed"], ["gain"])
+
+    def test_attrib_stats_percentiles_and_table(self) -> None:
+        self.assertEqual(self.result["percentile_keys"], ["p01", "p50", "p99.9"])
+        # 노드 3 x 프레임 2. 지오메트리가 비어 P 가 없는 null 은 실패가 아니라 error 줄이다.
+        self.assertEqual(self.result["stats_table"]["rows"], 6)
+        self.assertTrue(self.result["stats_table"]["has_p50"])
+
+    def test_sample_volume_reads_named_fields(self) -> None:
+        sampled = self.result["sample_volume"]
+        self.assertEqual(sampled["fields"], ["density", "surface"])
+        self.assertGreater(sampled["inside"]["density"], 0.5)
+        self.assertLess(sampled["inside"]["surface"], 0.0)  # SDF 안쪽은 음수
+        self.assertEqual(sampled["outside"]["density"], 0.0)
+        self.assertGreater(sampled["outside"]["surface"], 0.0)
+        self.assertEqual(self.result["sample_from_points"], 8)
+        self.assertIn("density", self.result["sample_bad_field"])  # 있는 필드를 알려 준다
+
+    def test_sampling_method_changes_the_value(self) -> None:
+        """index 는 복셀 값 그대로, linear/smooth/cubic 은 각자 다르게 섞는다(VEX)."""
+        modes = self.result["sampling_modes"]
+        self.assertEqual(len({round(v, 4) for v in modes.values()}), 4)
+        self.assertTrue(all(0.0 < v < 1.1 for v in modes.values()), modes)
+        self.assertEqual(self.result["sample_by_voxel_index"], 1.0)
+        self.assertIn("world or index", self.result["sample_pixel_space_on_sop"])
+
+    def test_cop_sampling_index_and_linear(self) -> None:
+        cop = self.result["cop_sampling"]
+        self.assertIn(cop["index"], (cop["p10"], cop["p11"]))  # 섞지 않는다
+        self.assertAlmostEqual(cop["linear"], (cop["p10"] + cop["p11"]) / 2, places=5)
+        self.assertAlmostEqual(cop["centre"], 0.5, places=2)
+        self.assertIn("index", self.result["cop_cubic"])
+
+    def test_sample_volume_reads_cop_layers(self) -> None:
+        layer = self.result["sample_cop"]
+        self.assertEqual(layer["fields"], ["ramp"])
+        self.assertLess(layer["left"]["ramp"][0], 0.01)
+        self.assertGreater(layer["right"]["ramp"][0], 0.99)
+
+    def test_compare_volumes_bands(self) -> None:
+        compared = self.result["compare_volumes"]
+        self.assertEqual(compared["bands"], 4)
+        self.assertAlmostEqual(compared["share_sum"], 1.0, places=1)
+        # 밀도는 SDF 가 음수(안쪽)인 띠에 몰려 있다.
+        self.assertGreater(compared["inside_share"], 0.9)
+        self.assertLess(compared["correlation"], 0.0)
 
     def test_list_parms_pattern_takes_several_patterns(self) -> None:
         names = self.result["list_parms_multi"]

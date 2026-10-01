@@ -156,6 +156,7 @@ def create_node(
     `display=True`, get the cook result with `report=True` (replaces create -> connect ->
     set_flags -> explain). If you do not know the type name, use
     `list_node_types(query=...)`; for parameter names use `node_type_info` first.
+    For three or more connected nodes use `create_network`: one call, all or nothing.
 
     Works in any network type. A CHOP network is created with `node_type="chopnet"`
     (sample rate and frame range: scene_info); a CHOP inside it with `report=True` returns a
@@ -294,7 +295,7 @@ def rename_node(path: str, name: str) -> dict[str, str]:
 
 @tool()
 @undoable("Set parameters")
-def set_parms(path: str, parms: dict[str, ParmValue]) -> dict[str, Any]:
+def set_parms(path: str, parms: dict[str, ParmValue], run_callbacks: bool = False) -> dict[str, Any]:
     """Set node parameters and return the values actually applied.
 
     Everything is validated first, then applied, so one wrong name never leaves a
@@ -311,12 +312,18 @@ def set_parms(path: str, parms: dict[str, ParmValue]) -> dict[str, Any]:
     Args:
         path: Node path.
         parms: Name/value pairs. E.g. {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}.
+        run_callbacks: Also run each parameter's callback script, as editing it in the UI
+            does. Setting a value by script does not trigger callbacks, so turn this on for
+            HDAs whose parameters rebuild something in a callback (a menu that fills other
+            parameters, a preset selector). Callbacks that ran are listed in `callbacks`.
     """
     node = require(path)
     if not parms:
         raise ValueError("parms is empty. Example: {\"sizex\": 2.0}")
-    result = apply_parms(node, parms)
+    result = apply_parms(node, parms, run_callbacks=run_callbacks)
     out: dict[str, Any] = {"path": node.path(), "applied": result["applied"]}
+    if run_callbacks:
+        out["callbacks"] = result["callbacks"]
     if result["warnings"]:
         out["warnings"] = result["warnings"]
     return out

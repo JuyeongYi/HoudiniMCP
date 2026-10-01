@@ -13,7 +13,7 @@ in each pack README.
 
 | Pack | Tools | Load |
 |---|---|---|
-| [houdini_mcp_base](#houdini_mcp_base) | 101 | default |
+| [houdini_mcp_base](#houdini_mcp_base) | 107 | default |
 | [houdini_mcp](#houdini_mcp) | 4 | default |
 | [houdini_mcp_chop](#houdini_mcp_chop) | 12 | default |
 | [houdini_mcp_cop](#houdini_mcp_cop) | 4 | default |
@@ -34,7 +34,7 @@ in each pack README.
 
 ## houdini_mcp_base
 
-[README](houdini_mcp_base/README.md) · 101 tools
+[README](houdini_mcp_base/README.md) · 107 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ in each pack README.
 | `set_comment` | `edit` | Change a node's comment. Update it whenever the node's role changes. | `path: str`<br>`comment: str` |  |
 | `delete_node` | `edit` | Delete a node. | `path: str` |  |
 | `rename_node` | `edit` | Rename a node. Pick a name that shows its role; defaults like box1, geo2 make the graph unreadable. | `path: str`<br>`name: str` |  |
-| `set_parms` | `edit` | Set node parameters and return the values actually applied. | `path: str`<br>`parms: dict[str, ParmValue]` |  |
+| `set_parms` | `edit` | Set node parameters and return the values actually applied. | `path: str`<br>`parms: dict[str, ParmValue]`<br>`run_callbacks: bool` |  |
 | `connect_nodes` | `edit` | Connect source's output to target's input. Ports are given by index or **name**. | `source: str`<br>`target: str`<br>`input_index: Port`<br>`output_index: Port` |  |
 | `disconnect_input` | `edit` | Disconnect one input of a node, by index or name. | `path: str`<br>`input_index: Port` |  |
 | `set_flags` | `edit` | Set node flags. Only the ones passed change. | `path: str`<br>`display: bool \| None`<br>`render: bool \| None`<br>`bypass: bool \| None`<br>`template: bool \| None` |  |
@@ -58,6 +58,7 @@ in each pack README.
 | `set_node_appearance` | `edit` | Set a node's color, position and shape in the network view. | `path: str`<br>`color: list[float] \| None`<br>`position: list[float] \| None`<br>`shape: str \| None` |  |
 | `get_selection` | `edit` | Nodes the user currently has selected in the network view. |  |  |
 | `set_selection` | `edit` | Change the network-view selection, by path list or by pattern/type. | `paths: list[str] \| None`<br>`pattern: str \| None`<br>`root: str`<br>`node_type: str \| None`<br>`clear_existing: bool` |  |
+| `create_network` | `build` | Create several nodes with their parameters and wiring in one atomic call. | `parent: str`<br>`nodes: list[dict[str, Any]]`<br>`dry_run: bool`<br>`layout: bool`<br>`report: bool` |  |
 | `list_parms` | `parms` | List a node's parameters with name, label, type and current value, plus the node comment. | `path: str`<br>`pattern: str`<br>`changed_only: bool`<br>`names: list[str] \| None`<br>`spare_only: bool`<br>`search: str \| None`<br>`detailed: bool` |  |
 | `parm_info` | `parms` | One parameter in detail: default, range, menu items and kind, help, ramp keys. | `path: str`<br>`name: str` |  |
 | `add_spare_parm` | `parmedit` | Add a spare parameter to a node. | `path: str`<br>`kind: Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator']`<br>`name: str`<br>`label: str`<br>`size: int`<br>`default: Any`<br>`min_value: float \| None`<br>`max_value: float \| None`<br>`menu_items: list[str] \| None`<br>`menu_labels: list[str] \| None`<br>`string_type: Literal['regular', 'file', 'node', 'node_list']`<br>`help_text: str \| None`<br>`folder: list[str] \| None` |  |
@@ -85,10 +86,12 @@ in each pack README.
 | `list_attributes` | `geometry` | List the geometry's attributes by class (point/prim/vertex/detail) with type and size. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
 | `list_groups` | `geometry` | List the geometry's groups by class (point/prim/vertex/edge) with member counts. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
 | `attribute_values` | `geometry` | Read a few attribute values. Point positions: name="P". | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`count: int`<br>`start: int`<br>`output: int`<br>`frame: float \| None` |  |
-| `attrib_stats` | `geostats` | Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`bins: int`<br>`output: int`<br>`frame: float \| None` |  |
+| `attrib_stats` | `geostats` | Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`bins: int`<br>`output: int`<br>`frame: float \| None`<br>`percentiles: list[float] \| None`<br>`paths: list[str] \| None`<br>`frames: list[float] \| None` |  |
 | `group_members` | `geostats` | List a group's members. Consecutive indices are folded into ranges like "12-340". | `path: str`<br>`group_name: str`<br>`group_type: Literal['point', 'prim', 'edge', 'vertex']`<br>`max_ranges: int`<br>`output: int`<br>`frame: float \| None` |  |
 | `prim_intrinsics` | `geostats` | Read a primitive's intrinsics: area, volume, packed-geometry transform and the like. | `path: str`<br>`prim_number: int`<br>`names: list[str] \| None`<br>`output: int`<br>`frame: float \| None` |  |
 | `geometry_over_time` | `geostats` | Track element counts, bounding box, attribute ranges and NaNs across several frames at once. | `path: str`<br>`frames: list[float]`<br>`attribs: list[str] \| None`<br>`output: int` |  |
+| `sample_volume` | `volumes` | Read volume fields at given positions, with a chosen sampling method. | `path: str`<br>`positions: list[list[float]] \| None`<br>`from_points: str \| None`<br>`fields: list[str] \| None`<br>`sampling: Literal['index', 'linear', 'smooth', 'cubic']`<br>`space: Literal['world', 'index', 'pixel', 'image', 'texture']`<br>`output: int`<br>`frame: float \| None` |  |
+| `compare_volumes` | `volumes` | Show how one volume field is distributed over the value bands of another field. | `path: str`<br>`field: str`<br>`against: str`<br>`against_path: str \| None`<br>`bands: int`<br>`sampling: Literal['index', 'linear', 'smooth', 'cubic']`<br>`output: int`<br>`frame: float \| None` |  |
 | `write_cache` | `cache` | Bake geometry to a disk cache (File Cache SOP) and verify that the files were written. | `source: str`<br>`comment: str`<br>`file_path: str \| None`<br>`frame_start: float \| None`<br>`frame_end: float \| None`<br>`name: str \| None`<br>`background: bool` |  |
 | `list_caches` | `cache` | Find every cache node in the scene. | `root: str`<br>`depth: int` |  |
 | `cache_status` | `cache` | Check whether a cache exists and whether it is stale. | `path: str` |  |
@@ -138,6 +141,9 @@ in each pack README.
 | `get_keyframes` | `anim` | List a parameter's keyframes. | `path: str`<br>`name: str` |  |
 | `delete_keyframes` | `anim` | Delete keyframes. With a range, only that range. | `path: str`<br>`name: str`<br>`start: float \| None`<br>`end: float \| None` |  |
 | `list_animated_parms` | `anim` | Find parameters on a node that have keyframes or expressions. | `path: str` |  |
+| `undo` | `history` | Undo the most recent scene change(s), newest first. One tool call is one undo step. | `steps: int`<br>`allow_user_changes: bool` |  |
+| `redo` | `history` | Redo change(s) that were just undone, in the order they were originally made. | `steps: int` |  |
+| `set_update_mode` | `history` | Read or set Houdini's cook update mode (Auto Update / On Mouse Up / Manual). | `mode: Literal['auto', 'on_mouse_up', 'manual'] \| None` |  |
 | `run_python` | `execute` | Run Python inside Houdini. Use only when no dedicated tool can do the job. | `code: str`<br>`comment: str` |  |
 
 ## houdini_mcp

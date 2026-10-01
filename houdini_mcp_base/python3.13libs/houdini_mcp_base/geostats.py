@@ -89,17 +89,27 @@ def _array(geo: hou.Geometry, owner: str, attrib: hou.Attrib) -> numpy.ndarray:
     return array.reshape(-1, max(size, 1))
 
 
-def _component_stats(values: numpy.ndarray, index: int | None) -> dict[str, Any]:
+DEFAULT_PERCENTILES = (5.0, 25.0, 50.0, 75.0, 95.0)
+
+
+def _percentile_key(percent: float) -> str:
+    """5 -> p05, 99.9 -> p99.9"""
+    return f"p{int(percent):02d}" if float(percent).is_integer() else f"p{percent:g}"
+
+
+def _component_stats(
+    values: numpy.ndarray, index: int | None, percentiles: Sequence[float] = DEFAULT_PERCENTILES
+) -> dict[str, Any]:
     finite = values[numpy.isfinite(values)]
     stats: dict[str, Any] = {"nan": int(numpy.isnan(values).sum()), "inf": int(numpy.isinf(values).sum())}
     if finite.size:
-        quantiles = numpy.quantile(finite, [0.05, 0.25, 0.5, 0.75, 0.95])
+        quantiles = numpy.quantile(finite, [p / 100.0 for p in percentiles])
         stats.update({
             "min": float(finite.min()),
             "max": float(finite.max()),
             "mean": float(finite.mean()),
             "std": float(finite.std()),
-            "quantiles": {key: float(q) for key, q in zip(("p05", "p25", "p50", "p75", "p95"), quantiles)},
+            "quantiles": {_percentile_key(p): float(q) for p, q in zip(percentiles, quantiles)},
         })
     if index is not None:
         stats["index"] = index
@@ -117,7 +127,9 @@ def _histogram(values: numpy.ndarray, bins: int) -> dict[str, Any] | None:
     return {"edges": [float(e) for e in edges], "counts": [int(c) for c in counts], "constant": False}
 
 
-def _summarize(array: numpy.ndarray, bins: int) -> dict[str, Any]:
+def _summarize(
+    array: numpy.ndarray, bins: int, percentiles: Sequence[float] = DEFAULT_PERCENTILES
+) -> dict[str, Any]:
     """성분별 통계와 히스토그램. 성분이 여럿이면 크기(L2 노름)에도 통계를 낸다."""
     count, size = array.shape
     if count == 0:
@@ -126,11 +138,11 @@ def _summarize(array: numpy.ndarray, bins: int) -> dict[str, Any]:
     result: dict[str, Any] = {
         "count": int(count),
         "size": int(size),
-        "components": [_component_stats(data[:, i], i) for i in range(size)],
+        "components": [_component_stats(data[:, i], i, percentiles) for i in range(size)],
     }
     source = numpy.linalg.norm(data, axis=1) if size > 1 else data[:, 0]
     if size > 1:
-        result["magnitude"] = _component_stats(source, None)
+        result["magnitude"] = _component_stats(source, None, percentiles)
     result["histogram"] = _histogram(source, bins)
     return result
 
@@ -148,11 +160,20 @@ def attrib_stats(
     bins: int = 16,
     output: int = 0,
     frame: float | None = None,
+    percentiles: list[float] | None = None,
+    paths: list[str] | None = None,
+    frames: list[float] | None = None,
 ) -> dict[str, Any]:
     """Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count.
 
     Multi-component attributes (P, N, Cd, v) also get statistics of their magnitude (L2 norm).
     To look at a few raw values use attribute_values.
+
+    To compare the same attribute across several nodes and/or frames in one call, pass
+    `paths` and/or `frames`: the result is then a compact table (`rows`, one per node and
+    frame: min/max/mean/std and quantiles of the value, or of the magnitude for vectors)
+    without histograms. A node or frame where the attribute is missing gets an `error`
+    row instead of failing the call.
 
     Args:
         path: SOP node path, or an OBJ node whose display SOP is read.
@@ -161,9 +182,18 @@ def attrib_stats(
         bins: Number of histogram bins. Max 64.
         output: Output port to read. Default 0. Use 1 for data on the second output, e.g. an RBD solver's constraints.
         frame: Cook and read this frame. Default: current frame.
+        percentiles: Percentiles to report, 0-100. Default [5, 25, 50, 75, 95].
+            E.g. [1, 50, 99, 99.9] to see outliers. Max 12.
+        paths: More nodes to measure with the same settings (in addition to path). Max 16.
+        frames: Frames to measure instead of `frame`. Max 48. Rows = nodes x frames, max 96.
     """
     if not 1 <= bins <= MAX_BINS:
         raise ValueError(f"bins must be between 1 and {MAX_BINS}: {bins}")
+    wanted = _check_percentiles(percentiles)
+    if paths or frames:
+        if frame is not None and frames:
+            raise ValueError("Pass either frame or frames, not both.")
+        return _stats_table(path, name, owner, output, wanted, paths or [], frames or [frame])
     node, geo = resolve_geometry(path, output, frame)
     attrib = _find_attrib(geo, owner, name)
     base = {
@@ -178,12 +208,81 @@ def attrib_stats(
         base["frame"] = frame
     if owner == "detail":
         return {**base, "value": jsonable(geo.attribValue(name))}
-    stats = _summarize(_array(geo, owner, attrib), bins)
+    stats = _summarize(_array(geo, owner, attrib), bins, wanted)
     return {
         **base,
         "qualifier": attrib.qualifier() or None,
         "elements": int(getattr(geo, _BULK[owner][0])()),
         **stats,
+    }
+
+
+MAX_PERCENTILES = 12
+MAX_PATHS = 16
+MAX_ROWS = 96
+
+
+def _check_percentiles(percentiles: list[float] | None) -> tuple[float, ...]:
+    if not percentiles:
+        return DEFAULT_PERCENTILES
+    if len(percentiles) > MAX_PERCENTILES:
+        raise ValueError(f"{len(percentiles)} percentiles given. Max is {MAX_PERCENTILES}.")
+    bad = [p for p in percentiles if not 0 <= p <= 100]
+    if bad:
+        raise ValueError(f"percentiles must be between 0 and 100: {bad}. E.g. [1, 50, 99].")
+    return tuple(sorted(float(p) for p in percentiles))
+
+
+def _stats_table(
+    path: str,
+    name: str,
+    owner: str,
+    output: int,
+    percentiles: Sequence[float],
+    more_paths: list[str],
+    frames: Sequence[float | None],
+) -> dict[str, Any]:
+    """노드 x 프레임 표. 히스토그램 없이 한 줄씩 - 여러 개를 나란히 견주기 위한 모양이다."""
+    if owner == "detail":
+        raise ValueError(
+            "paths/frames tables need a point, prim or vertex attribute. Read detail values one node at a time."
+        )
+    targets = list(dict.fromkeys([path, *more_paths]))
+    if len(targets) > MAX_PATHS:
+        raise ValueError(f"{len(targets)} nodes given. Max is {MAX_PATHS}.")
+    if len(frames) > MAX_FRAMES:
+        raise ValueError(f"{len(frames)} frames given. Max is {MAX_FRAMES}; pick frames at a wider interval.")
+    if len(targets) * len(frames) > MAX_ROWS:
+        raise ValueError(
+            f"{len(targets)} nodes x {len(frames)} frames = {len(targets) * len(frames)} rows. "
+            f"Max is {MAX_ROWS}; pass fewer nodes or frames."
+        )
+    rows: list[dict[str, Any]] = []
+    for target in targets:
+        for at in frames:
+            row: dict[str, Any] = {"path": target}
+            if at is not None:
+                row["frame"] = float(at)
+            try:
+                _, geo = resolve_geometry(target, output, at)
+                attrib = _find_attrib(geo, owner, name)
+                data = _array(geo, owner, attrib).astype(numpy.float64, copy=False)
+            except ValueError as exc:
+                row["error"] = str(exc)[:300]
+                rows.append(row)
+                continue
+            row["elements"] = int(data.shape[0])
+            if data.shape[0]:
+                source = numpy.linalg.norm(data, axis=1) if data.shape[1] > 1 else data[:, 0]
+                stats = _component_stats(source, None, percentiles)
+                row.update(stats.pop("quantiles", {}))
+                row.update(stats)
+            rows.append(row)
+    return {
+        "name": name,
+        "owner": owner,
+        "measured": "magnitude (L2 norm) for multi-component attributes, the value otherwise",
+        "rows": rows,
     }
 
 

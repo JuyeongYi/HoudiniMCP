@@ -292,12 +292,15 @@ def _evaluated(target: Any) -> Any:
     return jsonable(target.eval())
 
 
-def apply_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
+def apply_parms(node: hou.Node, parms: dict[str, Any], run_callbacks: bool = False) -> dict[str, Any]:
     """파라미터를 검증한 뒤 전부 건다.
 
     돌려주는 것: {"applied": [{name, value}], "warnings": [...]}. 검증에서 하나라도
     틀리면 아무것도 걸지 않고 실패한다. 거는 도중 Houdini 가 거절하면 무엇이 이미
     걸렸는지 에러에 담는다.
+
+    run_callbacks 면 값을 건 뒤 그 파라미터의 콜백 스크립트를 UI 에서 고친 것처럼 돌린다.
+    `parm.set()` 은 콜백을 부르지 않는다(실측). 돌린 것은 "callbacks" 에 싣는다.
     """
     plans = [_plan_one(node, name, value) for name, value in parms.items()]
     applied: list[dict[str, Any]] = []
@@ -313,4 +316,23 @@ def apply_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
             ) from exc
         applied.append({"name": plan.name, "value": _evaluated(plan.target)})
         warnings.extend(plan.warnings)
-    return {"applied": applied, "warnings": warnings}
+    callbacks = _run_callbacks(plans, warnings) if run_callbacks else []
+    return {"applied": applied, "warnings": warnings, "callbacks": callbacks}
+
+
+def _run_callbacks(plans: list[_Plan], warnings: list[str]) -> list[str]:
+    """값을 건 파라미터 가운데 콜백이 있는 것을 돌린다. 실패는 경고로 남긴다."""
+    ran: list[str] = []
+    for plan in plans:
+        targets = list(plan.target) if isinstance(plan.target, hou.ParmTuple) else [plan.target]
+        # 벡터는 성분이 콜백 하나를 함께 쓴다. 한 번만 돌린다.
+        parm = targets[0]
+        if not parm.parmTemplate().scriptCallback():
+            continue
+        try:
+            parm.pressButton()
+        except hou.Error as exc:
+            warnings.append(f"The callback of {plan.name} failed: {str(exc).strip()[:300]}")
+            continue
+        ran.append(plan.name)
+    return ran
