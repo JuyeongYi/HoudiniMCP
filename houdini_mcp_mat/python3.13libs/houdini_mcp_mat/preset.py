@@ -84,7 +84,7 @@ def _target_file(file: str) -> Path:
     return path
 
 
-@tool()
+@tool(writes=True)
 def save_material(material: str, file: str) -> dict[str, Any]:
     """Save a material as a MaterialX document (.mtlx), then reread and validate the saved file.
 

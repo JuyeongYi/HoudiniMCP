@@ -6,6 +6,10 @@ LOP 노드의 파라미터는 보지 않는다 - 파라미터는 컴포지션 �
 
 스테이지는 크다. 프림 수십만 개가 흔하므로 모든 순회 툴에 깊이·개수 제한을
 둔다. 제한에 걸리면 결과에 `truncated` 가 붙는다.
+
+라이트 프림이면 prim_info 가 `light` 섹션(값·셰이핑·섀도·링킹·월드 위치와 방향)을
+함께 준다. 라이트 전용 조회 툴을 따로 두지 않는다 - 한 프림을 보는 진입점은 하나다.
+섹션의 키는 USD 이름이라 그대로 set_usd_attribute(values=...)에 다시 넣을 수 있다.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import hou
 
 from houdini_mcp import tool
 
+from ._lightcommon import light_section
 from .usdcommon import (
     HOUDINI_LAYER_INFO,
     brief_prim,
@@ -220,12 +225,27 @@ def prim_info(
     include_attributes: bool = True,
     frame: float | None = None,
 ) -> dict[str, Any]:
-    """Show everything about one prim: type, schemas, visibility, bounds, material binding, variants.
+    """Show everything about one prim: type, schemas, visibility, bounds, material binding, variants, and light settings for a light.
 
     This is the state after composition; use prim_origin to see where values come from.
     Variant sets appear in `variant_sets` with choices and the current selection (change
     with set_variant). A PointInstancer adds `instancer` with prototypes and instance
     count. For all properties a type or API schema defines, use usd_schema_info.
+
+    A UsdLux light adds `light`:
+    - `light_type`: sphere, point, disk, rect, cylinder, distant or dome (as in
+      create_light), otherwise the prim type.
+    - `attributes`: intensity, exposure, color, color temperature, normalize, diffuse,
+      specular and the shape values of this light type (inputs:radius, inputs:width,
+      inputs:height, inputs:length, inputs:angle, inputs:texture:file).
+    - `shaping` / `shadow`: `applied` (whether ShapingAPI / ShadowAPI is on the prim)
+      and their `attributes` (inputs:shaping:cone:angle, inputs:shadow:enable ...);
+      when the API is not applied these are the schema defaults.
+    - `light_link` / `shadow_link`: include_root, includes and excludes of the linking
+      collections (change them with set_light_link).
+    - `world_position` and `world_direction` (lights shine along local -Z).
+    Attribute keys are USD names, so edited values can go straight back to
+    set_usd_attribute(values={...}), which also applies ShapingAPI / ShadowAPI when needed.
 
     Args:
         lop: LOP node or LOP network path.
@@ -234,11 +254,12 @@ def prim_info(
             values. Read the values with get_usd_attribute.
         frame: Inspect the stage cooked at this frame.
     """
-    from pxr import Usd, UsdGeom, UsdShade
+    from pxr import Usd, UsdGeom, UsdLux, UsdShade
 
     node = resolve_lop(lop)
     stage = stage_of(node, frame)
     prim = prim_at(stage, primpath)
+    time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
 
     info: dict[str, Any] = {
         "lop": node.path(),
@@ -262,8 +283,7 @@ def prim_info(
         info["visibility"] = str(imageable.ComputeVisibility())
         info["purpose"] = str(imageable.ComputePurpose())
         cache = UsdGeom.BBoxCache(
-            Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default(),
-            [UsdGeom.Tokens.default_, UsdGeom.Tokens.render],
+            time, [UsdGeom.Tokens.default_, UsdGeom.Tokens.render]
         )
         rng = cache.ComputeWorldBound(prim).ComputeAlignedRange()
         info["world_bbox"] = (
@@ -276,7 +296,6 @@ def prim_info(
 
     if prim.IsA(UsdGeom.PointInstancer):
         instancer = UsdGeom.PointInstancer(prim)
-        time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
         prototypes = [str(p) for p in instancer.GetPrototypesRel().GetTargets()]
         indices = instancer.GetProtoIndicesAttr().Get(time)
         info["instancer"] = {
@@ -303,6 +322,9 @@ def prim_info(
             }
             for name in names
         }
+
+    if prim.HasAPI(UsdLux.LightAPI):
+        info["light"] = light_section(prim, time)
 
     if include_attributes:
         info["attributes"] = [

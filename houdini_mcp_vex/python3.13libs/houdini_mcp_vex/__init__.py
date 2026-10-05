@@ -17,7 +17,9 @@ VEX 코드를 쓰고, **컴파일해 보고**, 진단한다. 핵심은 검증에
                이름을 뽑는다 - vcc 는 타입 시그니처만 주고 이름·요약이 없다 (툴 없음)
     validate   validate_vex - 노드를 만들지 않는 검증(입력을 주면 대조도 한다)
     wrangle    create_wrangle, update_wrangle, list_wrangles, diagnose_wrangle
-    channels   ch() 계열 호출의 스페어 파라미터 자동 생성, 어트리뷰트 통계 (툴 없음)
+    channels   ch() 계열 호출의 스페어 파라미터 자동 생성·참조 확인, 어트리뷰트 통계 (툴 없음)
+    typeinfo   wrangle 이 새로 만든 위치·방향류 어트리뷰트에 type info 가 빠졌는지 검사 -
+               create_wrangle/update_wrangle 이 거절하고 create_attributes 를 안내한다 (툴 없음)
     reference  list_vex_contexts, vex_function_info(name 또는 query 로 찾는다 -
                2026-09 에 search_vex_functions 를 흡수), expression_function_info -
                VEX/HScript 식 언어 자체의 레퍼런스

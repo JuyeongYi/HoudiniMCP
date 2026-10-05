@@ -71,9 +71,7 @@ houdini_mcp                  서버 + 레지스트리 + 패키지 엔트리 (코
 ├─ houdini_mcp_base          모든 작업의 토대 (아래 참고)
 ├─ houdini_mcp_sop           SOP 전문
 ├─ houdini_mcp_dop           DOP 공통
-│  ├─ houdini_mcp_dop_pyro   솔버별 전문
-│  ├─ houdini_mcp_dop_flip
-│  └─ houdini_mcp_dop_rbd
+│  └─ houdini_mcp_dop_rbd    솔버별 전문 (pyro·flip 도 필요해지면 같은 모양으로 늘린다)
 ├─ houdini_mcp_groom         헤어·그룸 검사
 ├─ houdini_mcp_example       툴 팩 만드는 법을 보여주는 최소 예시
 └─ ...
@@ -104,10 +102,18 @@ houdini_mcp                  서버 + 레지스트리 + 패키지 엔트리 (코
 팩만 올리고 내린다. 한꺼번에 수백 개가 떠 컨텍스트를 먹고 비슷한 툴끼리 헷갈리는 것을 막는다.
 
 - `houdini_mcp_base` 는 상시 로드다. 내릴 수 없고 상한에 세지 않는다.
-- 동시에 올릴 수 있는 팩 수는 `HOUDINI_MCP_MAX_PACKAGES`(기본 3), 시작할 때 미리 올릴 팩은
-  `HOUDINI_MCP_PRELOAD`(쉼표 구분)다. 상한을 넘으면 거절하고 무엇을 내릴지 알려 준다.
-- 패키지 정보와 올리기·내리기는 코어(`houdini_mcp`)에 직접 둔다(`pack.py`, `entries.py`).
-  코어가 툴을 갖는 유일한 예외다: `get_entries`, `load_package`, `unload_package`, `describe_tool`.
+- 동시에 올릴 수 있는 팩 수는 `HOUDINI_MCP_MAX_PACKAGES`(기본 3)다. 상한을 넘으면 거절하고 무엇을
+  내릴지 알려 준다.
+- 시작할 때 미리 올릴 팩(`HOUDINI_MCP_PRELOAD`)과 아예 막을 팩(`HOUDINI_MCP_DISABLE_PACKAGES`)은
+  쉼표로 가른 **glob** 패턴이다(정규식이 아니다 - 패키지 JSON 이 `$` 를 변수로 전개한다). 전체 이름과
+  짧은 키 양쪽에 맞추고 대소문자를 구분한다. 거부가 미리 올리기보다 우선하고, 상시 로드 팩과 코어 툴은
+  막지 않는다. 미리 올리기는 모든 팩이 등록된 뒤(uiready) 이름 순으로 상한 안에서 한다. 어디에도 맞지
+  않는 패턴은 로그에 경고한다. 규칙은 `houdini_mcp/policy.py` 에 있다.
+- 패키지 정보와 올리기·내리기는 코어(`houdini_mcp`)에 직접 둔다(`pack.py`, `entries.py`). 모델이 툴
+  자체의 문제(예외 없이 지나간 이상한 결과, 헷갈린 설명, 없는 툴, 우회)를 알리는 `report_issue` 도
+  코어에 둔다(`feedback.py` - 로그에 `event=feedback` 으로 남고 `scripts/tool_stats.py` 가 모은다).
+  코어가 툴을 갖는 예외는 이것뿐이다: `get_entries`, `load_package`, `unload_package`, `describe_tool`,
+  `report_issue`.
 - 툴 목록이 바뀌면 서버가 `notifications/tools/list_changed` 를 보낸다.
 - 다른 팩의 툴을 안내할 때는 그 팩이 안 올라가 있을 수 있다는 것을 전제로, 툴 이름과 함께
   팩 키를 적는다(예: "use merge_sops (sop package)").
@@ -171,6 +177,44 @@ def create_node(...):
 등록되는 것이 Undo 로 감싼 함수가 된다. 함수 안에서 `with hou.undos.group(...)` 을
 직접 쓰지 않는다.
 
+### 되돌릴 수 없는 부작용은 `@tool(writes=True)` 로 표시한다
+
+`@undoable` 로 되돌릴 수 없는 일을 하는 툴 - 파일 쓰기·지우기, 프로세스 띄우기·끊기, 씬 열기·저장·
+비우기, 시뮬 캐시·업데이트 모드 같은 세션 상태 - 은 `@tool(writes=True)` 로 표시한다. 읽기 전용
+세션(`HOUDINI_MCP_READ_ONLY`)은 `@undoable` 툴과 이 표시가 붙은 툴을 올리지 않는다. 씬만 바꾸는 툴은
+`@undoable` 로 충분하다. 표시가 빠지면 읽기 전용 세션에서 파일을 쓰는 툴이 그대로 보인다.
+
+### wrangle 코드는 vex 팩으로만 쓴다
+
+wrangle 의 `snippet` 은 `create_wrangle` / `update_wrangle`(vex 팩)로만 넣는다. 그 둘이 코드를 먼저
+컴파일하고, 새로 만든 위치·방향류 어트리뷰트에 type info 가 빠졌는지 본다. base 의 `create_node` /
+`create_network` / `set_parms` 는 `snippet` 을 거절하고 그 툴로 안내한다(진입점은 하나).
+
+### 새 어트리뷰트는 type info 를 정한다
+
+type info(`setattribtypeinfo` 의 의미 정보 - point, vector, normal, color, quaternion, matrix,
+texturecoord ...)는 Transform SOP 등이 어트리뷰트를 어떻게 바꿀지와 USD 로 나갈 때의 역할을 정한다.
+VEX 로 만든 사용자 이름(`rest`, `dir` 등)에는 Houdini 가 아무것도 붙이지 않는다(실측).
+
+- 원칙: **어트리뷰트를 만드는 쪽이 type info 도 정한다.** `create_attributes`(sop)는 데이터로 정한다 -
+  원소마다 (class, type, typeinfo)를 받고, typeinfo 를 생략하면 Houdini 기본이다(표준 이름만 자동, 나머지
+  none). wrangle 은 자기 코드의 `setattribtypeinfo` 로 정한다.
+- wrangle 은 어트리뷰트를 자유롭게 만든다. `create_wrangle` / `update_wrangle` 이 막는 것은 이름이 위치·
+  방향·법선·회전·변환을 뜻하는 새 float 벡터·행렬(rest, center, dir, aim, offset, restN, xform ...)이 type
+  info 없이 생기는 것뿐이다. 노드를 만들지 않거나 이전 코드로 되돌리고, 코드에 넣을 `setattribtypeinfo`
+  줄을 준다. 코드의 리터럴 호출은 `"none"` 까지 선언으로 친다(HOM 에서 none 은 안 정한 것과 같아 보인다).
+  고치는 일은 그 wrangle 안에서 끝나게 한다 - 앞에 노드를 끼우고 입력 노드의 연결을 통째로 옮기게 하면
+  같은 입력을 읽던 다른 가지까지 바뀐다. 색·UV·스칼라·int·문자열·배열과 뜻을 짐작할 수 없는 이름은
+  막지 않는다(다 막으면 모델이 돌아가다 더 많이 틀린다). 따라 움직이면 안 되는 이름(pivot, rot, local
+  이 든 것)은 짐작하지 않는다.
+- 다른 노드가 이미 만든 것의 뜻은 `set_attrib_typeinfo` 로 고친다.
+
+값을 **설정**하는 일은 노드로 한다 - detail 로 도는 wrangle 에서 어트리뷰트마다 `{ }` 블록으로 `addattrib` + `setattribtypeinfo`
+(attribcreate 는 행렬·int type info 를 못 건다). **읽어서 돌려주는** 것은 HOM(`attrib.options()["type"]`)으로
+해도 된다. wrangle 스니펫은 VEX 에 닿기 전에 Houdini 문자열 전개(`$VAR`, 백틱, `\\`)를 거치므로(실측)
+코드에 넣는 문자열 값은 VEX 와 그 층을 둘 다 이스케이프한다. 어휘는 VEX 의 이름을 쓴다(HOM 의
+`nonarithmetic_integer` 는 `integer`, `arithmetic_integer` 는 `integer-blend`).
+
 ### 노드를 만들 때 코멘트를 강제한다
 
 `comment` 를 **기본값 없는 인자**로 둔다. 그래야 MCP 입력 스키마에서 required 가
@@ -188,7 +232,9 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 
 `node_info`, `list_children`, `network_graph`, `find_nodes`, `get_parms`,
 `list_parms`, `parm_info` 처럼 노드를 돌려주는 것은 전부 `comment` 를 포함한다.
-이름과 타입만으로는 그 노드가 왜 있는지 알 수 없다.
+이름과 타입만으로는 그 노드가 왜 있는지 알 수 없다. 같은 이유로 `network_graph` /
+`network_overview` 는 사람이 남긴 네트워크 박스(제목과 담긴 노드)와 스티키 노트(텍스트와
+가장 가까운 노드)도 준다.
 
 ### 노드 이름은 역할이 드러나게
 
@@ -254,6 +300,22 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 - 팩의 `__init__.py` 는 모듈을 import 하지 않고 `TOOL_MODULES` 로 선언만 한다.
   `register_pack` 이 하나씩 격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은
   등록된다.
+
+## 환경변수
+
+서버와 팩의 설정은 환경변수로 하고, 값은 Houdini 패키지 JSON(`packages/houdini_mcp.json` 의 `env`)에서
+정한다. 목록은 루트 README 의 "환경변수" 절에 있다. 패키지 JSON 의 값은 셸에서 넣은 같은 이름의
+변수를 덮어쓰고, 빈 문자열("")은 변수를 아예 지운다(실측, Houdini 22.0.368). 그래서 기본값이 있는
+변수는 JSON 에 기본값으로 적어 두되(어디서 무엇을 바꾸는지 보이게), 두 부류는 넣지 않는다.
+
+- 셸 권장 변수(`HOUDINI_MCP_PORT`, `_PRELOAD`, `_MAX_PACKAGES`, `_LOG_DIR`, `_LOG_CONSOLE`) - 띄울
+  때마다(인스턴스마다) 달라지는 값이라 셸에서 정한다(`scripts/run-houdini.ps1` 의 `-Port`·`-Packs` 등).
+  JSON 에 넣으면 셸 값을 덮어쓴다. README 표의 필수 칸에 "셸 권장"으로 표시한다.
+- 기본이 "없음"인 변수 - 빈 값으로 두면 셸로 넘긴 값까지 지운다.
+
+새 환경변수를 만들면 기본값이 있으면 JSON 에도 적고, README 두 개의 표에 넣는다. 켬/끔 변수는 `0`/`1` 만
+받는다 - `houdini_mcp/envflag.py` 의 `env_flag` 로 읽는다(true/on/yes 같은 철자는 받지 않고, 잘못된 값은 서버
+시작 때 경고한다). 팩은 코어 헬퍼를 import 하지 않으므로 같은 규칙을 자기 안에 둔다.
 
 ## 그 밖의 규칙
 

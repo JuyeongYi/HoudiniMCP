@@ -1,6 +1,6 @@
-"""wrangle 의 ch() 계열 호출을 스페어 파라미터로 만들고, 쓴 어트리뷰트의
-간단한 통계를 낸다. 툴은 없다 - `wrangle` 모듈이 create_wrangle/update_wrangle/
-diagnose_wrangle 에서 쓴다.
+"""wrangle 의 ch() 계열 호출을 스페어 파라미터로 만들고, ch() 참조가 풀리는지 보고,
+쓴 어트리뷰트의 간단한 통계를 낸다. 툴은 없다 - `wrangle` 모듈이 create_wrangle/
+update_wrangle/diagnose_wrangle 에서 쓴다.
 
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
@@ -22,10 +22,12 @@ _VALID_PARM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MAX_SUMMARY_ELEMENTS = 2_000_000
 """어트리뷰트 통계를 낼 때 통째로 파이썬으로 끌어올 값 개수 상한. 넘으면 생략한다."""
 
-GENERATED_FOLDER = "folder_generated_channels"
+GENERATED_FOLDER_PREFIX = "folder_generatedparms_"
 GENERATED_LABEL = "Generated Channel Parameters"
-"""add_channel_parms 가 만드는 파라미터를 모아 두는 폴더. Houdini UI 에 뜨므로
-영어로 둔다."""
+"""add_channel_parms 가 만드는 파라미터를 모아 두는 폴더. Houdini 의 "Create spare parameters"
+버튼(`vexpressionmenu._addSpareParmsToStandardFolder`, 22.0.368)과 같은 이름·라벨·모양이다 -
+`folder_generatedparms_<스니펫 파라미터>`, 머리 없는(blank) Simple 폴더, 스니펫 바로 앞. 그래서
+사람이 버튼을 다시 눌러도 같은 폴더를 쓴다. Houdini UI 에 뜨므로 영어로 둔다."""
 
 CHANNEL_PARM_SIZES: dict[str, int] = {"chu": 2, "chv": 3, "chp": 4, "ch2": 4, "ch3": 9, "ch4": 16}
 """ch 계열 함수가 만드는 float 파라미터의 성분 수. 없으면 1(실측, Houdini 의
@@ -80,12 +82,19 @@ def summarize_attrib(geo: hou.Geometry, run_over: str, name: str) -> dict[str, A
         getter_name = _VALUE_GETTERS.get((cls, attrib.dataType()))
         if getter_name is None:
             return {"class": cls, "count": count, "note": "String/dict attribute: no statistics computed."}
+        if attrib.isArrayType():
+            # 배열 어트리뷰트는 *AttribValues 가 OperationFailed("Attribute must support tuple
+            # access")를 낸다(22.0 실측). 요약 하나 때문에 툴 전체가 실패하면 안 된다.
+            return {"class": cls, "count": count, "note": "Array attribute: no statistics computed."}
 
         size = attrib.size()
         if count * size > MAX_SUMMARY_ELEMENTS:
             return {"class": cls, "count": count, "note": "Too many values: statistics skipped."}
 
-        flat = getattr(geo, getter_name)(name)
+        try:
+            flat = getattr(geo, getter_name)(name)
+        except hou.OperationFailed:
+            return {"class": cls, "count": count, "note": "Values could not be read: statistics skipped."}
         if not flat:
             return {"class": cls, "count": count}
         columns = [flat[i::size] for i in range(size)] if size > 1 else [flat]
@@ -114,8 +123,9 @@ def channel_parm_template(entry: dict[str, Any]) -> hou.ParmTemplate:
     name = entry["name"]
     function = entry["function"]
     label = name.replace("_", " ").title()
-    if function == "chramp":
-        return hou.RampParmTemplate(name, label, hou.rampParmType.Float)
+    if function in ("chramp", "chrampderiv"):
+        kind = hou.rampParmType.Color if entry.get("ramp") == "color" else hou.rampParmType.Float
+        return hou.RampParmTemplate(name, label, kind)
     if function == "chs":
         return hou.StringParmTemplate(name, label, 1)
     if function == "chsop":
@@ -139,6 +149,14 @@ def is_local_name(name: str) -> bool:
     return bool(_VALID_PARM_NAME.match(name))
 
 
+def _target_path(target: hou.Parm | hou.ParmTuple) -> str:
+    """파라미터(튜플)의 전체 경로. hou.ParmTuple 에는 path() 가 없다 - `chv("../ctrl/t")` 처럼
+    벡터 파라미터를 가리키면 AttributeError 로 툴 전체가 실패했다(툴 로그, 2026-10-06)."""
+    if isinstance(target, hou.Parm):
+        return target.path()
+    return f"{target.node().path()}/{target.name()}"
+
+
 def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
     """`/` 가 든 ch() 인자(다른 노드의 파라미터 경로)가 실제로 있는지 본다.
 
@@ -151,7 +169,7 @@ def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
     target_path = name if name.startswith("/") else f"{node.path()}/{name}"
     target = hou.parm(target_path) or hou.parmTuple(target_path)
     if target is not None:
-        return {"name": name, "resolved": True, "target": target.path()}
+        return {"name": name, "resolved": True, "target": _target_path(target)}
     return {
         "name": name,
         "resolved": False,
@@ -195,8 +213,42 @@ def apply_channel_values(
     return skipped, invalid
 
 
+def _generated_folder(ptg: hou.ParmTemplateGroup, snippet_parm: str) -> hou.FolderParmTemplate:
+    """새 파라미터를 넣을 폴더. 없으면 Houdini 버튼처럼 스니펫 바로 앞에 만든다."""
+    folder = ptg.find(GENERATED_FOLDER_PREFIX + snippet_parm)
+    if folder is not None:
+        return folder
+    folder = hou.FolderParmTemplate(
+        GENERATED_FOLDER_PREFIX + snippet_parm, GENERATED_LABEL, folder_type=hou.folderType.Simple
+    )
+    folder.setTags({"sidefx::look": "blank"})
+    if ptg.find(snippet_parm) is not None:
+        ptg.insertBefore(snippet_parm, folder)
+    else:
+        ptg.append(folder)
+    return ptg.find(folder.name())
+
+
+def rebind_snippet(node: hou.Node, snippet_parm: str) -> bool:
+    """스니펫을 같은 값으로 다시 넣어 노드가 새 파라미터를 보게 한다. 다시 넣었으면 True.
+
+    wrangle 은 코드를 넣을 때 있던 파라미터만 ch() 에 묶는다. 코드를 넣은 뒤 만든 스페어
+    파라미터는 값을 바꿔도 결과가 그대로다(22.0.368 실측: 0.5 -> 0.5, 다시 넣은 뒤 2.5).
+    Houdini 버튼도 같은 우회를 한다(vexpressionmenu, bug #123616). 키프레임·식이 걸린
+    스니펫은 다시 넣으면 그것을 지우므로 건드리지 않는다.
+    """
+    parm = node.parm(snippet_parm)
+    if parm is None or parm.keyframes():
+        return False
+    parm.set(parm.unexpandedString())
+    return True
+
+
 def add_channel_parms(
-    node: hou.Node, channels: list[dict[str, Any]], values: dict[str, Any] | None
+    node: hou.Node,
+    channels: list[dict[str, Any]],
+    values: dict[str, Any] | None,
+    snippet_parm: str,
 ) -> dict[str, Any]:
     """channels() 가 찾은 ch() 호출마다 스페어 파라미터를 만든다.
 
@@ -278,12 +330,7 @@ def add_channel_parms(
 
     if to_add:
         ptg = node.parmTemplateGroup()
-        folder = ptg.find(GENERATED_FOLDER)
-        if folder is None:
-            folder = hou.FolderParmTemplate(
-                GENERATED_FOLDER, GENERATED_LABEL, folder_type=hou.folderType.Simple
-            )
-            ptg.append(folder)
+        folder = _generated_folder(ptg, snippet_parm)
         indices = ptg.findIndices(folder)
         for name, template in to_add:
             ptg.appendToFolder(indices, template)
@@ -291,6 +338,8 @@ def add_channel_parms(
         node.setParmTemplateGroup(ptg)
 
     skipped_values, invalid_values = apply_channel_values(node, values) if values else ([], [])
+    if created:
+        rebind_snippet(node, snippet_parm)
     return {
         "created": created,
         "conflicts": conflicts,
@@ -298,3 +347,67 @@ def add_channel_parms(
         "skipped_values": skipped_values,
         "invalid_values": invalid_values,
     }
+
+
+def channel_report(
+    node: hou.Node,
+    ch_calls: list[dict[str, Any]],
+    create: bool,
+    values: dict[str, Any] | None,
+    snippet_parm: str,
+) -> dict[str, Any] | None:
+    """create_wrangle/update_wrangle 의 channel_parms 결과. 할 일이 없으면 None.
+
+    create 면 ch() 호출마다 스페어 파라미터를 만들고(add_channel_parms - 만들었으면 스니펫을
+    다시 넣는다), 아니면 values 만 기존 파라미터에 건다.
+    """
+    if create and ch_calls:
+        return add_channel_parms(node, ch_calls, values, snippet_parm)
+    if not values:
+        return None
+    skipped, invalid = apply_channel_values(node, values)
+    return {
+        "created": [],
+        "conflicts": [],
+        "external_refs": [],
+        "skipped_values": skipped,
+        "invalid_values": invalid,
+    }
+
+
+# ---- ch() 참조 확인 --------------------------------------------------------
+
+
+def missing_local(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
+    """ch() 가 가리키는데 이 노드에 없는 **로컬** 스페어 파라미터.
+
+    다른 노드를 가리키는 경로(`ch("../ctrl/amp")`)는 여기서 뺀다 -
+    create_channel_parms 로 이 노드에 만들어 봐야 그 참조가 풀리지 않는다.
+    그런 것은 unresolved_external 이 따로 본다.
+    """
+    missing = []
+    for channel in ch_calls:
+        name = channel["name"]
+        if not is_local_name(name):
+            continue
+        if node.parm(name) is None and node.parmTuple(name) is None:
+            missing.append(channel)
+    return missing
+
+
+def unresolved_external(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
+    """ch() 가 가리키는 것 중 이 노드의 스페어 파라미터가 될 수 없는 것
+    (다른 노드 경로, 또는 유효하지 않은 이름)이면서 실제로도 찾을 수 없는 것.
+    """
+    unresolved = []
+    for channel in ch_calls:
+        name = channel["name"]
+        if is_local_name(name):
+            continue
+        if "/" not in name:
+            unresolved.append({**channel, "resolved": False})
+            continue
+        ref = resolve_external_ref(node, name)
+        if not ref["resolved"]:
+            unresolved.append({**channel, "resolved": False})
+    return unresolved

@@ -352,10 +352,12 @@ for item in spec:
 '''
 """어트리뷰트를 거는 pythonscript 본문.
 
-`spec` 은 {prim, name, type, value, time, apply?} 딕셔너리의 리스트다. 라이트
-속성도 결국 어트리뷰트라서 lights 모듈이 이 경로를 그대로 쓴다. `apply` 가 있으면
-그 API 스키마(예: ShapingAPI)를 먼저 적용한다 - 셰이핑·섀도 속성은 API 가 붙어
-있어야 렌더러가 읽는다. `hou.NodeError` 가 쿡 에러로 노드에 뜬다.
+`spec` 은 {prim, name, type, value, time, apply?} 딕셔너리의 리스트다. 항목 하나가
+속성 하나이고, 리스트 전체가 노드 하나다(set_usd_attribute 의 values). 라이트
+속성도 결국 어트리뷰트라서 이 경로로 쓴다. `apply` 가 있으면 그 API 스키마(예:
+ShapingAPI)를 먼저 적용한다 - 셰이핑·섀도 속성은 API 가 붙어 있어야 렌더러가 읽는다.
+어느 API 를 적용할지는 툴이 스키마 레지스트리로 정해 spec 에 적어 둔다(생성 코드는
+이 팩을 import 하지 않는다). `hou.NodeError` 가 쿡 에러로 노드에 뜬다.
 """
 
 

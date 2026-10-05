@@ -4,6 +4,11 @@ create_wrangle 과 update_wrangle 은 **코드를 씬에 넣기 전에 먼저 �
 컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다. 모델이 깨진 VEX 를
 씬에 남기지 않게 하기 위해서다.
 
+SOP 지오메트리 wrangle 은 한 번 더 거른다: 어트리뷰트는 자유롭게 만들어도 되지만, 이름이
+위치·방향·법선·회전·변환을 뜻하는 새 float 벡터·행렬에 type info 가 없으면 노드를 지우거나
+(create) 이전 코드로 되돌린다(update). 만드는 쪽이 type info 도 정한다 - 그 코드에
+setattribtypeinfo 줄을 넣는다. 자세한 것은 `typeinfo`.
+
 hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
@@ -17,6 +22,7 @@ from houdini_mcp import tool, undoable
 
 from . import channels
 from . import snippet
+from . import typeinfo
 from .validate import (
     DEFAULT_CONTEXT,
     ElementClass,
@@ -122,16 +128,26 @@ def _connected_input_attribs(node: hou.Node) -> dict[int, dict[str, dict[str, st
 # ---- 쿡 ------------------------------------------------------------------
 
 
-def _cook_report(node: hou.Node, *, run_over: str = "point", write_names: tuple[str, ...] = ()) -> dict[str, Any]:
+def _cook_report(
+    node: hou.Node,
+    *,
+    run_over: str = "point",
+    write_names: tuple[str, ...] = (),
+    force: bool = True,
+) -> dict[str, Any]:
     """쿡해 보고 결과를 요약한다. 만들어 놓고 되는지 모르는 일이 없게.
 
     pointCount()/primCount() 를 쓴다 - len(geo.points()) 는 점 배열 전체를
     파이썬 리스트로 끌어올린 뒤 길이를 재므로 큰 지오에서 느리다(실측 차이는
     지오 크기에 비례한다).
+
+    force=False 는 타입 정보 검사(typeinfo.enforce)가 방금 쿡한 뒤에 쓴다. 그 뒤로
+    코드나 값이 바뀌었으면 노드가 더러워져 다시 쿡하고, 아니면 같은 쿡을 두 번 하지
+    않는다(실측: cook(force=False) 는 needsToCook() 일 때만 쿡한다).
     """
     report: dict[str, Any] = {}
     try:
-        node.cook(force=True)
+        node.cook(force=force)
     except hou.OperationFailed as exc:
         report["cook_failed"] = str(exc).splitlines()[0]
 
@@ -179,39 +195,12 @@ def _reject_on_error(result: dict[str, Any], what: str) -> None:
     )
 
 
-def _missing_channels(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
-    """ch() 가 가리키는데 이 노드에 없는 **로컬** 스페어 파라미터.
-
-    다른 노드를 가리키는 경로(`ch("../ctrl/amp")`)는 여기서 뺀다 -
-    create_channel_parms 로 이 노드에 만들어 봐야 그 참조가 풀리지 않는다.
-    그런 것은 _unresolved_external_refs 가 따로 본다.
-    """
-    missing = []
-    for channel in ch_calls:
-        name = channel["name"]
-        if not channels.is_local_name(name):
-            continue
-        if node.parm(name) is None and node.parmTuple(name) is None:
-            missing.append(channel)
-    return missing
-
-
-def _unresolved_external_refs(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
-    """ch() 가 가리키는 것 중 이 노드의 스페어 파라미터가 될 수 없는 것
-    (다른 노드 경로, 또는 유효하지 않은 이름)이면서 실제로도 찾을 수 없는 것.
-    """
-    unresolved = []
-    for channel in ch_calls:
-        name = channel["name"]
-        if channels.is_local_name(name):
-            continue
-        if "/" not in name:
-            unresolved.append({**channel, "resolved": False})
-            continue
-        ref = channels.resolve_external_ref(node, name)
-        if not ref["resolved"]:
-            unresolved.append({**channel, "resolved": False})
-    return unresolved
+def _recook(node: hou.Node) -> None:
+    """되돌린 코드로 다시 쿡한다. 되돌린 상태에 에러가 있어도 그건 원래 있던 것이다."""
+    try:
+        node.cook(force=True)
+    except hou.OperationFailed:
+        pass
 
 
 # ---- 툴 ---------------------------------------------------------------
@@ -235,6 +224,11 @@ def create_wrangle(
 ) -> dict[str, Any]:
     """Create a wrangle node with VEX code, compile-checking the code first.
 
+    This is the tool for real VEX work: values computed per element, geometry edits,
+    logic. To only add attributes with constant values (pscale, orient, a matrix, a
+    label), use create_attributes (sop package) instead - it takes the class, data type
+    and type info as data and writes the VEX itself.
+
     If compilation fails, no node is created and the errors come back with line
     and column numbers, so broken code never enters the scene.
 
@@ -244,6 +238,20 @@ def create_wrangle(
     node is placed at a good spot in the network. The display flag moves to this
     node only with display=True (SOP only); by default the currently displayed
     node is left alone.
+
+    New attributes (SOP geometry wrangles such as attribwrangle): whoever creates
+    an attribute sets its type info - create_attributes (sop package) takes it as
+    data, a wrangle sets it in its own code with setattribtypeinfo(). Type info
+    tells the Transform SOP and other nodes that move geometry how to change an
+    attribute; without it the values stay put while the geometry moves. Standard
+    names (P, N, v, up, orient, Cd, uv) get it automatically, and most new
+    attributes need none. A new vector or matrix attribute whose name means a
+    position, direction, normal, orientation or transform (rest, restP, center,
+    dir, aim, offset, tangentu, restN, xform ...) must get it: if the code leaves
+    it out, the call is rejected (no node is created) and the message gives the
+    setattribtypeinfo lines to add. A literal call in the code counts, "none"
+    included. Writing an attribute that already exists keeps its type info. The
+    result lists attributes_created (class, name, type, size, typeinfo).
 
     Give name a role-revealing value; defaults like attribwrangle1 make the
     graph unreadable later. Good: scatter_noise, orient_to_normal.
@@ -266,7 +274,10 @@ def create_wrangle(
         attrib_types: Types for attributes written without a prefix,
             e.g. {"myvec": "vector"}.
         create_channel_parms: Create a spare parameter of the matching type for
-            each `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/`chramp()` call. Default
+            each `ch()`/`chf()`/`chv()`/`chi()`/`chs()`/`chramp()` call, the way the
+            button next to the snippet does: in the "Generated Channel Parameters"
+            folder above the code (`vector(chramp(...))` makes a color ramp), and the
+            code is set again so the node picks the new parameters up. Default
             True; without it ch() silently reads 0 until the parameter exists.
             Paths to other nodes like `ch("../other/amp")` are not created;
             they are reported in channel_parms.external_refs. A name read by
@@ -294,7 +305,7 @@ def create_wrangle(
         )
 
     parent_node = _require(parent)
-    # 입력 경로는 노드를 만들기 전에 모두 푼다 - 잘못된 경로 때문에 반쯤 만든
+    # 입력 경로는 노드를 만들기 전에 모두 푼다 - 잘못된 경로 때문에 반쪽 만든
     # 노드가 씬에 남지 않게.
     input_nodes = [_require(ref) for ref in (input_paths or [])]
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
@@ -349,27 +360,32 @@ def create_wrangle(
         node.destroy()
         raise
 
+    node.moveToGoodPosition()
+
+    # 채널 파라미터와 타입 정보 검사. 타입 정보 검사는 채널 파라미터까지 붙인 뒤에 한다(실제와
+    # 같은 쿡). 어느 쪽이든 실패하면 노드를 통째로 지운다 - 반쯤 만든 노드가 남으면 모델이 다시
+    # 부를 때 이름 뒤에 숫자가 붙은 복제본이 쌓인다. 디스플레이 플래그는 그래서 그 뒤에 옮긴다.
+    verdict = None
+    try:
+        channel_report = channels.channel_report(
+            node, result["channels"], create_channel_parms, channel_values, parm.name()
+        )
+        if typeinfo.applies_to(node):
+            verdict = typeinfo.enforce(node, code, what="so no node was created", retry="create_wrangle")
+    except Exception:
+        node.destroy()
+        raise
+
     if display and node.type().category().name() == "Sop":
         node.setDisplayFlag(True)
         node.setRenderFlag(True)
-    node.moveToGoodPosition()
 
-    channel_report = None
-    if create_channel_parms and result["channels"]:
-        channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
-    elif channel_values:
-        skipped, invalid = channels.apply_channel_values(node, channel_values)
-        channel_report = {
-            "created": [],
-            "conflicts": [],
-            "external_refs": [],
-            "skipped_values": skipped,
-            "invalid_values": invalid,
-        }
-
-    report = _report(node, parm, result, run_over=_run_over_of(node, run_over))
+    checked = verdict is not None and verdict.checked
+    report = _report(node, parm, result, run_over=_run_over_of(node, run_over), force_cook=not checked)
     if channel_report is not None:
         report["channel_parms"] = channel_report
+    if verdict is not None:
+        report.update(typeinfo.report_fields(node, verdict))
     return report
 
 
@@ -387,6 +403,13 @@ def update_wrangle(
 
     If compilation fails, the existing code is kept and only the errors are
     returned, so a failed edit never makes things worse.
+
+    The new-attribute rule of create_wrangle applies (SOP geometry wrangles): if
+    the new code creates a vector or matrix attribute whose name means a
+    position, direction, normal, orientation or transform without setting its
+    type info, the update is rejected, the previous code is kept, and the
+    message gives the setattribtypeinfo lines to add. The result lists
+    attributes_created.
 
     Args:
         path: Wrangle node path.
@@ -407,33 +430,36 @@ def update_wrangle(
             "comment is empty. Omit comment to keep the current one, or describe "
             "what this wrangle does (in English) to replace it."
         )
-
+    previous = typeinfo.raw_code(parm)
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
     _reject_on_error(result, "the code was not changed")
 
-    previous = parm.evalAsString()
     parm.set(code)
+    verdict = None
+    # 타입 정보 검사는 채널 파라미터를 건드리기 전에 한다 - 거절하면 코드만 되돌리면 된다. 채널
+    # 파라미터 단계가 실패해도 코드를 되돌린다(만들어진 스페어 파라미터는 해가 없어 남긴다).
+    try:
+        if typeinfo.applies_to(node):
+            verdict = typeinfo.enforce(node, code, what="so the code was not changed", retry="update_wrangle")
+        channel_report = channels.channel_report(
+            node, result["channels"], create_channel_parms, channel_values, parm.name()
+        )
+    except Exception:
+        parm.set(previous)
+        _recook(node)
+        raise
+
     if comment is not None:
         node.setComment(comment.strip())
         node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
-    channel_report = None
-    if create_channel_parms and result["channels"]:
-        channel_report = channels.add_channel_parms(node, result["channels"], channel_values)
-    elif channel_values:
-        skipped, invalid = channels.apply_channel_values(node, channel_values)
-        channel_report = {
-            "created": [],
-            "conflicts": [],
-            "external_refs": [],
-            "skipped_values": skipped,
-            "invalid_values": invalid,
-        }
-
-    report = _report(node, parm, result, run_over=_run_over_of(node))
+    checked = verdict is not None and verdict.checked
+    report = _report(node, parm, result, run_over=_run_over_of(node), force_cook=not checked)
     report["previous_line_count"] = len(previous.splitlines())
     if channel_report is not None:
         report["channel_parms"] = channel_report
+    if verdict is not None:
+        report.update(typeinfo.report_fields(node, verdict))
     return report
 
 
@@ -443,6 +469,7 @@ def _report(
     result: dict[str, Any],
     *,
     run_over: str,
+    force_cook: bool = True,
 ) -> dict[str, Any]:
     """만들거나 고친 뒤의 상태를 한 덩어리로. 모델이 다음을 정할 수 있게."""
     report: dict[str, Any] = {
@@ -464,7 +491,7 @@ def _report(
     ch_calls = result["channels"]
     if ch_calls:
         report["channels"] = ch_calls
-        missing = _missing_channels(node, ch_calls)
+        missing = channels.missing_local(node, ch_calls)
         if missing:
             report["missing_channel_parms"] = missing
             report["channel_hint"] = (
@@ -473,7 +500,7 @@ def _report(
                 "(if it was not created because of a conflict, see channel_parms.conflicts), "
                 "or write the value in the code."
             )
-        external = _unresolved_external_refs(node, ch_calls)
+        external = channels.unresolved_external(node, ch_calls)
         if external:
             report["unresolved_channel_refs"] = external
             report["external_ref_hint"] = (
@@ -486,7 +513,9 @@ def _report(
     code = parm.evalAsString()
     _body, bindings, _conflicts = snippet.translate(code)
     write_names = tuple(sorted({b.name for b in bindings if b.write}))
-    report["cook"] = _cook_report(node, run_over=run_over, write_names=write_names)
+    report["cook"] = _cook_report(
+        node, run_over=run_over, write_names=write_names, force=force_cook
+    )
 
     inputs = node.inputs()
     if inputs and inputs[0] is not None:
@@ -557,6 +586,12 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
     nothing usually reads a missing attribute or a ch() parameter that does not
     exist. Neither is an error; the node silently reads 0.
 
+    With cook=True on a SOP geometry wrangle, the result also lists
+    attributes_created (class, name, type, size, typeinfo) and, in
+    typeinfo_missing, created vectors or matrices that look like positions or
+    directions but have no type info, with the setattribtypeinfo lines to add in
+    typeinfo_hint.
+
     Args:
         path: Wrangle node path.
         cook: Also cook the node to see real errors and statistics of written
@@ -591,10 +626,10 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
     ch_calls = result["channels"]
     if ch_calls:
         report["channels"] = ch_calls
-        missing = _missing_channels(node, ch_calls)
+        missing = channels.missing_local(node, ch_calls)
         if missing:
             report["missing_channel_parms"] = missing
-        external = _unresolved_external_refs(node, ch_calls)
+        external = channels.unresolved_external(node, ch_calls)
         if external:
             report["unresolved_channel_refs"] = external
 
@@ -614,6 +649,9 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
     if cook:
         write_names = tuple(sorted({b.name for b in bindings if b.write}))
         report["cook"] = _cook_report(node, run_over=run_over, write_names=write_names)
+        if typeinfo.applies_to(node):
+            # 방금 쿡한 결과에서 메타데이터만 읽는다 - 값은 끌어오지 않으므로 싸다.
+            report.update(typeinfo.diagnose_fields(node, typeinfo.raw_code(parm)))
 
     report["summary"] = _diagnosis(report)
     return report
@@ -653,5 +691,13 @@ def _diagnosis(report: dict[str, Any]) -> str:
         return (
             f"Type mismatch: {first['name']} is {first['geometry_type']} on the input "
             f"but the code reads it as {first['snippet_type']}. Fix the prefix."
+        )
+    untyped = report.get("typeinfo_missing") or []
+    if untyped:
+        names = ", ".join(f"{entry['class']}:{entry['name']}" for entry in untyped)
+        return (
+            f"Creates attributes that look like positions or directions but have no type info: "
+            f"{names}. Transforms leave them behind. Add the setattribtypeinfo lines in typeinfo_hint "
+            f"with update_wrangle."
         )
     return "No problems in compile, cook or attributes."

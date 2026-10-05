@@ -19,7 +19,12 @@
 
 시작할 때 올라가는 것:
   - ALWAYS_LOADED(base) - 어떤 작업에도 쓰이는 토대. 내릴 수 없고 상한에 세지 않는다.
-  - HOUDINI_MCP_PRELOAD 에 쉼표로 적은 팩(houdini_mcp_ 접두사 생략 가능). 상한 안에서.
+  - HOUDINI_MCP_PRELOAD 의 glob 패턴(쉼표 구분, 전체 이름과 짧은 키 양쪽에 맞춘다)에 맞는 팩.
+    pythonrc 단계에서는 표시만 해 두고, 모든 팩이 등록된 뒤(uiready) apply_preload 가 **이름 순**
+    으로 상한 안에서 올린다. 등록 순서는 Houdini 패키지 순서라 그때는 몇 개가 맞을지 모른다.
+
+HOUDINI_MCP_DISABLE_PACKAGES 의 패턴에 맞는 팩은 엔트리만 남고 올릴 수 없다(거부가 미리 올리기보다
+우선, 상시 로드 팩은 예외). 패턴 규칙은 policy.py 에 있다.
 
 동시에 올릴 수 있는 팩 수는 HOUDINI_MCP_MAX_PACKAGES(기본 3, 상시 로드 제외)다. 넘으면
 load_package 가 거절하고 무엇을 내릴지 알려 준다.
@@ -43,13 +48,14 @@ import os
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import docstrings
-from .logs import get_tool_logger
-from .registry import PackRecord, get_pack, get_registry, pack_records, record_pack
+from . import docstrings, policy
+from .logs import get_logger, get_tool_logger
+from .registry import PackRecord, blocked_tools, get_pack, get_registry, pack_records, record_pack
 
 PACK_PREFIX = "houdini_mcp_"
 ALWAYS_LOADED = ("houdini_mcp_base",)
-PRELOAD_ENV = "HOUDINI_MCP_PRELOAD"
+PRELOAD_ENV = policy.PRELOAD_ENV
+DISABLE_ENV = policy.DISABLE_PACKAGES_ENV
 MAX_ENV = "HOUDINI_MCP_MAX_PACKAGES"
 DEFAULT_MAX = 3
 
@@ -69,11 +75,6 @@ def max_packages() -> int:
     return max(value, 0)
 
 
-def _preload() -> set[str]:
-    raw = os.environ.get(PRELOAD_ENV, "")
-    return {item.strip() for item in raw.split(",") if item.strip()}
-
-
 def loaded_optional() -> list[PackRecord]:
     """상한에 세는(상시 로드가 아닌) 올라간 팩."""
     return [r for r in pack_records() if r.loaded and not r.always]
@@ -82,7 +83,7 @@ def loaded_optional() -> list[PackRecord]:
 def register_pack(
     package: str, modules: Sequence[str] | None = None, *, load: bool | None = None
 ) -> list[str]:
-    """팩을 엔트리로 등록하고, 정책상 시작할 때 올릴 팩이면 올린다. 올라간 툴 이름을 돌려준다.
+    """팩을 엔트리로 등록하고, 상시 로드 팩이면 올린다. 올라간 툴 이름을 돌려준다.
 
     무엇이 실패하든 예외를 밖으로 내보내지 않는다. 툴 팩 하나 때문에 Houdini 기동이
     막히거나 다른 팩이 등록되지 못하는 일이 없어야 한다.
@@ -90,13 +91,21 @@ def register_pack(
     Args:
         package: 팩의 Python 패키지 이름.
         modules: 올릴 모듈 이름들. 생략하면 팩의 TOOL_MODULES 를 읽는다.
-        load: None 이면 정책(상시 로드·HOUDINI_MCP_PRELOAD)을 따른다. True 면 상한과
-            무관하게 바로 올린다(테스트·핫 리로드용). False 면 엔트리만 남긴다.
+        load: None 이면 정책을 따른다 - 상시 로드 팩과 핫 리로드 전에 올라가 있던 팩은 바로
+            올리고, HOUDINI_MCP_PRELOAD 에 맞는 팩은 표시만 해 두었다가 apply_preload 가 올린다.
+            True 면 상한과 무관하게 바로 올린다(테스트·핫 리로드용). False 면 엔트리만 남긴다.
+            어느 경우든 HOUDINI_MCP_DISABLE_PACKAGES 로 거부된 팩은 올리지 않는다.
     """
     log = get_tool_logger(package)
     previous = get_pack(package)
     record = PackRecord(package, key=short_key(package), always=package in ALWAYS_LOADED)
     record_pack(record)
+
+    reason = policy.package_block_reason(package, record.key)
+    if reason and record.always:
+        log.warning("상시 로드 팩은 거부할 수 없어 무시합니다: %s (%s)", package, reason)
+    elif reason:
+        record.disabled = reason
 
     targets = _resolve_modules(package, modules, log, record)
     if targets is None:
@@ -105,20 +114,67 @@ def register_pack(
     record.modules = [target.rsplit(".", 1)[-1] for target in targets]
     record.tools = _static_index(targets)
 
+    if record.disabled:
+        log.info("거부된 팩이라 엔트리만 남깁니다: %s (%s)", package, record.disabled)
+        return []
     if load is None:
         # 핫 리로드로 다시 등록돼도 올라가 있던 팩은 올라간 채로 둔다.
-        wanted = record.always or bool(previous and previous.loaded) or (
-            package in _preload() or record.key in _preload()
-        )
-        if wanted and not record.always and not (previous and previous.loaded):
-            if len(loaded_optional()) >= max_packages():
-                log.warning("%s 상한(%d)에 걸려 미리 올리지 않습니다: %s", MAX_ENV, max_packages(), package)
-                wanted = False
-        load = wanted
+        load = record.always or bool(previous and previous.loaded)
+        if not load:
+            record.preload = policy.preload_pattern(package, record.key) or ""
     if not load:
         log.info("엔트리 등록(툴은 load_package 때 올린다): %s, 툴 %d개", package, len(record.tools))
         return []
     return _import_and_register(record, log)
+
+
+def apply_preload() -> list[str]:
+    """HOUDINI_MCP_PRELOAD 에 맞은 팩을 이름 순으로 상한 안에서 올린다. 올린 팩 키를 돌려준다.
+
+    모든 팩이 등록된 뒤(uiready) 한 번 부른다. 상한에 걸려 못 올린 팩은 로그에 남긴다.
+    """
+    log = get_logger("pack")
+    waiting = [r for r in pack_records() if r.preload and not r.loaded and not r.disabled]
+    loaded: list[str] = []
+    for index, record in enumerate(waiting):
+        if len(loaded_optional()) >= max_packages():
+            left = ", ".join(r.key for r in waiting[index:])
+            log.warning("%s 상한(%d)에 걸려 미리 올리지 못한 팩: %s", MAX_ENV, max_packages(), left)
+            break
+        _import_and_register(record, get_tool_logger(record.pack))
+        loaded.append(record.key)
+    if loaded:
+        log.info("미리 올린 팩(이름 순): %s", ", ".join(loaded))
+    return loaded
+
+
+def warn_unmatched() -> list[str]:
+    """어느 팩·툴에도 맞지 않는 패턴을 경고한다. 패턴 오타는 조용히 묻히기 쉽다.
+
+    모든 팩이 등록된 뒤 부른다. 남긴 경고 문장을 돌려준다(테스트용).
+    """
+    log = get_logger("pack")
+    warnings: list[str] = []
+    pack_names = [name for r in pack_records() for name in (r.pack, r.key)]
+    for env in (PRELOAD_ENV, DISABLE_ENV):
+        for pattern in policy.unmatched(policy.patterns(env), pack_names):
+            warnings.append(f"{env}: 패턴 {pattern!r} 에 맞는 팩이 없습니다.")
+    tool_names = set(get_registry().names()) | set(blocked_tools())
+    for record in pack_records():
+        tool_names.update(entry["name"] for entry in record.tools)
+    for pattern in policy.unmatched(policy.patterns(policy.DISABLE_TOOLS_ENV), tool_names):
+        warnings.append(f"{policy.DISABLE_TOOLS_ENV}: 패턴 {pattern!r} 에 맞는 툴이 없습니다.")
+    core = [spec.name for spec in get_registry().all() if spec.package == policy.CORE_PACKAGE]
+    for pattern in policy.patterns(policy.DISABLE_TOOLS_ENV):
+        hit = [name for name in core if policy.first_match([pattern], name)]
+        if hit:
+            warnings.append(
+                f"{policy.DISABLE_TOOLS_ENV}: 코어 툴은 막을 수 없어 무시합니다: "
+                f"{', '.join(hit)} (패턴 {pattern!r})"
+            )
+    for message in warnings:
+        log.warning("%s", message)
+    return warnings
 
 
 def _import_and_register(record: PackRecord, log: Any) -> list[str]:
@@ -158,6 +214,11 @@ def load(name: str) -> dict[str, Any]:
     """팩을 올린다. 이미 올라가 있으면 그대로 둔다. 상한을 넘으면 ValueError."""
     record = _require(name)
     log = get_tool_logger(record.pack)
+    if record.disabled:
+        raise ValueError(
+            f"Package {record.key!r} is disabled in this session ({record.disabled}) and cannot be "
+            f"loaded. Do the task with the loaded packages, or tell the user it needs {record.key!r}."
+        )
     if record.loaded:
         return _load_result(record, already=True)
     others = loaded_optional()
@@ -213,6 +274,9 @@ def _load_result(record: PackRecord, already: bool) -> dict[str, Any]:
     }
     if record.failed:
         result["failed"] = [dict(item) for item in record.failed]
+    disabled = sorted(n for n, info in blocked_tools().items() if info["package"] == record.pack)
+    if disabled:
+        result["disabled_tools"] = disabled
     if not already:
         result["note"] = (
             "The tool list changed. If these tools do not appear in your tool list yet, "
@@ -258,9 +322,13 @@ def _resolve_modules(
     return [f"{package}.{name}" for name in declared]
 
 
-def _static_index(targets: Sequence[str]) -> list[dict[str, str]]:
-    """모듈 소스를 import 없이 읽어 @tool 함수의 이름과 docstring 요약을 모은다."""
-    tools: list[dict[str, str]] = []
+def _static_index(targets: Sequence[str]) -> list[dict[str, Any]]:
+    """모듈 소스를 import 없이 읽어 @tool 함수의 이름·docstring 요약·부작용 표시를 모은다.
+
+    undoable(@undoable 데코레이터)과 writes(@tool(writes=True))는 올리기 전에도 정책
+    (읽기 전용 세션)을 적용해 get_entries 에 정확한 목록을 보이려고 읽는다.
+    """
+    tools: list[dict[str, Any]] = []
     for target in targets:
         try:
             spec = importlib.util.find_spec(target)
@@ -277,8 +345,32 @@ def _static_index(targets: Sequence[str]) -> list[dict[str, str]]:
                 continue
             name = _tool_name(node)
             if name:
-                tools.append({"name": name, "summary": docstrings.summary(ast.get_docstring(node) or "")})
+                tools.append({
+                    "name": name,
+                    "summary": docstrings.summary(ast.get_docstring(node) or ""),
+                    "undoable": _has_decorator(node, "undoable"),
+                    "writes": _tool_writes(node),
+                })
     return tools
+
+
+def _decorator_label(dec: ast.expr) -> str | None:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    return target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+
+
+def _has_decorator(node: ast.FunctionDef | ast.AsyncFunctionDef, label: str) -> bool:
+    return any(_decorator_label(dec) == label for dec in node.decorator_list)
+
+
+def _tool_writes(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """@tool(writes=True) 인지."""
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Call) and _decorator_label(dec) == "tool":
+            for kw in dec.keywords:
+                if kw.arg == "writes" and isinstance(kw.value, ast.Constant):
+                    return bool(kw.value.value)
+    return False
 
 
 def _tool_name(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:

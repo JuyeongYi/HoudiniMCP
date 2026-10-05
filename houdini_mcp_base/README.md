@@ -8,8 +8,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_base.json` |
 | requires | `houdini_mcp` |
-| Tools | 107 |
-| Modules (`TOOL_MODULES`) | `info`, `edit`, `build`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `volumes`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `history`, `execute` |
+| Tools | 110 |
+| Modules (`TOOL_MODULES`) | `info`, `edit`, `annotate`, `build`, `parms`, `parmedit`, `presets`, `transform`, `context`, `explain`, `analyze`, `geometry`, `geostats`, `volumes`, `measure`, `cache`, `rop`, `jobs`, `viewport`, `video`, `visualize`, `nodetypes`, `scene`, `deps`, `takes`, `diagnose`, `anim`, `history`, `execute` |
 
 ## Overview
 
@@ -24,23 +24,25 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`scene_info`](#scene_info) | `info` | Current scene file, save state, FPS, frame range, Houdini version and license. Call at the start of a task. |  |
 | [`list_children`](#list_children) | `info` | List the child nodes of a network with their comments. |  |
 | [`node_info`](#node_info) | `info` | One node's type, parent, child count, flags, connections and input/output ports. |  |
-| [`find_nodes`](#find_nodes) | `info` | Find nodes by pattern, with their comments. |  |
+| [`find_nodes`](#find_nodes) | `info` | Find nodes by name pattern and/or node type, with their comments. |  |
 | [`network_graph`](#network_graph) | `info` | Nodes and connections of a network in one call, optionally with indirect references. |  |
 | [`create_node`](#create_node) | `edit` | Create a node in a network, optionally setting parameters, wiring inputs and reporting the result in one call. | ✓ |
 | [`set_comment`](#set_comment) | `edit` | Change a node's comment. Update it whenever the node's role changes. | ✓ |
 | [`delete_node`](#delete_node) | `edit` | Delete a node. | ✓ |
 | [`rename_node`](#rename_node) | `edit` | Rename a node. Pick a name that shows its role; defaults like box1, geo2 make the graph unreadable. | ✓ |
-| [`set_parms`](#set_parms) | `edit` | Set node parameters and return the values actually applied. | ✓ |
-| [`connect_nodes`](#connect_nodes) | `edit` | Connect source's output to target's input. Ports are given by index or **name**. | ✓ |
+| [`set_parms`](#set_parms) | `edit` | Set node parameters and return the values actually applied. One node, or many in one call. | ✓ |
+| [`connect_nodes`](#connect_nodes) | `edit` | Connect source's output to target's input - one wire, or many in one call. Ports by index or **name**. | ✓ |
 | [`disconnect_input`](#disconnect_input) | `edit` | Disconnect one input of a node, by index or name. | ✓ |
 | [`set_flags`](#set_flags) | `edit` | Set node flags. Only the ones passed change. | ✓ |
 | [`set_node_lock`](#set_node_lock) | `edit` | Freeze a node's cook result (hard/soft lock). Parameter locking is lock_parm; HDA locking is set_hda_editable (hda package). | ✓ |
 | [`layout_children`](#layout_children) | `edit` | Auto-arrange the nodes in a network. Nodes created by tools overlap, so call this once after building. | ✓ |
 | [`copy_node`](#copy_node) | `edit` | Duplicate a node, including its parameters and internal network. | ✓ |
 | [`reorder_inputs`](#reorder_inputs) | `edit` | Reorder a node's inputs. Use it on nodes where input order affects the result, such as merge. | ✓ |
-| [`set_node_appearance`](#set_node_appearance) | `edit` | Set a node's color, position and shape in the network view. | ✓ |
 | [`get_selection`](#get_selection) | `edit` | Nodes the user currently has selected in the network view. |  |
 | [`set_selection`](#set_selection) | `edit` | Change the network-view selection, by path list or by pattern/type. | ✓ |
+| [`set_node_appearance`](#set_node_appearance) | `annotate` | Set a node's color, position and shape in the network view. | ✓ |
+| [`set_network_box`](#set_network_box) | `annotate` | Wrap nodes in a titled network box, or change or remove an existing box. | ✓ |
+| [`set_sticky_note`](#set_sticky_note) | `annotate` | Put a sticky note in a network, or change or remove an existing one. | ✓ |
 | [`create_network`](#create_network) | `build` | Create several nodes with their parameters and wiring in one atomic call. | ✓ |
 | [`list_parms`](#list_parms) | `parms` | List a node's parameters with name, label, type and current value, plus the node comment. |  |
 | [`parm_info`](#parm_info) | `parms` | One parameter in detail: default, range, menu items and kind, help, ramp keys. |  |
@@ -66,7 +68,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`scene_snapshot`](#scene_snapshot) | `analyze` | Capture the current state. Later, `diff_scene` shows what changed. |  |
 | [`diff_scene`](#diff_scene) | `analyze` | Compare a snapshot with the current scene (or another snapshot) to see what changed. |  |
 | [`geometry_stats`](#geometry_stats) | `geometry` | Point, primitive and vertex counts, per-primitive-type counts, and bounding box. |  |
-| [`list_attributes`](#list_attributes) | `geometry` | List the geometry's attributes by class (point/prim/vertex/detail) with type and size. |  |
+| [`list_attributes`](#list_attributes) | `geometry` | List the geometry's attributes by class (point/prim/vertex/detail) with type, size and type info. |  |
 | [`list_groups`](#list_groups) | `geometry` | List the geometry's groups by class (point/prim/vertex/edge) with member counts. |  |
 | [`attribute_values`](#attribute_values) | `geometry` | Read a few attribute values. Point positions: name="P". |  |
 | [`attrib_stats`](#attrib_stats) | `geostats` | Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. |  |
@@ -75,6 +77,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`geometry_over_time`](#geometry_over_time) | `geostats` | Track element counts, bounding box, attribute ranges and NaNs across several frames at once. |  |
 | [`sample_volume`](#sample_volume) | `volumes` | Read volume fields at given positions, with a chosen sampling method. |  |
 | [`compare_volumes`](#compare_volumes) | `volumes` | Show how one volume field is distributed over the value bands of another field. |  |
+| [`measure_geometry`](#measure_geometry) | `measure` | Compute your own measurement over a node's geometry with a VEX snippet; nothing in the scene changes. |  |
 | [`write_cache`](#write_cache) | `cache` | Bake geometry to a disk cache (File Cache SOP) and verify that the files were written. | ✓ |
 | [`list_caches`](#list_caches) | `cache` | Find every cache node in the scene. |  |
 | [`cache_status`](#cache_status) | `cache` | Check whether a cache exists and whether it is stale. |  |
@@ -171,15 +174,16 @@ One node's type, parent, child count, flags, connections and input/output ports.
 #### find_nodes
 
 ```python
-find_nodes(pattern: str, root: str = '/obj')
+find_nodes(pattern: str, root: str = '/obj', node_type: str | None = None)
 ```
 
-Find nodes by pattern, with their comments.
+Find nodes by name pattern and/or node type, with their comments.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `pattern` | `str` | required | E.g. "*geo*", "**/*box*". |
+| `pattern` | `str` | required | Name pattern, e.g. "*geo*", "**/*box*", "**" for everything below root. |
 | `root` | `str` | `'/obj'` | Network path to start from. Networks outside /obj (/out, /stage, /mat) work too. |
+| `node_type` | `str \| None` | `None` | Type name pattern (case-sensitive wildcards), e.g. "attribwrangle", "*wrangle*", "copytopoints*". Namespaced/versioned names such as "copytopoints::2.0" are matched as written. |
 
 #### network_graph
 
@@ -259,31 +263,33 @@ Rename a node. Pick a name that shows its role; defaults like box1, geo2 make th
 #### set_parms
 
 ```python
-set_parms(path: str, parms: dict[str, ParmValue], run_callbacks: bool = False)
+set_parms(path: str | None = None, parms: dict[str, ParmValue] | None = None, run_callbacks: bool = False, batch: dict[str, dict[str, ParmValue]] | None = None)
 ```
 
-Set node parameters and return the values actually applied.
+Set node parameters and return the values actually applied. One node, or many in one call.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `path` | `str` | required | Node path. |
-| `parms` | `dict[str, ParmValue]` | required | Name/value pairs. E.g. {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}. |
+| `path` | `str \| None` | `None` | Node path. Use together with parms, or leave both out and pass batch. |
+| `parms` | `dict[str, ParmValue] \| None` | `None` | Name/value pairs. E.g. {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}. |
 | `run_callbacks` | `bool` | `False` | Also run each parameter's callback script, as editing it in the UI does. Setting a value by script does not trigger callbacks, so turn this on for HDAs whose parameters rebuild something in a callback (a menu that fills other parameters, a preset selector). Callbacks that ran are listed in `callbacks`. |
+| `batch` | `dict[str, dict[str, ParmValue]] \| None` | `None` | Several nodes at once, node path -> name/value pairs. E.g. {"/obj/geo1/wall": {"sizex": 4}, "/obj/geo1/lift": {"ty": 1.5}}. Max 64 nodes. |
 
 #### connect_nodes
 
 ```python
-connect_nodes(source: str, target: str, input_index: Port = 0, output_index: Port = 0)
+connect_nodes(source: str | None = None, target: str | None = None, input_index: Port = 0, output_index: Port = 0, connections: list[dict[str, Any]] | None = None)
 ```
 
-Connect source's output to target's input. Ports are given by index or **name**.
+Connect source's output to target's input - one wire, or many in one call. Ports by index or **name**.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `source` | `str` | required | Path of the node providing the output. |
-| `target` | `str` | required | Path of the node receiving the input. |
+| `source` | `str \| None` | `None` | Path of the node providing the output. Leave out when passing connections. |
+| `target` | `str \| None` | `None` | Path of the node receiving the input. |
 | `input_index` | `Port` | `0` | Input of target: 0-based index or input name (labels accepted). E.g. 1, "base_color", "input2". |
 | `output_index` | `Port` | `0` | Output of source: index or name. MaterialX nodes usually use "out". |
+| `connections` | `list[dict[str, Any]] \| None` | `None` | Several wires, each {"source", "target", "input_index", "output_index"} (the two indices default to 0). E.g. [{"source": "/obj/geo1/a", "target": "/obj/geo1/merge1", "input_index": 0}, {"source": "/obj/geo1/b", "target": "/obj/geo1/merge1", "input_index": 1}]. Max 64. |
 
 #### disconnect_input
 
@@ -367,21 +373,6 @@ Reorder a node's inputs. Use it on nodes where input order affects the result, s
 | `path` | `str` | required | Node path. |
 | `order` | `list[int]` | required | New order: current input indices in the desired sequence. |
 
-#### set_node_appearance
-
-```python
-set_node_appearance(path: str, color: list[float] | None = None, position: list[float] | None = None, shape: str | None = None)
-```
-
-Set a node's color, position and shape in the network view.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `path` | `str` | required | Node path. |
-| `color` | `list[float] \| None` | `None` | Three RGB values in 0-1. E.g. [0.9, 0.3, 0.3]. |
-| `position` | `list[float] \| None` | `None` | Two network-view coordinates. E.g. [3.0, -2.0]. |
-| `shape` | `str \| None` | `None` | Node shape name. E.g. circle, oval, rect, bulge, cloud. |
-
 #### get_selection
 
 ```python
@@ -406,6 +397,60 @@ Change the network-view selection, by path list or by pattern/type.
 | `node_type` | `str \| None` | `None` | Further filter the pattern matches by type; version suffixes are ignored. E.g. box, copytopoints. |
 | `clear_existing` | `bool` | `True` | Clear the existing selection before selecting. |
 
+### `annotate`
+
+Make a network readable for people: node color, shape and position, network boxes and sticky notes.
+
+#### set_node_appearance
+
+```python
+set_node_appearance(path: str, color: list[float] | None = None, position: list[float] | None = None, shape: str | None = None)
+```
+
+Set a node's color, position and shape in the network view.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | Node path. |
+| `color` | `list[float] \| None` | `None` | Three RGB values in 0-1. E.g. [0.9, 0.3, 0.3]. |
+| `position` | `list[float] \| None` | `None` | Two network-view coordinates. E.g. [3.0, -2.0]. |
+| `shape` | `str \| None` | `None` | Node shape name. E.g. circle, oval, rect, bulge, cloud. |
+
+#### set_network_box
+
+```python
+set_network_box(parent: str, title: str | None = None, items: list[str] | None = None, name: str | None = None, color: list[float] | None = None, minimized: bool | None = None, remove: bool = False)
+```
+
+Wrap nodes in a titled network box, or change or remove an existing box.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `parent` | `str` | required | The network the box is in, e.g. /obj/geo1. |
+| `title` | `str \| None` | `None` | Box title in English, e.g. "Wall body". Required when creating. |
+| `items` | `list[str] \| None` | `None` | Nodes (names in parent, or paths), sticky notes or other boxes (names) to put in the box. |
+| `name` | `str \| None` | `None` | An existing box's name from network_graph, e.g. __netbox1. Omit to create a box. |
+| `color` | `list[float] \| None` | `None` | Three RGB values in 0-1, e.g. [0.3, 0.4, 0.6]. |
+| `minimized` | `bool \| None` | `None` | True collapses the box to its title bar, False opens it. |
+| `remove` | `bool` | `False` | Delete the box given by name. Its contents stay. |
+
+#### set_sticky_note
+
+```python
+set_sticky_note(parent: str, text: str | None = None, name: str | None = None, near: str | None = None, color: list[float] | None = None, remove: bool = False)
+```
+
+Put a sticky note in a network, or change or remove an existing one.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `parent` | `str` | required | The network the note is in, e.g. /obj/geo1. |
+| `text` | `str \| None` | `None` | Note text in English. Required when creating. Line breaks are kept. |
+| `name` | `str \| None` | `None` | An existing note's name from network_graph, e.g. __stickynote1. Omit to create a note. |
+| `near` | `str \| None` | `None` | Node (name in parent, or path), sticky note or network box to put the note beside. |
+| `color` | `list[float] \| None` | `None` | Background as three RGB values in 0-1. Default: Houdini's yellow. |
+| `remove` | `bool` | `False` | Delete the note given by name. |
+
 ### `build`
 
 Build several nodes, their parameters and their wiring in one atomic call.
@@ -413,7 +458,7 @@ Build several nodes, their parameters and their wiring in one atomic call.
 #### create_network
 
 ```python
-create_network(parent: str, nodes: list[dict[str, Any]], dry_run: bool = False, layout: bool = True, report: bool = False)
+create_network(parent: str, nodes: list[dict[str, Any]], dry_run: bool = False, layout: bool = True, report: bool = False, box: str | None = None)
 ```
 
 Create several nodes with their parameters and wiring in one atomic call.
@@ -425,6 +470,7 @@ Create several nodes with their parameters and wiring in one atomic call.
 | `dry_run` | `bool` | `False` | Build, validate, then remove everything. Returns what would be created, or the same error a real call would raise. The scene is left unchanged. |
 | `layout` | `bool` | `True` | Arrange the new nodes after wiring. |
 | `report` | `bool` | `False` | Cook the end nodes of this call (those nothing else in the call reads) and return their point/prim counts and errors. |
+| `box` | `str \| None` | `None` | Title of a network box drawn around the created nodes, so a person reading the graph sees the group's purpose, e.g. "Wall body with crenellations". English. |
 
 ### `parms`
 
@@ -805,7 +851,7 @@ Point, primitive and vertex counts, per-primitive-type counts, and bounding box.
 list_attributes(path: str, output: int = 0, frame: float | None = None)
 ```
 
-List the geometry's attributes by class (point/prim/vertex/detail) with type and size.
+List the geometry's attributes by class (point/prim/vertex/detail) with type, size and type info.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -852,7 +898,7 @@ Geometry analysis: attribute distribution stats, group members, prim intrinsics,
 #### attrib_stats
 
 ```python
-attrib_stats(path: str, name: str, owner: Owner = 'point', bins: int = 16, output: int = 0, frame: float | None = None, percentiles: list[float] | None = None, paths: list[str] | None = None, frames: list[float] | None = None)
+attrib_stats(path: str, name: str, owner: Owner = 'point', bins: int = 16, output: int = 0, frame: float | None = None, percentiles: list[float] | None = None, paths: list[str] | None = None)
 ```
 
 Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count.
@@ -867,7 +913,6 @@ Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN c
 | `frame` | `float \| None` | `None` | Cook and read this frame. Default: current frame. |
 | `percentiles` | `list[float] \| None` | `None` | Percentiles to report, 0-100. Default [5, 25, 50, 75, 95]. E.g. [1, 50, 99, 99.9] to see outliers. Max 12. |
 | `paths` | `list[str] \| None` | `None` | More nodes to measure with the same settings (in addition to path). Max 16. |
-| `frames` | `list[float] \| None` | `None` | Frames to measure instead of `frame`. Max 48. Rows = nodes x frames, max 96. |
 
 #### group_members
 
@@ -959,6 +1004,32 @@ Show how one volume field is distributed over the value bands of another field.
 | `output` | `int` | `0` | Output port to read. Default 0. |
 | `frame` | `float \| None` | `None` | Cook and read this frame. Default: current frame. |
 
+### `measure`
+
+Measure anything about a node's geometry with a VEX snippet, without changing the scene.
+
+#### measure_geometry
+
+```python
+measure_geometry(path: str, code: str, outputs: list[str], run_over: RunOver = 'point', frames: list[float] | None = None, group: str | None = None, inputs: list[str] | None = None, percentiles: list[float] | None = None, sample: int = 0, overrides: dict[str, dict[str, Any]] | None = None, output: int = 0)
+```
+
+Compute your own measurement over a node's geometry with a VEX snippet; nothing in the scene changes.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `path` | `str` | required | SOP node, or an OBJ node whose display SOP is read. |
+| `code` | `str` | required | VEX snippet in wrangle syntax (@P, v@v, @opinput1_P, point(1, ...)). Results go into the attributes named in outputs; nothing is written back to the scene. ch() reads 0 here, so write numbers into the code. |
+| `outputs` | `list[str]` | required | Attribute names the code writes (or existing ones to summarise), e.g. ["speed"]. Max 16. |
+| `run_over` | `RunOver` | `'point'` | point / prim / vertex / detail. |
+| `frames` | `list[float] \| None` | `None` | Frames to evaluate. Default: the current frame. Max 48. |
+| `group` | `str \| None` | `None` | Only these elements: a group name or a pattern such as "0-99". |
+| `inputs` | `list[str] \| None` | `None` | Up to 3 more SOPs bound as inputs 1-3 (point(1, ...), xyzdist(1, ...), @opinput1_P). |
+| `percentiles` | `list[float] \| None` | `None` | Percentiles to report, 0-100. Default [5, 25, 50, 75, 95]. |
+| `sample` | `int` | `0` | Also return the first N values of each output. Max 20. |
+| `overrides` | `dict[str, dict[str, Any]] \| None` | `None` | Temporary parameter values, node path -> {parm: value}, e.g. {"/obj/sim/glue": {"strength": 5000}}. Restored afterwards. |
+| `output` | `int` | `0` | Output port of `path` to read. Default 0. |
+
 ### `cache`
 
 Tools to write, inspect and clear disk caches.
@@ -979,7 +1050,7 @@ Bake geometry to a disk cache (File Cache SOP) and verify that the files were wr
 | `frame_start` | `float \| None` | `None` | First frame. Omit to bake only the current frame. |
 | `frame_end` | `float \| None` | `None` | Last frame. |
 | `name` | `str \| None` | `None` | Node name when creating a new one. Descriptive of its role, in English. |
-| `background` | `bool` | `False` | True hands a scene snapshot to a separate hython process to bake. Use it for long ranges, which would hit the 120 s main-thread limit in the foreground. The scene must have been saved once, and the user's scene file is not overwritten. The call does not wait for completion; check with job_status(job) or cache_status. |
+| `background` | `bool` | `False` | True hands a scene snapshot to a separate hython process to bake. Use it for long ranges, which would hit the main-thread time limit (120 s by default) in the foreground. The scene must have been saved once, and the user's scene file is not overwritten. The call does not wait for completion; check with job_status(job) or cache_status. |
 
 #### list_caches
 

@@ -75,19 +75,20 @@ def main() -> int:
     except KeyError as exc:
         out["unknown_tool_message"] = str(exc)
 
-    # 예시 팩 툴 호출 - 코어가 가진 툴은 이것 하나다.
+    # 예시 팩 툴 호출. hython 에는 UI 가 없으므로 무엇을 하면 되는지 알려 주며 실패해야 한다
+    # (다이얼로그 자체는 GUI 세션에서만 확인할 수 있다).
     called = []
-    parent = hou.node("/obj").createNode("geo", node_name="core_regression").path()
+    hello = get_registry().get("hello_houdini").fn
     try:
-        note = get_registry().get("add_sticky_note").fn(parent=parent, text="Core regression note", color="blue")
-        out["sticky_note"] = note
-        called.append("add_sticky_note")
+        out["hello"] = hello(message="Core regression")
     except Exception as exc:  # noqa: BLE001
-        out["errors"]["add_sticky_note"] = f"{type(exc).__name__}: {exc}"
+        out["hello_error"] = str(exc)
+    called.append("hello_houdini")
     try:
-        get_registry().get("add_sticky_note").fn(parent="/nowhere", text="x")
+        hello(message="   ")
     except Exception as exc:  # noqa: BLE001
-        out["sticky_note_error"] = str(exc)
+        out["hello_empty_error"] = str(exc)
+    out["ui_available"] = hou.isUIAvailable()
     example = [name for name, data in tools.items() if data["pack"] == "houdini_mcp_example"]
     out["example_uncalled"] = sorted(set(example) - set(called))
     print(MARKER + json.dumps(out, ensure_ascii=False, default=str))

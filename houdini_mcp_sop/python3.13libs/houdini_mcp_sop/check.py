@@ -58,7 +58,8 @@ def mesh_report(
 
     Edge checks look at closed polygons only; curves, volumes and packed prims are
     counted in skipped_prims. Problem edges are sampled in `samples` as "p3-7",
-    usable directly as the pattern of create_group or the group of bevel.
+    usable directly as an edge group pattern (e.g. the group parameter of a
+    groupcreate or polybevel node made with create_node).
     `notes` says what to do about each problem found.
 
     Args:

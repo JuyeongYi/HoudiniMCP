@@ -19,7 +19,7 @@ import contextlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
-from . import docstrings
+from . import docstrings, policy
 
 Affinity = str
 """툴이 어느 스레드에서 실행돼야 하는지.
@@ -57,6 +57,10 @@ class ToolSpec:
 
     undoable: bool = False
     """`@undoable` 로 감싼 툴인지(씬을 바꾸고, 호출 하나가 Undo 하나다)."""
+
+    writes: bool = False
+    """Undo 로 되돌릴 수 없는 부작용이 있는 툴인지 - 파일 쓰기, 프로세스, 씬 열기·저장, 세션 상태.
+    읽기 전용 세션(HOUDINI_MCP_READ_ONLY)에서 undoable 툴과 함께 빠진다."""
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -182,6 +186,7 @@ def tool(
     affinity: Affinity = AFFINITY_MAIN,
     title: str | None = None,
     replace: bool = False,
+    writes: bool = False,
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
     """함수를 툴로 등록하는 데코레이터.
 
@@ -207,27 +212,45 @@ def tool(
         affinity: "main"(기본) 또는 "any".
         title: 사람이 읽는 제목. 생략 가능.
         replace: 같은 이름이 이미 있으면 교체한다(핫 리로드용).
+        writes: Undo 로 되돌릴 수 없는 부작용이 있다(파일 쓰기, 프로세스, 씬 열기·저장,
+            세션 상태). 씬만 바꾸는 툴은 `@undoable` 로 충분하다. 읽기 전용 세션에서 빠진다.
     """
 
     def decorate(fn: Callable[..., Any]) -> Callable[..., Any]:
         parsed = docstrings.parse(fn.__doc__)
-        get_registry().register(
-            ToolSpec(
-                name=name or fn.__name__,
-                fn=fn,
-                description=description if description is not None else parsed.description,
-                affinity=affinity,
-                title=title,
-                package=infer_package(fn),
-                summary=parsed.summary,
-                arg_docs=dict(parsed.args),
-                undoable=is_undoable(fn),
-            ),
-            replace=replace,
+        spec = ToolSpec(
+            name=name or fn.__name__,
+            fn=fn,
+            description=description if description is not None else parsed.description,
+            affinity=affinity,
+            title=title,
+            package=infer_package(fn),
+            summary=parsed.summary,
+            arg_docs=dict(parsed.args),
+            undoable=is_undoable(fn),
+            writes=writes,
         )
+        # 정책으로 막힌 툴은 등록하지 않는다. 왜 없는지는 describe_tool·get_entries 가 알려 준다.
+        reason = policy.tool_block_reason(
+            spec.name, package=spec.package, undoable=spec.undoable, writes=spec.writes
+        )
+        if reason is not None:
+            _BLOCKED[spec.name] = {"package": spec.package, "reason": reason}
+            get_registry().unregister(spec.name)  # 핫 리로드로 막히게 된 경우
+            return fn
+        _BLOCKED.pop(spec.name, None)
+        get_registry().register(spec, replace=replace)
         return fn
 
     return decorate
+
+
+_BLOCKED: dict[str, dict[str, str]] = {}
+"""정책으로 등록하지 않은 툴: 이름 -> {"package", "reason"}."""
+
+
+def blocked_tools() -> dict[str, dict[str, str]]:
+    return {name: dict(info) for name, info in _BLOCKED.items()}
 
 
 UNDO_MARKER = "__houdini_mcp_undo__"
@@ -287,6 +310,12 @@ class PackRecord:
     cached: list[ToolSpec] = field(default_factory=list, repr=False)
     """내릴 때 레지스트리에서 뺀 툴. 다시 올릴 때 import 없이 되돌린다."""
 
+    disabled: str = ""
+    """HOUDINI_MCP_DISABLE_PACKAGES 로 거부된 이유. 비어 있으면 올릴 수 있다."""
+
+    preload: str = ""
+    """HOUDINI_MCP_PRELOAD 에서 이 팩에 맞은 패턴. pack.apply_preload 가 이름 순으로 올린다."""
+
 
 _PACKS: dict[str, PackRecord] = {}
 
@@ -319,13 +348,31 @@ def pack_status() -> list[dict[str, Any]]:
     live: dict[str, list[str]] = {}
     for spec in get_registry().all():
         live.setdefault(spec.package, []).append(spec.name)
+    blocked: dict[str, set[str]] = {}
+    for name, info in _BLOCKED.items():
+        blocked.setdefault(info["package"], set()).add(name)
     out = []
     for pack in sorted(set(_PACKS) | set(live)):
         record = _PACKS.get(pack)
         if record is None:
             # 엔트리 없이 툴만 있는 것은 코어(houdini_mcp)다. 늘 떠 있다.
             record = PackRecord(pack, key=pack, always=True, loaded=True)
-        tools = sorted(live[pack]) if pack in live else sorted(t["name"] for t in record.tools)
+        disabled_tools = set(blocked.get(pack, ()))
+        if pack in live:
+            tools = sorted(live[pack])
+        else:
+            # 아직 import 하지 않은 팩은 소스에서 읽은 목록에 같은 정책을 적용해 본다.
+            tools = []
+            for entry in record.tools:
+                reason = policy.tool_block_reason(
+                    entry["name"], package=pack,
+                    undoable=bool(entry.get("undoable")), writes=bool(entry.get("writes")),
+                )
+                if reason:
+                    disabled_tools.add(entry["name"])
+                else:
+                    tools.append(entry["name"])
+            tools.sort()
         out.append(
             {
                 "pack": pack,
@@ -336,6 +383,8 @@ def pack_status() -> list[dict[str, Any]]:
                 "modules": list(record.modules),
                 "tools": tools,
                 "failed": [dict(item) for item in record.failed],
+                "disabled": record.disabled or None,
+                "disabled_tools": sorted(disabled_tools),
             }
         )
     return out
@@ -348,6 +397,8 @@ def tool_schema(name: str) -> dict[str, Any]:
         KeyError: 등록되지 않은 이름. 메시지에 비슷한 이름을 싣는다.
     """
     spec = get_registry().get(name)
+    if spec is None and name in _BLOCKED:
+        raise KeyError(f"Tool {name!r} is disabled in this session: {_BLOCKED[name]['reason']}.")
     if spec is None:
         import difflib
 
@@ -374,5 +425,6 @@ def tool_schema(name: str) -> dict[str, Any]:
         "pack": spec.package,
         "summary": spec.summary,
         "undoable": spec.undoable,
+        "writes": spec.writes,
         "affinity": spec.affinity,
     }

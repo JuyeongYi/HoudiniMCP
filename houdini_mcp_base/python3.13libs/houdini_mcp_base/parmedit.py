@@ -318,7 +318,7 @@ def press_button(path: str, name: str) -> dict[str, Any]:
     Do not use it to run ROPs (use `run_rop`), bake a File Cache (`write_cache`) or reset a
     DOP (dedicated tool in the dop package) - those tools handle result checks and frame
     ranges. A button that opens a modal dialog can freeze Houdini, and one that starts a
-    long cook can hit the 120 s main-thread limit.
+    long cook can hit the main-thread time limit (120 s by default).
 
     Args:
         path: Node path.

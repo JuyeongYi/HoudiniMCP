@@ -11,16 +11,31 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from typing import Any, Callable, TypeVar
 
 T = TypeVar("T")
 
-DEFAULT_TIMEOUT = 120.0
-"""메인 스레드 응답을 기다리는 기본 한도(초).
+TIMEOUT_ENV = "HOUDINI_MCP_MAIN_THREAD_TIMEOUT"
+FALLBACK_TIMEOUT = 120.0
+
+
+def _timeout_from_env() -> float:
+    raw = os.environ.get(TIMEOUT_ENV, "").strip()
+    try:
+        value = float(raw) if raw else FALLBACK_TIMEOUT
+    except ValueError:
+        return FALLBACK_TIMEOUT
+    return value if value > 0 else FALLBACK_TIMEOUT
+
+
+DEFAULT_TIMEOUT = _timeout_from_env()
+"""메인 스레드 응답을 기다리는 한도(초). HOUDINI_MCP_MAIN_THREAD_TIMEOUT, 기본 120.
 
 Houdini 가 무거운 작업 중이면 이벤트 루프가 늦게 돈다. 무한정 기다리면 MCP
-클라이언트 쪽이 먼저 죽으므로 여기서 끊는다.
+클라이언트 쪽이 먼저 죽으므로 여기서 끊는다. 클라이언트의 툴 호출 타임아웃보다 짧아야
+이 안내가 모델에게 닿는다. import 시점에 한 번 읽는다(패키지 JSON 의 env 는 그 전에 걸린다).
 """
 
 

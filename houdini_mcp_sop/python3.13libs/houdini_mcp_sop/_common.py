@@ -4,13 +4,13 @@
 
 1. **노드 해석과 스냅샷** — SOP 경로를 받아 지오메트리를 꺼내고, 포인트·프림 수와
    바운딩 박스를 찍는다.
-2. **조립과 리포트** — 입력 SOP 옆에 노드를 만들어 잇고, 쿡해서 전후를 비교한
-   결과를 만든다. 이 팩의 조작 툴은 전부 이 경로를 탄다.
+2. **조립과 리포트** — 입력 SOP 옆에 노드를 만들어 잇고(`build`), 쿡해서 전후를
+   비교한 결과를 만든다(`report`). 이 팩의 조작 툴은 전부 report 로 결과를 낸다.
 3. **실패 되돌리기** — `rollback_on_error` 가 툴이 실패하면 그 호출이 만든 노드를
    지우고 디스플레이/렌더 플래그를 원래 노드로 돌려놓는다. 반쯤 만든 노드가
    남으면 모델이 고쳐서 다시 부를 때마다 중복 노드가 쌓인다.
-4. **벌크 어트리뷰트 읽기** — `*AsString` 접근자로 바이트를 받아 numpy 로 꽂는다.
-   파이썬 점 루프를 돌지 않는다.
+4. **어트리뷰트 찾기와 벌크 읽기** — owner(point/prim/vertex/detail)별로 찾고,
+   `*AsString` 접근자로 바이트를 받아 numpy 로 꽂는다. 파이썬 점 루프를 돌지 않는다.
 
 파라미터 헬퍼(set_parms/set_menu)는 base 의 것과 비슷하지만 복사해서 둔다.
 팩은 서로 import 하지 않는다(코드 중복 허용).
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import functools
 import inspect
-from typing import Any, Callable, Iterable, Literal, Sequence, TypeVar
+from typing import Any, Callable, Sequence, TypeVar
 
 import hou
 import numpy
@@ -31,50 +31,22 @@ Vec3 = Sequence[float]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
-GroupKind = Literal["guess", "point", "prim", "edge", "vertex", "breakpoint"]
-"""팩 전체에서 쓰는 그룹 타입 이름. 단수형으로 통일한다.
-
-노드마다 메뉴 토큰이 다르다(polybevel 은 edges/points/prims, blast 는
-breakpoints 까지, groupcreate 는 primitive/point/edge/vertex). 툴 인자는 이
-단수형으로 받고 `set_group_type` 이 노드 토큰으로 바꾼다."""
-
-_GROUP_ALIASES = {
-    "points": "point",
-    "prims": "prim",
-    "primitive": "prim",
-    "primitives": "prim",
-    "edges": "edge",
-    "vertices": "vertex",
-    "breakpoints": "breakpoint",
-}
-
-# 벌크 접근자 이름표. owner 이름 -> (원소 수 메서드, float 바이트, int 바이트,
-# 문자열 튜플, 어트리뷰트 검색)
+# 벌크 접근자 이름표. owner 이름 -> (float 바이트, int 바이트)
 _BULK = {
-    "point": (
-        "pointCount",
-        "pointFloatAttribValuesAsString",
-        "pointIntAttribValuesAsString",
-        "pointStringAttribValues",
-        "findPointAttrib",
-    ),
-    "prim": (
-        "primCount",
-        "primFloatAttribValuesAsString",
-        "primIntAttribValuesAsString",
-        "primStringAttribValues",
-        "findPrimAttrib",
-    ),
-    "vertex": (
-        "vertexCount",
-        "vertexFloatAttribValuesAsString",
-        "vertexIntAttribValuesAsString",
-        "vertexStringAttribValues",
-        "findVertexAttrib",
-    ),
+    "point": ("pointFloatAttribValuesAsString", "pointIntAttribValuesAsString"),
+    "prim": ("primFloatAttribValuesAsString", "primIntAttribValuesAsString"),
+    "vertex": ("vertexFloatAttribValuesAsString", "vertexIntAttribValuesAsString"),
 }
 
 OWNERS = tuple(_BULK) + ("detail",)
+
+# owner 이름 -> (어트리뷰트 검색, 어트리뷰트 목록). detail 은 HOM 에서 global 이다.
+_ATTRIB_ACCESS = {
+    "point": ("findPointAttrib", "pointAttribs"),
+    "prim": ("findPrimAttrib", "primAttribs"),
+    "vertex": ("findVertexAttrib", "vertexAttribs"),
+    "detail": ("findGlobalAttrib", "globalAttribs"),
+}
 
 
 # --------------------------------------------------------------------------
@@ -191,7 +163,6 @@ def build(
     comment: str,
     name: str | None = None,
     parms: dict[str, Any] | None = None,
-    extra_inputs: Sequence[hou.SopNode] = (),
     display: bool = False,
 ) -> hou.SopNode:
     """입력 SOP 옆에 노드를 만들어 잇는다.
@@ -199,6 +170,8 @@ def build(
     코멘트를 달고 네트워크 뷰에 보이게 한다. 디스플레이/렌더 플래그는 display=True
     일 때만 새 노드로 옮긴다 - 기본은 지금 보이는 노드를 그대로 둔다(사용자가 merge
     끝에 걸어 둔 플래그를 툴 호출마다 빼앗지 않게).
+
+    이름이 이미 있으면 Houdini 가 뒤에 숫자를 붙인다(22.0 실측: dup -> dup1).
     """
     require_comment(comment)
 
@@ -212,9 +185,6 @@ def build(
         ) from exc
 
     node.setFirstInput(source)
-    for index, extra in enumerate(extra_inputs, start=1):
-        node.setInput(index, extra)
-
     set_comment(node, comment)
     if parms:
         set_parms(node, parms)
@@ -294,33 +264,12 @@ def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
         parm.set(items.index(token))
 
 
-def set_group_type(node: hou.Node, parm_name: str, kind: str) -> None:
-    """단수형 그룹 타입(point/prim/edge/...)을 이 노드의 메뉴 토큰으로 건다.
-
-    복수형(points, edges)도 별칭으로 받는다. 이 노드가 모르는 종류면 이 노드가
-    받는 단수형 목록을 알려 준다.
-    """
-    parm = node.parm(parm_name)
-    if parm is None:
-        raise ValueError(f"{node.type().name()} has no parameter {parm_name!r}.")
-    wanted = _GROUP_ALIASES.get(kind, kind)
-    items = [item for item in parm.parmTemplate().menuItems() if item != "_separator_"]
-    for item in items:
-        if _GROUP_ALIASES.get(item, item) == wanted:
-            set_menu(node, parm_name, item)
-            return
-    usable = [_GROUP_ALIASES.get(item, item) for item in items]
-    raise ValueError(
-        f"{kind!r} is not a valid group type for {node.type().name()}. "
-        f"Valid values: {', '.join(usable)}"
-    )
-
-
 def same_network(first: hou.Node, second: hou.Node) -> bool:
     """두 노드가 같은 네트워크에 있는지. 경로로 비교한다.
 
-    HOM 은 같은 노드에도 매번 새 래퍼 객체를 준다. `is` 나 `==` 로 부모를
-    비교하면 항상 다르다고 나온다.
+    HOM 은 같은 노드에도 매번 새 래퍼 객체를 준다. `is` 로 부모를 비교하면 항상
+    다르다고 나온다(`==` 는 같은 노드면 True 다 - 22.0 실측). 경로 비교가 의도를
+    가장 분명히 드러낸다.
     """
     return first.parent().path() == second.parent().path()
 
@@ -360,14 +309,17 @@ def report(
 def rollback_on_error(arg: str) -> Callable[[F], F]:
     """툴이 실패하면 그 호출이 만든 노드를 지우고 플래그를 되돌린다.
 
-    `@undoable` 은 예외가 나도 되돌리지 않는다. 그래서 bevel 에 틀린 토큰을
-    주면 디스플레이 플래그를 가져간 노드가 남고, 모델이 고쳐 다시 부르면 중복
-    노드가 쌓인다. 여기서 막는다.
+    `@undoable` 은 예외가 나도 되돌리지 않는다. 그래서 copy_to_points 에 틀린
+    토큰을 주면 디스플레이 플래그를 가져간 노드가 남고, 모델이 고쳐 다시 부르면
+    중복 노드가 쌓인다. 여기서 막는다.
+
+    노드를 지우고 플래그만 되돌린다. 툴이 다른 노드의 연결을 바꿨다면(아래로
+    끼워 넣기 등) 그 연결은 툴이 스스로 되돌린 뒤 예외를 다시 던져야 한다.
 
         @tool()
-        @undoable("Bevel")
-        @rollback_on_error("path")
-        def bevel(path: str, ...):
+        @undoable("Copy to points")
+        @rollback_on_error("source")
+        def copy_to_points(source: str, ...):
 
     Args:
         arg: 네트워크를 알아낼 인자 이름. SOP 경로면 그 부모, SOP 을 담는
@@ -462,32 +414,28 @@ def _discard_new_children(network: hou.Node, existing: set[str]) -> list[str]:
 # --------------------------------------------------------------------------
 
 
+def lookup_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib | None:
+    """어트리뷰트를 찾는다. 없으면 None. owner 는 OWNERS 중 하나여야 한다."""
+    if owner not in _ATTRIB_ACCESS:
+        raise ValueError(f"owner must be one of {', '.join(OWNERS)}: got {owner!r}")
+    return getattr(geo, _ATTRIB_ACCESS[owner][0])(name)
+
+
+def attrib_names(geo: hou.Geometry, owner: str) -> list[str]:
+    """그 owner 에 있는 어트리뷰트 이름들(지오메트리 순서 그대로)."""
+    return [a.name() for a in getattr(geo, _ATTRIB_ACCESS[owner][1])()]
+
+
 def find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
     """어트리뷰트를 찾는다. 없으면 그 owner 에 무엇이 있는지 알려 준다."""
-    if owner == "detail":
-        attrib = geo.findGlobalAttrib(name)
-        existing = [a.name() for a in geo.globalAttribs()]
-    else:
-        if owner not in _BULK:
-            raise ValueError(
-                f"owner must be one of {', '.join(OWNERS)}: got {owner!r}"
-            )
-        attrib = getattr(geo, _BULK[owner][4])(name)
-        existing = [a.name() for a in _owner_attribs(geo, owner)]
+    attrib = lookup_attrib(geo, owner, name)
     if attrib is None:
+        existing = attrib_names(geo, owner)
         raise ValueError(
             f"No {owner} attribute {name!r}. "
             f"{owner} attributes on this geometry: {', '.join(existing) or '(none)'}"
         )
     return attrib
-
-
-def _owner_attribs(geo: hou.Geometry, owner: str) -> Iterable[hou.Attrib]:
-    return {
-        "point": geo.pointAttribs,
-        "prim": geo.primAttribs,
-        "vertex": geo.vertexAttribs,
-    }[owner]()
 
 
 def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
@@ -498,8 +446,8 @@ def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
     """
     attrib = find_attrib(geo, owner, name)
     data_type = attrib.dataType()
-    float_getter = getattr(geo, _BULK[owner][1])
-    int_getter = getattr(geo, _BULK[owner][2])
+    float_getter = getattr(geo, _BULK[owner][0])
+    int_getter = getattr(geo, _BULK[owner][1])
 
     if data_type == hou.attribData.Float:
         raw = float_getter(name, hou.numericData.Float32)

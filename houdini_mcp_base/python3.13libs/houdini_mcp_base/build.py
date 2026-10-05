@@ -19,10 +19,9 @@ import hou
 
 from houdini_mcp import tool, undoable
 
-from . import _ports
 from ._common import require, require_comment
 from ._common import set_comment as _set_comment
-from .edit import _move_display, _report, _type_failure
+from ._nodeops import connect_one, move_display, node_report, type_failure
 from .parmset import apply_parms
 
 MAX_NODES = 64
@@ -92,25 +91,13 @@ def _resolve_source(parent: hou.Node, created: dict[str, hou.Node], ref: Any, wh
 
 def _wire(target: hou.Node, port: int | str, source: hou.Node, output: int | str, where: str) -> dict[str, Any]:
     """connect_nodes 와 같은 규칙으로 잇는다 - 이름 포트, VOP/COP 타입 검사."""
-    to_index = _ports.resolve_input(target, port)
-    from_index = _ports.resolve_output(source, output)
-    check = _ports.type_check(target, to_index, source, from_index)
-    if check is not None and not check["compatible"]:
-        to_name = _ports.port_name(_ports.port_list(target, "inputNames"), to_index)
-        from_name = _ports.port_name(_ports.port_list(source, "outputNames"), from_index)
-        raise ValueError(_ports.mismatch_message(
-            target, to_name or str(to_index), source, from_name or str(from_index), check
-        ))
     try:
-        target.setInput(to_index, source, from_index)
-    except hou.OperationFailed as exc:
-        raise ValueError(
-            f"{where}: could not connect {source.path()} to input {port!r} ({exc}). "
-            f"Check the input count and names with node_type_info."
-        ) from exc
-    link: dict[str, Any] = {"input": to_index, "source": source.path()}
-    if from_index:
-        link["output"] = from_index
+        made = connect_one(source, target, port, output)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
+    link: dict[str, Any] = {"input": made["input_index"], "source": source.path()}
+    if made["output_index"]:
+        link["output"] = made["output_index"]
     return link
 
 
@@ -145,6 +132,7 @@ def create_network(
     dry_run: bool = False,
     layout: bool = True,
     report: bool = False,
+    box: str | None = None,
 ) -> dict[str, Any]:
     """Create several nodes with their parameters and wiring in one atomic call.
 
@@ -168,7 +156,9 @@ def create_network(
     - `display`: true to move the display/render flag here (at most one node).
 
     Nothing is displayed unless a node asks for it. Typed VOP/COP ports are checked the
-    same way as connect_nodes.
+    same way as connect_nodes. Wrangle code (`snippet`) is refused here: add wrangles with
+    create_wrangle (vex package), which compile-checks the code and checks the type info
+    of new position/direction attributes, then wire them.
 
     Args:
         parent: Parent network path, e.g. /obj/castle.
@@ -178,6 +168,8 @@ def create_network(
         layout: Arrange the new nodes after wiring.
         report: Cook the end nodes of this call (those nothing else in the call reads) and
             return their point/prim counts and errors.
+        box: Title of a network box drawn around the created nodes, so a person reading the
+            graph sees the group's purpose, e.g. "Wall body with crenellations". English.
     """
     parent_node = require(parent)
     _check_specs(parent_node, nodes)
@@ -188,12 +180,13 @@ def create_network(
     created: dict[str, hou.Node] = {}
     results: list[dict[str, Any]] = []
     warnings: list[str] = []
+    network_box: Any = None
     try:
         for spec in nodes:
             try:
                 node = parent_node.createNode(spec["type"], node_name=spec["name"])
             except hou.OperationFailed as exc:
-                raise _type_failure(parent_node, spec["type"], exc) from exc
+                raise type_failure(parent_node, spec["type"], exc) from exc
             created[spec["name"]] = node
         for index, spec in enumerate(nodes):
             where = f"nodes[{index}] ({spec['name']})"
@@ -214,11 +207,15 @@ def create_network(
                 results[index]["inputs"] = links
         for index, spec in enumerate(nodes):
             if spec.get("display"):
-                results[index]["flags"] = _move_display(created[spec["name"]])
+                results[index]["flags"] = move_display(created[spec["name"]])
         if layout:
             parent_node.layoutChildren(items=tuple(created.values()))
+        if box:
+            network_box = _wrap_in_box(parent_node, created, box)
         reports = _end_reports(created) if report else None
     except Exception as exc:
+        if network_box is not None:
+            network_box.destroy()
         for node in created.values():
             try:
                 node.destroy()
@@ -230,11 +227,15 @@ def create_network(
         ) from exc
 
     result: dict[str, Any] = {"parent": parent_node.path(), "nodes": results}
+    if network_box is not None:
+        result["box"] = {"name": network_box.name(), "title": network_box.comment()}
     if warnings:
         result["warnings"] = warnings
     if reports is not None:
         result["report"] = reports
     if dry_run:
+        if network_box is not None:
+            network_box.destroy()
         for node in created.values():
             node.destroy()
         result["dry_run"] = True
@@ -242,8 +243,21 @@ def create_network(
     return result
 
 
+def _wrap_in_box(parent: hou.Node, created: dict[str, hou.Node], title: str) -> Any:
+    """만든 노드를 제목 달린 네트워크 박스로 묶는다. 제목은 박스 코멘트로 보인다."""
+    title = title.strip()
+    if not title:
+        raise ValueError('box is empty. Give a title in English, e.g. "Wall body with crenellations".')
+    network_box = parent.createNetworkBox()
+    network_box.setComment(title)
+    for node in created.values():
+        network_box.addItem(node)
+    network_box.fitAroundContents()
+    return network_box
+
+
 def _end_reports(created: dict[str, hou.Node]) -> list[dict[str, Any]]:
     """이번 호출 안에서 아무도 읽지 않는 노드(끝 노드)를 쿡해 요약한다."""
     made = set(created.values())
     ends = [node for node in created.values() if not any(out in made for out in node.outputs())]
-    return [{"path": node.path(), **_report(node)} for node in ends]
+    return [{"path": node.path(), **node_report(node)} for node in ends]

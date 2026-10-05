@@ -47,7 +47,7 @@ def _result(node, mode: str, how: str) -> dict[str, Any]:
     return result
 
 
-@tool()
+@tool(writes=True)
 def cook_top(
     path: str,
     mode: CookMode = "cook",
@@ -62,7 +62,7 @@ def cook_top(
     the base create_node / connect_nodes / set_parms, and give nodes role names
     (`render_frames`, `wedge_seeds`; not `genericgenerator1`).
 
-    A foreground cook (default) blocks the main thread. For cooks over 120 s use
+    A foreground cook (default) blocks the main thread. For cooks longer than the main-thread time limit (120 s by default) use
     `wait=False` (async in this session, poll with top_status) or
     `background=True` (separate hython, poll with the base job_status). Always
     test with a few work items first.

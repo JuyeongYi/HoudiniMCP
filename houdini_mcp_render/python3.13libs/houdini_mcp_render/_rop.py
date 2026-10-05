@@ -49,8 +49,13 @@ PACK = "houdini_mcp_render"
 
 FRAME_PARMS = ("f1", "f2", "f3")
 
-JOBS_DIR = Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
-"""백그라운드 잡 파일 규약의 디렉토리. base 의 `job_status`/`cancel_job` 이 여기를 읽고 쓴다."""
+JOBS_DIR = (
+    Path(os.environ["HOUDINI_MCP_JOB_DIR"].strip())
+    if os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
+    else Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
+)
+"""백그라운드 잡 파일 규약의 디렉토리. base 의 `job_status`/`cancel_job` 이 여기를 읽고 쓴다.
+HOUDINI_MCP_JOB_DIR 이 있으면 그곳(모든 팩이 같은 규칙). import 시점에 한 번 정한다."""
 
 PROGRESS_REGEX = r"ALF_PROGRESS (\d+)%"
 """husk 가 `alfprogress` 로 찍는 진행률 줄. 프레임마다 0 에서 100 으로 다시 돈다."""

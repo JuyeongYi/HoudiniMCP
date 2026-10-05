@@ -25,7 +25,8 @@ from typing import Any
 ENV_ENABLE = "ENABLE_TYPESAFE_API"
 ENV_KEY = "TYPESAFE_API_KEY"
 
-TRUE_VALUES = {"1", "true", "yes", "on"}
+ON = "1"
+"""켬/끔 환경변수는 0/1 만 쓴다 - 코어(houdini_mcp/envflag.py)와 같은 규칙. 팩은 코어 헬퍼를 import 하지 않는다."""
 
 DEFAULT_TIMEOUT = 30.0
 """한 번 호출의 한도(초). 판정은 150ms 대라 넉넉하다."""
@@ -58,7 +59,7 @@ def quiet_http_logs() -> None:
 
     typesafe_sdk 를 읽은 **뒤에** 부른다. 벤더링된 httpx 로거는 그때 생긴다.
     """
-    if os.environ.get(ENV_VERBOSE, "").strip().lower() in TRUE_VALUES:
+    if os.environ.get(ENV_VERBOSE, "").strip() == ON:
         return
     names: set[str] = set(NOISY_LOGGERS) | set(NOISY_PREFIXES)
     for existing in list(logging.root.manager.loggerDict):
@@ -70,7 +71,7 @@ def quiet_http_logs() -> None:
 
 
 def enabled() -> bool:
-    return os.environ.get(ENV_ENABLE, "").strip().lower() in TRUE_VALUES
+    return os.environ.get(ENV_ENABLE, "").strip() == ON
 
 
 def require_client() -> Any:

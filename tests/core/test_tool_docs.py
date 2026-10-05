@@ -91,7 +91,6 @@ class ToolDocsTest(unittest.TestCase):
 
     def test_every_example_tool_was_called(self) -> None:
         self.assertEqual(self.result["example_uncalled"], [])
-        self.assertEqual(self.result["sticky_note"]["color"], "blue")
 
     def test_description_is_whole_docstring_without_args(self) -> None:
         wrong = [
@@ -119,9 +118,9 @@ class ToolDocsTest(unittest.TestCase):
         )
 
     def test_literal_becomes_enum(self) -> None:
-        color = self.result["tools"]["add_sticky_note"]["input_schema"]["properties"]["color"]
-        self.assertEqual(color["enum"], ["yellow", "blue", "green", "red"])
-        self.assertEqual(color["default"], "yellow")
+        kind = self.result["tools"]["hello_houdini"]["input_schema"]["properties"]["kind"]
+        self.assertEqual(kind["enum"], ["info", "warning"])
+        self.assertEqual(kind["default"], "info")
 
     def test_tool_schema_matches_server(self) -> None:
         differ = [name for name, same in self.result["tool_schema_matches"].items() if not same]
@@ -140,16 +139,20 @@ class ToolDocsTest(unittest.TestCase):
                 self.assertEqual(set(failure), {"module", "error"})
         example = packs["houdini_mcp_example"]
         self.assertEqual(example["modules"], ["tools"])
-        self.assertEqual(example["tools"], ["add_sticky_note"])
+        self.assertEqual(example["tools"], ["hello_houdini"])
         self.assertEqual(example["failed"], [])
         broken = {name: item["failed"] for name, item in packs.items() if item["failed"]}
         self.assertEqual(broken, {}, "로드에 실패한 모듈이 있습니다")
 
     def test_undoable_is_recorded(self) -> None:
-        self.assertTrue(self.result["tools"]["add_sticky_note"]["undoable"])
+        self.assertTrue(self.result["tools"]["create_node"]["undoable"])
+        self.assertFalse(self.result["tools"]["hello_houdini"]["undoable"])  # 씬을 바꾸지 않는다
 
-    def test_sticky_note_failure_says_what_to_do(self) -> None:
-        self.assertIn("/nowhere", self.result["sticky_note_error"])
+    def test_hello_failure_says_what_to_do(self) -> None:
+        """hython 에는 UI 가 없다 - 다이얼로그 대신 GUI 세션에서 부르라고 알린다."""
+        self.assertFalse(self.result["ui_available"])
+        self.assertIn("needs a GUI Houdini session", self.result["hello_error"])
+        self.assertIn("message is empty", self.result["hello_empty_error"])
 
     def test_instruction_tools_exist(self) -> None:
         """서버 instructions 가 부르는 툴 이름이 실제로 등록돼 있어야 한다."""

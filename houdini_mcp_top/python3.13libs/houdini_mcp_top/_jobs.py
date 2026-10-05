@@ -41,7 +41,12 @@ from typing import Any
 import hou
 
 PACK = "houdini_mcp_top"
-JOB_DIR = Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
+JOB_DIR = (
+    Path(os.environ["HOUDINI_MCP_JOB_DIR"].strip())
+    if os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
+    else Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
+)
+"""잡 파일 디렉토리. HOUDINI_MCP_JOB_DIR 이 있으면 그곳(모든 팩이 같은 규칙)."""
 PROGRESS_REGEX = r"TOP_PROGRESS (\d+(?:\.\d+)?)%"
 LIBDIR = Path(__file__).resolve().parents[1]
 """이 팩의 python3.13libs. 백그라운드 프로세스가 `_pdg` 를 import 하도록 sys.path 에 넣는다."""

@@ -42,6 +42,9 @@ observe 가 다음 필드를 남긴다 - scripts/tool_stats.py 가 이것을 집
     HOUDINI_MCP_LOG_LEVEL   기본 INFO.
     HOUDINI_MCP_LOG_CONSOLE 1 이면 Houdini 콘솔에도 낸다. 기본 꺼짐 -
                             매 툴 호출마다 Houdini 콘솔 창이 떠서 방해가 된다.
+    HOUDINI_MCP_LOG_VALUES  1 이면 call 이벤트에 인자 값(`values`, 값마다 앞 200자)도 남긴다.
+                            기본 꺼짐 - 씬 경로·코드가 로그에 남는다. 무엇이 왜 실패했는지
+                            (틀린 파라미터 이름 등) 통계로 보려면 켠다.
 """
 
 from __future__ import annotations
@@ -55,19 +58,24 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .envflag import env_flag
+
 ROOT_NAME = "houdini_mcp"
 TOOLS_PREFIX = f"{ROOT_NAME}.tools"
 
 ENABLE_ENV = "ENABLE_HOUDINI_MCP_LOG"
-_TRUE = ("1", "true", "on", "yes")
 
 
 def _read_enabled() -> bool:
-    return os.environ.get(ENABLE_ENV, "").strip().lower() in _TRUE
+    return env_flag(ENABLE_ENV)
 
 
 ENABLED: bool = _read_enabled()
 """import 시점의 `ENABLE_HOUDINI_MCP_LOG`. 어댑터·서버·configure 가 전부 이것만 본다."""
+
+VALUES_ENV = "HOUDINI_MCP_LOG_VALUES"
+LOG_VALUES: bool = env_flag(VALUES_ENV)
+"""import 시점의 `HOUDINI_MCP_LOG_VALUES`. 켜져 있으면 어댑터가 인자 값을 잘라서 남긴다."""
 
 LOG_FILENAME = "houdini_mcp.jsonl"
 
@@ -209,7 +217,7 @@ def configure(force: bool = False) -> Path | None:
     level_name = os.environ.get("HOUDINI_MCP_LOG_LEVEL", "INFO").upper()
     root.setLevel(getattr(logging, level_name, logging.INFO))
 
-    if os.environ.get("HOUDINI_MCP_LOG_CONSOLE", "0") == "1":
+    if env_flag("HOUDINI_MCP_LOG_CONSOLE"):
         # 콘솔은 사람이 읽으므로 JSONL 이 아니라 평문으로 낸다.
         console = logging.StreamHandler(sys.stdout)
         console.setFormatter(logging.Formatter(CONSOLE_FORMAT, DATE_FORMAT))

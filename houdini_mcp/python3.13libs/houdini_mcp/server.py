@@ -18,6 +18,7 @@ import weakref
 from typing import Any
 
 from .adapter import ToolSync
+from .envflag import env_flag, invalid_messages
 from .observe import ToolCallObserver
 from .logs import ENABLED as LOGGING_ENABLED, get_logger, quiet_third_party
 from .registry import get_registry
@@ -57,10 +58,14 @@ Changing the scene.
 - Strings that go into Houdini (node names, comments, string parameter values) are written in English.
 - Creating a SOP does not move the display flag unless you pass display=True.
 - Three or more connected nodes: build them with one create_network call (atomic, dry_run to
-  validate first). Took a wrong step: undo takes back your last tool call exactly.
+  validate first). Several nodes' parameters or several wires: set_parms(batch=...) and
+  connect_nodes(connections=...). Took a wrong step: undo takes back your last tool call exactly.
+- Measuring something no tool reports (distances, motion between frames, counts of a condition):
+  measure_geometry runs VEX on a copy of the geometry and returns statistics; prefer it to
+  run_python loops.
 
 Run time.
-- Tools run on Houdini's main thread and are waited on for up to 120 seconds. Cooks, renders and
+- Tools run on Houdini's main thread and are waited on for up to {timeout} seconds. Cooks, renders and
   simulations that take longer: save the scene, run them in the background (run_rop(background=True))
   and follow them with job_status.
 - Give ROPs a frame_range and try one or two frames first. Never run a long range in the foreground.
@@ -69,15 +74,67 @@ Output.
 - Caches, renders and exports go through the dedicated ROP-based tools (run_rop and each package's
   export/cache tools).
 - run_python is a last resort for what no tool covers. Never use it for caching, rendering or export.
+
+When a tool lets you down.
+- If a tool fails in a way its message does not explain, returns something wrong, its description
+  misled you, or you had to work around a missing tool (run_python, manual steps), call report_issue
+  once for that problem, then carry on. Not for problems in the user's scene.
 """
-"""서버 instructions. 플러그인(스킬)이 없는 클라이언트도 받는 유일한 공통 안내다."""
+"""서버 instructions 의 틀. 플러그인(스킬)이 없는 클라이언트도 받는 유일한 공통 안내다.
+
+`{timeout}` 은 build_instructions 가 실제 메인 스레드 한도로 채운다. tests/core/test_tool_docs.py
+가 이 상수를 AST 로 읽으므로 문자열 리터럴로 둔다.
+"""
+
+EXTRA_INSTRUCTIONS_ENV = "HOUDINI_MCP_EXTRA_INSTRUCTIONS"
+EXTRA_INSTRUCTIONS_LIMIT = 8000
+"""추가 지침 파일에서 싣는 최대 글자 수. 매 연결마다 모델 컨텍스트에 들어가므로 상한을 둔다."""
+
+
+def build_instructions() -> str:
+    """서버가 클라이언트에 보낼 instructions.
+
+    - `{timeout}` 을 HOUDINI_MCP_MAIN_THREAD_TIMEOUT 의 실제 값으로 채운다.
+    - 읽기 전용 세션이면 그 사실을 첫머리에 알린다.
+    - HOUDINI_MCP_EXTRA_INSTRUCTIONS 가 가리키는 파일(UTF-8)을 뒤에 붙인다. 스튜디오·프로젝트
+      규칙(이름 규칙, 캐시 경로 등)을 포크 없이 넣는 자리다. 파일이 없으면 경고만 남긴다.
+    """
+    from . import policy
+    from .mainthread import DEFAULT_TIMEOUT
+
+    timeout = int(DEFAULT_TIMEOUT) if float(DEFAULT_TIMEOUT).is_integer() else DEFAULT_TIMEOUT
+    text = INSTRUCTIONS.replace("{timeout}", str(timeout))
+    if policy.read_only():
+        text = (
+            "This session is READ-ONLY: tools that change the scene or write files are not "
+            "available. Inspect, measure and capture only.\n\n" + text
+        )
+    raw = os.environ.get(EXTRA_INSTRUCTIONS_ENV, "").strip()
+    if raw:
+        from pathlib import Path
+
+        path = Path(raw)
+        try:
+            extra = path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            _warn(f"{EXTRA_INSTRUCTIONS_ENV}: could not read {path} ({exc}).")
+            extra = ""
+        if len(extra) > EXTRA_INSTRUCTIONS_LIMIT:
+            _log.warning(
+                "%s 파일이 %d 자를 넘어 앞부분만 싣습니다: %s", EXTRA_INSTRUCTIONS_ENV,
+                EXTRA_INSTRUCTIONS_LIMIT, path,
+            )
+            extra = extra[:EXTRA_INSTRUCTIONS_LIMIT]
+        if extra:
+            text = f"{text.rstrip()}\n\nStudio and project notes.\n{extra}\n"
+    return text
 
 INSTRUCTION_TOOLS = (
     "list_node_types", "node_type_info", "parm_info", "list_parms", "list_attributes",
     "vex_function_info", "get_entries", "load_package", "unload_package", "describe_tool",
     "run_rop", "job_status",
-    "create_network", "undo",
-    "run_python",
+    "create_network", "undo", "set_parms", "connect_nodes", "measure_geometry",
+    "run_python", "report_issue",
 )
 """INSTRUCTIONS 가 이름으로 부르는 툴. 다른 팩(base 등)의 것이라 이름이 바뀌면 여기도 고친다.
 tests/core/test_tool_docs.py 가 이 이름들이 실제로 등록되는지 본다.
@@ -207,13 +264,12 @@ def _advertise_tool_list_changes(server: Any) -> None:
 
 
 AUTO_ENABLE_ENV = "AUTO_ENABLE_HOUDINI_MCP"
-"""Houdini 가 뜰 때 서버를 자동으로 띄울지. 0/false/no/off 면 띄우지 않고 쉘프로 켠다."""
+"""Houdini 가 뜰 때 서버를 자동으로 띄울지. 0 이면 띄우지 않고 쉘프로 켠다."""
 
 
 def auto_enable() -> bool:
     """AUTO_ENABLE_HOUDINI_MCP 판정. 변수가 없으면 켠다(예전 동작)."""
-    raw = os.environ.get(AUTO_ENABLE_ENV, "").strip().lower()
-    return raw not in ("0", "false", "no", "off")
+    return env_flag(AUTO_ENABLE_ENV, default=True)
 
 
 def port_in_use(host: str, port: int, timeout: float = 1.0) -> bool:
@@ -289,6 +345,9 @@ class HoudiniMCPServer:
         if self.is_running:
             _log.info("이미 실행 중입니다: %s", self.url)
             return
+        # 0/1 이 아닌 켬/끔 값은 읽을 때 알릴 수 없었다(로깅이 그 뒤에 설정된다) - 여기서 낸다.
+        for message in invalid_messages():
+            _warn(message)
 
         # 포트를 이미 누가 쓰고 있으면 이 인스턴스는 서버를 띄우지 않는다(first-wins).
         # 보통 다른 Houdini 인스턴스가 먼저 떠 있는 경우다. 이 인스턴스는 MCP 로
@@ -310,7 +369,7 @@ class HoudiniMCPServer:
         self._server = MCPServer(
             name=SERVER_NAME,
             version=SERVER_VERSION,
-            instructions=INSTRUCTIONS,
+            instructions=build_instructions(),
         )
 
         # 툴 목록 변경 알림: 능력을 선언하고, 세션을 기억하는 미들웨어를 끼운다.

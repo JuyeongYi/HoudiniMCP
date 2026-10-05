@@ -8,8 +8,8 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp.json` |
 | requires | - |
-| Tools | 4 |
-| Modules (`TOOL_MODULES`) | `entries` |
+| Tools | 5 |
+| Modules (`TOOL_MODULES`) | `entries`, `feedback` |
 
 ## Overview
 
@@ -25,6 +25,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`load_package`](#load_package) | `entries` | Load a tool package so its tools become callable. Returns the tools that were added. |  |
 | [`unload_package`](#unload_package) | `entries` | Unload a tool package to free a slot and shrink the tool list. Its tools stop being callable. |  |
 | [`describe_tool`](#describe_tool) | `entries` | Show one loaded tool's full description, argument schema, package and undo behaviour. |  |
+| [`report_issue`](#report_issue) | `feedback` | Report a problem with the Houdini MCP tools themselves, so the developers can fix it. |  |
 
 ## Details by module
 
@@ -79,3 +80,22 @@ Show one loaded tool's full description, argument schema, package and undo behav
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `name` | `str` | required | Tool name, such as "create_node". |
+
+### `feedback`
+
+Core tool: let the model report a problem with the MCP tools themselves.
+
+#### report_issue
+
+```python
+report_issue(kind: IssueKind, summary: str, tool: str | None = None, details: str | None = None)
+```
+
+Report a problem with the Houdini MCP tools themselves, so the developers can fix it.
+
+| Argument | Type | Default | Description |
+|---|---|---|---|
+| `kind` | `IssueKind` | required | bug, wrong_result, unclear_doc, missing_tool or workaround, as described above. |
+| `summary` | `str` | required | One sentence: what happened and what you expected, e.g. "set_view fails on an orthographic viewport instead of switching it to perspective". |
+| `tool` | `str \| None` | `None` | The tool concerned, e.g. "set_view". Omit for a missing tool or a general issue. |
+| `details` | `str \| None` | `None` | Optional specifics: the arguments you sent, the error text, what you did instead. |

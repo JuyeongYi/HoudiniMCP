@@ -111,7 +111,7 @@ def write_sim_cache(
 
     - Foreground (background=False): runs the ROP and returns per-frame cook time, memory
       and divergence signs in the same shape as `test_simulation`, so you never learn
-      after 20 minutes that it blew up at frame 3. The main thread has a 120 s limit, so
+      after 20 minutes that it blew up at frame 3. The main thread has a time limit (120 s by default), so
       try a short range first for long jobs.
     - Background (background=True): bakes the same ROP in a separate hython process and
       returns immediately. **The user's .hip is not saved**: a snapshot copy of the current

@@ -39,6 +39,7 @@ import numpy
 from houdini_mcp import tool
 
 from ._common import require, resolve_geometry
+from ._vexrun import VexRunError, run_snippet
 
 MAX_POSITIONS = 500
 """sample_volume 이 한 번에 읽을 위치 수."""
@@ -122,15 +123,11 @@ def _read_expr(prim: hou.Prim, number: int, sampling: str, position: str, by_ind
 
 
 def _run_vex(points: hou.Geometry, volumes: hou.Geometry, snippet: str) -> hou.Geometry:
-    """점마다 스니펫을 돌린다. 입력 1 이 볼륨이다. 노드를 만들지 않는다(verb)."""
-    verb = hou.sopNodeTypeCategory().nodeVerbs()["attribvop"]
-    verb.setParms({"vexsrc": 3, "bindclass": 2, "vexsnippet": snippet})
-    out = hou.Geometry()
+    """점마다 스니펫을 돌린다. 입력 1 이 볼륨이다. 노드를 만들지 않는다(_vexrun)."""
     try:
-        verb.execute(out, [points, volumes])
-    except hou.Error as exc:
-        raise ValueError(f"Sampling the volume failed in VEX: {str(exc).strip()[:400]}") from exc
-    return out
+        return run_snippet([points, volumes], snippet, "point")
+    except VexRunError as exc:
+        raise ValueError(f"Sampling the volume failed in VEX: {exc}") from exc
 
 
 def _column(geo: hou.Geometry, name: str, size: int) -> numpy.ndarray:

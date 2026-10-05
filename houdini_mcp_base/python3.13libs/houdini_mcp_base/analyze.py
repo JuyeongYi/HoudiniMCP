@@ -20,6 +20,7 @@ import hou
 from houdini_mcp import tool
 
 from ._common import messages as _messages
+from ._common import network_annotations
 
 MAX_NODES = 500
 """한 번에 훑을 노드 수 상한. 큰 씬을 통째로 뱉으면 읽히지 않는다."""
@@ -72,6 +73,9 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
       - output chain: nodes actually connected to the result (display/render flag)
       - orphan nodes: not connected anywhere, so they do not contribute to the result
       - problem nodes: those with errors or warnings
+      - network boxes and sticky notes: what people wrote about the graph (box titles with
+        the nodes they hold, note text with the nearest node) - read them before changing
+        that part
 
     Many orphans mean leftovers from trial and error. Review the list with `delete_unused`
     (dry_run) before removing them. Orphan detection only looks at input wires: nodes
@@ -88,8 +92,11 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
     nodes: list[hou.Node] = []
     problems: list[dict[str, Any]] = []
 
-    for node, _level in _walk(root, depth):
+    annotated = [root]
+    for node, level in _walk(root, depth):
         nodes.append(node)
+        if level < depth and node.isNetwork():
+            annotated.append(node)
         name = node.type().name()
         types[name] = types.get(name, 0) + 1
         messages = _messages(node)
@@ -132,6 +139,13 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
         "problem_count": len(problems),
         "problems": problems[:MAX_LIST],
     }
+    for network in annotated:
+        for key, entries in network_annotations(network).items():
+            result.setdefault(key, []).extend(entries)
+    for key in ("network_boxes", "sticky_notes"):
+        if len(result.get(key, [])) > MAX_LIST:
+            result[f"{key}_count"] = len(result[key])
+            result[key] = result[key][:MAX_LIST]
     if not outputs and root.children():
         result["note"] = (
             "No node has the display or render flag, so the result cannot be "

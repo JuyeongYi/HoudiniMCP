@@ -31,7 +31,7 @@ def _preview(labels: tuple[str, ...]) -> list[str]:
     return list(labels[:PREVIEW])
 
 
-@tool()
+@tool(writes=True)
 def undo(steps: int = 1, allow_user_changes: bool = False) -> dict[str, Any]:
     """Undo the most recent scene change(s), newest first. One tool call is one undo step.
 
@@ -76,7 +76,7 @@ def undo(steps: int = 1, allow_user_changes: bool = False) -> dict[str, Any]:
     return result
 
 
-@tool()
+@tool(writes=True)
 def redo(steps: int = 1) -> dict[str, Any]:
     """Redo change(s) that were just undone, in the order they were originally made.
 
@@ -124,7 +124,7 @@ def _mode_name(mode: Any) -> str:
     return str(mode)
 
 
-@tool()
+@tool(writes=True)
 def set_update_mode(mode: UpdateMode | None = None) -> dict[str, Any]:
     """Read or set Houdini's cook update mode (Auto Update / On Mouse Up / Manual).
 
@@ -145,7 +145,10 @@ def set_update_mode(mode: UpdateMode | None = None) -> dict[str, Any]:
         return {"mode": previous}
     if mode not in _MODES:
         raise ValueError(f"Unknown mode {mode!r}. Use one of: {', '.join(_MODES)}.")
-    hou.setUpdateMode(_MODES[mode])
+    # setUpdateMode 는 접두사 없는 "Change Update Mode" Undo 항목을 남긴다(실측). 남으면
+    # 그 뒤의 undo 툴이 사용자 작업으로 보고 멈추고, 되돌리면 뷰포트가 다시 얼어붙는다.
+    with hou.undos.disabler():
+        hou.setUpdateMode(_MODES[mode])
     result: dict[str, Any] = {"mode": _mode_name(hou.updateModeSetting()), "previous": previous}
     if mode == "manual":
         result["note"] = 'The viewport is frozen until you call set_update_mode("auto"). Restore it when the edits are done.'

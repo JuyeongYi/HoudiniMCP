@@ -11,6 +11,9 @@ Houdini 버전이 올라가면서 노드 타입이나 파라미터 이름이 바
 보고되고 테스트가 실패한다. 툴을 추가하고 시나리오에 넣는 것을 잊으면, 그 툴은
 미검증인 채로 조용히 배포된다 — 그것을 막으려는 것이다.
 
+기반 지오메트리(상자, 구, 선)는 hou 로 바로 만든다. 노드 하나를 놓는 래퍼 툴은 이 팩에서
+지웠다 - 사용자는 base 의 create_node + set_parms 로 같은 일을 한다.
+
 팩 독립(base 를 import 하지 않는다)은 test_sop_tools.py 가 소스를 읽어 확인한다.
 사용자 환경의 Houdini 패키지가 base 를 이미 올려 두었을 수 있어서, 여기서
 import 가 되는지로는 판정할 수 없다.
@@ -37,11 +40,41 @@ def _message(fn, **kwargs) -> str:
     return ""
 
 
+def _sop(network, node_type: str, name: str, source=None, **parms):
+    """SOP 하나를 만들어 잇고 파라미터를 건다. 튜플 값은 parmTuple 로 건다.
+
+    메뉴 파라미터는 토큰을 먼저 주고, 숫자만 받는 메뉴면 인덱스로 다시 건다.
+    """
+    node = network.createNode(node_type, node_name=name)
+    if source is not None:
+        node.setFirstInput(source)
+    for key, value in parms.items():
+        if isinstance(value, tuple):
+            node.parmTuple(key).set(value)
+            continue
+        parm = node.parm(key)
+        try:
+            parm.set(value)
+        except TypeError:
+            parm.set(parm.parmTemplate().menuItems().index(value))
+    return node
+
+
+def _typeinfo(attrib) -> str:
+    """HOM 이 읽는 타입 정보(비어 있으면 none). 툴을 거치지 않고 직접 본다."""
+    return attrib.options().get("type") or "none"
+
+
+def _rounded(values) -> list[float]:
+    return [round(float(v), 4) for v in values]
+
+
 def main() -> int:
     import hou
 
     from houdini_mcp import get_registry
     from houdini_mcp.pack import register_pack
+    from houdini_mcp.registry import tool_schema
 
     registered = set(register_pack("houdini_mcp_sop", load=True))
     call = {spec.name: spec.fn for spec in get_registry().all()}
@@ -67,80 +100,111 @@ def main() -> int:
     network = hou.node(parent)
     tmp = Path(tempfile.mkdtemp())
 
-    # --- 생성 -------------------------------------------------------------
-    box = run("create_primitive", parent=parent, shape="box",
-              comment="Wall body for regression", name="wall_body",
-              size=[2, 2, 2], center=[0, 1, 0])
-    sphere = run("create_primitive", parent=parent, shape="sphere",
-                 comment="Window cutter", name="window_cutter",
-                 prim_type="poly", size=[0.6, 0.6, 0.6], center=[0, 1, 0])
-    grid = run("create_primitive", parent=parent, shape="grid",
-               comment="Ground plane", name="ground", size=[6, 6], divisions=[4, 4])
-    curve = run("create_curve", parent=parent, points=[[0, 0, 0], [0.5, 1, 0], [0, 2, 0]],
-                comment="Tower roof profile", name="tower_profile")
-    out["box"] = box["result"]
-    out["curve"] = curve["result"]
+    # --- 기반 지오메트리 ----------------------------------------------------
+    box = _sop(network, "box", "wall_body", size=(2.0, 2.0, 2.0), t=(0.0, 1.0, 0.0))
+    sphere = _sop(network, "sphere", "window_cutter", type="poly",
+                  rad=(0.3, 0.3, 0.3), t=(0.0, 1.0, 0.0))
+    curve = _sop(network, "line", "tower_profile", points=3)
 
-    # --- 폴리곤 편집 ------------------------------------------------------
-    bevel = run("bevel", path=box["path"], comment="Soften wall edges",
-                offset=0.1, group_type="edge", name="bevel_wall_edges")
-    out["bevel"] = {"before": bevel["before"], "after": bevel["after"],
-                    "type": bevel["type"]}
+    # --- 스키마: 원소마다 class·type 필수, typeinfo 는 선택 ----------------------
+    create_schema = tool_schema("create_attributes")["input_schema"]
+    typeinfo_schema = tool_schema("set_attrib_typeinfo")["input_schema"]
+    spec_schema = create_schema.get("$defs", {}).get("AttributeSpec", {})
+    out["schema"] = {
+        "create_required": sorted(create_schema.get("required", [])),
+        "spec_required": sorted(spec_schema.get("required", [])),
+        "spec_typeinfo_enum": spec_schema.get("properties", {}).get("typeinfo", {}).get("enum"),
+        "spec_type_enum": spec_schema.get("properties", {}).get("type", {}).get("enum"),
+        "typeinfo_required": typeinfo_schema.get("required", []),
+        "typeinfo_values": typeinfo_schema["properties"]["typeinfo"]
+        .get("additionalProperties", {}).get("enum"),
+    }
 
-    run("extrude_faces", path=bevel["path"], comment="Raise merlons",
-        distance=0.3, inset=0.05, name="extrude_merlons")
-    run("bridge_edges", path=grid["path"], comment="Bridge grid boundary",
-        source_group="0", destination_group="1", name="bridge_grid")
-    revolve = run("revolve_profile", path=curve["path"], comment="Revolve tower roof",
-                  divisions=12, name="tower_roof")
-    out["revolve"] = revolve["after"]
+    # --- 어트리뷰트 만들기: detail wrangle 하나, 어트리뷰트마다 {} 블록 -------------
+    tricky = 'brick "A" $HIP `echo x` C:\\tex'
+    made = run("create_attributes", path=box.path(), comment="Copy and lookdev attributes",
+               name="set_attribs", attributes=[
+                   {"name": "pscale", "class": "point", "type": "float", "value": 0.25},
+                   {"name": "orient", "class": "point", "type": "vector4", "typeinfo": "quaternion"},
+                   {"name": "up", "class": "point", "type": "vector", "typeinfo": "vector", "value": [0, 1, 0]},
+                   {"name": "N", "class": "point", "type": "vector", "value": [0, 1, 0]},
+                   {"name": "anchor", "class": "point", "type": "vector", "typeinfo": "point", "value": 0},
+                   {"name": "wind", "class": "point", "type": "vector", "value": [1, 0, 0]},
+                   {"name": "Cd", "class": "prim", "type": "vector4", "typeinfo": "color", "value": [1, 0, 0, 1]},
+                   {"name": "homogeneous", "class": "point", "type": "vector4", "typeinfo": "hpoint"},
+                   {"name": "uv", "class": "vertex", "type": "vector2", "typeinfo": "texturecoord",
+                    "value": [0.5, 0.5]},
+                   {"name": "xform", "class": "prim", "type": "matrix", "typeinfo": "matrix"},
+                   {"name": "rot", "class": "point", "type": "matrix3", "typeinfo": "matrix",
+                    "value": [[1, 0, 0], [0, 2, 0], [0, 0, 3]]},
+                   {"name": "piece", "class": "point", "type": "int", "typeinfo": "integer-blend", "value": 3},
+                   {"name": "variant", "class": "prim", "type": "string", "value": tricky},
+                   {"name": "ids", "class": "point", "type": "int[]", "value": [1, 2, 3]},
+                   {"name": "tags", "class": "prim", "type": "string[]", "value": ["a", "b"]},
+                   {"name": "label", "class": "detail", "type": "string", "value": "castle"},
+               ])
+    chain = made["path"]
+    out["created"] = {a["name"]: {"type": a["type"], "size": a["size"], "typeinfo": a["typeinfo"]}
+                      for a in made["attributes"]}
+    out["create_notes"] = made.get("notes", [])
+    out["create_blocks"] = hou.node(chain).parm("snippet").unexpandedString().count("\n{")
+    out["create_class"] = hou.node(chain).parm("class").evalAsString()
+    last = hou.node(chain).geometry()
+    # 결과가 아니라 지오메트리에서 직접 읽어 툴의 보고가 사실인지 본다.
+    out["created_on_geometry"] = {
+        "up": _typeinfo(last.findPointAttrib("up")),
+        "N": _typeinfo(last.findPointAttrib("N")),
+        "wind": _typeinfo(last.findPointAttrib("wind")),
+        "Cd": _typeinfo(last.findPrimAttrib("Cd")),
+        "uv": _typeinfo(last.findVertexAttrib("uv")),
+        "xform": _typeinfo(last.findPrimAttrib("xform")),
+        "rot": _typeinfo(last.findPointAttrib("rot")),
+        "piece": _typeinfo(last.findPointAttrib("piece")),
+    }
+    out["created_values"] = {
+        "pscale": last.point(7).attribValue("pscale"),
+        "homogeneous": list(last.point(0).attribValue("homogeneous")),
+        "xform": list(last.prim(0).attribValue("xform")),
+        "rot": list(last.point(0).attribValue("rot")),
+        "variant_ok": last.prim(0).attribValue("variant") == tricky,
+        "ids": list(last.point(5).attribValue("ids")),
+        "tags": list(last.prim(1).attribValue("tags")),
+        "label": last.attribValue("label"),
+    }
+    again = run("create_attributes", path=chain, comment="Bigger copies", name="bigger_copies",
+                attributes=[{"name": "pscale", "class": "point", "type": "float", "value": 1.0}])
+    overwritten = hou.node(again["path"]).geometry()
+    out["overwrite"] = {
+        "first": overwritten.point(0).attribValue("pscale"),
+        "last": overwritten.point(7).attribValue("pscale"),
+        "existed": again["attributes"][0]["existed"],
+    }
 
-    boolean = run("boolean_op", path_a=bevel["path"], path_b=sphere["path"],
-                  comment="Cut window opening", operation="subtract",
-                  name="cut_window")
-    out["boolean_open_edges"] = {key: value["open_edges"]
-                                 for key, value in boolean["inputs"].items()}
+    def bad_create(label, attributes):
+        return _message(call["create_attributes"], path=box.path(), comment=f"bad {label}",
+                        name=f"bad_{label}", attributes=attributes)
 
-    # --- 토폴로지 ---------------------------------------------------------
-    run("convert_geometry", path=box["path"], comment="Convert wall to NURBS",
-        to_type="nurbSurf", name="convert_wall")
-    triangulate = run("triangulate", path=box["path"], comment="Triangulate wall",
-                      name="tri_wall")
-    out["triangulate"] = triangulate["after"]["prims"]
+    out["create_bad_messages"] = {
+        "quaternion_on_vector": bad_create("aim", [
+            {"name": "aim", "class": "point", "type": "vector", "typeinfo": "quaternion"}]),
+        "normal_on_int": bad_create("piece", [
+            {"name": "piece", "class": "point", "type": "int", "typeinfo": "normal"}]),
+        "existing_type": bad_create("p4", [{"name": "P", "class": "point", "type": "vector4"}]),
+        "bad_name": bad_create("name", [{"name": "my attr", "class": "point", "type": "float"}]),
+        "duplicate": bad_create("dup", [
+            {"name": "a", "class": "point", "type": "float"}, {"name": "a", "class": "point", "type": "float"}]),
+        "matrix_size": bad_create("m3", [
+            {"name": "m", "class": "point", "type": "matrix3", "value": [1, 2, 3]}]),
+        "group_key": bad_create("group", [
+            {"name": "lift", "class": "point", "type": "float", "value": 2.0, "group": "0-3"}]),
+    }
 
-    run("remesh_geometry", path=sphere["path"], comment="Even triangles",
-        target_size=0.2, name="remesh_sphere")
-    run("reduce_polygons", path=sphere["path"], comment="Sphere LOD1",
-        target=50, mode="poly_percent", name="reduce_sphere")
-    run("transform_geometry", path=box["path"], comment="Place wall north",
-        translate=[0, 0, -5], group_type="point", group="0-3", name="place_wall_north")
-    dropped = run("delete_geometry", path=box["path"], comment="Drop bottom face",
-                  group="0", group_type="prim", name="drop_bottom")
-    out["delete"] = dropped["after"]["prims"]
-
-    # --- 어트리뷰트 -------------------------------------------------------
-    normals = run("add_normals", path=bevel["path"], comment="Point normals for placement",
-                  name="wall_normals")
-    scaled = run("create_attribute", path=normals["path"], comment="Uniform copy scale",
-                 attrib_name="pscale", owner="point", attrib_type="float",
-                 value=0.25, name="set_pscale")
-    oriented = run("create_attribute", path=scaled["path"],
-                   comment="Identity orient for copies", attrib_name="orient",
-                   owner="point", attrib_type="vector4", name="set_orient")
-    out["orient"] = oriented["attribute"]
-    exported = run("export_attribute", path=bevel["path"], name="P",
-                   file_path=str(tmp / "P"))
+    exported = run("export_attribute", path=box.path(), name="P", file_path=str(tmp / "P"))
     out["export_attribute"] = {"shape": exported["shape"], "dtype": exported["dtype"]}
-
-    # --- 그룹 -------------------------------------------------------------
-    group = run("create_group", path=bevel["path"], comment="Top faces of wall",
-                group_name="wall_top_faces", group_type="prim",
-                normal_direction=[0, 1, 0], normal_angle=30, name="group_wall_top")
-    out["group"] = group["group"]
 
     # --- 복사 -------------------------------------------------------------
     display_before_copy = network.displayNode().path()
-    copied = run("copy_to_points", source=sphere["path"], target=oriented["path"],
+    copied = run("copy_to_points", source=sphere.path(), target=made["path"],
                  comment="Scatter cutters on wall points", name="copy_cutters")
     out["copy_to_points"] = {"inputs": copied["inputs"], "after": copied["after"]}
     # 기본값(display=False)은 사용자가 보던 노드를 그대로 둔다.
@@ -148,8 +212,8 @@ def main() -> int:
 
     # --- 합치기 -------------------------------------------------------------
     colored = network.createNode("color", "cd_only_on_sphere")
-    colored.setFirstInput(hou.node(sphere["path"]))
-    merged = run("merge_sops", inputs=[colored.path(), box["path"]],
+    colored.setFirstInput(sphere)
+    merged = run("merge_sops", inputs=[colored.path(), box.path()],
                  comment="Merge sphere and box", name="merge_parts", display=True)
     out["merge"] = {
         "inputs": [i["path"] for i in merged["inputs"]],
@@ -159,27 +223,23 @@ def main() -> int:
         "is_display": hou.node(merged["path"]).isDisplayFlagSet(),
     }
     out["merge_cross_network_message"] = _message(
-        call["merge_sops"], inputs=[box["path"], "/obj"], comment="bad merge",
+        call["merge_sops"], inputs=[box.path(), "/obj"], comment="bad merge",
     )
 
     # --- UV ---------------------------------------------------------------
-    projected = run("uv_project", path=bevel["path"], comment="Project wall UVs",
-                    name="uv_wall")
-    out["uv"] = projected["uv"]
-    run("uv_report", path=projected["path"])
-    run("auto_uv", path=sphere["path"], comment="Auto UV sphere", method="flatten",
-        name="uv_sphere")
-    unwrapped = run("auto_uv", path=box["path"], comment="Auto UV box", method="unwrap",
-                    name="uv_box")
-    out["uv_islands"] = unwrapped["uv"]["islands"]
+    # UVUnwrap 은 육면 투영이라 상자가 면마다 아일랜드가 된다.
+    unwrapped = _sop(network, "uvunwrap", "uv_box", source=box)
+    uv = run("uv_report", path=unwrapped.path())
+    out["uv"] = {"owner": uv["owner"], "islands": uv["islands"], "count": uv["count"]}
+    out["uv_missing_message"] = _message(call["uv_report"], path=box.path())
 
     # --- 루프 블록 ----------------------------------------------------------
-    pieces = run("create_loop_block", path=box["path"], comment="Per face loop",
+    pieces = run("create_loop_block", path=box.path(), comment="Per face loop",
                  kind="pieces", name="face_loop", display=True)
     pieces_end_is_display = hou.node(pieces["loop"]["end"]).isDisplayFlagSet()
-    feedback = run("create_loop_block", path=box["path"], comment="Repeat three times",
+    feedback = run("create_loop_block", path=box.path(), comment="Repeat three times",
                    kind="feedback", iterations=3, name="grow_loop")
-    count = run("create_loop_block", path=box["path"], comment="Four copies",
+    count = run("create_loop_block", path=box.path(), comment="Four copies",
                 kind="count", iterations=4, name="copies_loop")
     out["loops"] = {
         "pieces": {"prims": pieces["after"]["prims"],
@@ -192,26 +252,27 @@ def main() -> int:
                   "iterations": count["loop"]["iterations"]},
     }
     out["loop_bad_attrib"] = _message(
-        call["create_loop_block"], path=box["path"], comment="bad attrib", kind="pieces",
+        call["create_loop_block"], path=box.path(), comment="bad attrib", kind="pieces",
         piece_attrib="no_such_attrib", name="bad_loop",
     )
 
     # --- 검사 -------------------------------------------------------------
-    closed = run("mesh_report", path=box["path"])
-    opened = run("mesh_report", path=dropped["path"])
+    closed = run("mesh_report", path=box.path())
+    dropped = _sop(network, "blast", "drop_bottom", source=box, group="0", grouptype="prims")
+    opened = run("mesh_report", path=dropped.path())
     inside_out = network.createNode("reverse", node_name="inside_out_wall")
-    inside_out.setFirstInput(hou.node(box["path"]))
+    inside_out.setFirstInput(box)
     inverted = run("mesh_report", path=inside_out.path())
     # 한 면만 뒤집으면 그 면의 네 에지가 이웃과 같은 방향이 된다.
     one_face = network.createNode("reverse", node_name="one_face_flipped")
-    one_face.setFirstInput(hou.node(box["path"]))
+    one_face.setFirstInput(box)
     one_face.parm("group").set("0")
     flipped = run("mesh_report", path=one_face.path())
     doubled = network.createNode("merge", node_name="doubled_wall")
-    doubled.setInput(0, hou.node(box["path"]))
-    doubled.setInput(1, hou.node(box["path"]))
+    doubled.setInput(0, box)
+    doubled.setInput(1, box)
     duplicated = run("mesh_report", path=doubled.path())
-    curve_report = run("mesh_report", path=curve["path"])
+    curve_report = run("mesh_report", path=curve.path())
     out["mesh"] = {
         "closed": {key: closed[key] for key in (
             "clean", "closed", "open_edges", "inverted", "inconsistent_winding_edges",
@@ -224,20 +285,21 @@ def main() -> int:
         "duplicated": duplicated["duplicate_points"],
         "curve": {"skipped": curve_report["skipped_prims"],
                   "open_edges": curve_report["open_edges"]["count"]},
+        "notes": opened.get("notes", []),
     }
 
     # 사람이(또는 base create_node 로) 만든 노드도 sop_report 로 전후를 본다.
     manual = network.createNode("attribcreate::2.0", node_name="manual_mass")
-    manual.setFirstInput(hou.node(box["path"]))
+    manual.setFirstInput(box)
     manual.parm("name1").set("mass")
     report = run("sop_report", path=manual.path())
     out["sop_report"] = {"delta": report["delta"], "changes": report["changes"],
                          "compare_to": report["compare_to"], "cook_ok": report["cook_ok"]}
-    standalone = run("sop_report", path=box["path"])
+    standalone = run("sop_report", path=box.path())
     out["sop_report_generator"] = standalone["before"]
-    # 에지 베벨에 프림 번호 범위를 주면 쿡이 실패한다(bevel 툴의 힌트가 다루는 경우).
+    # 에지 베벨에 프림 번호 범위를 주면 쿡이 실패한다.
     broken = network.createNode("polybevel", node_name="broken_bevel")
-    broken.setFirstInput(hou.node(box["path"]))
+    broken.setFirstInput(box)
     broken.parm("grouptype").set("edges")
     broken.parm("group").set("0-11")
     broken_report = call["sop_report"](path=broken.path())
@@ -245,40 +307,135 @@ def main() -> int:
                                 "has_notes": bool(broken_report.get("notes"))}
 
     # --- 질의 -------------------------------------------------------------
-    nearest = run("nearest_point", path=bevel["path"], position=[0, 3, 0], count=3)
+    nearest = run("nearest_point", path=box.path(), position=[0, 3, 0], count=3)
     out["nearest"] = {"found": nearest["found"],
                       "first_distance": nearest["points"][0]["distance"]}
-    run("nearest_prim", path=bevel["path"], position=[0, 3, 0])
-    run("ray_intersect", path=bevel["path"], origin=[0, 10, 0], direction=[0, -1, 0])
+    run("nearest_prim", path=box.path(), position=[0, 3, 0])
+    run("ray_intersect", path=box.path(), origin=[0, 10, 0], direction=[0, -1, 0])
 
     vdb = network.createNode("vdbfrompolygons", node_name="sphere_vdb")
-    vdb.setFirstInput(hou.node(sphere["path"]))
+    vdb.setFirstInput(sphere)
     volume = run("volume_info", path=vdb.path())
     out["volume"] = {"count": volume["count"],
                      "is_sdf": volume["volumes"][0]["is_sdf"]}
     out["volume_range_message"] = _message(call["volume_info"], path=vdb.path(),
                                            prim_number=99)
+    out["volume_missing_message"] = _message(call["volume_info"], path=box.path())
+
+    # --- 타입 정보 걸기 -------------------------------------------------------
+    # VEX 가 만든 어트리뷰트: rest / aim 은 타입 정보가 없고 int 는 integer 다(실측).
+    # facing 은 point 와 prim 양쪽에 있어 "class:name" 으로 골라야 한다.
+    vex_made = _sop(network, "attribwrangle", "vex_made_attribs", source=box,
+                    snippet="v@rest = @P; v@aim = {1, 0, 0}; i@piece = @ptnum % 2; "
+                            "v@facing = {0, 1, 0};")
+    faced = _sop(network, "attribwrangle", "prim_facing", source=vex_made,
+                 snippet="v@facing = {0, 0, 1};", **{"class": "primitive"})
+    spin = _sop(network, "xform", "spin_and_shift", source=faced, ry=90.0, tx=10.0)
+    dot = network.createNetworkDot()
+    dot.setInput(faced, 0)
+    after_dot = network.createNode("null", node_name="after_dot")
+    after_dot.setInput(0, dot, 0)
+
+    vex_geo = faced.geometry()
+    out["vex_made_typeinfo"] = {
+        name: _typeinfo(vex_geo.findPointAttrib(name)) for name in ("rest", "aim", "piece")
+    }
+    spun = spin.geometry().point(0)
+    out["transform_before_typeinfo"] = {
+        "P": _rounded(spun.attribValue("P")),
+        "rest": _rounded(spun.attribValue("rest")),
+        "aim": _rounded(spun.attribValue("aim")),
+    }
+
+    labels_before = hou.undos.undoLabels()
+    typed = run("set_attrib_typeinfo", path=faced.path(),
+                typeinfo={"aim": "vector", "rest": "point", "piece": "integer-blend",
+                          "prim:facing": "normal"},
+                comment="Mark VEX-made attributes so Transform treats them right")
+    labels_after = hou.undos.undoLabels()
+    typed_node = hou.node(typed["path"])
+    spin.cook(force=True)
+    spun = spin.geometry().point(0)
+    out["set_typeinfo"] = {
+        "path": typed["path"],
+        "attributes": {f"{a['class']}:{a['name']}": [a["before"], a["after"]]
+                       for a in typed["attributes"]},
+        "rewired": sorted((r["path"], r["input"]) for r in typed["rewired"]),
+        "spin_input": spin.inputs()[0].path(),
+        "dot_input": dot.inputItem().path(),
+        "after_dot_input": after_dot.inputs()[0].path(),
+        "class": typed_node.parm("class").evalAsString(),
+        "snippet": typed_node.parm("snippet").eval(),
+        "comment": typed_node.comment(),
+        "is_display": typed_node.isDisplayFlagSet(),
+        "delta": typed["delta"],
+    }
+    out["transform_after_typeinfo"] = {
+        "P": _rounded(spun.attribValue("P")),
+        "rest": _rounded(spun.attribValue("rest")),
+        "aim": _rounded(spun.attribValue("aim")),
+    }
+    out["set_typeinfo_undo"] = {
+        "top": labels_after[0] if labels_after else None,
+        "one_step": tuple(labels_after[1:2]) == tuple(labels_before[:1]),
+    }
+    hou.undos.performUndo()
+    out["set_typeinfo_undone"] = {
+        "node_gone": hou.node(typed["path"]) is None,
+        "spin_input": spin.inputs()[0].path(),
+        "dot_input": dot.inputItem().path(),
+    }
 
     # --- 실패 메시지와 되돌리기 ---------------------------------------------
     display_before = network.displayNode().path()
     children_before = sorted(child.name() for child in network.children())
-    out["edge_group_message"] = _message(
-        call["bevel"], path=box["path"], comment="bad group", group="0-11",
-        name="bevel_bad",
-    )
-    out["bad_shape_message"] = _message(
-        call["bevel"], path=box["path"], comment="bad shape", shape="wobbly",
-        name="bevel_bad_shape",
+    out["bad_pivot_message"] = _message(
+        call["copy_to_points"], source=sphere.path(), target=box.path(),
+        comment="bad pivot", pivot="wobbly", name="bad_copy",
     )
     out["bad_vector4_message"] = _message(
-        call["create_attribute"], path=box["path"], comment="bad orient",
-        attrib_name="orient", attrib_type="vector4", value=[0, 0, 1],
-        name="bad_orient",
+        call["create_attributes"], path=box.path(), comment="bad orient", name="bad_orient",
+        attributes=[{"name": "orient", "class": "point", "type": "vector4", "typeinfo": "quaternion",
+                     "value": [0, 0, 1]}],
     )
+    out["typeinfo_bad_messages"] = {
+        "quaternion_on_vector": _message(
+            call["set_attrib_typeinfo"], path=faced.path(), typeinfo={"aim": "quaternion"},
+            comment="bad quaternion", name="bad_quaternion"),
+        "ambiguous": _message(
+            call["set_attrib_typeinfo"], path=faced.path(), typeinfo={"facing": "normal"},
+            comment="ambiguous facing", name="bad_ambiguous"),
+        "unknown": _message(
+            call["set_attrib_typeinfo"], path=faced.path(),
+            typeinfo={"no_such_attrib": "vector"}, comment="unknown", name="bad_unknown"),
+        "string": _message(
+            call["set_attrib_typeinfo"], path=chain, typeinfo={"label": "vector"},
+            comment="vector on a string", name="bad_string"),
+    }
+
+    # 되읽기를 일부러 어긋나게 해서 노드를 만든 뒤의 실패를 낸다. 연결과 표시 플래그가
+    # 호출 전으로 돌아와야 한다.
+    import houdini_mcp_sop.typeinfo as attribs_module
+
+    original = attribs_module.type_info_of
+    attribs_module.type_info_of = lambda attrib: "none"
+    try:
+        out["typeinfo_atomic_message"] = _message(
+            call["set_attrib_typeinfo"], path=faced.path(), typeinfo={"aim": "vector"},
+            comment="Forced read-back failure", name="forced_failure", display=True,
+        )
+    finally:
+        attribs_module.type_info_of = original
+    out["typeinfo_atomic"] = {
+        "node_gone": hou.node(f"{network.path()}/forced_failure") is None,
+        "spin_input": spin.inputs()[0].path(),
+        "dot_input": dot.inputItem().path(),
+    }
     out["rollback"] = {
         "children_same": sorted(c.name() for c in network.children()) == children_before,
         "display_same": network.displayNode().path() == display_before,
     }
+    out["faced_path"] = faced.path()
 
     out["called"] = sorted(called)
     out["uncalled"] = sorted(registered - called)

@@ -87,6 +87,57 @@ Or in a project's `.mcp.json`:
 When running two Houdini instances, give the second one a different port (`HOUDINI_MCP_PORT`, or
 `scripts/run-houdini.ps1 -Port 22927`). On the same port only the first instance opens a server.
 
+## Environment variables
+
+Set values in the Houdini package JSON (`env` in `packages/houdini_mcp.json`). Variables that have a default
+are already listed there with it; edit them in place. A value in the package JSON overrides a variable of the
+same name set in the shell, and an empty string ("") removes the variable, so two groups are left out on
+purpose - add an entry when you need one:
+
+- Variables marked "shell recommended" (`HOUDINI_MCP_PORT`, `HOUDINI_MCP_PRELOAD`, `HOUDINI_MCP_MAX_PACKAGES`,
+  `HOUDINI_MCP_LOG_DIR`, `HOUDINI_MCP_LOG_CONSOLE`): they change with each launch or Houdini instance (the
+  port of a second Houdini, the packages to preload for a task), so set them in the shell.
+  `scripts/run-houdini.ps1` passes them through `-Port`, `-Packs` and friends; in the JSON they would
+  override the shell value and those options would stop working.
+- Variables whose default is "unset": an empty value would remove the variable.
+
+On/off variables take only `0` (off) and `1` (on). Any other value is read as the default, and the server
+warns about it when it starts.
+
+| Variable | Required | Valid values | Default | Description |
+|---|---|---|---|---|
+| `HOUDINI_MCP` | yes (set by the package JSON) | directory path | `$HOUDINI_PACKAGE_PATH/../houdini_mcp` | Server package location, used by `hpath` - leave it as is |
+| `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | yes (set by the package JSON) | `1` | `1` | Keeps `cryptography` in Houdini's Python from failing on the OpenSSL legacy provider - leave it as is |
+| `AUTO_ENABLE_HOUDINI_MCP` | no | `0`, `1` | `1` | Start the server when Houdini starts. When off, start it from the "Houdini MCP" shelf |
+| `HOUDINI_MCP_HOST` | no | IP address or host name | `127.0.0.1` | Address the server listens on. There is no authentication yet, so do not open it up (`0.0.0.0`) |
+| `HOUDINI_MCP_PORT` | no (shell recommended) | integer 1-65535 | `22926` | Server port; give each Houdini instance its own. A non-integer falls back to the default |
+| `HOUDINI_MCP_PATH` | no | URL path starting with `/` | `/mcp` | MCP endpoint path |
+| `HOUDINI_MCP_MAX_PACKAGES` | no (shell recommended) | integer >= 0 | `3` | Packages that can be loaded at once (base excluded). `0` means base only |
+| `HOUDINI_MCP_PRELOAD` | no (shell recommended) | comma-separated globs, matched case-sensitively against the full name and the key | unset | Packages loaded at start, in name order within the limit. E.g. `sop,dop*` |
+| `HOUDINI_MCP_DISABLE_PACKAGES` | no | same as `HOUDINI_MCP_PRELOAD` | unset | Packages that cannot be loaded. Wins over preload; base is never disabled |
+| `HOUDINI_MCP_DISABLE_TOOLS` | no | comma-separated globs of tool names | unset | Tools not exposed, e.g. `run_python,*_hda*`. Core tools are never disabled |
+| `HOUDINI_MCP_READ_ONLY` | no | `0`, `1` | `0` | Hides tools that change the scene or write files, processes or session state |
+| `HOUDINI_MCP_MAIN_THREAD_TIMEOUT` | no | number > 0 (seconds) | `120` | How long a tool waits for Houdini's main thread. Keep it below the client's tool timeout |
+| `HOUDINI_MCP_EXTRA_INSTRUCTIONS` | no | path of a UTF-8 text file | unset | Appended to the server instructions (studio rules, cache paths ...). Up to 8000 characters |
+| `HOUDINI_MCP_JOB_DIR` | no | directory path | temp dir/`houdini_mcp_jobs` | Where background job files go |
+| `HOUDINI_MCP_SHOW_ACTIVITY` | no | `0`, `1` | `0` | Shows each finished tool call in Houdini's status bar |
+| `ENABLE_HOUDINI_MCP_LOG` | no | `0`, `1` | `1` (package JSON; off when unset) | Tool call log (JSONL). When off, `report_issue` reports are not stored either |
+| `HOUDINI_MCP_LOG_DIR` | no (shell recommended) | directory path | `$HOUDINI_USER_PREF_DIR/log` | Log location |
+| `HOUDINI_MCP_LOG_LEVEL` | no | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` | Log level. Unknown values mean `INFO` |
+| `HOUDINI_MCP_LOG_CONSOLE` | no (shell recommended) | `0`, `1` | `0` | Also log to Houdini's console (a console window pops up on every tool call) |
+| `HOUDINI_MCP_LOG_VALUES` | no | `0`, `1` | `0` | Also logs argument values, first 200 characters (scene paths and code end up in the log) |
+| `FFMPEG_BIN_PATH` | for the video tools | directory with ffmpeg and ffprobe | unset | Used by `make_video` / `compare_videos` |
+
+Example - a read-only review session that preloads the sop package and hides `run_python`:
+
+```json
+"env": [
+    {"HOUDINI_MCP_READ_ONLY": "1"},
+    {"HOUDINI_MCP_PRELOAD": "sop"},
+    {"HOUDINI_MCP_DISABLE_TOOLS": "run_python"}
+]
+```
+
 ## Claude Code plugins
 
 Skills and subagents that teach when and how to use each pack's tools live in a separate marketplace
@@ -104,7 +155,7 @@ If a project `.mcp.json` also connects the same server, the tools appear twice; 
 
 | Pack | Contents | Tool list |
 |---|---|---|
-| `houdini_mcp` | server and registry (no tools) | - |
+| `houdini_mcp` | server, registry, package entries and the core tools that manage them (get_entries, load_package ...) | [README](houdini_mcp/README.md) |
 | `houdini_mcp_base` | context-independent inspection, editing, parameters, geometry, viewport, caches, scene | [README](houdini_mcp_base/README.en.md) |
 | `houdini_mcp_sop` | SOP modelling, attributes, groups, UVs | [README](houdini_mcp_sop/README.en.md) |
 | `houdini_mcp_lop` | USD stage, layers, composition, lights | [README](houdini_mcp_lop/README.en.md) |

@@ -108,7 +108,8 @@ def main() -> int:
     found = run("find_prims", lop="/stage", pattern="%type:Sphere", traversal="all")
     out["find_prims"] = [p["path"] for p in found["prims"]]
     prim = run("prim_info", lop="/stage", primpath="/world/ball")
-    out["prim_info"] = {"type": prim["type"], "bbox": prim["world_bbox"]}
+    out["prim_info"] = {"type": prim["type"], "bbox": prim["world_bbox"],
+                        "has_light": "light" in prim}
     stats = run("prim_stats", lop="/stage", primpath="/world")
     out["prim_stats_keys"] = sorted(stats["stats"])[:5]
 
@@ -133,7 +134,8 @@ def main() -> int:
     out["radius_before"] = radius["value"]
     edited = run("set_usd_attribute", lop="/stage", primpath="/world/ball", name="radius",
                  value=2.0, comment="Bigger ball")
-    out["radius_after"] = edited["value"]
+    out["radius_after"] = {"set": edited["set"], "types": edited["types"],
+                           "node": edited["node"], "applied": edited["applied_api_schemas"]}
     expect_error("attr_missing", "set_usd_attribute", lop="/stage", primpath="/world/ball",
                  name="radiuss", value=1.0, comment="Typo")
     expect_error("attr_bad_type", "set_usd_attribute", lop="/stage", primpath="/world/ball",
@@ -193,10 +195,14 @@ def main() -> int:
                  primpath="/cameras/bad", comment="Bad", direction=[1, 0, 0])
 
     # --- 라이트 ------------------------------------------------------------
+    # 셰이핑은 light LOP 의 Spotlight 토글이 꺼져 있으면 스테이지에 안 쓰인다(실측).
+    # create_light 는 그것을 경고로 알려야 한다.
     light = run("create_light", lop="/stage", light_type="sphere",
                 primpath="/lights/practical", comment="Practical lamp",
-                intensity=5.0, properties={"shadow_color": [0.1, 0.1, 0.3], "radius": 0.2})
-    out["create_light"] = light["parms"]
+                intensity=5.0, properties={"inputs:shadow:color": [0.1, 0.1, 0.3],
+                                           "inputs:radius": 0.2,
+                                           "inputs:shaping:cone:angle": 40.0})
+    out["create_light"] = {"parms": light["parms"], "warnings": light["warnings"]}
     rig = run("create_light_rig", lop="/stage", comment="Verification lighting",
               target="/world/ball", camera="/cameras/shot_cam")
     out["rig"] = {
@@ -206,19 +212,85 @@ def main() -> int:
     }
     lights = run("list_lights", lop="/stage")
     out["light_count"] = lights["count"]
-    tuned = run("set_light", lop="/stage", primpath="/lights/key_light",
-                comment="Soften key", properties={"cone_angle": 30.0,
-                                                   "shadow_enable": False,
-                                                   "inputs:diffuse": 0.8})
-    out["set_light"] = {"set": tuned["set"], "applied": tuned["applied_api_schemas"]}
-    detail = run("light_info", lop="/stage", primpath="/lights/key_light")
-    out["light_info"] = {"shaping": detail.get("shaping"), "shadow": detail.get("shadow")}
-    expect_error("light_bad_key", "set_light", lop="/stage", primpath="/lights/key_light",
-                 comment="Bad", properties={"brightness": 2.0})
+
+    # 여러 속성을 노드 하나(Undo 하나)로. 셰이핑 속성은 정의한 API 스키마를 찾아 적용한다.
+    network = hou.node("/stage")
+    children_before = len(network.children())
+    labels_before = hou.undos.undoLabels()
+    tuned = run("set_usd_attribute", lop="/stage", primpath="/lights/practical",
+                comment="Shape the practical lamp",
+                values={"inputs:intensity": 8.0, "inputs:diffuse": 0.8,
+                        "inputs:shaping:cone:angle": 40.0, "inputs:shadow:enable": False})
+    labels_after = hou.undos.undoLabels()
+    out["values_set"] = {
+        "set": tuned["set"],
+        "types": tuned["types"],
+        "applied": tuned["applied_api_schemas"],
+        "warnings": tuned["warnings"],
+        "new_nodes": len(network.children()) - children_before,
+        "undo_top": labels_after[0] if labels_after else None,
+        "undo_second": labels_after[1] if len(labels_after) > 1 else None,
+        "undo_top_before": labels_before[0] if labels_before else None,
+    }
+    # Undo 한 번에 노드와 값이 함께 사라져야 한다. 뒤 단계를 위해 다시 Redo 한다.
+    hou.undos.performUndo()
+    undone = network.displayNode().stage().GetPrimAtPath("/lights/practical")
+    out["values_undo"] = {
+        "node_gone": hou.node(tuned["node"]) is None,
+        "intensity": undone.GetAttribute("inputs:intensity").Get(),
+        "shaping_applied": undone.HasAPI("ShapingAPI"),
+    }
+    hou.undos.performRedo()
+    out["values_redo"] = hou.node(tuned["node"]) is not None
+
+    # prim_info 의 light 섹션. 키가 USD 이름이라 고친 값을 그대로 돌려보낼 수 있다.
+    detail = run("prim_info", lop="/stage", primpath="/lights/practical")
+    section = detail["light"]
+    out["light_section"] = section
+    echo = dict(section["attributes"])
+    echo.update(section["shaping"]["attributes"])
+    echo.update(section["shadow"]["attributes"])
+    echo["inputs:intensity"] = 6.0
+    trip = run("set_usd_attribute", lop="/stage", primpath="/lights/practical",
+               comment="Write prim_info light values back", values=echo)
+    out["round_trip"] = {
+        "sent": sorted(echo),
+        "set": sorted(trip["set"]),
+        "intensity": trip["set"]["inputs:intensity"],
+        "applied": trip["applied_api_schemas"],
+        "warnings": trip["warnings"],
+    }
+
+    # 실패하는 호출은 노드를 하나도 만들지 않아야 한다. 다른 라이트 타입의 모양
+    # 속성(디스턴트에 inputs:radius)도 렌더러가 무시하므로 쓰지 않고 실패한다.
+    children_before = len(network.children())
+    expect_error("attr_other_light_type", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/key_light", comment="Bad",
+                 values={"inputs:radius": 0.5, "inputs:angle": 2.0})
+    expect_error("attr_both_forms", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/practical", comment="Bad", name="inputs:intensity",
+                 value=1.0, values={"inputs:exposure": 1.0})
+    expect_error("attr_no_form", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/practical", comment="Bad")
+    expect_error("attr_values_type_name", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/practical", comment="Bad", values={"my:gain": 1.0},
+                 type_name="float")
+    expect_error("attr_values_unknown", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/practical", comment="Bad",
+                 values={"inputs:intensity": 1.0, "inputs:brightness": 2.0})
+    # 지오메트리에 inputs:intensity: LightAPI·MeshLightAPI·VolumeLightAPI 중 무엇을 적용할지 모른다.
+    expect_error("attr_ambiguous_api", "set_usd_attribute", lop="/stage",
+                 primpath="/world/ball", comment="Bad", name="inputs:intensity", value=1.0)
+    expect_error("attr_relationship", "set_usd_attribute", lop="/stage",
+                 primpath="/lights/practical", comment="Bad", name="light:filters",
+                 value="/lights/blocker")
+    out["rejected_new_nodes"] = len(network.children()) - children_before
+
     shaping_attr = run("set_usd_attribute", lop="/stage", primpath="/lights/env_dome",
                        name="inputs:shaping:focus", value=0.5, comment="Schema-typed attr")
-    out["schema_typed_attr"] = {"type": shaping_attr["attribute_type"],
-                                "schema": shaping_attr["schema"]}
+    out["schema_typed_attr"] = {"types": shaping_attr["types"],
+                                "applied": shaping_attr["applied_api_schemas"],
+                                "set": shaping_attr["set"]}
     linked = run("set_light_link", lop="/stage", light="/lights/key_light",
                  exclude=["/world/crate"], comment="Key skips the crate")
     out["light_link"] = {"collection": linked["collection"],

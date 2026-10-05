@@ -211,7 +211,8 @@ def volume_info(path: str, prim_number: int | None = None) -> dict[str, Any]:
     if not candidates:
         raise ValueError(
             f"{path} has no volume or VDB primitives. "
-            f"Convert to vdb with convert_geometry, or add a node that creates a volume first."
+            f"Create a volume first, e.g. a vdbfrompolygons or isooffset node with create_node, "
+            f"then call volume_info on that node."
         )
 
     return {

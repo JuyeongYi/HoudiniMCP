@@ -9,7 +9,9 @@ tests/package_order, tests/sop 가 쓰는 방식과 같다.
   - VEXpression 을 순수 VEX 로 옮겨 vcc 로 컴파일한다는 것(줄·열 번호 보존)
   - 컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다는 것
   - opinputN 바인딩이 두 번째 이후 입력과 대조된다는 것
-  - ch() 계열 호출이 스페어 파라미터로 자동 생성된다는 것(create_channel_parms)
+  - ch() 계열 호출이 스페어 파라미터로 자동 생성된다는 것(create_channel_parms). Houdini 버튼과
+    같은 폴더(스니펫 바로 앞)에 만들고, 만든 뒤 스니펫을 다시 넣어 값이 결과에 실제로 반영된다는 것
+    (코드를 넣은 뒤 만든 파라미터는 다시 넣기 전까지 0 을 읽는다 - Houdini bug #123616)
   - 다른 노드를 가리키는 ch() 경로(`ch("../ctrl/amp")`)나 유효하지 않은
     이름은 스페어 파라미터로 만들지 않고 external_refs/unresolved_channel_refs
     로 따로 알린다는 것(2026-09 리뷰 major #1, #6)
@@ -24,6 +26,12 @@ tests/package_order, tests/sop 가 쓰는 방식과 같다.
   - unresolved_binds 가 바인딩의 클래스 안에서만 어트리뷰트를 찾고,
     'Invalid attribute' 에러가 나면 요약이 그 힌트를 우선한다는 것
     (2026-09 리뷰 minor #4)
+  - wrangle 은 어트리뷰트를 자유롭게 만들되, 이름이 위치·방향·법선·회전·변환을 뜻하는
+    새 float 벡터·행렬에 type info 가 없으면 노드를 남기지 않고(create) 이전 코드를
+    지키며(update) 거절한다는 것. 만드는 쪽이 정한다 - 거절 메시지가 코드에 넣을
+    setattribtypeinfo 줄을 주고, 코드의 리터럴 호출은 "none" 과 점 0 개까지 선언으로
+    친다. 앞에서 만들어 둔 것(create_attributes 가 만드는 모양)에 쓰면 type info 가
+    그대로라는 것
 
 **등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
 보고되고 테스트가 실패한다.
@@ -93,6 +101,179 @@ kernel void k(int nelem, __global float3* P)
 """
 """`P` 는 점 어트리뷰트지 프리미티브 어트리뷰트가 아니다 - class 를 무시하고
 아무 클래스에서나 찾으면 이 바인딩이 (잘못) 풀린 것으로 나온다."""
+
+
+_FINDERS = {
+    "point": "findPointAttrib",
+    "prim": "findPrimAttrib",
+    "vertex": "findVertexAttrib",
+    "detail": "findGlobalAttrib",
+}
+
+
+DECLARE_SNIPPET = (
+    '{ vector value = {0, 0, 0}; addattrib(0, "point", "dir", value); '
+    'setattribtypeinfo(0, "point", "dir", "vector"); }\n'
+    '{ vector value = {0, 0, 0}; addattrib(0, "point", "rest", value); '
+    'setattribtypeinfo(0, "point", "rest", "point"); }'
+)
+"""create_attributes(sop 팩)가 만드는 선언 노드의 모양. vex 팩은 sop 팩을 모르므로 hou 로 흉내 낸다."""
+
+
+def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
+    """type info 규칙 시나리오. 거절은 노드·코드를 남기지 않는지까지 본다."""
+    out: dict[str, object] = {}
+
+    def attempt(tool: str, **kwargs) -> str:
+        try:
+            call[tool](**kwargs)
+        except Exception as exc:  # 거절 메시지가 다음에 무엇을 할지 알려 주는지 본다.
+            return str(exc)
+        return ""
+
+    def hom_type(path: str, cls: str, name: str) -> str | None:
+        attrib = getattr(hou.node(path).geometry(), _FINDERS[cls])(name)
+        return None if attrib is None else attrib.options().get("type", "")
+
+    def code_of(path: str) -> str:
+        return hou.node(path).parm("snippet").unexpandedString()
+
+    def created(report: dict) -> dict[str, str]:
+        return {f"{a['class']}:{a['name']}": a["typeinfo"] for a in report["attributes_created"]}
+
+    inputs = [box.path()]
+
+    # 방향·위치로 보이는데 type info 가 없는 dir, rest 는 거절하고 노드를 남기지 않는다.
+    out["typeinfo_rejected_message"] = attempt(
+        "create_wrangle", parent=parent, code="v@dir = {0, 1, 0};\nv@rest = @P;",
+        comment="Undeclared direction and position must be rejected (regression)",
+        name="dir_undeclared", input_paths=inputs,
+    )
+    out["typeinfo_rejected_absent"] = hou.node(parent + "/dir_undeclared") is None
+
+    # 앞에서 선언된 것에 쓰면 통과하고 type info 가 그대로다.
+    declared = hou.node(parent).createNode("attribwrangle", node_name="declare_dir_rest")
+    declared.setInput(0, box)
+    declared.parm("class").set(0)
+    declared.parm("snippet").set(DECLARE_SNIPPET)
+    fill = run(
+        "create_wrangle", parent=parent, code="v@dir = {0, 1, 0};\nv@rest = @P;",
+        comment="Fill the declared direction and rest position (regression)",
+        name="fill_declared", input_paths=[declared.path()],
+    )
+    out["typeinfo_declared"] = {
+        "dir": hom_type(fill["path"], "point", "dir"),
+        "rest": hom_type(fill["path"], "point", "rest"),
+        "attributes_created": fill["attributes_created"],
+        "code": code_of(fill["path"]),
+    }
+
+    # 그 밖의 새 어트리뷰트는 막지 않는다: 스칼라, int, 문자열, 배열, 뜻을 모르는 벡터, 색, UV,
+    # 표준 이름(자동으로 type info 를 받는다).
+    free = run(
+        "create_wrangle", parent=parent,
+        code=(
+            'f@mask = 1;\ni@count = 3;\ns@label = "a";\nf[]@weights = array(1.0, 2.0);\n'
+            "v@noise3 = {1, 2, 3};\nv@tint = {1, 0, 0};\nu@uv2 = {0, 0};\n"
+            "v@N = {0, 1, 0};\nv@Cd = {1, 0, 0};"
+        ),
+        comment="Attributes that need no declaration (regression)", name="free_attribs",
+        input_paths=inputs,
+    )
+    out["typeinfo_free"] = created(free)
+
+    # 행렬은 변환으로 본다. 이름에 local 이 들면 부모 기준이라 보지 않는다.
+    out["typeinfo_matrix_message"] = attempt(
+        "create_wrangle", parent=parent, code="4@xform = ident();",
+        comment="Undeclared transform matrix must be rejected (regression)",
+        name="xform_undeclared", input_paths=inputs,
+    )
+    local = run(
+        "create_wrangle", parent=parent, code="4@localxform = ident();",
+        comment="Local matrices do not follow the geometry (regression)", name="local_xform",
+        input_paths=inputs,
+    )
+    out["typeinfo_local_matrix"] = created(local)
+
+    # 만드는 코드가 setattribtypeinfo 로 정하면 통과한다. "none" 은 결과에서 안 정한 것과 같아 보이고,
+    # 점이 없으면 호출이 돌지 않으므로 코드의 리터럴 호출을 읽어 선언으로 친다.
+    in_code = run(
+        "create_wrangle", parent=parent,
+        code='v@aim = {1, 0, 0};\nsetattribtypeinfo(0, "point", "aim", "vector");',
+        comment="Type info set in the code itself (regression)", name="typeinfo_in_code",
+        input_paths=inputs,
+    )
+    out["typeinfo_in_code"] = created(in_code)
+    plain = run(
+        "create_wrangle", parent=parent,
+        code='v@dir = {0, 1, 0};\nsetattribtypeinfo(0, "point", "dir", "none");',
+        comment="Direction-like name declared as plain data (regression)", name="dir_plain_data",
+        input_paths=inputs,
+    )
+    out["typeinfo_none_in_code"] = created(plain)
+    no_points = run(
+        "create_wrangle", parent=parent,
+        code='v@rest = @P;\nsetattribtypeinfo(0, "point", "rest", "point");',
+        comment="Declared in code with no points to run over (regression)", name="rest_no_points",
+    )
+    out["typeinfo_no_points"] = created(no_points)
+
+    # update 가 방향류를 새로 만들면 거절하고 이전 코드를 그대로 둔다.
+    before = code_of(free["path"])
+    message = attempt("update_wrangle", path=free["path"], code=before + "\nv@offset = {0, 1, 0};")
+    out["typeinfo_update_reject"] = {
+        "message": message,
+        "code_kept": code_of(free["path"]) == before,
+        "offset_absent": hom_type(free["path"], "point", "offset") is None,
+        "box": box.path(),
+    }
+
+    # 입력이 없는 생성기: 늘 있는 P 는 새로 만든 것으로 세지 않는다. 위치를 만들면 빈 Add SOP 를 안내한다.
+    gen = run(
+        "create_wrangle", parent=parent, code="addpoint(0, {0, 0, 0});",
+        comment="Generator that only makes points (regression)", name="gen_points",
+        run_over="detail",
+    )
+    out["typeinfo_generator"] = gen["attributes_created"]
+    out["typeinfo_generator_message"] = attempt(
+        "create_wrangle", parent=parent,
+        code='int p = addpoint(0, {0, 0, 0});\nsetpointattrib(0, "center", p, {0, 0, 0});',
+        comment="Generator making an undeclared position must be rejected (regression)",
+        name="gen_center", run_over="detail",
+    )
+
+    # 볼륨 wrangle 은 보지 않는다.
+    volume = run(
+        "create_wrangle", parent=parent, code="@density = 1;",
+        comment="Volume wrangles are not checked (regression)", name="volume_density",
+        node_type="volumewrangle",
+    )
+    out["typeinfo_volume"] = {
+        key: volume.get(key) for key in ("attributes_created", "typeinfo_check")
+    }
+
+    # 쿡이 실패하면 보지 않고 그렇다고 알린다(노드는 남는다).
+    broken = hou.node(parent).createNode("attribwrangle", node_name="broken_upstream")
+    broken.setInput(0, box)
+    broken.parm("snippet").set("@P.y += ;")
+    downstream = run(
+        "create_wrangle", parent=parent, code="v@dir = {0, 1, 0};",
+        comment="Downstream of a broken node (regression)", name="after_broken",
+        input_paths=[broken.path()],
+    )
+    out["typeinfo_unchecked"] = downstream.get("typeinfo_check")
+
+    # 툴을 거치지 않고 만든 wrangle 은 diagnose_wrangle 이 짚는다.
+    raw = hou.node(parent).createNode("attribwrangle", node_name="raw_untyped_dir")
+    raw.setInput(0, box)
+    raw.parm("snippet").set("v@dir = {0, 1, 0};")
+    raw_diag = run("diagnose_wrangle", path=raw.path())
+    out["typeinfo_diagnose"] = {
+        "missing": raw_diag.get("typeinfo_missing"),
+        "hint": raw_diag.get("typeinfo_hint"),
+        "summary": raw_diag["summary"],
+    }
+    return out
 
 
 def main() -> int:
@@ -183,12 +364,15 @@ def main() -> int:
     # (2026-09 리뷰 major #1, #6) -------------------------------------------
     ctrl = hou.node(parent).createNode("null", node_name="ctrl_amp")
     ctrl.addSpareParmTuple(hou.FloatParmTemplate("amp", "Amp", 1))
+    ctrl.addSpareParmTuple(hou.FloatParmTemplate("offset", "Offset", 3))  # ParmTuple 로 풀리는 경로
     ext_wrangle = run(
         "create_wrangle",
         parent=parent,
         code=(
             '@P.y += ch("../ctrl_amp/amp") + ch("/obj/nothere/amp") '
-            '+ ch("my amp");'
+            '+ ch("my amp");\n'
+            'vector offset = chv("../ctrl_amp/offset");\n'
+            '@P += offset;'
         ),
         comment="External ch() references, resolved and unresolved (regression)",
         name="external_channel_refs",
@@ -282,6 +466,38 @@ def main() -> int:
         comment="mixed ch functions on the same name", name="mixed_ch",
     )
     out["mixed_ch_parms"] = mixed["channel_parms"]
+
+    # 만든 ch() 파라미터가 결과를 실제로 바꾼다(박스 위쪽 0.5 + lift). 폴더는 Houdini 버튼과 같다.
+    lift_code = '@P.y += chf("lift");\nv@Cd = vector(chramp("palette", @P.y));'
+    lifted = run(
+        "create_wrangle", parent=parent, code=lift_code,
+        comment="Lift points by a channel and tint by a color ramp (regression)", name="lift_by_channel",
+        input_paths=[box.path()], channel_values={"lift": 2.0},
+    )
+    lifted_node = hou.node(lifted["path"])
+
+    def top() -> float:
+        return round(max(p.position()[1] for p in lifted_node.geometry().points()), 4)
+
+    ptg = lifted_node.parmTemplateGroup()
+    folder = ptg.find("folder_generatedparms_snippet")
+    out["channel_rebind"] = {
+        "top_after_create": top(),
+        "folder_parms": [t.name() for t in folder.parmTemplates()] if folder else None,
+        "folder_label": folder.label() if folder else None,
+        "folder_index": list(ptg.findIndices(folder)) if folder else None,
+        "snippet_index": list(ptg.findIndices("snippet")),
+        "palette_ramp": lifted_node.parm("palette").parmTemplate().parmType().name(),
+    }
+    run(
+        "update_wrangle", path=lifted["path"],
+        code='@P.y += chf("lift") + chf("extra");\nv@Cd = vector(chramp("palette", @P.y));',
+        channel_values={"extra": 1.0},
+    )
+    out["channel_rebind"]["top_after_update"] = top()
+
+    # --- 새 어트리뷰트의 type info ------------------------------------------
+    out.update(_typeinfo_steps(hou, call, run, parent, box))
 
     # --- diagnose_opencl --------------------------------------------------
     ocl_empty_bindings = hou.node(parent).createNode("opencl", node_name="ocl_empty_bindings")

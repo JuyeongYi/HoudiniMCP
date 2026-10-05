@@ -13,8 +13,8 @@ in each pack README.
 
 | Pack | Tools | Load |
 |---|---|---|
-| [houdini_mcp_base](#houdini_mcp_base) | 107 | default |
-| [houdini_mcp](#houdini_mcp) | 4 | default |
+| [houdini_mcp_base](#houdini_mcp_base) | 110 | default |
+| [houdini_mcp](#houdini_mcp) | 5 | default |
 | [houdini_mcp_chop](#houdini_mcp_chop) | 12 | default |
 | [houdini_mcp_cop](#houdini_mcp_cop) | 4 | default |
 | [houdini_mcp_dop](#houdini_mcp_dop) | 19 | default |
@@ -22,11 +22,11 @@ in each pack README.
 | [houdini_mcp_groom](#houdini_mcp_groom) | 3 | default |
 | [houdini_mcp_hda](#houdini_mcp_hda) | 24 | default |
 | [houdini_mcp_io](#houdini_mcp_io) | 10 | default |
-| [houdini_mcp_lop](#houdini_mcp_lop) | 27 | default |
+| [houdini_mcp_lop](#houdini_mcp_lop) | 25 | default |
 | [houdini_mcp_mat](#houdini_mcp_mat) | 13 | default |
 | [houdini_mcp_render](#houdini_mcp_render) | 10 | default |
 | [houdini_mcp_rig](#houdini_mcp_rig) | 25 | default |
-| [houdini_mcp_sop](#houdini_mcp_sop) | 29 | default |
+| [houdini_mcp_sop](#houdini_mcp_sop) | 13 | default |
 | [houdini_mcp_top](#houdini_mcp_top) | 5 | default |
 | [houdini_mcp_vex](#houdini_mcp_vex) | 9 | default |
 | [houdini_mcp_example](#houdini_mcp_example) | 1 | optional (`.json.example`) |
@@ -34,31 +34,33 @@ in each pack README.
 
 ## houdini_mcp_base
 
-[README](houdini_mcp_base/README.md) · 107 tools
+[README](houdini_mcp_base/README.md) · 110 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `scene_info` | `info` | Current scene file, save state, FPS, frame range, Houdini version and license. Call at the start of a task. |  |  |
 | `list_children` | `info` | List the child nodes of a network with their comments. | `path: str` |  |
 | `node_info` | `info` | One node's type, parent, child count, flags, connections and input/output ports. | `path: str`<br>`include_parameters: bool` |  |
-| `find_nodes` | `info` | Find nodes by pattern, with their comments. | `pattern: str`<br>`root: str` |  |
+| `find_nodes` | `info` | Find nodes by name pattern and/or node type, with their comments. | `pattern: str`<br>`root: str`<br>`node_type: str \| None` |  |
 | `network_graph` | `info` | Nodes and connections of a network in one call, optionally with indirect references. | `path: str`<br>`depth: int`<br>`include_references: bool` |  |
 | `create_node` | `edit` | Create a node in a network, optionally setting parameters, wiring inputs and reporting the result in one call. | `parent: str`<br>`node_type: str`<br>`comment: str`<br>`name: str \| None`<br>`parms: dict[str, ParmValue] \| None`<br>`inputs: list[str \| None] \| None`<br>`report: bool`<br>`display: bool` |  |
 | `set_comment` | `edit` | Change a node's comment. Update it whenever the node's role changes. | `path: str`<br>`comment: str` |  |
 | `delete_node` | `edit` | Delete a node. | `path: str` |  |
 | `rename_node` | `edit` | Rename a node. Pick a name that shows its role; defaults like box1, geo2 make the graph unreadable. | `path: str`<br>`name: str` |  |
-| `set_parms` | `edit` | Set node parameters and return the values actually applied. | `path: str`<br>`parms: dict[str, ParmValue]`<br>`run_callbacks: bool` |  |
-| `connect_nodes` | `edit` | Connect source's output to target's input. Ports are given by index or **name**. | `source: str`<br>`target: str`<br>`input_index: Port`<br>`output_index: Port` |  |
+| `set_parms` | `edit` | Set node parameters and return the values actually applied. One node, or many in one call. | `path: str \| None`<br>`parms: dict[str, ParmValue] \| None`<br>`run_callbacks: bool`<br>`batch: dict[str, dict[str, ParmValue]] \| None` |  |
+| `connect_nodes` | `edit` | Connect source's output to target's input - one wire, or many in one call. Ports by index or **name**. | `source: str \| None`<br>`target: str \| None`<br>`input_index: Port`<br>`output_index: Port`<br>`connections: list[dict[str, Any]] \| None` |  |
 | `disconnect_input` | `edit` | Disconnect one input of a node, by index or name. | `path: str`<br>`input_index: Port` |  |
 | `set_flags` | `edit` | Set node flags. Only the ones passed change. | `path: str`<br>`display: bool \| None`<br>`render: bool \| None`<br>`bypass: bool \| None`<br>`template: bool \| None` |  |
 | `set_node_lock` | `edit` | Freeze a node's cook result (hard/soft lock). Parameter locking is lock_parm; HDA locking is set_hda_editable (hda package). | `path: str`<br>`hard: bool \| None`<br>`soft: bool \| None` |  |
 | `layout_children` | `edit` | Auto-arrange the nodes in a network. Nodes created by tools overlap, so call this once after building. | `path: str` |  |
 | `copy_node` | `edit` | Duplicate a node, including its parameters and internal network. | `path: str`<br>`parent: str \| None`<br>`name: str \| None` |  |
 | `reorder_inputs` | `edit` | Reorder a node's inputs. Use it on nodes where input order affects the result, such as merge. | `path: str`<br>`order: list[int]` |  |
-| `set_node_appearance` | `edit` | Set a node's color, position and shape in the network view. | `path: str`<br>`color: list[float] \| None`<br>`position: list[float] \| None`<br>`shape: str \| None` |  |
 | `get_selection` | `edit` | Nodes the user currently has selected in the network view. |  |  |
 | `set_selection` | `edit` | Change the network-view selection, by path list or by pattern/type. | `paths: list[str] \| None`<br>`pattern: str \| None`<br>`root: str`<br>`node_type: str \| None`<br>`clear_existing: bool` |  |
-| `create_network` | `build` | Create several nodes with their parameters and wiring in one atomic call. | `parent: str`<br>`nodes: list[dict[str, Any]]`<br>`dry_run: bool`<br>`layout: bool`<br>`report: bool` |  |
+| `set_node_appearance` | `annotate` | Set a node's color, position and shape in the network view. | `path: str`<br>`color: list[float] \| None`<br>`position: list[float] \| None`<br>`shape: str \| None` |  |
+| `set_network_box` | `annotate` | Wrap nodes in a titled network box, or change or remove an existing box. | `parent: str`<br>`title: str \| None`<br>`items: list[str] \| None`<br>`name: str \| None`<br>`color: list[float] \| None`<br>`minimized: bool \| None`<br>`remove: bool` |  |
+| `set_sticky_note` | `annotate` | Put a sticky note in a network, or change or remove an existing one. | `parent: str`<br>`text: str \| None`<br>`name: str \| None`<br>`near: str \| None`<br>`color: list[float] \| None`<br>`remove: bool` |  |
+| `create_network` | `build` | Create several nodes with their parameters and wiring in one atomic call. | `parent: str`<br>`nodes: list[dict[str, Any]]`<br>`dry_run: bool`<br>`layout: bool`<br>`report: bool`<br>`box: str \| None` |  |
 | `list_parms` | `parms` | List a node's parameters with name, label, type and current value, plus the node comment. | `path: str`<br>`pattern: str`<br>`changed_only: bool`<br>`names: list[str] \| None`<br>`spare_only: bool`<br>`search: str \| None`<br>`detailed: bool` |  |
 | `parm_info` | `parms` | One parameter in detail: default, range, menu items and kind, help, ramp keys. | `path: str`<br>`name: str` |  |
 | `add_spare_parm` | `parmedit` | Add a spare parameter to a node. | `path: str`<br>`kind: Literal['float', 'int', 'string', 'toggle', 'menu', 'button', 'ramp_float', 'ramp_color', 'separator']`<br>`name: str`<br>`label: str`<br>`size: int`<br>`default: Any`<br>`min_value: float \| None`<br>`max_value: float \| None`<br>`menu_items: list[str] \| None`<br>`menu_labels: list[str] \| None`<br>`string_type: Literal['regular', 'file', 'node', 'node_list']`<br>`help_text: str \| None`<br>`folder: list[str] \| None` |  |
@@ -77,21 +79,22 @@ in each pack README.
 | `unparent_node` | `transform` | Detach an OBJ node from its parent. | `path: str`<br>`keep_position: bool` |  |
 | `node_references` | `context` | Show a node's dependencies: what it uses (uses) and what uses it (used_by). | `path: str`<br>`direction: Literal['uses', 'used_by', 'both']`<br>`root: str`<br>`depth: int` |  |
 | `explain_node` | `explain` | Explain one node comprehensively. Call this first when you need to understand a node. | `path: str`<br>`max_help_chars: int` |  |
-| `network_overview` | `analyze` | Get an overview of a network at a glance. Call it when first looking at a scene. | `path: str`<br>`depth: int` | - node count and type distribution: what the network is made of - output chain: nodes actually connected to the result (display/render flag) - orphan nodes: not connected anywhere, so they do not contribute to the result - problem nodes: those with errors or warnings |
+| `network_overview` | `analyze` | Get an overview of a network at a glance. Call it when first looking at a scene. | `path: str`<br>`depth: int` | - node count and type distribution: what the network is made of - output chain: nodes actually connected to the result (display/render flag) - orphan nodes: not connected anywhere, so they do not contribute to the result - problem nodes: those with errors or warnings - network boxes and sticky notes: what people wrote about the graph (box titles with the nodes they hold, note text with the nearest node) - read them before changing that part |
 | `cook_chain` | `analyze` | Show what cooks, and in what order, to produce this node. | `path: str` |  |
 | `find_expensive_nodes` | `analyze` | Find which nodes take the most time, using **measured values**. | `root: str`<br>`depth: int`<br>`top: int` |  |
 | `scene_snapshot` | `analyze` | Capture the current state. Later, `diff_scene` shows what changed. | `label: str`<br>`root: str`<br>`depth: int` |  |
 | `diff_scene` | `analyze` | Compare a snapshot with the current scene (or another snapshot) to see what changed. | `label: str`<br>`other: str \| None` |  |
 | `geometry_stats` | `geometry` | Point, primitive and vertex counts, per-primitive-type counts, and bounding box. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
-| `list_attributes` | `geometry` | List the geometry's attributes by class (point/prim/vertex/detail) with type and size. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
+| `list_attributes` | `geometry` | List the geometry's attributes by class (point/prim/vertex/detail) with type, size and type info. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
 | `list_groups` | `geometry` | List the geometry's groups by class (point/prim/vertex/edge) with member counts. | `path: str`<br>`output: int`<br>`frame: float \| None` |  |
 | `attribute_values` | `geometry` | Read a few attribute values. Point positions: name="P". | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`count: int`<br>`start: int`<br>`output: int`<br>`frame: float \| None` |  |
-| `attrib_stats` | `geostats` | Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`bins: int`<br>`output: int`<br>`frame: float \| None`<br>`percentiles: list[float] \| None`<br>`paths: list[str] \| None`<br>`frames: list[float] \| None` |  |
+| `attrib_stats` | `geostats` | Distribution of a whole attribute: min/max/mean/std, quantiles, histogram, NaN count. | `path: str`<br>`name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`bins: int`<br>`output: int`<br>`frame: float \| None`<br>`percentiles: list[float] \| None`<br>`paths: list[str] \| None` |  |
 | `group_members` | `geostats` | List a group's members. Consecutive indices are folded into ranges like "12-340". | `path: str`<br>`group_name: str`<br>`group_type: Literal['point', 'prim', 'edge', 'vertex']`<br>`max_ranges: int`<br>`output: int`<br>`frame: float \| None` |  |
 | `prim_intrinsics` | `geostats` | Read a primitive's intrinsics: area, volume, packed-geometry transform and the like. | `path: str`<br>`prim_number: int`<br>`names: list[str] \| None`<br>`output: int`<br>`frame: float \| None` |  |
 | `geometry_over_time` | `geostats` | Track element counts, bounding box, attribute ranges and NaNs across several frames at once. | `path: str`<br>`frames: list[float]`<br>`attribs: list[str] \| None`<br>`output: int` |  |
 | `sample_volume` | `volumes` | Read volume fields at given positions, with a chosen sampling method. | `path: str`<br>`positions: list[list[float]] \| None`<br>`from_points: str \| None`<br>`fields: list[str] \| None`<br>`sampling: Literal['index', 'linear', 'smooth', 'cubic']`<br>`space: Literal['world', 'index', 'pixel', 'image', 'texture']`<br>`output: int`<br>`frame: float \| None` |  |
 | `compare_volumes` | `volumes` | Show how one volume field is distributed over the value bands of another field. | `path: str`<br>`field: str`<br>`against: str`<br>`against_path: str \| None`<br>`bands: int`<br>`sampling: Literal['index', 'linear', 'smooth', 'cubic']`<br>`output: int`<br>`frame: float \| None` |  |
+| `measure_geometry` | `measure` | Compute your own measurement over a node's geometry with a VEX snippet; nothing in the scene changes. | `path: str`<br>`code: str`<br>`outputs: list[str]`<br>`run_over: Literal['point', 'prim', 'vertex', 'detail']`<br>`frames: list[float] \| None`<br>`group: str \| None`<br>`inputs: list[str] \| None`<br>`percentiles: list[float] \| None`<br>`sample: int`<br>`overrides: dict[str, dict[str, Any]] \| None`<br>`output: int` |  |
 | `write_cache` | `cache` | Bake geometry to a disk cache (File Cache SOP) and verify that the files were written. | `source: str`<br>`comment: str`<br>`file_path: str \| None`<br>`frame_start: float \| None`<br>`frame_end: float \| None`<br>`name: str \| None`<br>`background: bool` |  |
 | `list_caches` | `cache` | Find every cache node in the scene. | `root: str`<br>`depth: int` |  |
 | `cache_status` | `cache` | Check whether a cache exists and whether it is stale. | `path: str` |  |
@@ -148,7 +151,7 @@ in each pack README.
 
 ## houdini_mcp
 
-[README](houdini_mcp/README.md) · 4 tools
+[README](houdini_mcp/README.md) · 5 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
@@ -156,6 +159,7 @@ in each pack README.
 | `load_package` | `entries` | Load a tool package so its tools become callable. Returns the tools that were added. | `package: str` |  |
 | `unload_package` | `entries` | Unload a tool package to free a slot and shrink the tool list. Its tools stop being callable. | `package: str` |  |
 | `describe_tool` | `entries` | Show one loaded tool's full description, argument schema, package and undo behaviour. | `name: str` |  |
+| `report_issue` | `feedback` | Report a problem with the Houdini MCP tools themselves, so the developers can fix it. | `kind: Literal['bug', 'wrong_result', 'unclear_doc', 'missing_tool', 'workaround']`<br>`summary: str`<br>`tool: str \| None`<br>`details: str \| None` |  |
 
 ## houdini_mcp_chop
 
@@ -283,19 +287,19 @@ in each pack README.
 
 ## houdini_mcp_lop
 
-[README](houdini_mcp_lop/README.md) · 27 tools
+[README](houdini_mcp_lop/README.md) · 25 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
 | `stage_info` | `stage` | Summarize the stage: prim count, per-type distribution, layer count, up axis, units, time range. | `lop: str`<br>`frame: float \| None` |  |
 | `list_prims` | `stage` | Walk the prim hierarchy with depth and count limits. | `lop: str`<br>`root: str`<br>`depth: int`<br>`limit: int`<br>`include_inactive: bool`<br>`frame: float \| None` |  |
 | `find_prims` | `stage` | Find prims with a Houdini prim pattern. | `lop: str`<br>`pattern: str`<br>`limit: int`<br>`traversal: Literal['default', 'all', 'defined', 'active', 'loaded']` |  |
-| `prim_info` | `stage` | Show everything about one prim: type, schemas, visibility, bounds, material binding, variants. | `lop: str`<br>`primpath: str`<br>`include_attributes: bool`<br>`frame: float \| None` |  |
+| `prim_info` | `stage` | Show everything about one prim: type, schemas, visibility, bounds, material binding, variants, and light settings for a light. | `lop: str`<br>`primpath: str`<br>`include_attributes: bool`<br>`frame: float \| None` |  |
 | `prim_stats` | `stage` | Statistics under a prim: per-type counts, geometry amounts, kinds, payload load state. | `lop: str`<br>`primpath: str`<br>`geometry_counts: bool`<br>`frame: float \| None` |  |
 | `usd_schema_info` | `schema` | List USD prim types / API schemas, or show the properties (name, type, default) one schema defines. | `name: str \| None`<br>`query: str \| None`<br>`kind: Literal['all', 'typed', 'api']`<br>`property_query: str \| None`<br>`limit: int` |  |
 | `list_usd_attributes` | `attrs` | List a prim's attributes: name, type, whether authored, whether time-varying. | `lop: str`<br>`primpath: str`<br>`authored_only: bool`<br>`frame: float \| None` |  |
 | `get_usd_attribute` | `attrs` | Read an attribute value from the composed stage. | `lop: str`<br>`primpath: str`<br>`name: str`<br>`frame: float \| None`<br>`max_array: int` |  |
-| `set_usd_attribute` | `attrs` | Set an attribute value by inserting a `pythonscript` LOP. | `lop: str`<br>`primpath: str`<br>`name: str`<br>`value: UsdValue`<br>`comment: str`<br>`type_name: str \| None`<br>`frame: float \| None`<br>`node_name: str \| None` |  |
+| `set_usd_attribute` | `attrs` | Set one or several USD attributes on a prim by inserting one `pythonscript` LOP. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`name: str \| None`<br>`value: UsdValue`<br>`values: dict[str, UsdValue] \| None`<br>`type_name: str \| None`<br>`frame: float \| None`<br>`node_name: str \| None` |  |
 | `layer_stack` | `layers` | List the stage's root layer stack: which layers are stacked, in what order. | `lop: str`<br>`include_session: bool` |  |
 | `layer_contents` | `layers` | Show a layer's own contents as USDA text. | `lop: str`<br>`identifier: str`<br>`primpath: str \| None`<br>`max_chars: int` |  |
 | `prim_origin` | `layers` | Trace which layer and composition arc a prim's (or attribute's) value comes from. | `lop: str`<br>`primpath: str`<br>`attribute: str \| None`<br>`frame: float \| None` |  |
@@ -308,9 +312,7 @@ in each pack README.
 | `import_sop` | `layout` | Import the geometry of a live **SOP node** into the stage by inserting a `sopimport` LOP. | `lop: str`<br>`sop_path: str`<br>`primpath: str`<br>`comment: str`<br>`node_name: str \| None` |  |
 | `create_camera` | `camera` | Create a USD camera (camera LOP). With frame_prims, place it so those prims fill the view. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`frame_prims: str \| None`<br>`focal: float \| None`<br>`resolution: list[int] \| None`<br>`direction: list[float] \| None`<br>`padding: float`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`node_name: str \| None` |  |
 | `list_lights` | `lights` | List all lights on the stage: type, intensity, color, position. | `lop: str`<br>`limit: int` |  |
-| `light_info` | `lights` | Show everything about one light: intensity, color, shape, shaping, shadow, linking, transform. | `lop: str`<br>`primpath: str` |  |
 | `create_light` | `lights` | Create a UsdLux light (light / domelight LOP). | `lop: str`<br>`light_type: LightType`<br>`primpath: str`<br>`comment: str`<br>`intensity: float \| None`<br>`exposure: float \| None`<br>`color: list[float] \| None`<br>`translate: list[float] \| None`<br>`rotate: list[float] \| None`<br>`texture: str \| None`<br>`properties: dict[str, Any] \| None`<br>`node_name: str \| None` |  |
-| `set_light` | `lights` | Change properties of an existing light prim by inserting a `pythonscript` LOP. | `lop: str`<br>`primpath: str`<br>`comment: str`<br>`properties: dict[str, Any] \| None`<br>`node_name: str \| None` |  |
 | `set_light_link` | `lights` | Set which geometry a light illuminates (or casts shadows from): light linking. | `lop: str`<br>`light: str`<br>`comment: str`<br>`include: list[str] \| None`<br>`exclude: list[str] \| None`<br>`link: Literal['light', 'shadow']`<br>`node_name: str \| None` |  |
 | `create_light_rig` | `lightrig` | Create a basic verification rig: 3-point lights (key/fill/rim) plus an environment dome, relative to a target and camera. | `lop: str`<br>`comment: str`<br>`target: str \| None`<br>`camera: str \| None`<br>`root: str`<br>`key_intensity: float`<br>`fill_intensity: float`<br>`rim_intensity: float`<br>`dome_texture: str \| None`<br>`dome_intensity: float` |  |
 | `validate_stage` | `check` | Scan the stage for common problems: unresolved asset paths, empty prims, missing bindings, no lights. | `lop: str`<br>`check_materials: bool` |  |
@@ -386,32 +388,16 @@ in each pack README.
 
 ## houdini_mcp_sop
 
-[README](houdini_mcp_sop/README.md) · 29 tools
+[README](houdini_mcp_sop/README.md) · 13 tools
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
-| `create_primitive` | `create` | Create a primitive-shape SOP, cook it and return result statistics. | `parent: str`<br>`shape: Literal['box', 'sphere', 'tube', 'grid', 'torus', 'circle', 'platonic']`<br>`comment: str`<br>`name: str \| None`<br>`size: Sequence[float] \| None`<br>`center: Sequence[float] \| None`<br>`rotate: Sequence[float] \| None`<br>`divisions: Sequence[int] \| None`<br>`prim_type: Literal['poly', 'polysoup', 'polymesh', 'mesh', 'nurbs', 'bezier', 'prim', 'points']`<br>`platonic_solid: Literal['tetrahedron', 'cube', 'octahedron', 'icosahedron', 'dodecahedron', 'soccerball', 'teapot']`<br>`display: bool` |  |
-| `create_curve` | `create` | Create a curve from a list of points. | `parent: str`<br>`points: Sequence[Sequence[float]]`<br>`comment: str`<br>`name: str \| None`<br>`closed: bool`<br>`curve_type: Literal['poly', 'nurbs', 'bezier']`<br>`display: bool` |  |
 | `copy_to_points` | `create` | Copy the source geometry onto each point of the target. | `source: str`<br>`target: str`<br>`comment: str`<br>`name: str \| None`<br>`target_group: str`<br>`pack: bool`<br>`pivot: Literal['origin', 'centroid']`<br>`use_target_orientation: bool`<br>`display: bool` |  |
 | `merge_sops` | `create` | Merge several SOPs into one (Merge SOP), reporting per-input counts and attributes that differ between inputs. | `inputs: list[str]`<br>`comment: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `bevel` | `polyedit` | Bevel edges or points (PolyBevel); returns before/after point and prim counts. | `path: str`<br>`comment: str`<br>`offset: float`<br>`group: str`<br>`group_type: Literal['edge', 'point', 'prim', 'guess']`<br>`divisions: int`<br>`shape: Literal['round', 'chamfer', 'crease', 'solid', 'none']`<br>`name: str \| None`<br>`display: bool` |  |
-| `extrude_faces` | `polyedit` | Extrude faces (PolyExtrude). For an inset only, pass distance=0 and inset>0. | `path: str`<br>`comment: str`<br>`distance: float`<br>`inset: float`<br>`group: str`<br>`divisions: int`<br>`split_type: Literal['elements', 'components']`<br>`output_front: bool`<br>`output_side: bool`<br>`output_back: bool`<br>`name: str \| None`<br>`display: bool` |  |
-| `bridge_edges` | `polyedit` | Create faces between two edge loops (PolyBridge). | `path: str`<br>`comment: str`<br>`source_group: str`<br>`destination_group: str`<br>`divisions: int`<br>`keep_input: bool`<br>`name: str \| None`<br>`display: bool` |  |
-| `revolve_profile` | `polyedit` | Revolve a profile curve around an axis to make a surface of revolution (lathe). | `path: str`<br>`comment: str`<br>`axis: Sequence[float] \| None`<br>`origin: Sequence[float] \| None`<br>`divisions: int`<br>`begin_angle: float`<br>`end_angle: float`<br>`cap: bool`<br>`name: str \| None`<br>`display: bool` |  |
-| `boolean_op` | `polyedit` | Boolean operation on two meshes (Boolean SOP). | `path_a: str`<br>`path_b: str`<br>`comment: str`<br>`operation: Literal['union', 'intersect', 'subtract', 'shatter', 'seam']`<br>`subtract_order: Literal['aminusb', 'bminusa', 'both']`<br>`a_is_solid: bool`<br>`b_is_solid: bool`<br>`name: str \| None`<br>`display: bool` |  |
-| `convert_geometry` | `topology` | Convert primitive types (Convert SOP). | `path: str`<br>`comment: str`<br>`to_type: Literal['poly', 'polySoup', 'mesh', 'nurbCurve', 'nurbSurf', 'bezCurve', 'bezSurf', 'pasteSurf', 'circle', 'trimBezSurf', 'trimNurbSurf', 'tribez', 'volume', 'vdb']`<br>`from_type: Literal['all', 'sphere', 'tube', 'part', 'metaball', 'poly', 'mesh', 'bezCurve', 'bezSurf', 'nurbCurve', 'nurbSurf', 'pasteSurf', 'circle', 'tristrip', 'trifan', 'tribez', 'volume', 'polySoup', 'vdb']`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `triangulate` | `topology` | Split polygons into triangles (or into polygons of at most a given side count) (Divide SOP). | `path: str`<br>`comment: str`<br>`max_sides: int`<br>`avoid_slivers: bool`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `remesh_geometry` | `topology` | Rebuild the mesh with even triangle size (Remesh SOP). | `path: str`<br>`comment: str`<br>`target_size: float`<br>`iterations: int`<br>`smoothing: float`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `reduce_polygons` | `topology` | Reduce the polygon count (PolyReduce SOP). | `path: str`<br>`comment: str`<br>`target: float`<br>`mode: Literal['poly_percent', 'pt_percent', 'poly_count', 'pt_count']`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `transform_geometry` | `topology` | Move, rotate and scale geometry, or part of it (Transform SOP). | `path: str`<br>`comment: str`<br>`translate: Sequence[float] \| None`<br>`rotate: Sequence[float] \| None`<br>`scale: Sequence[float] \| None`<br>`pivot: Sequence[float] \| None`<br>`group: str`<br>`group_type: Literal['guess', 'point', 'prim', 'edge', 'breakpoint']`<br>`name: str \| None`<br>`display: bool` |  |
-| `delete_geometry` | `topology` | Delete what a group or pattern selects (Blast SOP). | `path: str`<br>`comment: str`<br>`group: str`<br>`group_type: Literal['guess', 'point', 'prim', 'edge', 'breakpoint']`<br>`keep_selected: bool`<br>`delete_unused_points: bool`<br>`name: str \| None`<br>`display: bool` |  |
 | `export_attribute` | `attribs` | Write all values of an attribute to a .npy file and return its path (analysis dump of the raw array). | `path: str`<br>`name: str`<br>`file_path: str`<br>`owner: Literal['point', 'prim', 'vertex']` |  |
-| `add_normals` | `attribs` | Create normals (Normal SOP). Notes when N already exists and will be overwritten. | `path: str`<br>`comment: str`<br>`owner: Literal['point', 'vertex', 'prim', 'detail']`<br>`cusp_angle: float`<br>`weighting: Literal['angle', 'area', 'uniform']`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `create_attribute` | `attribs` | Create an attribute filled with a constant value (AttribCreate SOP). | `path: str`<br>`comment: str`<br>`attrib_name: str`<br>`owner: Literal['point', 'prim', 'vertex', 'detail']`<br>`attrib_type: Literal['float', 'int', 'vector', 'vector4', 'string']`<br>`value: Sequence[float] \| float \| str \| None`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `create_group` | `groups` | Create a group and return **how many elements it actually selected** (GroupCreate SOP). | `path: str`<br>`comment: str`<br>`group_name: str`<br>`group_type: Literal['point', 'prim', 'edge', 'vertex']`<br>`pattern: str`<br>`bounding_box: Sequence[float] \| None`<br>`normal_direction: Sequence[float] \| None`<br>`normal_angle: float`<br>`keep_by_normals: bool`<br>`name: str \| None`<br>`display: bool` |  |
+| `create_attributes` | `attribs` | Create attributes with constant values - each with its class, data type and optional type info - in one detail wrangle. | `path: str`<br>`comment: str`<br>`attributes: list[AttributeSpec]`<br>`name: str \| None`<br>`display: bool` |  |
+| `set_attrib_typeinfo` | `typeinfo` | Set the type info (meaning) of existing attributes with one detail wrangle wired after the SOP. | `path: str`<br>`typeinfo: dict[str, TypeInfo]`<br>`comment: str`<br>`name: str \| None`<br>`insert: bool`<br>`display: bool` |  |
 | `uv_report` | `uv` | Check that UVs are laid out properly. | `path: str`<br>`uv_attrib: str` |  |
-| `uv_project` | `uv` | Create UVs by projection (UVProject SOP); returns UV quality metrics too. | `path: str`<br>`comment: str`<br>`projection: Literal['texture', 'polar', 'cylin', 'torus', 'wrap']`<br>`uv_attrib: str`<br>`fit_to_bounds: bool`<br>`translate: Sequence[float] \| None`<br>`rotate: Sequence[float] \| None`<br>`scale: Sequence[float] \| None`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
-| `auto_uv` | `uv` | Unfold UVs automatically and pack them into 0-1; returns quality metrics too. | `path: str`<br>`comment: str`<br>`method: Literal['flatten', 'unwrap']`<br>`uv_attrib: str`<br>`pack_scale: float`<br>`padding: int`<br>`group: str`<br>`name: str \| None`<br>`display: bool` |  |
 | `create_loop_block` | `loops` | Create a loop block (Block Begin/End pair + metadata node) and wire it after the input SOP. | `path: str`<br>`comment: str`<br>`kind: Literal['feedback', 'pieces', 'count']`<br>`iterations: int \| None`<br>`piece_attrib: str \| None`<br>`piece_class: Literal['prim', 'point']`<br>`name: str \| None`<br>`display: bool` |  |
 | `mesh_report` | `check` | Check mesh integrity: open edges, non-manifold edges, flipped faces, degenerate prims, coincident points. | `path: str`<br>`tolerance: float`<br>`output: int` |  |
 | `sop_report` | `check` | Re-cook an existing SOP and compare it before/after against its input. | `path: str`<br>`compare_to: str \| None`<br>`output: int` |  |
@@ -454,7 +440,7 @@ in each pack README.
 
 | Tool | Module | Summary | Args | Returns |
 |---|---|---|---|---|
-| `add_sticky_note` | `tools` | Add a sticky note to a network (example tool of the example pack). | `parent: str`<br>`text: str`<br>`color: Literal['yellow', 'blue', 'green', 'red']` |  |
+| `hello_houdini` | `tools` | Show a small dialog in Houdini (example tool of the example pack). | `message: str`<br>`kind: Literal['info', 'warning']` |  |
 
 ## houdini_mcp_jev_judge
 

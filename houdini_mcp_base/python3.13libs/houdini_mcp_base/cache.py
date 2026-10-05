@@ -216,7 +216,7 @@ def write_cache(
         frame_end: Last frame.
         name: Node name when creating a new one. Descriptive of its role, in English.
         background: True hands a scene snapshot to a separate hython process to bake. Use it
-            for long ranges, which would hit the 120 s main-thread limit in the foreground.
+            for long ranges, which would hit the main-thread time limit (120 s by default) in the foreground.
             The scene must have been saved once, and the user's scene file is not overwritten.
             The call does not wait for completion; check with job_status(job) or cache_status.
     """
@@ -456,7 +456,7 @@ def cache_status(path: str) -> dict[str, Any]:
     return result
 
 
-@tool()
+@tool(writes=True)
 def clear_cache(
     path: str | None = None, memory: bool = True, delete_files: bool = False
 ) -> dict[str, Any]:

@@ -116,6 +116,7 @@ class BaseToolsTest(unittest.TestCase):
             "save_scene", "list_dependencies", "list_takes", "cook_node",
             "set_keyframes", "run_python", "cancel_job",
             "create_network", "undo", "redo", "set_update_mode", "sample_volume", "compare_volumes",
+            "measure_geometry",
         ):
             self.assertIn(expected, names)
 
@@ -397,6 +398,12 @@ class BaseToolsTest(unittest.TestCase):
     def test_update_mode_round_trip(self) -> None:
         self.assertEqual(self.result["update_mode"], {"manual": "manual", "restored": "auto", "read": "auto"})
 
+    def test_update_mode_leaves_no_undo_step(self) -> None:
+        """모드 전환 뒤의 undo 가 모드 전환이 아니라 그 앞의 툴 호출을 되돌린다."""
+        self.assertEqual(
+            self.result["undo_after_mode_switch"], {"undone": ["MCP: Create node"], "gone": True}
+        )
+
     def test_set_parms_runs_callbacks_only_when_asked(self) -> None:
         callbacks = self.result["callbacks"]
         self.assertIsNone(callbacks["without"])  # parm.set() 은 콜백을 부르지 않는다
@@ -405,8 +412,8 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_attrib_stats_percentiles_and_table(self) -> None:
         self.assertEqual(self.result["percentile_keys"], ["p01", "p50", "p99.9"])
-        # 노드 3 x 프레임 2. 지오메트리가 비어 P 가 없는 null 은 실패가 아니라 error 줄이다.
-        self.assertEqual(self.result["stats_table"]["rows"], 6)
+        # 노드 3개. 지오메트리가 비어 P 가 없는 null 은 실패가 아니라 error 줄이다.
+        self.assertEqual(self.result["stats_table"]["rows"], 3)
         self.assertTrue(self.result["stats_table"]["has_p50"])
 
     def test_sample_volume_reads_named_fields(self) -> None:
@@ -447,6 +454,112 @@ class BaseToolsTest(unittest.TestCase):
         # 밀도는 SDF 가 음수(안쪽)인 띠에 몰려 있다.
         self.assertGreater(compared["inside_share"], 0.9)
         self.assertLess(compared["correlation"], 0.0)
+
+    def test_wrangle_code_goes_through_the_vex_package(self) -> None:
+        for key in ("wrangle_code_via_set_parms", "wrangle_code_via_create_node"):
+            self.assertIn("create_wrangle", self.result[key])
+            self.assertIn("load_package", self.result[key])
+        self.assertEqual(self.result["wrangle_code_left_nodes"], 0)
+
+    def test_measure_geometry_reports_statistics(self) -> None:
+        basic = self.result["measure_basic"]
+        self.assertAlmostEqual(basic["min"], -1.0, places=5)
+        self.assertAlmostEqual(basic["max"], 1.0, places=5)
+        self.assertEqual(basic["elements"], 8)
+        self.assertEqual(basic["sample"], 3)
+        self.assertEqual(self.result["measure_group"], 4)  # 그룹 밖 요소는 집계에서 빠진다
+        self.assertEqual(self.result["measure_frames"], [1.0, 2.0])
+        self.assertGreaterEqual(self.result["measure_input_min"], 0.0)
+        self.assertEqual(self.result["measure_detail"], {"class": "detail", "value": 8})
+        self.assertEqual(self.result["measure_strings"], 2)
+        self.assertIn("(1,", self.result["measure_compile_error"])  # 줄,열 위치
+        self.assertIn("f@nope", self.result["measure_missing_output"])
+
+    def test_measure_overrides_are_restored(self) -> None:
+        override = self.result["measure_override"]
+        self.assertAlmostEqual(override["max_during"], 7.0, places=4)  # sizey 4 -> +2, ty 5
+        self.assertTrue(override["restored"])
+        self.assertEqual(override["size_after"], 2.0)
+        self.assertEqual(override["keys_after"], override["keys_before"])
+        self.assertTrue(override["undo_unchanged"])
+
+    def test_batch_set_parms_is_atomic(self) -> None:
+        batch = self.result["batch_parms"]
+        self.assertEqual(batch["nodes"], 2)
+        self.assertEqual(batch["sizex"], 1.5)
+        self.assertEqual(batch["undo_top"], "MCP: Set parameters")
+        self.assertIn("nosuch", self.result["batch_parms_bad"])
+        self.assertEqual(self.result["batch_parms_untouched"], 1.5)  # 검증에서 막혀 아무것도 안 걸렸다
+
+    def test_batch_connect_restores_on_failure(self) -> None:
+        self.assertEqual(self.result["batch_connect"]["made"], 2)
+        self.assertEqual(self.result["batch_connect"]["inputs"], ["part_a", "part_b"])
+        self.assertIn("connections[1]", self.result["batch_connect_bad"])
+        self.assertEqual(self.result["batch_connect_restored"], ["part_a", "part_b"])
+
+    # ---- annotate: 네트워크 박스, 스티키 노트 --------------------------------------
+
+    def test_network_box_and_sticky_note_are_created(self) -> None:
+        created = self.result["annotate_created"]
+        self.assertEqual(created["box"]["created"], True)
+        self.assertEqual(created["box"]["title"], "Wall body")
+        self.assertEqual(sorted(created["box"]["items"]), ["wall_bevel", "wall_body"])
+        self.assertEqual(created["box"]["color"], [0.3, 0.4, 0.6])
+        self.assertTrue(created["note_text"].startswith("WIP: windows"))
+        width, height = created["note_size"]
+        self.assertGreater(width, 2.5)  # 가장 긴 줄에 맞춰 기본 폭보다 넓다
+        self.assertGreaterEqual(height, 1.0)
+
+    def test_sticky_note_is_placed_beside_anchor_without_overlap(self) -> None:
+        self.assertTrue(self.result["annotate_note_right_of_anchor"])
+        self.assertEqual(self.result["annotate_note_overlaps"], [])
+
+    def test_reading_tools_list_boxes_and_notes(self) -> None:
+        """사람이 그래프에 남긴 설명을 읽기 툴이 보여 준다(노트는 가장 가까운 노드와 함께)."""
+        graph = self.result["annotate_graph"]
+        self.assertEqual(graph["boxes"], [["Wall body", ["wall_bevel", "wall_body"]]])
+        self.assertEqual(graph["notes"], [["WIP: windows are not cut yet.", "OUT_wall"]])
+        self.assertEqual(self.result["annotate_overview"], {"boxes": ["Wall body"], "notes": 1})
+
+    def test_network_box_and_note_are_changed(self) -> None:
+        changed = self.result["annotate_box_changed"]
+        self.assertEqual(changed["created"], False)
+        self.assertEqual(changed["title"], "Wall body, beveled")
+        self.assertIn("__stickynote1", changed["items"])
+        self.assertTrue(changed["minimized"])
+        self.assertEqual(self.result["annotate_note_changed"], "Windows are cut now.")
+        self.assertEqual(self.result["annotate_layout_refit"], 1)  # 배치 뒤 박스를 다시 맞춘다
+
+    def test_annotate_failures_say_what_to_do(self) -> None:
+        self.assertIn("title is empty", self.result["annotate_box_no_title"])
+        self.assertIn("No node, sticky note or network box 'nope'", self.result["annotate_box_bad_item"])
+        self.assertIn("network_graph", self.result["annotate_box_bad_item"])
+        self.assertIn("Boxes there:", self.result["annotate_box_bad_name"])
+        self.assertIn("is not a network", self.result["annotate_note_not_network"])
+        self.assertIn("Use its parent", self.result["annotate_note_not_network"])
+        self.assertIn("not in /obj/annotate_regression", self.result["annotate_box_other_network"])
+
+    def test_removing_a_box_keeps_its_nodes(self) -> None:
+        self.assertEqual(
+            self.result["annotate_removed"],
+            {"boxes_left": 0, "notes_left": 0, "nodes_kept": ["OUT_wall", "wall_bevel", "wall_body"]},
+        )
+
+    def test_create_network_box_and_find_by_type(self) -> None:
+        box = self.result["network_box"]
+        self.assertEqual(box["reported"], "Boxed regression pair")
+        self.assertEqual(box["found"], 1)
+        self.assertEqual(box["items"], ["boxed_in", "boxed_out"])
+        self.assertEqual(self.result["dry_box_left"], 0)
+        self.assertIn("part_a", self.result["find_by_type"])
+        self.assertNotIn("part_b", self.result["find_by_type"])
+
+    def test_list_attributes_reports_type_info(self) -> None:
+        info = self.result["typeinfo"]
+        self.assertEqual(info["N"], "normal")
+        self.assertEqual(info["Cd"], "color")
+        self.assertIsNone(info["dir"])  # 사용자 이름은 선언하지 않으면 type info 가 없다
+        self.assertEqual(info["P"], "point")
 
     def test_list_parms_pattern_takes_several_patterns(self) -> None:
         names = self.result["list_parms_multi"]

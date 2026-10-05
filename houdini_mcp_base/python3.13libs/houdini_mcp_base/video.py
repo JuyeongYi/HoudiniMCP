@@ -212,7 +212,7 @@ def _prepare_opengl_rop(
     if len(frames) > MAX_FOREGROUND_FRAMES:
         raise ValueError(
             f"{len(frames)} frames requested; a foreground render allows at most {MAX_FOREGROUND_FRAMES} "
-            f"(120 s main-thread limit). For a long range, bake the OpenGL ROP with run_rop(background=True), "
+            f"(main-thread time limit, 120 s by default). For a long range, bake the OpenGL ROP with run_rop(background=True), "
             f"then encode with make_video(source='$HIP/flip/<name>.$F4.jpg')."
         )
     node = rop.ensure_rop("/out", "opengl", f"{name}_flipbook", f"OpenGL frames for video {name}")
@@ -399,7 +399,7 @@ def _even(value: float) -> int:
 # --------------------------------------------------------------------------
 
 
-@tool(affinity=AFFINITY_ANY)
+@tool(writes=True, affinity=AFFINITY_ANY)
 def make_video(
     output: str,
     source: str | None = None,
@@ -487,7 +487,7 @@ def make_video(
     return response
 
 
-@tool(affinity=AFFINITY_ANY)
+@tool(writes=True, affinity=AFFINITY_ANY)
 def compare_videos(
     a: str,
     b: str,

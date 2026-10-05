@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -182,8 +183,18 @@ RUNNING: dict[str, subprocess.Popen] = {}
 """이 세션에서 띄운 프로세스. job_status 가 종료 코드를 읽는다(다른 세션 것은 pid 로만 본다)."""
 
 
+JOB_DIR_ENV = "HOUDINI_MCP_JOB_DIR"
+
+
 def job_dir() -> Path:
-    directory = Path(tempfile.gettempdir()) / JOB_DIR_NAME
+    """잡 파일 디렉토리. HOUDINI_MCP_JOB_DIR 이 있으면 그곳, 없으면 `tempfile.gettempdir()` 아래.
+
+모든 팩이 같은 규칙으로 계산한다(팩끼리 import 하지 않으므로 이 함수는 팩마다 복사돼 있다).
+값은 패키지 JSON 에서 정한다 - 임시 폴더가 주기적으로 지워지는 머신이나 잡 기록을 프로젝트
+아래 남기고 싶을 때 쓴다.
+"""
+    raw = os.environ.get(JOB_DIR_ENV, "").strip()
+    directory = Path(raw) if raw else Path(tempfile.gettempdir()) / JOB_DIR_NAME
     directory.mkdir(parents=True, exist_ok=True)
     return directory
 
@@ -501,8 +512,8 @@ def run_rop(
     refused and asks for a range - test 1-2 frames first, then run the full range in the background.
 
     **Background**: with `background=True` a scene snapshot is handed to a hython process and
-    the call returns at once (long sequences in the foreground hit the 120 s main-thread
-    limit). The user's scene file is not overwritten. A scene that has never been saved is
+    the call returns at once (long sequences in the foreground hit the main-thread time
+    limit, 120 s by default). The user's scene file is not overwritten. A scene that has never been saved is
     refused (save it first with save_scene). Follow progress and results with
     `job_status(job)`, cancel with `cancel_job(job)`. The ROP's own `Render in Background`
     button is not used - it does nothing (verified in 22.0.368).

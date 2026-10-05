@@ -113,10 +113,17 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
 
     wrangle = run("create_node", parent=gpath, node_type="attribwrangle",
                   comment="Array and group attributes", name="attrs_wrangle",
-                  inputs=[moved["path"]],
-                  parms={"class": "point",
-                         "snippet": "i[]@arr = array(@ptnum, 1); f@h = @P.y; "
-                                    "if (@P.y > 1.2) setpointgroup(0, 'top', @ptnum, 1);"})
+                  inputs=[moved["path"]], parms={"class": "point"})
+    # 코드는 vex 팩(create_wrangle)의 일이라 base 로는 걸 수 없다. 시나리오 준비만 hou 로 한다.
+    hou.node(wrangle["path"]).parm("snippet").set(
+        "i[]@arr = array(@ptnum, 1); f@h = @P.y; if (@P.y > 1.2) setpointgroup(0, 'top', @ptnum, 1);")
+    expect_error("wrangle_code_via_set_parms", "set_parms", path=wrangle["path"],
+                 parms={"snippet": "f@x = 1;"})
+    before_children = len(hou.node(gpath).children())
+    expect_error("wrangle_code_via_create_node", "create_node", parent=gpath,
+                 node_type="attribwrangle", comment="Refused code", name="refused_code",
+                 parms={"snippet": "f@x = 1;"})
+    out["wrangle_code_left_nodes"] = len(hou.node(gpath).children()) - before_children
 
     # --- 파라미터 ---------------------------------------------------------
     applied = run("set_parms", path=wrangle["path"], parms={"class": "primitive"})
@@ -650,12 +657,20 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     } if guarded else None
 
     # --- 업데이트 모드 -----------------------------------------------------
+    # 스킬이 권하는 순서: manual -> 편집 -> auto -> (실수면) undo. 모드 전환이 Undo 항목을
+    # 남기면 undo 가 사용자 작업으로 보고 멈춘다.
     manual = run("set_update_mode", mode="manual")
+    run("create_node", parent=npath, node_type="null", comment="Edit while manual", name="manual_edit")
     restored = run("set_update_mode", mode="auto")
+    after_modes = run("undo")
     out["update_mode"] = {
         "manual": manual["mode"] if manual else None,
         "restored": restored["mode"] if restored else None,
         "read": (run("set_update_mode") or {}).get("mode"),
+    }
+    out["undo_after_mode_switch"] = {
+        "undone": after_modes["undone"] if after_modes else None,
+        "gone": hou.node(npath + "/manual_edit") is None,
     }
 
     # --- 콜백 --------------------------------------------------------------
@@ -676,7 +691,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     pct = run("attrib_stats", path=npath + "/part_a", name="P", percentiles=[1, 50, 99.9])
     out["percentile_keys"] = sorted(pct["magnitude"]["quantiles"]) if pct else None
     table = run("attrib_stats", path=npath + "/part_a", name="P",
-                paths=[npath + "/part_b", npath + "/undo_probe"], frames=[1, 2])
+                paths=[npath + "/part_b", npath + "/undo_probe"])
     out["stats_table"] = {
         "rows": len(table["rows"]),
         "errors": sum(1 for r in table["rows"] if "error" in r),
@@ -747,6 +762,102 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         "left": layer["samples"][0],
         "right": layer["samples"][1],
     } if layer else None
+
+    # --- measure_geometry: VEX 로 재고 통계만, 씬은 그대로 -------------------------
+    part_a = npath + "/part_a"
+    undo_before = hou.undos.undoLabels()[:3]
+    heights = run("measure_geometry", path=part_a, code="f@h = @P.y;", outputs=["h"], sample=3)
+    out["measure_basic"] = {
+        "min": heights["results"][0]["outputs"]["h"]["min"],
+        "max": heights["results"][0]["outputs"]["h"]["max"],
+        "elements": heights["results"][0]["elements"],
+        "sample": len(heights["results"][0]["outputs"]["h"]["sample"]),
+    } if heights else None
+    grouped = run("measure_geometry", path=part_a, code="f@one = 1;", outputs=["one"], group="0-3")
+    out["measure_group"] = grouped["results"][0]["elements"] if grouped else None
+    framed = run("measure_geometry", path=part_a, code="f@h = @P.y;", outputs=["h"], frames=[1, 2])
+    out["measure_frames"] = [r["frame"] for r in framed["results"]] if framed else None
+    gap = run("measure_geometry", path=npath + "/part_b", code="f@gap = xyzdist(1, @P);",
+              outputs=["gap"], inputs=[part_a])
+    out["measure_input_min"] = gap["results"][0]["outputs"]["gap"]["min"] if gap else None
+    total = run("measure_geometry", path=part_a, run_over="detail", code="i@n = npoints(0);", outputs=["n"])
+    out["measure_detail"] = total["results"][0]["outputs"]["n"] if total else None
+    sides = run("measure_geometry", path=part_a, code='s@side = @P.y > 0 ? "top" : "bottom";', outputs=["side"])
+    out["measure_strings"] = sides["results"][0]["outputs"]["side"]["unique"] if sides else None
+    expect_error("measure_compile_error", "measure_geometry", path=part_a, code="f@h = ;", outputs=["h"])
+    expect_error("measure_missing_output", "measure_geometry", path=part_a, code="f@h = 1;", outputs=["nope"])
+    # overrides: 잠시 바꿨다 되돌린다 - 키프레임이 걸린 파라미터도 그대로.
+    size_parm = hou.node(part_a).parm("sizey")
+    ty = hou.node(part_a).parm("ty")
+    with hou.undos.disabler():
+        ty.setKeyframe(hou.Keyframe(0.0, hou.frameToTime(1)))
+        ty.setKeyframe(hou.Keyframe(1.0, hou.frameToTime(24)))
+    keys_before = len(ty.keyframes())
+    tall = run("measure_geometry", path=part_a, code="f@h = @P.y;", outputs=["h"], frames=[1],
+               overrides={part_a: {"sizey": 4, "ty": 5}})
+    out["measure_override"] = {
+        "max_during": tall["results"][0]["outputs"]["h"]["max"] if tall else None,
+        "restored": tall.get("restored") if tall else None,
+        "size_after": size_parm.eval(),
+        "keys_after": len(ty.keyframes()),
+        "keys_before": keys_before,
+        "undo_unchanged": hou.undos.undoLabels()[:3] == undo_before,
+    }
+    with hou.undos.disabler():
+        ty.deleteAllKeyframes()
+        ty.set(0)
+
+    # --- 일괄 set_parms / connect_nodes -----------------------------------------
+    batch = run("set_parms", batch={part_a: {"sizex": 1.5}, npath + "/part_b": {"type": "polymesh"}})
+    out["batch_parms"] = {
+        "nodes": len(batch["nodes"]) if batch else None,
+        "sizex": hou.node(part_a).parm("sizex").eval(),
+        "undo_top": hou.undos.undoLabels()[0],
+    }
+    expect_error("batch_parms_bad", "set_parms", batch={part_a: {"sizex": 9}, npath + "/part_b": {"nosuch": 1}})
+    out["batch_parms_untouched"] = hou.node(part_a).parm("sizex").eval()
+    merger = run("create_node", parent=npath, node_type="merge", comment="Batch wiring target", name="batch_merge")
+    wired = run("connect_nodes", connections=[
+        {"source": part_a, "target": merger["path"], "input_index": 0},
+        {"source": npath + "/part_b", "target": merger["path"], "input_index": 1},
+    ])
+    out["batch_connect"] = {
+        "made": len(wired["connections"]) if wired else None,
+        "inputs": [n.name() for n in hou.node(merger["path"]).inputs()],
+    }
+    expect_error("batch_connect_bad", "connect_nodes", connections=[
+        {"source": npath + "/fields", "target": merger["path"], "input_index": 0},
+        {"source": part_a, "target": npath + "/part_b", "input_index": 5},
+    ])
+    out["batch_connect_restored"] = [n.name() for n in hou.node(merger["path"]).inputs()]
+
+    # --- create_network box, find_nodes node_type, list_attributes typeinfo ----------
+    boxed = run("create_network", parent=npath, box="Boxed regression pair", nodes=[
+        {"type": "null", "name": "boxed_in", "comment": "Box test input"},
+        {"type": "null", "name": "boxed_out", "comment": "Box test output", "inputs": ["boxed_in"]},
+    ])
+    boxes = [b for b in hou.node(npath).networkBoxes() if b.comment() == "Boxed regression pair"]
+    out["network_box"] = {
+        "reported": boxed.get("box", {}).get("title") if boxed else None,
+        "found": len(boxes),
+        "items": sorted(item.name() for item in boxes[0].nodes()) if boxes else None,
+    }
+    dry_box = run("create_network", parent=npath, box="Dry box", dry_run=True, nodes=[
+        {"type": "null", "name": "dry_boxed", "comment": "Dry run box"},
+    ])
+    out["dry_box_left"] = sum(1 for b in hou.node(npath).networkBoxes() if b.comment() == "Dry box") if dry_box else None
+    typed = run("find_nodes", pattern="**", root=npath, node_type="box")
+    out["find_by_type"] = sorted(n["name"] for n in typed) if typed is not None else None
+    tagged = run("create_node", parent=npath, node_type="attribwrangle", comment="Type info probe",
+                 name="typeinfo_probe", inputs=[part_a])
+    hou.node(tagged["path"]).parm("snippet").set("v@N = {0, 1, 0}; v@Cd = {1, 0, 0}; v@dir = {1, 0, 0};")
+    listed = run("list_attributes", path=tagged["path"])
+    out["typeinfo"] = {a["name"]: a.get("typeinfo") for a in listed["point"]} if listed else None
+
+    # --- 네트워크 박스·스티키 노트(annotate) - scenario.py 가 길어 따로 둔다 ----------------
+    from annotate_steps import annotate_steps
+
+    out.update(annotate_steps(hou, run, expect_error))
 
     out["called"] = sorted(called)
     out["uncalled"] = sorted(registered - called)

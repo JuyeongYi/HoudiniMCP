@@ -21,7 +21,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 | Tool | Module | Description | Undo |
 |---|---|---|---|
-| [`add_sticky_note`](#add_sticky_note) | `tools` | Add a sticky note to a network (example tool of the example pack). | ✓ |
+| [`hello_houdini`](#hello_houdini) | `tools` | Show a small dialog in Houdini (example tool of the example pack). |  |
 
 ## Details by module
 
@@ -29,16 +29,15 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 
 Minimal example showing how to write a tool pack.
 
-#### add_sticky_note
+#### hello_houdini
 
 ```python
-add_sticky_note(parent: str, text: str, color: NoteColor = 'yellow')
+hello_houdini(message: str = 'Hello, Houdini!', kind: DialogKind = 'info')
 ```
 
-Add a sticky note to a network (example tool of the example pack).
+Show a small dialog in Houdini (example tool of the example pack).
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
-| `parent` | `str` | required | Path of the network to put the note in, e.g. /obj/geo1. |
-| `text` | `str` | required | Note text (English). |
-| `color` | `NoteColor` | `'yellow'` | Note color: yellow, blue, green or red. |
+| `message` | `str` | `'Hello, Houdini!'` | Text shown in the dialog, in English. |
+| `kind` | `DialogKind` | `'info'` | Dialog icon: info or warning. |

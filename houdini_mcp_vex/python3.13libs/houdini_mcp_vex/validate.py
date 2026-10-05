@@ -53,7 +53,7 @@ def _require(path: str) -> hou.Node:
 # ---- 지오메트리 어트리뷰트 --------------------------------------------
 
 
-def _vex_type(attrib: hou.Attrib) -> str:
+def vex_type(attrib: hou.Attrib) -> str:
     """hou.Attrib 을 VEX 타입 이름으로. 크기로 vector/matrix 를 가른다."""
     data = attrib.dataType()
     if data == hou.attribData.String:
@@ -95,7 +95,7 @@ def geometry_attribs(node: hou.Node) -> dict[str, dict[str, str]]:
     out: dict[str, dict[str, str]] = {}
     for name, source in sources:
         try:
-            out[name] = {a.name(): _vex_type(a) for a in source()}
+            out[name] = {a.name(): vex_type(a) for a in source()}
         except hou.OperationFailed:
             out[name] = {}
     return out

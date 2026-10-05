@@ -83,6 +83,54 @@ claude mcp add --transport http houdini http://127.0.0.1:22926/mcp
 Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI_MCP_PORT`,
 `scripts/run-houdini.ps1 -Port 22927`). 같은 포트면 먼저 뜬 쪽만 서버를 연다.
 
+## 환경변수
+
+값은 Houdini 패키지 JSON(`packages/houdini_mcp.json` 의 `env`)에서 정한다. 기본값이 있는 변수는 거기에
+기본값으로 적혀 있으니 고쳐 쓰면 된다. 패키지 JSON 의 값은 셸에서 넣은 같은 이름의 변수를 덮어쓰고, 빈
+문자열("")은 변수를 지운다. 그래서 두 부류는 일부러 JSON 에 두지 않았다 - 필요할 때 항목을 추가한다.
+
+- 표에서 "셸 권장"인 것(`HOUDINI_MCP_PORT`, `HOUDINI_MCP_PRELOAD`, `HOUDINI_MCP_MAX_PACKAGES`,
+  `HOUDINI_MCP_LOG_DIR`, `HOUDINI_MCP_LOG_CONSOLE`): Houdini 를 띄울 때마다(인스턴스마다) 달라지는 값이라
+  셸에서 정한다 - 예: 두 번째 Houdini 의 포트, 작업마다 미리 올릴 팩. `scripts/run-houdini.ps1` 의 `-Port`,
+  `-Packs` 등이 이것을 넘긴다. JSON 에 넣으면 셸 값을 덮어써서 그 옵션이 먹지 않는다.
+- 기본값이 "없음"인 것: 빈 값으로 두면 변수가 지워진다.
+
+켬/끔 변수는 `0`(끔)·`1`(켬)만 받는다. 그 밖의 값은 기본값으로 읽고 서버가 시작할 때 경고한다.
+
+| 변수 | 필수 | 유효값 | 기본값 | 설명 |
+|---|---|---|---|---|
+| `HOUDINI_MCP` | 예 (패키지 JSON 이 정함) | 디렉토리 경로 | `$HOUDINI_PACKAGE_PATH/../houdini_mcp` | 서버 패키지 위치. `hpath` 가 쓴다 - 고치지 않는다 |
+| `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | 예 (패키지 JSON 이 정함) | `1` | `1` | Houdini 파이썬의 `cryptography` 가 OpenSSL legacy provider 를 읽다 실패하지 않게 한다 - 고치지 않는다 |
+| `AUTO_ENABLE_HOUDINI_MCP` | 아니오 | `0`·`1` | `1` | Houdini 가 뜰 때 서버를 자동으로 띄울지. 끄면 쉘프 "Houdini MCP" 로 켠다 |
+| `HOUDINI_MCP_HOST` | 아니오 | IP 주소·호스트 이름 | `127.0.0.1` | 서버가 듣는 주소. 아직 인증이 없으므로 `0.0.0.0` 처럼 밖으로 열지 않는다 |
+| `HOUDINI_MCP_PORT` | 아니오 (셸 권장) | 정수 1–65535 | `22926` | 서버 포트. Houdini 를 여럿 띄우면 서로 다르게 준다. 정수가 아니면 기본값 |
+| `HOUDINI_MCP_PATH` | 아니오 | `/` 로 시작하는 URL 경로 | `/mcp` | MCP 엔드포인트 경로 |
+| `HOUDINI_MCP_MAX_PACKAGES` | 아니오 (셸 권장) | 0 이상의 정수 | `3` | 동시에 올릴 수 있는 팩 수(base 제외). `0` 이면 base 만 쓴다 |
+| `HOUDINI_MCP_PRELOAD` | 아니오 (셸 권장) | 쉼표로 가른 glob. 전체 이름과 키 양쪽에 맞추고 대소문자를 가린다 | 없음 | 시작할 때 올릴 팩. 이름 순으로 상한 안에서. 예: `sop,dop*` |
+| `HOUDINI_MCP_DISABLE_PACKAGES` | 아니오 | `HOUDINI_MCP_PRELOAD` 와 같음 | 없음 | 올리지 못하게 막을 팩. 미리 올리기보다 우선하고 base 는 막지 않는다 |
+| `HOUDINI_MCP_DISABLE_TOOLS` | 아니오 | 쉼표로 가른 툴 이름 glob | 없음 | 올리지 않을 툴. 예: `run_python,*_hda*`. 코어 툴은 막지 않는다 |
+| `HOUDINI_MCP_READ_ONLY` | 아니오 | `0`·`1` | `0` | 씬을 바꾸거나 파일·프로세스·세션 상태를 바꾸는 툴을 올리지 않는다 |
+| `HOUDINI_MCP_MAIN_THREAD_TIMEOUT` | 아니오 | 0 보다 큰 수(초) | `120` | 툴이 메인 스레드를 기다리는 한도. 클라이언트의 툴 타임아웃보다 짧게 준다 |
+| `HOUDINI_MCP_EXTRA_INSTRUCTIONS` | 아니오 | UTF-8 텍스트 파일 경로 | 없음 | 서버 안내 뒤에 붙일 내용(스튜디오 규칙, 캐시 경로 등). 8000자까지 |
+| `HOUDINI_MCP_JOB_DIR` | 아니오 | 디렉토리 경로 | 임시 폴더/`houdini_mcp_jobs` | 백그라운드 잡 파일 위치 |
+| `HOUDINI_MCP_SHOW_ACTIVITY` | 아니오 | `0`·`1` | `0` | 툴이 끝날 때마다 Houdini 상태바에 무엇을 했는지 띄운다 |
+| `ENABLE_HOUDINI_MCP_LOG` | 아니오 | `0`·`1` | `1` (패키지 JSON. 변수가 없으면 끔) | 툴 호출 로그(JSONL). 끄면 `report_issue` 보고도 남지 않는다 |
+| `HOUDINI_MCP_LOG_DIR` | 아니오 (셸 권장) | 디렉토리 경로 | `$HOUDINI_USER_PREF_DIR/log` | 로그 위치 |
+| `HOUDINI_MCP_LOG_LEVEL` | 아니오 | `DEBUG`·`INFO`·`WARNING`·`ERROR` | `INFO` | 로그 수준. 모르는 값이면 `INFO` |
+| `HOUDINI_MCP_LOG_CONSOLE` | 아니오 (셸 권장) | `0`·`1` | `0` | Houdini 콘솔에도 로그를 낸다(툴을 부를 때마다 콘솔 창이 뜬다) |
+| `HOUDINI_MCP_LOG_VALUES` | 아니오 | `0`·`1` | `0` | 인자 값도 앞 200자까지 남긴다(씬 경로·코드가 로그에 남는다) |
+| `FFMPEG_BIN_PATH` | 영상 툴을 쓸 때 | ffmpeg·ffprobe 가 든 디렉토리 | 없음 | `make_video` / `compare_videos` 가 쓴다 |
+
+예 - 리뷰용 읽기 전용 세션에서 sop 팩을 미리 올리고 `run_python` 을 막는다:
+
+```json
+"env": [
+    {"HOUDINI_MCP_READ_ONLY": "1"},
+    {"HOUDINI_MCP_PRELOAD": "sop"},
+    {"HOUDINI_MCP_DISABLE_TOOLS": "run_python"}
+]
+```
+
 ## Claude Code 플러그인
 
 팩마다 툴을 언제·어떻게 쓰는지 알려 주는 스킬과 서브에이전트는 별도 마켓플레이스 저장소
@@ -100,7 +148,7 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 
 | 팩 | 담는 것 | 툴 목록 |
 |---|---|---|
-| `houdini_mcp` | 서버와 레지스트리 (툴 없음) | - |
+| `houdini_mcp` | 서버·레지스트리·패키지 엔트리와 그것을 다루는 코어 툴(get_entries, load_package ...) | [README](houdini_mcp/README.md) |
 | `houdini_mcp_base` | 컨텍스트를 가리지 않는 조회·편집·파라미터·지오메트리·뷰포트·캐시·씬 | [README](houdini_mcp_base/README.md) |
 | `houdini_mcp_sop` | SOP 모델링·어트리뷰트·그룹·UV | [README](houdini_mcp_sop/README.md) |
 | `houdini_mcp_lop` | USD 스테이지·레이어·컴포지션·라이트 | [README](houdini_mcp_lop/README.md) |

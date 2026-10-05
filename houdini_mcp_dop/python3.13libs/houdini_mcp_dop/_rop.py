@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,9 @@ PROGRESS_REGEX = r"ALF_PROGRESS (\d+)%"
 
 def jobs_dir() -> Path:
     """잡 파일 디렉토리. 저장소 공통 규약이다 - 경로를 바꾸면 job_status 가 못 읽는다."""
-    return Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
+    # HOUDINI_MCP_JOB_DIR 이 있으면 그곳(모든 팩이 같은 규칙 - base rop.job_dir 참고).
+    raw = os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
+    return Path(raw) if raw else Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
 
 
 def require_saved_scene(action: str) -> str:

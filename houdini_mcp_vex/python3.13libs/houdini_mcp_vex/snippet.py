@@ -152,6 +152,7 @@ CHANNEL_TYPES: dict[str, str] = {
     "chsop": "string",
     "chdict": "dict",
     "chramp": "float",
+    "chrampderiv": "float",
 }
 """`chf("scale")` 같은 호출에서 유도할 스페어 파라미터 타입. `chsop` 은 노드
 경로를 받는 문자열이다(create_channel_parms 가 참조 파라미터로 만든다)."""
@@ -172,6 +173,9 @@ _ASSIGN = re.compile(r"\s*(?P<op>\+\+|--|(?:\+|-|\*|/|%|&|\||\^|<<|>>)?=)(?!=)")
 _CHANNEL = re.compile(
     r"\b(?P<fn>ch[a-z0-9]*)\s*\(\s*(?P<quote>[\"'])(?P<name>[^\"']*)(?P=quote)"
 )
+
+_VECTOR_CAST = re.compile(r"\bvector\s*\(\s*$")
+"""`vector(chramp("c", ...))` - 램프 결과를 벡터로 받으면 색 램프다(Houdini 버튼과 같은 규칙)."""
 
 _INCLUDE = re.compile(r"^\s*#\s*include\b")
 
@@ -395,15 +399,17 @@ def channels(code: str) -> list[dict[str, Any]]:
         if not name:
             continue
         line = _line_of(code, match.start())
-        entry = found.setdefault(
-            name,
-            {
+        entry = found.get(name)
+        if entry is None:
+            entry = found[name] = {
                 "name": name,
                 "function": function,
                 "type": CHANNEL_TYPES[function],
                 "lines": [],
-            },
-        )
+            }
+            if function in RAMP_FUNCTIONS and _VECTOR_CAST.search(scanned, 0, match.start()):
+                entry["type"] = "vector"
+                entry["ramp"] = "color"
         if line not in entry["lines"]:
             entry["lines"].append(line)
         # 같은 이름을 다른 모양의 ch 함수로 읽으면(chf("k") 와 chv("k")) 파라미터
@@ -413,6 +419,10 @@ def channels(code: str) -> list[dict[str, Any]]:
             if function not in mismatched:
                 mismatched.append(function)
     return list(found.values())
+
+
+RAMP_FUNCTIONS = ("chramp", "chrampderiv")
+"""램프 파라미터를 만드는 ch 함수."""
 
 
 def _channel_shape(function: str) -> str:

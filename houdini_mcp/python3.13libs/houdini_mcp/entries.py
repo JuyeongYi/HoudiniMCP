@@ -2,7 +2,7 @@
 
 코어가 직접 갖는 툴 - 패키지 엔트리 조회와 올리기·내리기.
 
-코어는 원래 툴을 갖지 않는다(CLAUDE.md). 이 모듈이 예외다. 어떤 팩이 있고 무엇을 올릴지는
+코어는 원래 툴을 갖지 않는다(CLAUDE.md). 이 모듈과 feedback(report_issue)이 예외다. 어떤 팩이 있고 무엇을 올릴지는
 팩이 아니라 서버가 아는 일이고, 팩이 하나도 안 올라가 있어도 모델이 부를 수 있어야 하기
 때문이다. 그래서 houdini_mcp 를 import 하면 늘 등록된다(__init__.py).
 
@@ -17,7 +17,8 @@ from __future__ import annotations
 from typing import Any
 
 from . import pack as _pack
-from .registry import AFFINITY_ANY, get_registry, pack_status, tool, tool_schema
+from . import policy
+from .registry import AFFINITY_ANY, pack_status, tool, tool_schema
 
 
 @tool(affinity=AFFINITY_ANY)
@@ -28,6 +29,10 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
     you need a capability that is not in your tool list, find the package whose tools cover it,
     then call load_package with its key. The tool names and summaries are listed even for
     unloaded packages, so you can pick a package without loading it.
+
+    A package marked `disabled` cannot be loaded in this session, and tools listed under
+    `disabled_tools` are switched off (by the user's settings or a read-only session); do
+    the task another way or tell the user what is needed.
 
     Args:
         package: Show only this package (key such as "sop", or full name). Omit for all.
@@ -43,23 +48,36 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
     for entry in status:
         record = records.get(entry["pack"])
         summaries = {t["name"]: t["summary"] for t in (record.tools if record else [])}
-        entries.append({
+        item: dict[str, Any] = {
             "key": entry["key"],
             "package": entry["pack"],
             "summary": entry["summary"],
             "loaded": entry["loaded"],
             "always_loaded": entry["always"],
             "tool_count": len(entry["tools"]),
-            "tools": [{"name": n, "summary": summaries.get(n, "")} for n in entry["tools"]],
-            **({"failed": entry["failed"]} if entry["failed"] else {}),
-        })
+        }
+        if entry["disabled"]:
+            # 올릴 수 없는 팩은 툴 목록을 싣지 않는다 - 헛되이 올리려 하지 않게.
+            item["disabled"] = entry["disabled"]
+        else:
+            item["tools"] = [{"name": n, "summary": summaries.get(n, "")} for n in entry["tools"]]
+            if entry["disabled_tools"]:
+                item["disabled_tools"] = entry["disabled_tools"]
+        if entry["failed"]:
+            item["failed"] = entry["failed"]
+        entries.append(item)
     optional = _pack.loaded_optional()
-    return {
+    result: dict[str, Any] = {
         "entries": entries,
         "loaded_packages": [r.key for r in optional],
         "limit": _pack.max_packages(),
         "slots_left": _pack.max_packages() - len(optional),
     }
+    if policy.read_only():
+        result["read_only"] = (
+            "This session is read-only: tools that change the scene or write files are not available."
+        )
+    return result
 
 
 @tool(affinity=AFFINITY_ANY)
@@ -106,7 +124,3 @@ def describe_tool(name: str) -> dict[str, Any]:
     except KeyError as exc:
         raise ValueError(str(exc.args[0]) if exc.args else str(exc)) from None
 
-
-def core_tool_names() -> list[str]:
-    """이 모듈이 등록하는 툴 이름. 테스트와 서버 instructions 검사가 쓴다."""
-    return sorted(spec.name for spec in get_registry().all() if spec.fn.__module__ == __name__)

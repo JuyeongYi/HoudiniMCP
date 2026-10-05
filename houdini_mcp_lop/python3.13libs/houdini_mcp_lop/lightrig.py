@@ -110,10 +110,11 @@ def create_light_rig(
     """Create a basic verification rig: 3-point lights (key/fill/rim) plus an environment dome, relative to a target and camera.
 
     For quick look-dev and render checks, not final lighting; build final lighting one
-    light at a time with create_light and refine with set_light. Key is upper right of
-    the camera, fill is weaker on the left, rim is behind the target; angles are measured
-    from the camera's bearing to the target. Without a camera, the view is assumed to be
-    from the front (+Z for Y-up).
+    light at a time with create_light. Adjust any light afterwards with
+    set_usd_attribute(values={"inputs:intensity": ..., ...}); prim_info shows a light's
+    current values. Key is upper right of the camera, fill is weaker on the left, rim is
+    behind the target; angles are measured from the camera's bearing to the target.
+    Without a camera, the view is assumed to be from the front (+Z for Y-up).
 
     Args:
         lop: Input LOP node or network path.

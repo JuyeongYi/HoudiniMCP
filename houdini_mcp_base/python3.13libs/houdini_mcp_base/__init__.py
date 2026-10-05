@@ -4,6 +4,7 @@
 
     info       씬·노드·그래프 조회 - 포트, 직접 연결과 간접 참조까지 한 그래프로
     edit       네트워크 종류를 가리지 않는 노드 생성·조작·연결·플래그·락
+    annotate   그래프를 사람이 읽게 - 노드 색·모양·위치, 네트워크 박스, 스티키 노트
     build      노드 여럿을 파라미터·연결까지 한 번에 원자적으로 만든다
     parms      파라미터 조회 - 이름·라벨 검색, 인스턴스 메뉴, 램프 값
     parmedit   파라미터 자체를 고친다 - 스페어, 링크, 잠금, 되돌리기, 버튼, 램프
@@ -20,6 +21,7 @@
     viewport   뷰포트 캡처·시점·표시 옵션 - 만든 결과를 눈으로 확인한다
     video      프레임을 영상으로 굽고 A/B 비교 영상을 만든다 - FFMPEG_BIN_PATH 의 외부 ffmpeg
     volumes    볼륨 필드를 위치로 읽고, 두 필드를 견준다 - SOP 볼륨·VDB 와 COP 레이어
+    measure    VEX 스니펫으로 무엇이든 재서 통계로 - 씬을 바꾸지 않는다(파라미터는 잠시 바꿨다 되돌림)
     visualize  어트리뷰트 비주얼라이저 - 값이 어떻게 퍼져 있는지 색으로 본다
     nodetypes  노드 타입 카탈로그와 도움말 - 무엇을 만들 수 있는지 먼저 본다
     scene      씬 파일 저장·열기, 프레임 범위
@@ -32,7 +34,10 @@
 
 툴이 없는 모듈은 TOOL_MODULES 에 넣지 않는다.
 
-    _common       base 모듈이 함께 쓰는 헬퍼(노드 찾기, 순회, 후보 제시, 지오메트리)
+    _common       base 모듈이 함께 쓰는 헬퍼(노드 찾기, 순회, 후보 제시, 지오메트리, type info, 박스·노트 판독)
+    _nodeops      노드 생성·연결·보고 헬퍼 - edit(create_node 등)과 build(create_network)가 함께 쓴다
+    _stats        분포 통계(min/max/분위수/히스토그램) - geostats 와 measure 가 함께 쓴다
+    _vexrun       VEX 스니펫을 노드 없이 돌리는 Attribute VOP verb - volumes 와 measure 가 함께 쓴다
     _ports        노드 입출력 포트(이름·라벨·데이터 타입·연결), 이름->번호, VOP/COP 타입 검사
     parmset       파라미터에 값을 거는 엔진(메뉴 검증, 벡터, 후보, 경고)
     helpdocs      $HFS/houdini/help/nodes.zip 의 노드 도움말과 Tab 메뉴 색인
@@ -50,6 +55,7 @@
 TOOL_MODULES = (
     "info",
     "edit",
+    "annotate",
     "build",
     "parms",
     "parmedit",
@@ -61,6 +67,7 @@ TOOL_MODULES = (
     "geometry",
     "geostats",
     "volumes",
+    "measure",
     "cache",
     "rop",
     "jobs",

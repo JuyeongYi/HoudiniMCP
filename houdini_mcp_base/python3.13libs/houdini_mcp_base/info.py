@@ -11,6 +11,7 @@ hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 
 from __future__ import annotations
 
+import fnmatch
 import os
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ import hou
 from houdini_mcp import tool
 
 from . import _ports
-from ._common import node_flags, require
+from ._common import network_annotations, node_flags, require
 from ._common import walk as _walk
 from .context import MAX_NODES, _references
 
@@ -145,16 +146,24 @@ def node_info(path: str, include_parameters: bool = False) -> dict[str, Any]:
 
 
 @tool()
-def find_nodes(pattern: str, root: str = "/obj") -> list[dict[str, str]]:
-    """Find nodes by pattern, with their comments.
+def find_nodes(pattern: str, root: str = "/obj", node_type: str | None = None) -> list[dict[str, str]]:
+    """Find nodes by name pattern and/or node type, with their comments.
 
-    Uses Houdini node-pattern syntax: `*` matches one level, `**` recurses.
+    Uses Houdini node-pattern syntax for names: `*` matches one level, `**` recurses.
+    `node_type` filters by type name with wildcards, e.g. every wrangle in the scene:
+    find_nodes("**", node_type="*wrangle*").
 
     Args:
-        pattern: E.g. "*geo*", "**/*box*".
+        pattern: Name pattern, e.g. "*geo*", "**/*box*", "**" for everything below root.
         root: Network path to start from. Networks outside /obj (/out, /stage, /mat) work too.
+        node_type: Type name pattern (case-sensitive wildcards), e.g. "attribwrangle",
+            "*wrangle*", "copytopoints*". Namespaced/versioned names such as
+            "copytopoints::2.0" are matched as written.
     """
-    return [_brief(node) for node in require(root).glob(pattern)]
+    nodes = require(root).glob(pattern)
+    if node_type:
+        nodes = [node for node in nodes if fnmatch.fnmatchcase(node.type().name(), node_type)]
+    return [_brief(node) for node in nodes]
 
 
 def _wire(connection: hou.NodeConnection, child: hou.Node) -> dict[str, Any]:
@@ -197,6 +206,11 @@ def network_graph(path: str = "/obj", depth: int = 1, include_references: bool =
     (parameter expression) with `parm` and the raw text (`raw`/`expression`). `from` is the
     referenced side, `to` the referencing side.
 
+    Network boxes (title and the nodes they hold) and sticky notes (text and the nearest
+    node) of every network listed come in `network_boxes` and `sticky_notes`: they are what
+    people wrote about the graph, so read them before changing that part. Change them with
+    set_network_box / set_sticky_note.
+
     For just a summary (type counts, orphans, problem nodes) network_overview is lighter.
     For one node's dependencies in both directions use node_references.
 
@@ -210,8 +224,12 @@ def network_graph(path: str = "/obj", depth: int = 1, include_references: bool =
 
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
+    # 자식을 나열한 네트워크마다(root 와 depth 안의 서브 네트워크) 박스·노트를 모은다.
+    annotated = [root]
 
     for child, level in _walk(root, depth, MAX_NODES):
+        if level < depth and child.isNetwork():
+            annotated.append(child)
         parent = child.parent()
         entry = _brief(child)
         entry["parent"] = parent.path() if parent is not None else None
@@ -242,6 +260,9 @@ def network_graph(path: str = "/obj", depth: int = 1, include_references: bool =
         "nodes": nodes,
         "edges": edges,
     }
+    for network in annotated:
+        for key, entries in network_annotations(network).items():
+            result.setdefault(key, []).extend(entries)
     if len(nodes) >= MAX_NODES:
         result["truncated"] = (
             f"Truncated: more than {MAX_NODES} nodes. Lower depth or pass a sub-network "

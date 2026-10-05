@@ -26,7 +26,7 @@ from .info import license_hint
 _license_hint = license_hint
 
 
-@tool()
+@tool(writes=True)
 def save_scene(path: str | None = None, overwrite: bool = False) -> dict[str, Any]:
     """Save the scene.
 
@@ -71,7 +71,7 @@ def save_scene(path: str | None = None, overwrite: bool = False) -> dict[str, An
     }
 
 
-@tool()
+@tool(writes=True)
 def load_scene(path: str, discard_changes: bool = False) -> dict[str, Any]:
     """Open a scene file.
 
@@ -99,7 +99,7 @@ def load_scene(path: str, discard_changes: bool = False) -> dict[str, Any]:
     return {"path": hou.hipFile.path(), "name": hou.hipFile.basename()}
 
 
-@tool()
+@tool(writes=True)
 def new_scene(discard_changes: bool = False) -> dict[str, Any]:
     """Clear the scene and start a new one.
 
@@ -115,7 +115,7 @@ def new_scene(discard_changes: bool = False) -> dict[str, Any]:
     return {"path": hou.hipFile.path(), "name": hou.hipFile.basename()}
 
 
-@tool()
+@tool(writes=True)
 def set_frame_range(start: float, end: float, current: float | None = None) -> dict[str, Any]:
     """Set the playbar frame range.
 

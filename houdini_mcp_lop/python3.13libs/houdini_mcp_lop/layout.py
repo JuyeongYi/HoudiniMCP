@@ -105,8 +105,9 @@ def set_prim_transform(
     """Place a prim at this position/rotation/scale (absolute) by inserting a `pythonscript` LOP.
 
     This sets the xformOps of a **USD prim** on the stage. For an OBJ network node's
-    transform use `set_transform` (base); for SOP point positions use `transform_geometry`
-    (sop package). The three act on different layers (USD prim / OBJ node / SOP geometry).
+    transform use `set_transform` (base); for SOP point positions add a Transform SOP
+    (`create_node` with node_type="xform", base). The three act on different layers
+    (USD prim / OBJ node / SOP geometry).
 
     Components you omit keep their current values. Authored through `XformCommonAPI`
     (translate, rotateXYZ, scale); if the existing transform does not fit that form (e.g. a

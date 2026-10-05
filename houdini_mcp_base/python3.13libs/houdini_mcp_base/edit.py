@@ -17,115 +17,13 @@ import hou
 from houdini_mcp import tool, undoable
 
 from . import _ports
-from ._common import geo_summary, messages, require, require_comment, suggest
+from ._common import require, require_comment
 from ._common import set_comment as _set_comment
-from .parmset import ParmValue, apply_parms
+from ._nodeops import connect_inputs, connect_one, current_input, move_display, node_report, type_failure
+from .parmset import ParmValue, apply_many, apply_parms
 
-
-def _type_failure(parent: hou.Node, node_type: str, exc: Exception) -> ValueError:
-    """타입을 못 만들었을 때 비슷한 타입과 다음 호출을 알려 준다."""
-    category = parent.childTypeCategory()
-    if category is None:
-        return ValueError(f"{parent.path()} is not a network that can contain nodes. ({exc})")
-    types = category.nodeTypes()
-    base_names = {name.split("::")[-2] if "::" in name else name for name in types}
-    by_label = {t.description().lower(): name for name, t in types.items() if not t.hidden()}
-    close = suggest(node_type, list(types) + sorted(base_names))
-    close += [by_label[label] for label in suggest(node_type.lower(), by_label)]
-    close = list(dict.fromkeys(close))[:5]
-    listed = f" Similar types: {', '.join(close)}." if close else ""
-    return ValueError(
-        f"Could not create a {node_type!r} node in {parent.path()} ({category.name()} network)."
-        f"{listed} To search by purpose call "
-        f"list_node_types(category={category.name()!r}, query='<keyword for what you want>'). "
-        f"({str(exc).strip()})"
-    )
-
-
-def _first_geometry(node: hou.Node) -> dict[str, Any] | None:
-    getter = getattr(node, "geometry", None)
-    if getter is None:
-        return None
-    try:
-        geo = getter()
-    except hou.OperationFailed as exc:
-        return {"unavailable": str(exc).splitlines()[0][:300]}
-    return geo_summary(geo) if geo is not None else None
-
-
-MAX_REPORT_CHANNELS = 32
-"""CHOP 리포트에 실을 채널 수 상한. 나머지는 houdini_mcp_chop 의 list_channels 로 본다."""
-
-
-def _chop_report(node: hou.Node) -> dict[str, Any]:
-    """CHOP 을 쿡해서 채널 요약(이름·샘플 수·처음/끝·최소/최대·표준편차)을 낸다.
-
-    CHOP 에는 지오메트리가 없어 점 수 비교가 비어 버린다. houdini_mcp_chop 의
-    list_channels 와 같은 모양으로 채널 한 줄씩을 준다(팩 독립 - 코드를 복사했다).
-    """
-    import numpy
-
-    report: dict[str, Any] = {}
-    try:
-        tracks = tuple(node.tracks())
-    except hou.Error as exc:
-        report["cook_failed"] = " ".join(node.errors()) or str(exc).splitlines()[0][:300]
-        report.update(messages(node))
-        return report
-    count = tracks[0].numSamples() if tracks else 0
-    start = float(node.samplesToFrame(0))
-    step = float(node.samplesToFrame(1)) - start if count > 1 else 1.0
-    channels = []
-    for track in tracks[:MAX_REPORT_CHANNELS]:
-        values = numpy.asarray(track.allSamples(), dtype=numpy.float64)
-        brief: dict[str, Any] = {"name": track.name(), "samples": int(values.size)}
-        if values.size:
-            finite = values[numpy.isfinite(values)]
-            brief.update({
-                "first": float(values[0]),
-                "last": float(values[-1]),
-                "min": float(finite.min()) if finite.size else None,
-                "max": float(finite.max()) if finite.size else None,
-                "std": float(finite.std()) if finite.size else None,
-            })
-            if finite.size != values.size:
-                brief["non_finite"] = int(values.size - finite.size)
-        channels.append(brief)
-    report.update({
-        "sample_rate": float(node.sampleRate()),
-        "samples": int(count),
-        "frame_range": [start, round(start + max(count - 1, 0) * step, 6)],
-        "channel_count": len(tracks),
-        "channels": channels,
-    })
-    if len(tracks) > MAX_REPORT_CHANNELS:
-        report["channels_truncated"] = (
-            f"Showing {MAX_REPORT_CHANNELS} of {len(tracks)} channels. "
-            f"Use list_channels (chop package) for all of them."
-        )
-    report.update(messages(node))
-    return report
-
-
-def _report(node: hou.Node) -> dict[str, Any]:
-    """쿡한 뒤 입력(전)과 결과(후)를 비교한 요약. 에러도 함께. CHOP 이면 채널 요약."""
-    if isinstance(node, hou.ChopNode):
-        return _chop_report(node)
-    inputs = [n for n in node.inputs() if n is not None]
-    before = _first_geometry(inputs[0]) if inputs else None
-    cook_failed = None
-    try:
-        node.cook(force=True)
-    except hou.OperationFailed as exc:
-        cook_failed = str(exc).splitlines()[0][:400]
-    after = _first_geometry(node)
-    report: dict[str, Any] = {"before": before, "after": after}
-    if before and after and "points" in before and "points" in after:
-        report["delta"] = {k: after[k] - before[k] for k in ("points", "prims", "vertices")}
-    if cook_failed:
-        report["cook_failed"] = cook_failed
-    report.update(messages(node))
-    return report
+MAX_BATCH = 64
+"""set_parms(batch=) 의 노드 수, connect_nodes(connections=) 의 연결 수 상한."""
 
 
 @tool()
@@ -157,6 +55,8 @@ def create_node(
     set_flags -> explain). If you do not know the type name, use
     `list_node_types(query=...)`; for parameter names use `node_type_info` first.
     For three or more connected nodes use `create_network`: one call, all or nothing.
+    Wrangle code is not set here: create wrangles with create_wrangle (vex package), which
+    compile-checks the code and checks the type info of new position/direction attributes.
 
     Works in any network type. A CHOP network is created with `node_type="chopnet"`
     (sample rate and frame range: scene_info); a CHOP inside it with `report=True` returns a
@@ -183,15 +83,15 @@ def create_node(
     try:
         node = parent_node.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
-        raise _type_failure(parent_node, node_type, exc) from exc
+        raise type_failure(parent_node, node_type, exc) from exc
 
     try:
         _set_comment(node, comment)
         applied = apply_parms(node, parms) if parms else {"applied": [], "warnings": []}
-        connected = _connect_inputs(node, inputs or [])
+        connected = connect_inputs(node, inputs or [])
         # 표시 플래그가 없는 노드(Driver ROP, VOP)면 여기서 실패한다. 노드를 남기지
         # 않도록 되돌림 구간 안에 둔다.
-        flags = _move_display(node) if display else None
+        flags = move_display(node) if display else None
     except Exception as exc:
         created = node.path()
         node.destroy()
@@ -212,42 +112,8 @@ def create_node(
     if flags is not None:
         result["flags"] = flags
     if report:
-        result["report"] = _report(node)
+        result["report"] = node_report(node)
     return result
-
-
-def _connect_inputs(node: hou.Node, inputs: list[str | None]) -> list[str | None]:
-    connected: list[str | None] = []
-    for index, source in enumerate(inputs):
-        if source is None or source == "":
-            connected.append(None)
-            continue
-        source_node = require(source)
-        try:
-            node.setInput(index, source_node)
-        except hou.OperationFailed as exc:
-            raise ValueError(
-                f"Could not connect {source} to input {index} of {node.path()} ({exc}). "
-                f"Check the input count and labels with node_type_info."
-            ) from exc
-        connected.append(source_node.path())
-    return connected
-
-
-def _move_display(node: hou.Node) -> dict[str, bool]:
-    changed: dict[str, bool] = {}
-    for key, setter in (("display", "setDisplayFlag"), ("render", "setRenderFlag")):
-        method = getattr(node, setter, None)
-        if method is None:
-            continue
-        method(True)
-        changed[key] = True
-    if not changed:
-        raise ValueError(
-            f"{node.path()} ({node.type().category().name()}) has no display flag. "
-            f"Call again with display=False."
-        )
-    return changed
 
 
 @tool()
@@ -295,11 +161,18 @@ def rename_node(path: str, name: str) -> dict[str, str]:
 
 @tool()
 @undoable("Set parameters")
-def set_parms(path: str, parms: dict[str, ParmValue], run_callbacks: bool = False) -> dict[str, Any]:
-    """Set node parameters and return the values actually applied.
+def set_parms(
+    path: str | None = None,
+    parms: dict[str, ParmValue] | None = None,
+    run_callbacks: bool = False,
+    batch: dict[str, dict[str, ParmValue]] | None = None,
+) -> dict[str, Any]:
+    """Set node parameters and return the values actually applied. One node, or many in one call.
 
     Everything is validated first, then applied, so one wrong name never leaves a
-    half-applied result.
+    half-applied result. With `batch`, every value on every node is validated before
+    anything is set, and the whole call is one undo step - use it instead of several
+    set_parms calls when you change parameters on more than one node.
 
     - Vectors: pass a whole list (`{"t": [0, 1, 0]}`) or component names (`tx`).
     - Menus accept token (`"poly"`), label (`"Polygon"`) or 0-based index; a wrong value
@@ -310,13 +183,25 @@ def set_parms(path: str, parms: dict[str, ParmValue], run_callbacks: bool = Fals
     - A parameter with an expression or keyframes may ignore the value; reported in warnings.
 
     Args:
-        path: Node path.
+        path: Node path. Use together with parms, or leave both out and pass batch.
         parms: Name/value pairs. E.g. {"sizex": 2.0, "t": [0, 1.5, 0], "type": "poly", "group": "0-3"}.
         run_callbacks: Also run each parameter's callback script, as editing it in the UI
             does. Setting a value by script does not trigger callbacks, so turn this on for
             HDAs whose parameters rebuild something in a callback (a menu that fills other
             parameters, a preset selector). Callbacks that ran are listed in `callbacks`.
+        batch: Several nodes at once, node path -> name/value pairs. E.g.
+            {"/obj/geo1/wall": {"sizex": 4}, "/obj/geo1/lift": {"ty": 1.5}}. Max 64 nodes.
     """
+    if batch is not None:
+        if path is not None or parms is not None:
+            raise ValueError("Pass either path + parms (one node) or batch (several nodes), not both.")
+        if not batch:
+            raise ValueError('batch is empty. Example: {"/obj/geo1/wall": {"sizex": 4}}')
+        if len(batch) > MAX_BATCH:
+            raise ValueError(f"{len(batch)} nodes in batch. Max is {MAX_BATCH}; split the call.")
+        return {"nodes": apply_many(batch, run_callbacks=run_callbacks)}
+    if path is None:
+        raise ValueError('Give path and parms, e.g. set_parms(path="/obj/geo1/box1", parms={"sizex": 2}), or batch.')
     node = require(path)
     if not parms:
         raise ValueError("parms is empty. Example: {\"sizex\": 2.0}")
@@ -336,9 +221,13 @@ Port = int | str
 @tool()
 @undoable("Connect nodes")
 def connect_nodes(
-    source: str, target: str, input_index: Port = 0, output_index: Port = 0
+    source: str | None = None,
+    target: str | None = None,
+    input_index: Port = 0,
+    output_index: Port = 0,
+    connections: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Connect source's output to target's input. Ports are given by index or **name**.
+    """Connect source's output to target's input - one wire, or many in one call. Ports by index or **name**.
 
     Works in any network type. For nodes with many typed ports (shader VOPs, Copernicus
     COP) connect by name (`base_color`, `specular_roughness`, `source`). Such connections
@@ -353,55 +242,72 @@ def connect_nodes(
     Port names, types and current connections: `ports` in `node_info`; before creating the
     node, `ports` in `node_type_info`.
 
+    Several wires: pass `connections` instead of source/target. They are made in order as
+    one undo step; if any fails, the inputs already changed by this call are put back and
+    the error names the failing entry.
+
     Args:
-        source: Path of the node providing the output.
+        source: Path of the node providing the output. Leave out when passing connections.
         target: Path of the node receiving the input.
         input_index: Input of target: 0-based index or input name (labels accepted).
             E.g. 1, "base_color", "input2".
         output_index: Output of source: index or name. MaterialX nodes usually use "out".
+        connections: Several wires, each {"source", "target", "input_index", "output_index"}
+            (the two indices default to 0). E.g. [{"source": "/obj/geo1/a", "target":
+            "/obj/geo1/merge1", "input_index": 0}, {"source": "/obj/geo1/b", "target":
+            "/obj/geo1/merge1", "input_index": 1}]. Max 64.
     """
-    source_node = require(source)
-    target_node = require(target)
-    to_index = _ports.resolve_input(target_node, input_index)
-    from_index = _ports.resolve_output(source_node, output_index)
-    to_name = _ports.port_name(_ports.port_list(target_node, "inputNames"), to_index)
-    from_name = _ports.port_name(_ports.port_list(source_node, "outputNames"), from_index)
-
-    check = _ports.type_check(target_node, to_index, source_node, from_index)
-    if check is not None and not check["compatible"]:
-        raise ValueError(_ports.mismatch_message(
-            target_node, to_name or str(to_index), source_node, from_name or str(from_index), check
-        ))
-    try:
-        target_node.setInput(to_index, source_node, from_index)
-    except hou.OperationFailed as exc:
+    if connections is not None:
+        if source is not None or target is not None:
+            raise ValueError("Pass either source + target (one wire) or connections (several), not both.")
+        return _connect_many(connections)
+    if source is None or target is None:
         raise ValueError(
-            f"Could not connect {source} to input {input_index!r} of {target} ({exc}). "
-            f"Check input names and count with `ports` in node_info."
-        ) from exc
-    result: dict[str, Any] = {
-        "source": source_node.path(),
-        "target": target_node.path(),
-        "input_index": to_index,
-        "input_name": to_name,
-        "output_index": from_index,
-        "output_name": from_name,
-    }
-    if check is not None:
-        # 시그니처가 따라 바뀌는 노드(mtlxadd)는 이은 뒤의 타입이 실제 타입이다.
-        after = _ports.port_list(target_node, "inputDataTypes")
-        if to_index < len(after):
-            check["to_type"] = after[to_index]
-        result["type_check"] = check
-        if check["converted"]:
-            result["note"] = (
-                f"Types differ ({check['from_type']} -> {check['to_type']}). Houdini converts it or "
-                f"changes the node signature to accept it. If unintended, insert a conversion node between them."
-            )
-    errors = [e.strip()[:400] for e in target_node.errors() if e.strip()][:5]
-    if errors:
-        result["errors"] = errors
-    return result
+            'Give source and target, e.g. connect_nodes(source="/obj/geo1/a", target="/obj/geo1/b"), '
+            "or a connections list."
+        )
+    return connect_one(require(source), require(target), input_index, output_index)
+
+
+_CONNECTION_KEYS = {"source", "target", "input_index", "output_index"}
+
+
+def _connect_many(connections: list[dict[str, Any]]) -> dict[str, Any]:
+    """연결 여러 개. 하나가 실패하면 이 호출이 바꾼 입력을 전부 원래대로 되돌린다."""
+    if not connections:
+        raise ValueError('connections is empty. E.g. [{"source": "/obj/geo1/a", "target": "/obj/geo1/b"}]')
+    if len(connections) > MAX_BATCH:
+        raise ValueError(f"{len(connections)} connections given. Max is {MAX_BATCH}; split the call.")
+    resolved = []
+    for index, entry in enumerate(connections):
+        where = f"connections[{index}]"
+        if not isinstance(entry, dict) or "source" not in entry or "target" not in entry:
+            raise ValueError(f'{where} needs "source" and "target" (and optionally "input_index", "output_index").')
+        unknown = sorted(set(entry) - _CONNECTION_KEYS)
+        if unknown:
+            raise ValueError(f"{where} has unknown key(s): {', '.join(unknown)}. Allowed: {', '.join(sorted(_CONNECTION_KEYS))}.")
+        resolved.append((where, require(entry["source"]), require(entry["target"]),
+                         entry.get("input_index", 0), entry.get("output_index", 0)))
+
+    previous: list[tuple[hou.Node, int, hou.Node | None, int]] = []
+    results = []
+    try:
+        for where, source_node, target_node, input_index, output_index in resolved:
+            try:
+                to_index = _ports.resolve_input(target_node, input_index)
+                if not any(p[0] == target_node and p[1] == to_index for p in previous):
+                    previous.append((target_node, to_index, *current_input(target_node, to_index)))
+                results.append(connect_one(source_node, target_node, input_index, output_index))
+            except (ValueError, hou.Error) as exc:
+                raise ValueError(f"{where}: {str(exc).strip() or type(exc).__name__}") from exc
+    except Exception as exc:
+        for target_node, to_index, old_source, old_output in reversed(previous):
+            try:
+                target_node.setInput(to_index, old_source, old_output)
+            except hou.Error:
+                pass
+        raise ValueError(f"{exc} - no connection of this call was kept; the inputs were restored.") from exc
+    return {"connections": results}
 
 
 @tool()
@@ -553,12 +459,23 @@ def set_node_lock(
 def layout_children(path: str) -> dict[str, Any]:
     """Auto-arrange the nodes in a network. Nodes created by tools overlap, so call this once after building.
 
+    Network boxes are fitted around their contents again afterwards (a box grows when its
+    nodes move apart but never shrinks by itself).
+
     Args:
         path: Network path.
     """
     node = require(path)
     node.layoutChildren()
-    return {"path": node.path(), "child_count": len(node.children())}
+    refit = 0
+    for box in node.networkBoxes():
+        if box.items():
+            box.fitAroundContents()
+            refit += 1
+    result: dict[str, Any] = {"path": node.path(), "child_count": len(node.children())}
+    if refit:
+        result["network_boxes_refit"] = refit
+    return result
 
 
 @tool()
@@ -616,71 +533,6 @@ def reorder_inputs(path: str, order: list[int]) -> dict[str, Any]:
         "path": node.path(),
         "inputs": [n.path() if n else None for n in node.inputs()],
     }
-
-
-def _node_shapes() -> list[str] | None:
-    """네트워크 에디터가 아는 노드 모양 이름. UI 가 없으면 None."""
-    if not hou.isUIAvailable():
-        return None
-    for tab in hou.ui.paneTabs():
-        if tab.type() == hou.paneTabType.NetworkEditor:
-            try:
-                return list(tab.nodeShapes())
-            except hou.Error:
-                return None
-    return None
-
-
-@tool()
-@undoable("Set node appearance")
-def set_node_appearance(
-    path: str,
-    color: list[float] | None = None,
-    position: list[float] | None = None,
-    shape: str | None = None,
-) -> dict[str, Any]:
-    """Set a node's color, position and shape in the network view.
-
-    Use it to make the graph readable for people; it does not affect the resulting
-    geometry. A wrong shape name is refused with the list of shapes the network editor
-    knows (GUI session).
-
-    Args:
-        path: Node path.
-        color: Three RGB values in 0-1. E.g. [0.9, 0.3, 0.3].
-        position: Two network-view coordinates. E.g. [3.0, -2.0].
-        shape: Node shape name. E.g. circle, oval, rect, bulge, cloud.
-    """
-    node = require(path)
-    changed: dict[str, Any] = {}
-
-    if color is not None:
-        if len(color) != 3 or not all(0.0 <= c <= 1.0 for c in color):
-            raise ValueError(f"color must be three RGB values between 0 and 1: {color}")
-        node.setColor(hou.Color(tuple(color)))
-        changed["color"] = list(color)
-
-    if position is not None:
-        if len(position) != 2:
-            raise ValueError(f"position must be two values: {position}")
-        node.setPosition(hou.Vector2(tuple(position)))
-        changed["position"] = list(position)
-
-    if shape is not None:
-        known = _node_shapes()
-        if known is not None and shape not in known:
-            raise ValueError(f"No such node shape: {shape!r}. Available: {', '.join(known)}")
-        try:
-            node.setUserData("nodeshape", shape)
-        except hou.OperationFailed as exc:
-            raise ValueError(f"Could not change the shape: {shape} ({exc})") from exc
-        changed["shape"] = shape
-        if known is None:
-            changed["shape_note"] = "No UI available, so the shape name was not validated."
-
-    if not changed:
-        raise ValueError("Pass at least one of color, position, shape.")
-    return {"path": node.path(), **changed}
 
 
 def _brief(node: hou.Node) -> dict[str, Any]:

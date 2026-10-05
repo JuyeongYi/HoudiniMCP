@@ -1,8 +1,8 @@
 """USD schema registry helpers (no tools; not in TOOL_MODULES).
 
 `Usd.SchemaRegistry` 에서 스키마 목록·정의·속성 타입을 꺼낸다. schema 모듈의
-usd_schema_info 와, 새 어트리뷰트의 타입을 추정해야 하는 attrs·lights 가 함께
-쓴다.
+usd_schema_info, 새 어트리뷰트의 타입과 적용할 API 스키마를 정해야 하는 attrs 의
+set_usd_attribute, prim_info 의 light 섹션(_lightcommon)이 함께 쓴다.
 
 실측(22.0.368, OpenUSD 0.26):
 
@@ -13,6 +13,9 @@ usd_schema_info 와, 새 어트리뷰트의 타입을 추정해야 하는 attrs�
 - 속성 정의는 `PrimDefinition.GetAttributeDefinition(name)` 이
   `GetTypeName / GetFallbackValue / GetVariability / GetDocumentation` 을 준다.
 - `Sdf.ValueTypeNames.GetAll()` 은 없다. 모듈 속성을 훑어 모은다.
+- `inputs:shaping:*` 는 ShapingAPI, `inputs:shadow:*` 는 ShadowAPI 하나만 정의한다.
+  `inputs:intensity` 처럼 LightAPI·MeshLightAPI·VolumeLightAPI 가 함께 정의하는
+  이름도 있다. `prim.CanApplyAPI("ShapingAPI")` 는 스키마 이름 문자열을 받는다.
 """
 
 from __future__ import annotations
@@ -94,6 +97,29 @@ def api_attribute(name: str) -> list[dict[str, str]]:
         if attr:
             found.append({"api": entry["name"], "type": str(attr.GetTypeName())})
     return found
+
+
+def typed_owners(name: str) -> list[str]:
+    """이 어트리뷰트 이름을 정의하는 구체 프림 타입 이름들.
+
+    프림 자신의 타입이 정의하지 않는 이름(예: DistantLight 에 `inputs:radius`)을
+    받았을 때, 그 이름이 어느 타입의 것인지 실패 메시지로 알려 주는 데 쓴다.
+    """
+    owners = []
+    for entry in all_schemas():
+        if not entry["concrete"]:
+            continue
+        definition = prim_definition(entry)
+        if definition is not None and definition.GetAttributeDefinition(name):
+            owners.append(entry["name"])
+    return owners
+
+
+def api_definition(name: str):
+    """적용 API 스키마의 PrimDefinition. 없으면 None."""
+    from pxr import Usd
+
+    return Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(name)
 
 
 @lru_cache(maxsize=1)

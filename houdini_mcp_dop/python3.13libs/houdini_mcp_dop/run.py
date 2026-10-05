@@ -82,7 +82,7 @@ def _reset(dopnet: hou.Node) -> int:
     return before - int(dopnet.simulation().memoryUsage())
 
 
-@tool()
+@tool(writes=True)
 def step_simulation(
     dopnet: str,
     frames: int = 1,
@@ -127,7 +127,7 @@ def step_simulation(
     }
 
 
-@tool()
+@tool(writes=True)
 def test_simulation(
     dopnet: str,
     start: int = 1,

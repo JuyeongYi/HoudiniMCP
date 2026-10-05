@@ -1,6 +1,6 @@
 """Mesh validity computation. No tools; not listed in TOOL_MODULES.
 
-`mesh_report` 툴과 `boolean_op` 의 닫힘 검사가 같이 쓴다.
+`mesh_report` 툴이 쓴다.
 
 씬에 노드를 만들지 않는다. 지오메트리를 복사해서 SOP verb(blast,
 attribpromote, measure, fuse)를 독립 지오메트리에 돌리고, 결과는 벌크 접근자로
@@ -23,7 +23,8 @@ import hou
 import numpy
 
 MAX_SAMPLES = 8
-"""문제 에지를 몇 개까지 예로 보여 줄지. create_group 에 바로 넣을 수 있는 모양으로."""
+"""문제 에지를 몇 개까지 예로 보여 줄지. 에지 그룹 패턴(groupcreate, polybevel 의 group)에
+바로 넣을 수 있는 모양으로."""
 
 _OPEN_OR_OTHER = "@intrinsic:typename!=Poly @intrinsic:closed==0"
 """blast 로 지울 것 — 폴리곤이 아니거나 닫히지 않은 프림(공백은 합집합).
@@ -138,7 +139,7 @@ def _edges(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -> dict[st
 
 
 def _edge_samples(keys: numpy.ndarray, span: int) -> list[str]:
-    """에지 키를 create_group/bevel 에 넣는 `p3-7` 모양으로."""
+    """에지 키를 에지 그룹 패턴에 넣는 `p3-7` 모양으로."""
     return [f"p{int(k // span)}-{int(k % span)}" for k in keys[:MAX_SAMPLES]]
 
 
@@ -199,14 +200,6 @@ def _duplicate_points(geo: hou.Geometry, tolerance: float) -> int:
         geo,
     )
     return max(0, geo.pointCount() - fused.pointCount())
-
-
-def open_edge_count(geo: hou.Geometry) -> int:
-    """닫힌 폴리곤 사이의 열린(공유되지 않은) 에지 개수. 0 이면 닫힌 메시다."""
-    vertex_points, vertex_prims, _, _ = _topology(geo)
-    if vertex_points.size == 0:
-        return 0
-    return int(_edges(vertex_points, vertex_prims)["open"].size)
 
 
 def mesh_metrics(geo: hou.Geometry, tolerance: float) -> dict[str, Any]:
@@ -291,8 +284,9 @@ def mesh_notes(metrics: dict[str, Any]) -> list[str]:
     if metrics["non_manifold_edges"]["count"]:
         notes.append(
             f"{metrics['non_manifold_edges']['count']} non-manifold edge(s) shared by three or "
-            f"more faces. Booleans, remeshing and export may break. Select the edges in "
-            f"samples with create_group to inspect them."
+            f"more faces. Booleans, remeshing and export may break. To inspect them, select "
+            f"the edges in samples with a groupcreate node (create_node; the samples are a "
+            f"valid edge group pattern)."
         )
     if metrics["inconsistent_winding_edges"]:
         notes.append(

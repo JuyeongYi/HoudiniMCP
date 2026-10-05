@@ -21,7 +21,7 @@ import hou
 
 from houdini_mcp import tool
 
-from ._common import bbox_dict, jsonable, resolve_geometry
+from ._common import bbox_dict, jsonable, resolve_geometry, typeinfo
 
 MAX_SAMPLE = 200
 """한 번에 돌려줄 요소 수 상한. 더 많으면 응답만 무거워지고 읽히지 않는다."""
@@ -172,7 +172,13 @@ def geometry_stats(path: str, output: int = 0, frame: float | None = None) -> di
 
 @tool()
 def list_attributes(path: str, output: int = 0, frame: float | None = None) -> dict[str, Any]:
-    """List the geometry's attributes by class (point/prim/vertex/detail) with type and size.
+    """List the geometry's attributes by class (point/prim/vertex/detail) with type, size and type info.
+
+    `typeinfo` is the attribute's semantic meaning, in VEX vocabulary (point, vector, normal,
+    color, quaternion, matrix, texturecoord, hpoint, integer, integer-blend, indexpair); it is
+    omitted when none. It decides how transforms treat the attribute and which USD role it
+    exports with. Attributes with custom names made in VEX (e.g. `rest`, `dir`) have none
+    unless it was declared.
 
     Args:
         path: SOP node path, or an OBJ node whose display SOP is read.
@@ -191,9 +197,9 @@ def list_attributes(path: str, output: int = 0, frame: float | None = None) -> d
             }
             if attrib.isArrayType():
                 entry["array"] = True
-            qualifier = attrib.qualifier()
-            if qualifier:
-                entry["qualifier"] = qualifier
+            kind = typeinfo(attrib)
+            if kind != "none":
+                entry["typeinfo"] = kind
             out.append(entry)
         return out
 

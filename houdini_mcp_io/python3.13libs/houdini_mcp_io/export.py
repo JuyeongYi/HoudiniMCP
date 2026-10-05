@@ -126,7 +126,7 @@ def write_geometry(
         verify: False skips the re-read; use only for very large caches.
         background: True cooks the same ROP in a separate hython process and returns
             immediately. Use it for long sequences (hundreds of frames), which would hit the
-            120 s main-thread limit. The scene must have been saved once (to fix $HIP). A copy
+            main-thread time limit (120 s by default). The scene must have been saved once (to fix $HIP). A copy
             of the current session, including unsaved changes, is made in the job directory
             and that copy is cooked; the user's .hip is neither saved nor overwritten.
             Completion is not awaited and nothing is verified; check with job_status and

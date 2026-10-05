@@ -53,6 +53,17 @@ def _main() -> None:
     if log_path is not None:
         log.info("로그 파일: %s", log_path)
 
+    # 팩 등록(pythonrc)은 끝났다. HOUDINI_MCP_PRELOAD 를 이름 순으로 적용하고, 어디에도
+    # 맞지 않는 패턴을 경고한다. 서버를 자동으로 띄우지 않을 때도 해 둔다 - 쉘프로 켜면
+    # 같은 툴 목록으로 시작해야 한다.
+    try:
+        from houdini_mcp import pack
+
+        pack.apply_preload()
+        pack.warn_unmatched()
+    except Exception:
+        log.exception("미리 올리기를 하지 못했습니다. load_package 로 올릴 수 있습니다.")
+
     try:
         from houdini_mcp import server
     except ImportError:

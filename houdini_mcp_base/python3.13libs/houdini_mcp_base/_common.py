@@ -234,3 +234,87 @@ def ramp_keys(ramp: hou.Ramp) -> dict[str, Any]:
             "interp": interp,
         })
     return {"is_color": bool(ramp.isColor()), "keys": keys}
+
+
+# --------------------------------------------------------------------------
+# 네트워크 박스와 스티키 노트 - 사람이 그래프에 남긴 설명
+# --------------------------------------------------------------------------
+
+NOTE_PREVIEW = 400
+"""읽기 툴이 노트 텍스트를 몇 자까지 싣는지."""
+
+
+def item_rect(item: Any) -> tuple[float, float, float, float]:
+    """네트워크 항목(노드·노트·박스)의 (x0, y0, x1, y1). position() 은 왼쪽 아래다(22.0 실측)."""
+    position, size = item.position(), item.size()
+    return position[0], position[1], position[0] + size[0], position[1] + size[1]
+
+
+def _nearest_node(network: hou.Node, item: Any) -> str | None:
+    """item 에 가장 가까운 노드 이름. 노트가 무엇을 두고 하는 말인지 짐작하게 한다."""
+    x0, y0, x1, y1 = item_rect(item)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    best: tuple[float, str] | None = None
+    for child in network.children():
+        a0, b0, a1, b1 = item_rect(child)
+        distance = ((a0 + a1) / 2 - cx) ** 2 + ((b0 + b1) / 2 - cy) ** 2
+        if best is None or distance < best[0]:
+            best = (distance, child.name())
+    return best[1] if best else None
+
+
+def network_annotations(network: hou.Node) -> dict[str, list[dict[str, Any]]]:
+    """네트워크 하나의 박스와 노트. 없으면 빈 dict - 결과에 빈 목록을 싣지 않게."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    try:
+        boxes, notes = network.networkBoxes(), network.stickyNotes()
+    except (AttributeError, hou.OperationFailed):
+        return out
+    if boxes:
+        out["network_boxes"] = []
+        for box in boxes:
+            entry: dict[str, Any] = {
+                "network": network.path(),
+                "name": box.name(),
+                "title": box.comment(),
+                "items": [item.name() for item in box.items()],
+            }
+            if box.isMinimized():
+                entry["minimized"] = True
+            out["network_boxes"].append(entry)
+    if notes:
+        out["sticky_notes"] = []
+        for note in notes:
+            text = note.text()
+            entry = {"network": network.path(), "name": note.name(), "text": text[:NOTE_PREVIEW]}
+            if len(text) > NOTE_PREVIEW:
+                entry["truncated"] = True
+            near = _nearest_node(network, note)
+            if near:
+                entry["near"] = near
+            holder = note.parentNetworkBox()
+            if holder is not None:
+                entry["in_box"] = holder.name()
+            out["sticky_notes"].append(entry)
+    return out
+
+
+# --------------------------------------------------------------------------
+# 어트리뷰트 type info
+# --------------------------------------------------------------------------
+
+_TYPEINFO_FROM_HOM = {"nonarithmetic_integer": "integer", "arithmetic_integer": "integer-blend"}
+"""HOM 이 돌려주는 토큰 중 VEX 이름과 다른 것. 나머지(point, vector, normal ...)는 같다(실측)."""
+
+
+def typeinfo(attrib: hou.Attrib) -> str:
+    """어트리뷰트의 type info 를 VEX 어휘(none, point, vector, normal, color ...)로 돌려준다.
+
+    메타데이터를 읽는 것이라 HOM 으로 한다. 설정은 노드(attribcreate, wrangle 의
+    setattribtypeinfo)로 한다. 비어 있으면(아무것도 정하지 않았거나 none) "none".
+    """
+    try:
+        raw = attrib.options().get("type", "")
+    except hou.Error:
+        raw = ""
+    return _TYPEINFO_FROM_HOM.get(raw, raw) or "none"

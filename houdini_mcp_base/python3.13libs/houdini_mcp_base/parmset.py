@@ -196,7 +196,31 @@ def _animated(parm: hou.Parm) -> str | None:
     return f"expression {expression!r}"
 
 
+WRANGLE_CODE_PARMS = ("snippet", "vexsnippet")
+"""wrangle 의 VEX 코드가 들어가는 파라미터. vex 팩의 create_wrangle/update_wrangle 로만 쓴다."""
+
+
+def _refuse_wrangle_code(node: hou.Node, name: str) -> None:
+    """wrangle 코드를 일반 파라미터처럼 걸지 못하게 한다.
+
+    create_wrangle/update_wrangle 은 코드를 먼저 컴파일하고, 새로 만드는 위치·방향류 어트리뷰트에
+    type info 가 빠졌는지 본다. 여기서 코드를 바로 걸면 그 둘을 건너뛴다(진입점은 하나).
+    """
+    if name not in WRANGLE_CODE_PARMS:
+        return
+    parm = node.parm(name)
+    if parm is None or parm.parmTemplate().type() != hou.parmTemplateType.String:
+        return
+    raise ValueError(
+        f"{name!r} on {node.path()} is wrangle VEX code. Write it with create_wrangle (new node) "
+        f"or update_wrangle (existing node) from the vex package: they compile-check the code first "
+        f"and check the type info of new position/direction attributes. Call load_package(\"vex\") "
+        f"if it is not loaded. To create the node here without code, leave {name!r} out."
+    )
+
+
 def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
+    _refuse_wrangle_code(node, name)
     target = find_parm(node, name)
     if target is None:
         raise not_found(node, name)
@@ -336,3 +360,47 @@ def _run_callbacks(plans: list[_Plan], warnings: list[str]) -> list[str]:
             continue
         ran.append(plan.name)
     return ran
+
+
+def apply_many(batch: dict[str, dict[str, Any]], run_callbacks: bool = False) -> list[dict[str, Any]]:
+    """여러 노드의 파라미터. 모든 노드의 모든 값을 먼저 검증한 뒤 건다.
+
+    노드 경로나 이름 하나라도 틀리면 아무것도 걸지 않는다. 거는 도중 Houdini 가 거절하면
+    무엇이 이미 걸렸는지 에러에 담는다(호출 전체가 Undo 하나라 Ctrl+Z 로 되돌릴 수 있다).
+    """
+    from ._common import require
+
+    planned: list[tuple[hou.Node, list[_Plan]]] = []
+    for path, parms in batch.items():
+        if not parms:
+            raise ValueError(f"No parameters given for {path}. Pass at least one name/value pair or leave the node out.")
+        node = require(path)
+        try:
+            planned.append((node, [_plan_one(node, name, value) for name, value in parms.items()]))
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc} Nothing was set.") from exc
+
+    results = []
+    done: list[str] = []
+    for node, plans in planned:
+        applied: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        for plan in plans:
+            try:
+                _set(plan)
+            except (hou.Error, TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Could not set {plan.name} on {node.path()} ({exc}). Already set: "
+                    f"{', '.join(done) or 'none'}. Undo this call with undo, or fix the value and call again."
+                ) from exc
+            applied.append({"name": plan.name, "value": _evaluated(plan.target)})
+            warnings.extend(plan.warnings)
+            done.append(f"{node.path()}/{plan.name}")
+        entry: dict[str, Any] = {"path": node.path(), "applied": applied}
+        if run_callbacks:
+            entry["callbacks"] = _run_callbacks(plans, warnings)
+        if warnings:
+            entry["warnings"] = warnings
+        results.append(entry)
+    return results
+

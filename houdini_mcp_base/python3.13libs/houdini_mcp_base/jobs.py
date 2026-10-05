@@ -350,7 +350,7 @@ def _kill_tree(pid: int) -> tuple[bool, str]:
         return False, "The process has already ended."
 
 
-@tool(affinity=AFFINITY_ANY)
+@tool(writes=True, affinity=AFFINITY_ANY)
 def cancel_job(job: str) -> dict[str, Any]:
     """Cancel a background job, whichever pack started it: ROP, cache, render (start_render), TOP cook.
 

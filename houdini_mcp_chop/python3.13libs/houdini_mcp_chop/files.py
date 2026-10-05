@@ -294,7 +294,7 @@ def import_channels(
     return report
 
 
-@tool()
+@tool(writes=True)
 def export_parm_channels(
     parms: Sequence[str],
     file_path: str,

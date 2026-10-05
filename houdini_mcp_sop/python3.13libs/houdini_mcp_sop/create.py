@@ -1,15 +1,18 @@
-"""Tools that create geometry from scratch.
+"""Tools that combine SOPs: copy geometry onto points, merge inputs.
 
-입력이 없는 생성 노드라 `_common.build` 를 쓰지 않고 직접 만든다. 만든 뒤
-쿡해서 결과 통계를 돌려주는 것은 같다 — 원뿔이 뒤집혔는지, 점이 몇 개 나왔는지
-모델이 다시 묻지 않아도 되어야 한다.
+둘 다 입력이 둘 이상인 노드라 `_common.build`(입력 하나를 잇는다)를 쓰지 않고 직접
+만들고 잇는다. 만든 뒤 쿡해서 전후 통계를 돌려주는 것은 같다 - 결과가 왜 그 크기인지
+(소스 x 타깃 점 수, 입력별 개수) 모델이 다시 묻지 않아도 되어야 한다.
+
+프리미티브·커브를 만드는 얇은 래퍼(create_primitive, create_curve)는 지웠다. base 의
+create_node + set_parms 로 같은 일을 한다.
 
 노드 이름은 역할이 드러나게 짓는다. box1, geo2 같은 기본 이름을 쓰지 않는다.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal, Sequence
+from typing import Any, Literal
 
 import hou
 
@@ -24,246 +27,8 @@ from ._common import (
     same_network,
     set_comment,
     set_menu,
-    set_parms,
     snapshot,
-    vec3,
 )
-
-# 셰이프 이름 -> (노드 타입, 크기 파라미터 이름들, 분할 파라미터 이름들)
-# 크기 파라미터가 노드마다 다르다. box 는 sizex/sizey/sizez, sphere 는
-# radx/rady/radz, tube 는 rad1/rad2/height 다. 하나로 묶어 두면 모델이
-# 노드마다 다른 이름을 외우지 않아도 된다.
-_SHAPES: dict[str, dict[str, Any]] = {
-    "box": {"type": "box", "size": ("sizex", "sizey", "sizez"), "divs": ("divsx", "divsy", "divsz")},
-    "sphere": {"type": "sphere", "size": ("radx", "rady", "radz"), "divs": ("rows", "cols")},
-    "tube": {"type": "tube", "size": ("rad1", "rad2", "height"), "divs": ("rows", "cols")},
-    "grid": {"type": "grid", "size": ("sizex", "sizey"), "divs": ("rows", "cols")},
-    "torus": {"type": "torus", "size": ("radx", "rady"), "divs": ("rows", "cols")},
-    "circle": {"type": "circle", "size": ("radx", "rady"), "divs": ("divs",)},
-    "platonic": {"type": "platonic", "size": ("radius",), "divs": ()},
-}
-
-# platonic 의 type 메뉴는 숫자 토큰('0'..'6')이라 이름으로 못 건다. 이름을 받아
-# 토큰으로 바꿔 준다.
-_PLATONIC = {
-    "tetrahedron": "0",
-    "cube": "1",
-    "octahedron": "2",
-    "icosahedron": "3",
-    "dodecahedron": "4",
-    "soccerball": "5",
-    "teapot": "6",
-}
-
-_CURVE_TYPES = {"poly": None, "nurbs": "nurbCurve", "bezier": "bezCurve"}
-
-
-def _require_network(parent: str) -> hou.Node:
-    node = hou.node(parent)
-    if node is None:
-        raise ValueError(
-            f"No such network: {parent}. "
-            f"Pass the parent that will hold the SOP, e.g. /obj/castle"
-        )
-    if node.childTypeCategory() != hou.sopNodeTypeCategory():
-        raise ValueError(
-            f"Cannot create SOPs inside {parent} "
-            f"(child category: {node.childTypeCategory().name()}). "
-            f"Pass the path of a Geometry object (a geo node under /obj)."
-        )
-    return node
-
-
-def _finish(node: hou.SopNode, comment: str, display: bool = False) -> dict[str, Any]:
-    """만든 생성 노드를 마무리하고 결과 통계를 붙인다. display=True 면 표시 플래그를 옮긴다."""
-    set_comment(node, comment)
-    try:
-        node.moveToGoodPosition()
-    except hou.Error:
-        pass
-    if display:
-        node.setDisplayFlag(True)
-        node.setRenderFlag(True)
-
-    geo = geometry_of(node)
-    return {
-        "path": node.path(),
-        "name": node.name(),
-        "type": node.type().name(),
-        "comment": node.comment(),
-        "result": snapshot(geo),
-        "warnings": list(node.warnings()),
-    }
-
-
-@tool()
-@undoable("Create primitive")
-@rollback_on_error("parent")
-def create_primitive(
-    parent: str,
-    shape: Literal["box", "sphere", "tube", "grid", "torus", "circle", "platonic"],
-    comment: str,
-    name: str | None = None,
-    size: Sequence[float] | None = None,
-    center: Sequence[float] | None = None,
-    rotate: Sequence[float] | None = None,
-    divisions: Sequence[int] | None = None,
-    prim_type: Literal[
-        "poly", "polysoup", "polymesh", "mesh", "nurbs", "bezier", "prim", "points"
-    ] = "poly",
-    platonic_solid: Literal[
-        "tetrahedron", "cube", "octahedron", "icosahedron", "dodecahedron",
-        "soccerball", "teapot",
-    ] = "cube",
-    display: bool = False,
-) -> dict[str, Any]:
-    """Create a primitive-shape SOP, cook it and return result statistics.
-
-    Size parameter names differ per node type (box sizex, sphere radx, tube
-    rad1/rad2/height); here a single `size` is mapped onto the right ones.
-
-    Nodes that default to Primitive type (sphere, tube, circle) are set to
-    prim_type="poly", since a Primitive sphere is a single point and is barely
-    usable downstream.
-
-    Name nodes for their role (wall_body, tower_shaft), never box1 or geo2.
-
-    Args:
-        parent: Network that will hold the SOP, e.g. /obj/castle
-        shape: box / sphere / tube / grid / torus / circle / platonic
-        comment: Required. What this node is for; saved in the scene, so write it
-            in English. E.g. "Wall body, 20 x 4 x 1.2"
-        name: Node name that shows its role, e.g. wall_body, tower_shaft
-        size: Shape-specific size values. box=(x,y,z), sphere=(rx,ry,rz),
-            tube=(rad_bottom, rad_top, height), grid=(x,y), torus=(major,minor),
-            circle=(rx,ry), platonic=(radius,). Omit for the node default.
-        center: Center position (x,y,z). Omit for the origin.
-        rotate: Rotation (rx,ry,rz) in degrees. Omit for none.
-        divisions: Division counts. box=(x,y,z), others=(rows,cols), circle=(divs,).
-        prim_type: poly / polysoup / polymesh / mesh / nurbs / bezier / prim /
-            points. If the shape does not support the value, the error lists the
-            valid ones.
-        platonic_solid: Only for shape="platonic": tetrahedron / cube /
-            octahedron / icosahedron / dodecahedron / soccerball / teapot.
-        display: If True, move the display/render flags to the new node. Default False
-            leaves the currently displayed node alone.
-    """
-    require_comment(comment)
-    if shape not in _SHAPES:
-        raise ValueError(
-            f"Unknown shape {shape!r}. Valid values: {', '.join(_SHAPES)}"
-        )
-    spec = _SHAPES[shape]
-    # 노드를 만들기 전에 인자를 검사한다. 만든 뒤에 틀리면 반쯤 된 노드가 남는다.
-    if shape == "platonic" and platonic_solid not in _PLATONIC:
-        raise ValueError(
-            f"Unknown platonic_solid {platonic_solid!r}. "
-            f"Valid values: {', '.join(_PLATONIC)}"
-        )
-    if size is not None and len(size) != len(spec["size"]):
-        raise ValueError(
-            f"size for {shape} needs {len(spec['size'])} values "
-            f"({', '.join(spec['size'])}); got {list(size)}"
-        )
-    if divisions is not None:
-        if not spec["divs"]:
-            raise ValueError(f"{shape} does not accept divisions.")
-        if len(divisions) != len(spec["divs"]):
-            raise ValueError(
-                f"divisions for {shape} needs {len(spec['divs'])} values "
-                f"({', '.join(spec['divs'])}); got {list(divisions)}"
-            )
-
-    network = _require_network(parent)
-    node = network.createNode(spec["type"], node_name=name)
-
-    if shape == "platonic":
-        node.parm("type").set(_PLATONIC[platonic_solid])
-    elif node.parm("type") is not None:
-        set_menu(node, "type", prim_type)
-
-    if size is not None:
-        set_parms(node, dict(zip(spec["size"], (float(v) for v in size))))
-    if divisions is not None:
-        set_parms(node, dict(zip(spec["divs"], (int(v) for v in divisions))))
-
-    if center is not None:
-        tx, ty, tz = vec3(center, (0.0, 0.0, 0.0))
-        # platonic 은 t 성분 이름이 t1/t2/t3 다.
-        keys = ("t1", "t2", "t3") if shape == "platonic" else ("tx", "ty", "tz")
-        set_parms(node, dict(zip(keys, (tx, ty, tz))))
-    if rotate is not None:
-        rx, ry, rz = vec3(rotate, (0.0, 0.0, 0.0))
-        set_parms(node, {"rx": rx, "ry": ry, "rz": rz})
-
-    return _finish(node, comment, display=display)
-
-
-@tool()
-@undoable("Create curve")
-@rollback_on_error("parent")
-def create_curve(
-    parent: str,
-    points: Sequence[Sequence[float]],
-    comment: str,
-    name: str | None = None,
-    closed: bool = False,
-    curve_type: Literal["poly", "nurbs", "bezier"] = "poly",
-    display: bool = False,
-) -> dict[str, Any]:
-    """Create a curve from a list of points.
-
-    The Houdini 22 Curve SOP stores coordinates as drawn viewer geometry, not as
-    parameters, so it cannot be filled by script. Instead this places the points
-    with an Add SOP and joins them into one polygon; the coordinates stay as
-    parameters a person can edit later.
-
-    NURBS/Bezier curves are made by adding a Convert SOP after the Add SOP.
-
-    Args:
-        parent: Network that will hold the SOP, e.g. /obj/castle
-        points: List of point coordinates, e.g. [[0,0,0], [1,2,0], [3,0,0]]
-        comment: Required. What this curve is, in English.
-        name: Node name that shows its role, e.g. tower_profile, path_spine
-        closed: Whether to join the last point back to the first.
-        curve_type: poly / nurbs / bezier.
-        display: If True, move the display/render flags to the new node. Default False
-            leaves the currently displayed node alone.
-    """
-    require_comment(comment)
-    if curve_type not in _CURVE_TYPES:
-        raise ValueError(
-            f"Unknown curve_type {curve_type!r}. "
-            f"Valid values: {', '.join(_CURVE_TYPES)}"
-        )
-    if len(points) < 2:
-        raise ValueError(f"At least 2 points are required; got {len(points)}")
-    for index, point in enumerate(points):
-        if len(point) != 3:
-            raise ValueError(
-                f"Point {index} has {len(point)} values. Pass 3 values (x, y, z)."
-            )
-
-    network = _require_network(parent)
-    node = network.createNode("add", node_name=name)
-    node.parm("points").set(len(points))
-    for index, point in enumerate(points):
-        node.parmTuple(f"pt{index}").set(tuple(float(v) for v in point))
-    node.parm("prims").set(1)
-    node.parm("prim0").set(f"0-{len(points) - 1}")
-    node.parm("closed0").set(int(bool(closed)))
-
-    to_type = _CURVE_TYPES[curve_type]
-    if to_type is None:
-        return _finish(node, comment, display=display)
-
-    # Add SOP 은 폴리곤만 만든다. NURBS/Bezier 는 Convert 를 붙인다.
-    node.setName(f"{node.name()}_points", unique_name=True)
-    set_comment(node, f"{comment} (control points)")
-    convert = network.createNode("convert", node_name=name)
-    convert.setFirstInput(node)
-    convert.parm("totype").set(to_type)
-    return _finish(convert, comment, display=display)
 
 
 @tool()
@@ -295,7 +60,8 @@ def copy_to_points(
         pack: If True, pack the copies; saves a lot of memory for large counts.
         pivot: origin / centroid. Which part of the source is placed on each point.
         use_target_orientation: Whether to rotate by the target points' N/up/orient
-            attributes. Create orient with create_attribute(attrib_type="vector4").
+            attributes. Create orient with create_attributes([{"name": "orient",
+            "class": "point", "type": "vector4", "typeinfo": "quaternion"}]).
         display: If True, move the display/render flags to the new node. Default False
             leaves the currently displayed node alone.
     """

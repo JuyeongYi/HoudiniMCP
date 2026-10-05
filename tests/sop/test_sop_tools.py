@@ -5,14 +5,20 @@ hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 쿡한 결과
 
 여기서 못 박는 것:
 
-  - 노드 타입 해석 (bevel -> polybevel::3.0, lathe -> revolve::2.0)
   - 조작 툴이 전후 통계를 돌려주는 것 (제2원칙)
   - numpy 벌크 경로가 실제 값을 낸다는 것 (제3원칙)
-  - UVProject 가 바운딩 박스에 맞춰져 UV 가 0~1 에 들어온다는 것
+  - create_attributes 가 원소마다 class·type·typeinfo(선택)를 받아 detail wrangle 하나에
+    어트리뷰트마다 {} 블록을 쓰고, 행렬·int type info·배열·문자열(따옴표·$·백틱·역슬래시)까지
+    그대로 만든다는 것, 생략한 typeinfo 는 Houdini 기본(표준 이름만 자동, 나머지 none)을 따르고
+    맞지 않는 조합은 고칠 방법과 함께 거절한다는 것
+  - set_attrib_typeinfo 가 VEX 로 만든 어트리뷰트의 뜻을 고쳐 Transform 결과가 바뀌고,
+    아래 노드(닷 포함)를 새 노드로 옮겨 잇고, Undo 한 번으로 되돌아가고, 실패하면
+    노드와 연결을 호출 전으로 되돌린다는 것
   - 실패 메시지가 다음에 무엇을 할지 알려 준다는 것
   - 실패한 호출이 만든 노드를 지우고 디스플레이 플래그를 되돌린다는 것
   - 루프 블록 배선(blockpath)이 실제로 쿡된다는 것
   - mesh_report 가 열린 에지·뒤집힌 면·겹친 점을 잡는다는 것
+  - 노드 하나짜리 래퍼 툴이 돌아오지 않는다는 것(create_node + set_parms 로 한다)
   - base 없이 등록된다는 것(팩 독립)
 
 실행:
@@ -115,15 +121,12 @@ class SopToolsTest(unittest.TestCase):
         # 모듈 하나가 깨지면 register_pack 이 그 모듈만 건너뛰므로, 모듈별로
         # 대표 툴이 하나씩 들어 있는지 본다.
         for expected in (
-            "create_primitive",   # create
-            "bevel",              # polyedit
-            "triangulate",        # topology
-            "create_attribute",   # attribs
-            "create_group",       # groups
-            "uv_project",         # uv
-            "create_loop_block",  # loops
-            "mesh_report",        # check
-            "nearest_point",      # query
+            "merge_sops",           # create
+            "set_attrib_typeinfo",  # attribs
+            "uv_report",            # uv
+            "create_loop_block",    # loops
+            "mesh_report",          # check
+            "nearest_point",        # query
         ):
             self.assertIn(expected, names)
 
@@ -153,6 +156,17 @@ class SopToolsTest(unittest.TestCase):
                       "mirror_geometry", "skin_sections"):
             self.assertNotIn(moved, names)
 
+    def test_single_node_wrappers_are_gone(self) -> None:
+        """노드 하나를 놓고 파라미터를 거는 래퍼는 두지 않는다 - create_node + set_parms 로 된다."""
+        names = set(self.result["registered"])
+        for removed in (
+            "create_primitive", "create_curve", "bevel", "extrude_faces", "bridge_edges",
+            "revolve_profile", "boolean_op", "convert_geometry", "triangulate",
+            "remesh_geometry", "reduce_polygons", "transform_geometry", "delete_geometry",
+            "add_normals", "create_group", "uv_project", "auto_uv",
+        ):
+            self.assertNotIn(removed, names)
+
     def test_every_registered_tool_was_called(self) -> None:
         """등록만 되고 한 번도 불리지 않은 툴이 없어야 한다.
 
@@ -177,10 +191,6 @@ class SopToolsTest(unittest.TestCase):
                     * copied["inputs"]["target"]["points"])
         self.assertEqual(copied["after"]["prims"], expected)
 
-    def test_boolean_reports_open_edges(self) -> None:
-        """닫힌 메시 둘이면 양쪽 열린 에지가 0 이어야 한다."""
-        self.assertEqual(self.result["boolean_open_edges"], {"a": 0, "b": 0})
-
     def test_volume_info_reads_vdb(self) -> None:
         self.assertEqual(self.result["volume"]["count"], 1)
         self.assertTrue(self.result["volume"]["is_sdf"])
@@ -190,69 +200,104 @@ class SopToolsTest(unittest.TestCase):
         self.assertEqual(exported["shape"][1], 3)
         self.assertEqual(exported["dtype"], "float32")
 
-    def test_box_is_eight_points(self) -> None:
-        self.assertEqual(self.result["box"]["points"], 8)
-        self.assertEqual(self.result["box"]["prims"], 6)
+    def test_create_attributes_schema(self) -> None:
+        """원소마다 name·class·type 이 필수이고 typeinfo 는 12개 값 중 선택이다."""
+        schema = self.result["schema"]
+        self.assertEqual(schema["create_required"], ["attributes", "comment", "path"])
+        self.assertEqual(schema["spec_required"], ["class", "name", "type"])
+        self.assertEqual(len(schema["spec_typeinfo_enum"]), 12)
+        self.assertIn("matrix3", schema["spec_type_enum"])
+        self.assertIn("string[]", schema["spec_type_enum"])
 
-    def test_bevel_resolves_to_polybevel_and_adds_geometry(self) -> None:
-        bevel = self.result["bevel"]
-        self.assertTrue(bevel["type"].startswith("polybevel"))
-        self.assertEqual(bevel["before"]["points"], 8)
-        self.assertGreater(bevel["after"]["points"], bevel["before"]["points"])
-        self.assertGreater(bevel["after"]["prims"], bevel["before"]["prims"])
+    def test_create_attributes_sets_class_type_and_typeinfo(self) -> None:
+        created = self.result["created"]
+        expected = {
+            "pscale": ("float", 1, "none"),
+            "orient": ("vector4", 4, "quaternion"),
+            "up": ("vector", 3, "vector"),
+            "N": ("vector", 3, "normal"),          # 생략 - 표준 이름이라 Houdini 가 정한다
+            "anchor": ("vector", 3, "point"),
+            "wind": ("vector", 3, "none"),         # 생략 - 사용자 이름은 none
+            "Cd": ("vector4", 4, "color"),
+            "homogeneous": ("vector4", 4, "hpoint"),
+            "uv": ("vector2", 2, "texturecoord"),
+            "xform": ("matrix", 16, "matrix"),
+            "rot": ("matrix3", 9, "matrix"),
+            "piece": ("int", 1, "integer-blend"),
+            "variant": ("string", 1, "none"),
+            "label": ("string", 1, "none"),
+        }
+        for name, (kind, size, typeinfo) in expected.items():
+            self.assertEqual(created[name], {"type": kind, "size": size, "typeinfo": typeinfo}, name)
+        self.assertEqual(created["ids"]["type"], "int[]")
+        self.assertEqual(created["tags"]["type"], "string[]")
+        self.assertEqual(self.result["created_on_geometry"], {
+            "up": "vector", "N": "normal", "wind": "none", "Cd": "color", "uv": "texturecoord",
+            "xform": "matrix", "rot": "matrix",
+            "piece": "arithmetic_integer",  # HOM 이 읽는 이름. 툴은 VEX 어휘 integer-blend 로 돌려준다
+        })
+        self.assertTrue(any("wind" in note for note in self.result["create_notes"]))
 
-    def test_uv_project_fits_unit_square(self) -> None:
-        uv = self.result["uv"]
-        self.assertEqual(uv["owner"], "vertex")
-        self.assertEqual(uv["outside_unit_square"]["count"], 0)
-        self.assertAlmostEqual(uv["bbox"]["min"][0], 0.0, places=5)
-        self.assertAlmostEqual(uv["bbox"]["max"][0], 1.0, places=5)
+    def test_create_attributes_is_one_detail_wrangle_with_blocks(self) -> None:
+        self.assertEqual(self.result["create_class"], "detail")
+        self.assertEqual(self.result["create_blocks"], 16)  # 어트리뷰트마다 {} 블록 하나
 
-    def test_create_attribute_makes_quaternion_orient(self) -> None:
-        orient = self.result["orient"]
-        self.assertEqual(orient["size"], 4)
-        self.assertEqual(orient["type"], "Float")
-        self.assertEqual(orient["qualifier"], "Quaternion")
+    def test_create_attributes_values(self) -> None:
+        values = self.result["created_values"]
+        self.assertEqual(values["pscale"], 0.25)
+        self.assertEqual(values["homogeneous"], [0.0, 0.0, 0.0, 1.0])  # vector4 기본값
+        self.assertEqual(values["xform"], [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0])
+        self.assertEqual(values["rot"], [1.0, 0, 0, 0, 2.0, 0, 0, 0, 3.0])
+        self.assertTrue(values["variant_ok"])  # 따옴표·$HIP·백틱·역슬래시가 그대로
+        self.assertEqual(values["ids"], [1, 2, 3])
+        self.assertEqual(values["tags"], ["a", "b"])
+        self.assertEqual(values["label"], "castle")
 
-    def test_group_reports_member_count(self) -> None:
-        group = self.result["group"]
-        self.assertEqual(group["type"], "prim")
-        self.assertGreaterEqual(group["count"], 1)
+    def test_create_attributes_overwrites_an_existing_attribute(self) -> None:
+        """이미 있는 같은 타입의 어트리뷰트는 클래스의 모든 요소가 새 값으로 덮인다."""
+        self.assertEqual(self.result["overwrite"], {"first": 1.0, "last": 1.0, "existed": True})
 
-    def test_triangulate_splits_quads(self) -> None:
-        self.assertEqual(self.result["triangulate"], 12)
-
-    def test_curve_is_built_from_points(self) -> None:
-        self.assertEqual(self.result["curve"]["points"], 3)
-        self.assertEqual(self.result["curve"]["prims"], 1)
-
-    def test_revolve_replaces_lathe(self) -> None:
-        self.assertGreater(self.result["revolve"]["prims"], 1)
+    def test_create_attributes_rejects_bad_entries(self) -> None:
+        """맞지 않는 원소는 노드를 만들기 전에 거절하고, 받는 값과 갈 길을 알려 준다."""
+        messages = self.result["create_bad_messages"]
+        self.assertIn("Values that fit vector", messages["quaternion_on_vector"])
+        self.assertIn("needs", messages["normal_on_int"])
+        self.assertIn("already exists", messages["existing_type"])
+        self.assertIn("not a valid attribute name", messages["bad_name"])
+        self.assertIn("given twice", messages["duplicate"])
+        self.assertIn("needs 9 numbers", messages["matrix_size"])
+        self.assertIn("unknown key(s): group", messages["group_key"])  # 값은 클래스 전체에만 채운다
 
     def test_nearest_point_uses_acceleration(self) -> None:
         self.assertEqual(self.result["nearest"]["found"], 3)
         self.assertGreater(self.result["nearest"]["first_distance"], 0.0)
 
-    def test_edge_group_failure_says_what_to_do(self) -> None:
-        message = self.result["edge_group_message"]
-        self.assertIn("p0-1", message)
-        self.assertIn("create_group", message)
-
     def test_failed_call_rolls_back_nodes_and_display(self) -> None:
         """SV-11: 실패한 호출이 반쯤 만든 노드와 디스플레이 플래그를 남기지 않는다."""
         self.assertEqual(self.result["rollback"],
                          {"children_same": True, "display_same": True})
-        self.assertIn("round", self.result["bad_shape_message"])
-        self.assertIn("were removed", self.result["bad_shape_message"])
+        # 노드를 만든 뒤 메뉴 토큰에서 실패 - 쓸 수 있는 값을 알려 주고 노드를 지운다.
+        self.assertIn("centroid", self.result["bad_pivot_message"])
+        self.assertIn("were removed", self.result["bad_pivot_message"])
         # vector4 값 개수는 노드를 만들기 전에 거른다.
-        self.assertIn("needs 4 value", self.result["bad_vector4_message"])
-
-    def test_delete_geometry_takes_singular_group_type(self) -> None:
-        self.assertEqual(self.result["delete"], 5)
+        self.assertIn("needs 4 numbers", self.result["bad_vector4_message"])
 
     def test_uv_report_counts_islands(self) -> None:
         # UVUnwrap 은 육면 투영이라 상자가 면마다 아일랜드가 된다.
-        self.assertEqual(self.result["uv_islands"], 6)
+        uv = self.result["uv"]
+        self.assertEqual(uv["islands"], 6)
+        self.assertEqual(uv["owner"], "vertex")
+        self.assertEqual(uv["count"], 24)
+
+    def test_missing_input_hints_point_to_create_node(self) -> None:
+        """지운 래퍼 대신 create_node 로 만들 노드를 알려 준다."""
+        for key in ("uv_missing_message", "volume_missing_message"):
+            message = self.result[key]
+            self.assertIn("create_node", message)
+            for removed in ("uv_project", "auto_uv", "convert_geometry"):
+                self.assertNotIn(removed, message)
+        self.assertIn("uvunwrap", self.result["uv_missing_message"])
+        self.assertIn("vdbfrompolygons", self.result["volume_missing_message"])
 
     def test_loop_blocks_cook(self) -> None:
         loops = self.result["loops"]
@@ -328,6 +373,97 @@ class SopToolsTest(unittest.TestCase):
         message = self.result["volume_range_message"]
         self.assertIn("out of range", message)
         self.assertIn("prim_number", message)
+
+    # --- set_attrib_typeinfo -------------------------------------------------
+
+    def test_vex_leaves_rest_without_type_info(self) -> None:
+        """실측 고정: VEX 가 만든 rest·임의 벡터에는 타입 정보가 없고, int 는 integer 다."""
+        self.assertEqual(self.result["vex_made_typeinfo"],
+                         {"rest": "none", "aim": "none", "piece": "nonarithmetic_integer"})
+
+    def test_set_attrib_typeinfo_reads_back_before_and_after(self) -> None:
+        typed = self.result["set_typeinfo"]
+        self.assertEqual(typed["attributes"], {
+            "point:aim": ["none", "vector"],
+            "point:rest": ["none", "point"],
+            "point:piece": ["integer", "integer-blend"],
+            "prim:facing": ["none", "normal"],
+        })
+        self.assertEqual(typed["delta"], {"points": 0, "prims": 0, "vertices": 0})
+
+    def test_set_attrib_typeinfo_builds_one_detail_wrangle(self) -> None:
+        typed = self.result["set_typeinfo"]
+        self.assertTrue(typed["path"].endswith("/prim_facing_typeinfo"))
+        self.assertEqual(typed["class"], "detail")
+        self.assertEqual(typed["comment"], "Mark VEX-made attributes so Transform treats them right")
+        code = [line for line in typed["snippet"].splitlines()
+                if line.strip() and not line.lstrip().startswith("//")]
+        self.assertEqual(code, [
+            'setattribtypeinfo(0, "point", "aim", "vector");',
+            'setattribtypeinfo(0, "point", "rest", "point");',
+            'setattribtypeinfo(0, "point", "piece", "integer-blend");',
+            'setattribtypeinfo(0, "prim", "facing", "normal");',
+        ])
+        # display=False 기본값은 표시 플래그를 옮기지 않는다.
+        self.assertFalse(typed["is_display"])
+
+    def test_set_attrib_typeinfo_changes_what_transform_does(self) -> None:
+        """ry=90, tx=10 Transform: 타입 정보 전에는 rest·aim 이 그대로, 뒤에는 rest 가 P 와
+        함께 움직이고(point) aim 은 돌기만 한다(vector)."""
+        before = self.result["transform_before_typeinfo"]
+        after = self.result["transform_after_typeinfo"]
+        self.assertNotEqual(before["rest"], before["P"])
+        self.assertEqual(before["aim"], [1.0, 0.0, 0.0])
+        self.assertEqual(after["rest"], after["P"])
+        self.assertEqual(after["aim"], [0.0, 0.0, -1.0])
+
+    def test_set_attrib_typeinfo_insert_rewires_downstream(self) -> None:
+        typed = self.result["set_typeinfo"]
+        parent = self.result["faced_path"].rsplit("/", 1)[0]
+        self.assertEqual(typed["rewired"],
+                         [[f"{parent}/__dot1", 0], [f"{parent}/spin_and_shift", 0]])
+        self.assertEqual(typed["spin_input"], typed["path"])
+        self.assertEqual(typed["dot_input"], typed["path"])
+        self.assertEqual(typed["after_dot_input"], typed["path"])
+
+    def test_set_attrib_typeinfo_is_one_undo_step(self) -> None:
+        self.assertEqual(self.result["set_typeinfo_undo"],
+                         {"top": "MCP: Set attribute type info", "one_step": True})
+        faced = self.result["faced_path"]
+        self.assertEqual(self.result["set_typeinfo_undone"],
+                         {"node_gone": True, "spin_input": faced, "dot_input": faced})
+
+    def test_set_attrib_typeinfo_schema_lists_all_values(self) -> None:
+        schema = self.result["schema"]
+        self.assertIn("typeinfo", schema["typeinfo_required"])
+        self.assertIn("comment", schema["typeinfo_required"])
+        self.assertEqual(schema["typeinfo_values"], [
+            "none", "point", "hpoint", "vector", "normal", "color", "matrix",
+            "quaternion", "indexpair", "integer", "integer-blend", "texturecoord",
+        ])
+
+    def test_set_attrib_typeinfo_rejects_bad_requests(self) -> None:
+        messages = self.result["typeinfo_bad_messages"]
+        # 3 float 에 quaternion: 무엇이 필요한지와 맞는 값을 함께 준다.
+        self.assertIn("4 floats", messages["quaternion_on_vector"])
+        self.assertIn("Values that fit it: none, point, vector, normal, color, texturecoord",
+                      messages["quaternion_on_vector"])
+        # 두 클래스에 있는 이름은 "class:name" 으로 고르라고 한다.
+        self.assertIn("class:name", messages["ambiguous"])
+        self.assertIn("point, prim", messages["ambiguous"])
+        # 없는 이름은 있는 어트리뷰트를 클래스별로 보여 준다.
+        self.assertIn("point: aim", messages["unknown"])
+        self.assertIn("prim: facing", messages["unknown"])
+        # 문자열에는 none 만 맞는다(VEX 는 조용히 걸어 버리므로 여기서 막는다).
+        self.assertIn("Values that fit it: none.", messages["string"])
+
+    def test_set_attrib_typeinfo_fails_atomically(self) -> None:
+        """노드를 만든 뒤 실패하면 노드를 지우고 아래 노드의 연결을 되돌린다."""
+        self.assertIn("did not take", self.result["typeinfo_atomic_message"])
+        self.assertIn("were removed", self.result["typeinfo_atomic_message"])
+        faced = self.result["faced_path"]
+        self.assertEqual(self.result["typeinfo_atomic"],
+                         {"node_gone": True, "spin_input": faced, "dot_input": faced})
 
 
 if __name__ == "__main__":

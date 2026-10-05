@@ -3,7 +3,8 @@
 로그(`houdini_mcp.jsonl`)만 보면 호출된 툴만 보인다. 여기서는 소스에 등록된 툴
 전체(gen_pack_readmes 의 AST 스캔)와 대조해 **한 번도 호출되지 않은 툴**과,
 **호출을 시도했지만 스키마에 막혀 어댑터에 닿지 못한 툴**(observe.py 의 rejected)
-까지 낸다. 후자는 인자 이름·설명을 고칠 가장 직접적인 근거다.
+까지 낸다. 후자는 인자 이름·설명을 고칠 가장 직접적인 근거다. 모델이 report_issue 로 직접
+알린 문제(event=feedback - 예외 없이 지나간 이상한 결과, 헷갈린 설명, 없는 툴, 우회)도 모은다.
 
 Houdini 없이 돈다. 로그 필드의 뜻은 houdini_mcp/logs.py 의 모듈 docstring 에 있다.
 구조화 필드(event) 가 없는 옛 로그 줄은 msg("call X" / "failed X") 로 읽는다.
@@ -52,6 +53,9 @@ class Event:
     missing: tuple[str, ...] = ()
     reason: str = ""
     error: str = ""
+    kind: str = ""
+    summary: str = ""
+    details: str = ""
 
 
 @dataclass
@@ -143,6 +147,17 @@ def parse_event(doc: dict) -> Event | None:
     category = str(doc.get("category", ""))
     pack = category[len("tools."):] if category.startswith("tools.") else ""
     kind = doc.get("event")
+    if kind == "feedback":
+        # report_issue(houdini_mcp/feedback.py). tool 은 보고 대상 툴이다(없으면 빈 문자열).
+        return Event(
+            event="feedback",
+            tool=str(doc.get("about") or ""),
+            pack="",
+            timestamp=str(doc.get("timestamp", "")),
+            kind=str(doc.get("kind", "")),
+            summary=str(doc.get("summary", "")),
+            details=str(doc.get("details", "")),
+        )
     if kind in ("call", "done", "failed", "rejected"):
         return Event(
             event=kind,
@@ -187,7 +202,14 @@ def _parse_time(text: str) -> datetime:
 def aggregate(events: Iterable[Event], registered: dict[str, str]) -> dict:
     stats: dict[str, ToolStat] = {name: ToolStat(pack) for name, pack in registered.items()}
     days: Counter = Counter()
+    reports: list[dict] = []
     for event in events:
+        if event.event == "feedback":
+            reports.append({
+                "timestamp": event.timestamp, "kind": event.kind, "tool": event.tool or None,
+                "summary": event.summary, "details": event.details,
+            })
+            continue
         stat = stats.get(event.tool)
         if stat is None:
             # 로그에는 있는데 소스에는 없는 이름 - 개명됐거나 지워진 툴이다.
@@ -245,6 +267,12 @@ def aggregate(events: Iterable[Event], registered: dict[str, str]) -> dict:
         "rejected_only": sorted(n for n, s in stats.items() if s.rejected and not s.calls),
         "unregistered": sorted(n for n in stats if n not in registered),
         "days": dict(sorted(days.items())),
+        "feedback": {
+            "count": len(reports),
+            "by_kind": dict(Counter(r["kind"] for r in reports).most_common()),
+            "by_tool": dict(Counter(r["tool"] or "(general)" for r in reports).most_common()),
+            "reports": sorted(reports, key=lambda r: r["timestamp"], reverse=True),
+        },
     }
 
 
@@ -310,6 +338,14 @@ def render(stats: dict, top: int) -> str:
         total = stats["packs"][pack]["tools"]
         out.append(f"  {pack}  {len(names)}/{total}")
         out.append("    " + ", ".join(names))
+
+    feedback = stats["feedback"]
+    if feedback["count"]:
+        out.append("")
+        kinds = ", ".join(f"{k} {v}" for k, v in feedback["by_kind"].items())
+        out.append(f"모델이 보고한 문제 (report_issue) {feedback['count']}건 - {kinds}")
+        for report in feedback["reports"][:top]:
+            out.append(f"  {report['timestamp'][:16]}  {report['kind']:13s} {report['tool'] or '-':24s} {report['summary']}")
 
     if stats["unregistered"]:
         out.append("")

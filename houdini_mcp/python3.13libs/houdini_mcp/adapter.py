@@ -7,15 +7,29 @@ MCP 서버는 개별 툴을 모른다. 둘을 아는 것은 이 모듈뿐이다.
 from __future__ import annotations
 
 import functools
+import json
 import time
 from typing import Any, Callable
 
-from .logs import ENABLED, fields, get_logger, get_tool_logger
+from .envflag import env_flag
+from .logs import ENABLED, LOG_VALUES, fields, get_logger, get_tool_logger
 from .mainthread import run_in_main_thread
 from .registry import AFFINITY_MAIN, ToolRegistry, ToolSpec
 from .schema import attach as attach_arg_docs
 
 _log = get_logger("adapter")
+
+ACTIVITY_ENV = "HOUDINI_MCP_SHOW_ACTIVITY"
+SHOW_ACTIVITY = env_flag(ACTIVITY_ENV)
+"""켜져 있으면 메인 스레드 툴이 끝날 때마다 Houdini 상태바에 무엇을 했는지 띄운다.
+
+사용자가 보고 있는 씬을 모델이 바꾸는 중이라는 것을 알리기 위해서다. 툴이 도는 동안은
+메인 스레드가 붙잡혀 UI 가 다시 그려지지 않으므로, 끝난 뒤의 한 줄만 보인다.
+"""
+
+VALUE_CHARS = 200
+"""HOUDINI_MCP_LOG_VALUES 로 남기는 인자 값 하나의 최대 길이."""
+
 
 def bind(spec: ToolSpec) -> Callable[..., Any]:
     """ToolSpec 을 MCP 가 호출할 함수로 감싼다.
@@ -27,7 +41,8 @@ def bind(spec: ToolSpec) -> Callable[..., Any]:
     """
     fn = spec.fn
     if spec.affinity == AFFINITY_MAIN:
-        fn = functools.wraps(spec.fn)(functools.partial(run_in_main_thread, spec.fn))
+        body = _with_activity(spec) if SHOW_ACTIVITY else spec.fn
+        fn = functools.wraps(spec.fn)(functools.partial(run_in_main_thread, body))
     call = logged(spec, fn)
 
     @functools.wraps(spec.fn)
@@ -40,6 +55,44 @@ def bind(spec: ToolSpec) -> Callable[..., Any]:
     return attach_arg_docs(wrapper, spec)
 
 
+def _with_activity(spec: ToolSpec) -> Callable[..., Any]:
+    """메인 스레드에서 툴을 돌리고 상태바에 결과 한 줄을 띄운다. 상태바 실패는 무시한다."""
+    fn = spec.fn
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            result = fn(*args, **kwargs)
+        except Exception:
+            _status(f"Houdini MCP: {spec.name} failed", warning=True)
+            raise
+        _status(f"Houdini MCP: {spec.name} ({_ms(started)} ms)")
+        return result
+
+    return functools.wraps(fn)(run)
+
+
+def _status(message: str, warning: bool = False) -> None:
+    try:
+        import hou
+
+        if hou.isUIAvailable():
+            severity = hou.severityType.Warning if warning else hou.severityType.Message
+            hou.ui.setStatusMessage(message, severity=severity)
+    except Exception:  # noqa: BLE001 - 알림 실패가 툴 결과를 바꾸면 안 된다
+        pass
+
+
+def _brief(value: Any) -> Any:
+    """로그에 남길 인자 값. 문자열과 JSON 은 앞부분만 남기고 원래 길이를 붙인다."""
+    if isinstance(value, (bool, int, float)) or value is None:
+        return value
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) <= VALUE_CHARS:
+        return text
+    return f"{text[:VALUE_CHARS]}... ({len(text)} chars)"
+
+
 def _logged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
     """call / done / failed 를 그 팩의 로거에 남긴다. scripts/tool_stats.py 가 이 필드를 집계한다.
 
@@ -50,8 +103,11 @@ def _logged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
     name = spec.name
 
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        sent = sorted(kwargs)   # 인자 이름만. 값은 씬 경로·코드 조각이라 로그에 둘 것이 아니다
-        logger.info("call %s", name, extra=fields(event="call", tool=name, args=sent))
+        sent = sorted(kwargs)   # 기본은 인자 이름만. 값은 씬 경로·코드 조각이라 켰을 때만 남긴다
+        extra: dict[str, Any] = {"event": "call", "tool": name, "args": sent}
+        if LOG_VALUES:
+            extra["values"] = {key: _brief(value) for key, value in kwargs.items()}
+        logger.info("call %s", name, extra=fields(**extra))
         started = time.perf_counter()
         try:
             result = fn(*args, **kwargs)

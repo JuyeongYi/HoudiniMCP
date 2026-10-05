@@ -20,6 +20,8 @@
 4. `hou` 를 건드리는 툴은 affinity 를 건드리지 않는다. 기본값 "main" 이면
    서버가 알아서 Houdini 메인 스레드로 넘겨 준다.
 5. 다른 툴 팩을 import 하지 않는다. 필요한 헬퍼는 팩 안에 복사해 둔다.
+6. Houdini UI 를 띄우는 툴은 모달 창을 쓰지 않는다. `hou.ui.displayMessage` 처럼 사용자가 닫을
+   때까지 기다리는 창은 메인 스레드를 막아, 그동안 오는 툴 호출이 전부 시간 초과된다.
 
 실패는 예외를 던지면 된다. 메시지는 모델에게 그대로 가므로 무엇을 고치면 되는지까지
 적는다. 어느 팩에서 났는지와 함께 자동으로 로그에 남는다.
@@ -32,40 +34,56 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from houdini_mcp import tool, undoable
+from houdini_mcp import tool
 
-NoteColor = Literal["yellow", "blue", "green", "red"]
+DialogKind = Literal["info", "warning"]
 
-_COLORS: dict[str, tuple[float, float, float]] = {
-    "yellow": (1.0, 0.969, 0.522),
-    "blue": (0.6, 0.8, 1.0),
-    "green": (0.6, 0.9, 0.6),
-    "red": (1.0, 0.6, 0.6),
-}
+DIALOG_TITLE = "Houdini MCP"
+"""Houdini 에 뜨는 문자열이라 영어로 둔다."""
 
 
 @tool()
-@undoable("Add sticky note")
-def add_sticky_note(parent: str, text: str, color: NoteColor = "yellow") -> dict[str, Any]:
-    """Add a sticky note to a network (example tool of the example pack).
+def hello_houdini(message: str = "Hello, Houdini!", kind: DialogKind = "info") -> dict[str, Any]:
+    """Show a small dialog in Houdini (example tool of the example pack).
 
-    Shows the shape of a scene-changing tool: `@undoable` makes one call one undo step,
-    and a fixed choice set as Literal goes out as an enum in the schema. The note text
-    is stored in the scene, so write it in English.
+    Shows the shape of a tool: the docstring is what the model reads, typed arguments
+    become the input schema, and a fixed choice set written as Literal goes out as an enum.
+    The dialog is non-modal: the call returns at once and the window stays until the user
+    closes it. A modal dialog (hou.ui.displayMessage) would block Houdini's main thread, so
+    every later tool call would time out until someone clicks OK. Needs a GUI session. The
+    text appears in Houdini, so write it in English.
 
     Args:
-        parent: Path of the network to put the note in, e.g. /obj/geo1.
-        text: Note text (English).
-        color: Note color: yellow, blue, green or red.
+        message: Text shown in the dialog, in English.
+        kind: Dialog icon: info or warning.
     """
     import hou
 
-    network = hou.node(parent)
-    if network is None:
-        raise ValueError(f"No node at {parent}. Check the network path (e.g. /obj).")
-    if color not in _COLORS:
-        raise ValueError(f"color must be one of {', '.join(_COLORS)}: {color!r}")
-    note = network.createStickyNote()
-    note.setText(text)
-    note.setColor(hou.Color(_COLORS[color]))
-    return {"parent": network.path(), "note": note.name(), "text": text, "color": color}
+    if not message or not message.strip():
+        raise ValueError('message is empty. Pass the text to show, e.g. "Hello, Houdini!".')
+    if kind not in ("info", "warning"):
+        raise ValueError(f"kind must be info or warning: {kind!r}")
+    if not hou.isUIAvailable():
+        raise ValueError(
+            "hello_houdini needs a GUI Houdini session; this one has no UI (hython or batch). "
+            "Run it against the MCP server started in the Houdini GUI."
+        )
+    try:
+        from PySide6 import QtCore, QtWidgets
+    except ImportError:  # PySide6 이전 Houdini 는 PySide2 를 싣는다
+        from PySide2 import QtCore, QtWidgets
+
+    icons = {
+        "info": QtWidgets.QMessageBox.Icon.Information,
+        "warning": QtWidgets.QMessageBox.Icon.Warning,
+    }
+    # 메인 창을 부모로 둔다 - 파이썬 쪽 참조가 사라져도 Qt 가 창을 쥐고 있고, 닫으면 지워진다.
+    dialog = QtWidgets.QMessageBox(hou.qt.mainWindow())
+    dialog.setWindowTitle(DIALOG_TITLE)
+    dialog.setIcon(icons[kind])
+    dialog.setText(message.strip())
+    dialog.setStandardButtons(QtWidgets.QMessageBox.StandardButton.Ok)
+    dialog.setWindowModality(QtCore.Qt.WindowModality.NonModal)
+    dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.show()
+    return {"shown": True, "title": DIALOG_TITLE, "message": message.strip(), "kind": kind}

@@ -8,7 +8,7 @@
 |---|---|
 | Package JSON | `packages/houdini_mcp_lop.json` |
 | requires | `houdini_mcp` |
-| Tools | 27 |
+| Tools | 25 |
 | Modules (`TOOL_MODULES`) | `stage`, `schema`, `attrs`, `layers`, `composition`, `layout`, `camera`, `lights`, `lightrig`, `check` |
 
 ## Overview
@@ -24,12 +24,12 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`stage_info`](#stage_info) | `stage` | Summarize the stage: prim count, per-type distribution, layer count, up axis, units, time range. |  |
 | [`list_prims`](#list_prims) | `stage` | Walk the prim hierarchy with depth and count limits. |  |
 | [`find_prims`](#find_prims) | `stage` | Find prims with a Houdini prim pattern. |  |
-| [`prim_info`](#prim_info) | `stage` | Show everything about one prim: type, schemas, visibility, bounds, material binding, variants. |  |
+| [`prim_info`](#prim_info) | `stage` | Show everything about one prim: type, schemas, visibility, bounds, material binding, variants, and light settings for a light. |  |
 | [`prim_stats`](#prim_stats) | `stage` | Statistics under a prim: per-type counts, geometry amounts, kinds, payload load state. |  |
 | [`usd_schema_info`](#usd_schema_info) | `schema` | List USD prim types / API schemas, or show the properties (name, type, default) one schema defines. |  |
 | [`list_usd_attributes`](#list_usd_attributes) | `attrs` | List a prim's attributes: name, type, whether authored, whether time-varying. |  |
 | [`get_usd_attribute`](#get_usd_attribute) | `attrs` | Read an attribute value from the composed stage. |  |
-| [`set_usd_attribute`](#set_usd_attribute) | `attrs` | Set an attribute value by inserting a `pythonscript` LOP. | ✓ |
+| [`set_usd_attribute`](#set_usd_attribute) | `attrs` | Set one or several USD attributes on a prim by inserting one `pythonscript` LOP. | ✓ |
 | [`layer_stack`](#layer_stack) | `layers` | List the stage's root layer stack: which layers are stacked, in what order. |  |
 | [`layer_contents`](#layer_contents) | `layers` | Show a layer's own contents as USDA text. |  |
 | [`prim_origin`](#prim_origin) | `layers` | Trace which layer and composition arc a prim's (or attribute's) value comes from. |  |
@@ -42,9 +42,7 @@ Tools marked ✓ in the Undo column change the scene; one call is one undo step 
 | [`import_sop`](#import_sop) | `layout` | Import the geometry of a live **SOP node** into the stage by inserting a `sopimport` LOP. | ✓ |
 | [`create_camera`](#create_camera) | `camera` | Create a USD camera (camera LOP). With frame_prims, place it so those prims fill the view. | ✓ |
 | [`list_lights`](#list_lights) | `lights` | List all lights on the stage: type, intensity, color, position. |  |
-| [`light_info`](#light_info) | `lights` | Show everything about one light: intensity, color, shape, shaping, shadow, linking, transform. |  |
 | [`create_light`](#create_light) | `lights` | Create a UsdLux light (light / domelight LOP). | ✓ |
-| [`set_light`](#set_light) | `lights` | Change properties of an existing light prim by inserting a `pythonscript` LOP. | ✓ |
 | [`set_light_link`](#set_light_link) | `lights` | Set which geometry a light illuminates (or casts shadows from): light linking. | ✓ |
 | [`create_light_rig`](#create_light_rig) | `lightrig` | Create a basic verification rig: 3-point lights (key/fill/rim) plus an environment dome, relative to a target and camera. | ✓ |
 | [`validate_stage`](#validate_stage) | `check` | Scan the stage for common problems: unresolved asset paths, empty prims, missing bindings, no lights. |  |
@@ -106,7 +104,7 @@ Find prims with a Houdini prim pattern.
 prim_info(lop: str = DEFAULT_LOP, primpath: str = '/', include_attributes: bool = True, frame: float | None = None)
 ```
 
-Show everything about one prim: type, schemas, visibility, bounds, material binding, variants.
+Show everything about one prim: type, schemas, visibility, bounds, material binding, variants, and light settings for a light.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
@@ -188,21 +186,22 @@ Read an attribute value from the composed stage.
 #### set_usd_attribute
 
 ```python
-set_usd_attribute(lop: str, primpath: str, name: str, value: UsdValue, comment: str, type_name: str | None = None, frame: float | None = None, node_name: str | None = None)
+set_usd_attribute(lop: str, primpath: str, comment: str, name: str | None = None, value: UsdValue = None, values: dict[str, UsdValue] | None = None, type_name: str | None = None, frame: float | None = None, node_name: str | None = None)
 ```
 
-Set an attribute value by inserting a `pythonscript` LOP.
+Set one or several USD attributes on a prim by inserting one `pythonscript` LOP.
 
 | Argument | Type | Default | Description |
 |---|---|---|---|
 | `lop` | `str` | required | LOP node path that feeds the edit. A network path uses its display node. |
-| `primpath` | `str` | required | Prim to author the value on. |
-| `name` | `str` | required | Attribute name, e.g. radius, inputs:intensity, visibility. |
-| `value` | `UsdValue` | required | Value to set. Vectors and arrays are lists, e.g. 2.5, [1,0,0], [[0,0,0],[1,1,1]]. |
+| `primpath` | `str` | required | Prim to author the values on. |
 | `comment` | `str` | required | Why this edit is needed. Stored as the node comment (English). |
-| `type_name` | `str \| None` | `None` | USD type for a new attribute, e.g. double, float3, token, float3[], asset, color3f. Ignored if the attribute already exists. |
-| `frame` | `float \| None` | `None` | Author the value as a time sample at this time. Omit for the default value. |
-| `node_name` | `str \| None` | `None` | Name of the created node. Omit to derive it from the attribute name. |
+| `name` | `str \| None` | `None` | One attribute name, e.g. radius, inputs:intensity, visibility. Use with value; leave out when using values. |
+| `value` | `UsdValue` | `None` | Value for name. Vectors and arrays are lists, e.g. 2.5, [1,0,0], [[0,0,0],[1,1,1]]. |
+| `values` | `dict[str, UsdValue] \| None` | `None` | Several attributes in one node as {name: value}, e.g. {"inputs:intensity": 5.0, "inputs:exposure": 1.0}. Use instead of name and value. |
+| `type_name` | `str \| None` | `None` | USD type for a new attribute no schema defines, e.g. double, float3, token, float3[], asset, color3f. Only with name + value; ignored when the prim or a schema already defines the attribute. |
+| `frame` | `float \| None` | `None` | Author the values as time samples at this time. Omit for default values. |
+| `node_name` | `str \| None` | `None` | Name of the created node. Omit to derive it from the attribute name (one attribute) or the prim name (several). |
 
 ### `layers`
 
@@ -405,7 +404,7 @@ Create a USD camera (camera LOP). With frame_prims, place it so those prims fill
 
 ### `lights`
 
-UsdLux lights: list, inspect, create, edit and link.
+UsdLux lights: list, create and link.
 
 #### list_lights
 
@@ -419,19 +418,6 @@ List all lights on the stage: type, intensity, color, position.
 |---|---|---|---|
 | `lop` | `str` | `DEFAULT_LOP` | LOP node or LOP network path. |
 | `limit` | `int` | `200` | Maximum number of lights returned. |
-
-#### light_info
-
-```python
-light_info(lop: str = DEFAULT_LOP, primpath: str = '')
-```
-
-Show everything about one light: intensity, color, shape, shaping, shadow, linking, transform.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `lop` | `str` | `DEFAULT_LOP` | LOP node or LOP network path. |
-| `primpath` | `str` | `''` | Light prim path. Find it with list_lights. |
 
 #### create_light
 
@@ -447,29 +433,13 @@ Create a UsdLux light (light / domelight LOP).
 | `light_type` | `LightType` | required | One of distant, sphere, point, disk, rect, cylinder, dome. |
 | `primpath` | `str` | required | Light prim path to create, e.g. /lights/key_light. |
 | `comment` | `str` | required | What this light does. Stored as the node comment (English). |
-| `intensity` | `float \| None` | `None` | Intensity. |
-| `exposure` | `float \| None` | `None` | Exposure in stops; intensity is multiplied by 2^exposure. |
-| `color` | `list[float] \| None` | `None` | RGB, e.g. [1.0, 0.95, 0.9]. |
+| `intensity` | `float \| None` | `None` | Intensity (inputs:intensity). |
+| `exposure` | `float \| None` | `None` | Exposure in stops (inputs:exposure); intensity is multiplied by 2^exposure. |
+| `color` | `list[float] \| None` | `None` | RGB (inputs:color), e.g. [1.0, 0.95, 0.9]. |
 | `translate` | `list[float] \| None` | `None` | Position [x, y, z]. |
 | `rotate` | `list[float] \| None` | `None` | Rotation [rx, ry, rz] in degrees. Lights shine along local -Z. |
-| `texture` | `str \| None` | `None` | Texture (HDRI) file for dome/rect lights. |
-| `properties` | `dict[str, Any] \| None` | `None` | Other properties, same vocabulary as set_light: aliases (cone_angle, shadow_enable, radius ...) or USD names (inputs:shaping:cone:angle), e.g. {"radius": 0.2, "shadow_color": [0.1, 0.1, 0.2]}. |
-| `node_name` | `str \| None` | `None` | Name of the created node. Omit to derive it from the prim name. |
-
-#### set_light
-
-```python
-set_light(lop: str, primpath: str, comment: str, properties: dict[str, Any] | None = None, node_name: str | None = None)
-```
-
-Change properties of an existing light prim by inserting a `pythonscript` LOP.
-
-| Argument | Type | Default | Description |
-|---|---|---|---|
-| `lop` | `str` | required | Input LOP node path. |
-| `primpath` | `str` | required | Light prim to edit. |
-| `comment` | `str` | required | Why it is changed. Stored as the node comment (English). |
-| `properties` | `dict[str, Any] \| None` | `None` | Property names and values, e.g. {"intensity": 5.0, "color": [1, 0.9, 0.8], "cone_angle": 30, "inputs:karma:light:spread": 0.5}. |
+| `texture` | `str \| None` | `None` | Texture (HDRI) file for dome/rect lights (inputs:texture:file). |
+| `properties` | `dict[str, Any] \| None` | `None` | Other light attributes by USD name, e.g. {"inputs:radius": 0.2, "inputs:shadow:color": [0.1, 0.1, 0.2], "inputs:normalize": True}. The names are the ones prim_info returns under `light`; usd_schema_info(name="SphereLight") lists them per light type. |
 | `node_name` | `str \| None` | `None` | Name of the created node. Omit to derive it from the prim name. |
 
 #### set_light_link

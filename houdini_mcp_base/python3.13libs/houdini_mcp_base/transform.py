@@ -147,8 +147,8 @@ def set_transform(
 ) -> dict[str, Any]:
     """Set an OBJ node's transform (t/r/s parameters). Only the values you pass change.
 
-    Object level only. To move geometry points use `transform_geometry` (sop package); for a
-    USD prim's xformOp use `set_prim_transform` (lop package).
+    Object level only. To move geometry points add a Transform SOP (create_node with
+    node_type="xform"); for a USD prim's xformOp use `set_prim_transform` (lop package).
 
     With space `parm` (default) the t/r/s parameters are set as given. If a parent is
     involved, the resulting position has the parent transform multiplied in.

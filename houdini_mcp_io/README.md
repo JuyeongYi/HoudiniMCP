@@ -54,7 +54,7 @@ Write SOP geometry to a native format through a Geometry ROP and re-read it to v
 | `overwrite` | `bool` | `False` | True to overwrite existing files; otherwise the call is rejected if any exists. |
 | `frame_range` | `Sequence[float] \| None` | `None` | [start, end] or [start, end, step]. Default: the current frame only. The ROP's f1/f2 expressions ($FSTART/$FEND) are cleared and this value is set. |
 | `verify` | `bool` | `True` | False skips the re-read; use only for very large caches. |
-| `background` | `bool` | `False` | True cooks the same ROP in a separate hython process and returns immediately. Use it for long sequences (hundreds of frames), which would hit the 120 s main-thread limit. The scene must have been saved once (to fix $HIP). A copy of the current session, including unsaved changes, is made in the job directory and that copy is cooked; the user's .hip is neither saved nor overwritten. Completion is not awaited and nothing is verified; check with job_status and probe_file. |
+| `background` | `bool` | `False` | True cooks the same ROP in a separate hython process and returns immediately. Use it for long sequences (hundreds of frames), which would hit the main-thread time limit (120 s by default). The scene must have been saved once (to fix $HIP). A copy of the current session, including unsaved changes, is made in the job directory and that copy is cooked; the user's .hip is neither saved nor overwritten. Completion is not awaited and nothing is verified; check with job_status and probe_file. |
 
 #### export_formats
 

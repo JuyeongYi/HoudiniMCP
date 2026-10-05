@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -61,8 +62,9 @@ PROGRESS_REGEX = r"ALF_PROGRESS (\d+)%"
 
 
 def job_dir() -> Path:
-    """공통 잡 파일 디렉토리. 모든 팩이 같은 자리를 쓴다."""
-    return Path(tempfile.gettempdir()) / JOB_DIR_NAME
+    """공통 잡 파일 디렉토리. 모든 팩이 같은 자리를 쓴다(HOUDINI_MCP_JOB_DIR, 없으면 임시 폴더)."""
+    raw = os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
+    return Path(raw) if raw else Path(tempfile.gettempdir()) / JOB_DIR_NAME
 
 
 # --------------------------------------------------------------------------
@@ -102,7 +104,7 @@ def guard_foreground(window: tuple[float, float, float] | None, background: bool
     count = frame_count(window)
     if not background and count > MAX_FOREGROUND_FRAMES:
         raise ValueError(
-            f"Running {count} frames in the foreground may hit the 120 s main-thread limit "
+            f"Running {count} frames in the foreground may hit the main-thread time limit (120 s by default) "
             f"(limit {MAX_FOREGROUND_FRAMES}). Call {tool}(..., background=True) instead, or "
             f"test 1-2 frames first and split the range."
         )
