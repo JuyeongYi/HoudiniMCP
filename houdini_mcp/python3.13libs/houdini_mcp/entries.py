@@ -1,15 +1,15 @@
 """Core tools: list the package entries and load or unload packages.
 
-코어가 직접 갖는 툴 - 패키지 엔트리 조회와 올리기·내리기.
+Tools the core owns directly - listing package entries and loading/unloading packs.
 
-코어는 원래 툴을 갖지 않는다(CLAUDE.md). 이 모듈과 feedback(report_issue)이 예외다. 어떤 팩이 있고 무엇을 올릴지는
-팩이 아니라 서버가 아는 일이고, 팩이 하나도 안 올라가 있어도 모델이 부를 수 있어야 하기
-때문이다. 그래서 houdini_mcp 를 import 하면 늘 등록된다(__init__.py).
+The core normally owns no tools (CLAUDE.md). This module and feedback (report_issue) are the exceptions. Knowing which packs
+exist and what to load is the server's business, not a pack's, and the model must be able to call these even when no
+pack is loaded. That is why they are always registered when houdini_mcp is imported (__init__.py).
 
-MCP SDK 를 import 하지 않는다. 툴 목록이 바뀌었다는 클라이언트 알림은 서버 쪽
-(server.ListChangedNotifier)이 레지스트리 변경을 보고 보낸다.
+The MCP SDK is not imported. The client notification that the tool list changed is sent by the server side
+(server.ListChangedNotifier), which watches the registry for changes.
 
-툴 설명과 에러 메시지는 모델에게 가므로 영어로 쓴다.
+Tool descriptions and error messages go to the model, so they are written in English.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
             "tool_count": len(entry["tools"]),
         }
         if entry["disabled"]:
-            # 올릴 수 없는 팩은 툴 목록을 싣지 않는다 - 헛되이 올리려 하지 않게.
+            # A pack that cannot be loaded does not list its tools - so the model does not try to load it in vain.
             item["disabled"] = entry["disabled"]
         else:
             item["tools"] = [{"name": n, "summary": summaries.get(n, "")} for n in entry["tools"]]
@@ -76,6 +76,11 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
     if policy.read_only():
         result["read_only"] = (
             "This session is read-only: tools that change the scene or write files are not available."
+        )
+    if not policy.code_allowed():
+        result["code_off"] = (
+            "Running code is switched off: tools that run code are not available and values that "
+            "would run code are refused."
         )
     return result
 

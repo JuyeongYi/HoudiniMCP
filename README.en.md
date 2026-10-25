@@ -87,6 +87,12 @@ Or in a project's `.mcp.json`:
 When running two Houdini instances, give the second one a different port (`HOUDINI_MCP_PORT`, or
 `scripts/run-houdini.ps1 -Port 22927`). On the same port only the first instance opens a server.
 
+The server **only accepts requests from this computer**. It listens on `127.0.0.1` only (there is no
+setting to change that) and refuses requests from other addresses and with a foreign Host or Origin
+(requests sent through a browser). There is no token - other user accounts on the same PC are not kept
+out, so do not run it on a shared PC. To use it from another PC, connect through an SSH tunnel
+(`ssh -L 22926:127.0.0.1:22926 <the PC running Houdini>`).
+
 ## Environment variables
 
 Set values in the Houdini package JSON (`env` in `packages/houdini_mcp.json`). Variables that have a default
@@ -109,14 +115,14 @@ warns about it when it starts.
 | `HOUDINI_MCP` | yes (set by the package JSON) | directory path | `$HOUDINI_PACKAGE_PATH/../houdini_mcp` | Server package location, used by `hpath` - leave it as is |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | yes (set by the package JSON) | `1` | `1` | Keeps `cryptography` in Houdini's Python from failing on the OpenSSL legacy provider - leave it as is |
 | `AUTO_ENABLE_HOUDINI_MCP` | no | `0`, `1` | `1` | Start the server when Houdini starts. When off, start it from the "Houdini MCP" shelf |
-| `HOUDINI_MCP_HOST` | no | IP address or host name | `127.0.0.1` | Address the server listens on. There is no authentication yet, so do not open it up (`0.0.0.0`) |
 | `HOUDINI_MCP_PORT` | no (shell recommended) | integer 1-65535 | `22926` | Server port; give each Houdini instance its own. A non-integer falls back to the default |
 | `HOUDINI_MCP_PATH` | no | URL path starting with `/` | `/mcp` | MCP endpoint path |
 | `HOUDINI_MCP_MAX_PACKAGES` | no (shell recommended) | integer >= 0 | `3` | Packages that can be loaded at once (base excluded). `0` means base only |
 | `HOUDINI_MCP_PRELOAD` | no (shell recommended) | comma-separated globs, matched case-sensitively against the full name and the key | unset | Packages loaded at start, in name order within the limit. E.g. `sop,dop*` |
 | `HOUDINI_MCP_DISABLE_PACKAGES` | no | same as `HOUDINI_MCP_PRELOAD` | unset | Packages that cannot be loaded. Wins over preload; base is never disabled |
 | `HOUDINI_MCP_DISABLE_TOOLS` | no | comma-separated globs of tool names | unset | Tools not exposed, e.g. `run_python,*_hda*`. Core tools are never disabled |
-| `HOUDINI_MCP_READ_ONLY` | no | `0`, `1` | `0` | Hides tools that change the scene or write files, processes or session state |
+| `HOUDINI_MCP_READ_ONLY` | no | `0`, `1` | `0` | Hides tools that change the scene, write files, processes or session state, or run code |
+| `HOUDINI_MCP_ALLOW_CODE` | no | `0`, `1` | `1` | Turning it off closes every way to run code: `run_python` and the HDA script section tool are not loaded, and script or command-line parameters (Python SOP `python`, ROP pre/post scripts, Unix SOP `cmd` ...), values with backticks, Python expressions, HScript runners such as `system()` / `run()` and HDA parameter callbacks are refused |
 | `HOUDINI_MCP_MAIN_THREAD_TIMEOUT` | no | number > 0 (seconds) | `120` | How long a tool waits for Houdini's main thread. Keep it below the client's tool timeout |
 | `HOUDINI_MCP_EXTRA_INSTRUCTIONS` | no | path of a UTF-8 text file | unset | Appended to the server instructions (studio rules, cache paths ...). Up to 8000 characters |
 | `HOUDINI_MCP_JOB_DIR` | no | directory path | temp dir/`houdini_mcp_jobs` | Where background job files go |

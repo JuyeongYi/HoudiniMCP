@@ -1,15 +1,15 @@
 """Create, update, list and diagnose wrangle nodes (VEX is compile-checked before it enters the scene).
 
-create_wrangle 과 update_wrangle 은 **코드를 씬에 넣기 전에 먼저 컴파일한다.**
-컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다. 모델이 깨진 VEX 를
-씬에 남기지 않게 하기 위해서다.
+create_wrangle and update_wrangle **compile the code before putting it into the scene.**
+If the compile fails, they neither create the node nor overwrite the existing code. This is so the
+model does not leave broken VEX in the scene.
 
-SOP 지오메트리 wrangle 은 한 번 더 거른다: 어트리뷰트는 자유롭게 만들어도 되지만, 이름이
-위치·방향·법선·회전·변환을 뜻하는 새 float 벡터·행렬에 type info 가 없으면 노드를 지우거나
-(create) 이전 코드로 되돌린다(update). 만드는 쪽이 type info 도 정한다 - 그 코드에
-setattribtypeinfo 줄을 넣는다. 자세한 것은 `typeinfo`.
+SOP geometry wrangles are filtered once more: attributes may be created freely, but if a new float
+vector/matrix whose name means position, direction, normal, rotation or transform has no type info, the node
+is deleted (create) or the previous code is restored (update). Whoever creates it also decides the type info -
+put a setattribtypeinfo line in that code. See `typeinfo` for details.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any, Iterator
 
 import hou
 
-from houdini_mcp import tool, undoable
+from houdini_mcp import codeguard, tool, undoable
 
 from . import channels
 from . import snippet
@@ -34,18 +34,18 @@ from .validate import (
 )
 
 SNIPPET_PARMS = ("snippet", "vexsnippet")
-"""VEX 스니펫이 들어가는 문자열 파라미터 이름. 노드 타입마다 다르다(실측)."""
+"""Names of the string parameter that holds the VEX snippet. Differs by node type (measured)."""
 
 VOP_CODE_TYPES = frozenset({"snippet", "inline"})
-"""VOP 카테고리에서 `code` 파라미터에 VEX 를 담는 타입."""
+"""Types in the VOP category that hold VEX in the `code` parameter."""
 
 RUN_OVER_INDEX = {"detail": 0, "prim": 1, "primitive": 1, "point": 2, "vertex": 3}
-"""attribwrangle 의 class 파라미터 메뉴 순서."""
+"""Menu order of the class parameter of attribwrangle."""
 
 MAX_NODES = 500
 MAX_PREVIEW = 240
 MAX_INPUTS = 4
-"""SOP 계열 wrangle 이 받는 입력 상한(실측: attribwrangle.maxNumInputs() == 4)."""
+"""Upper limit on the inputs a SOP-family wrangle accepts (measured: attribwrangle.maxNumInputs() == 4)."""
 
 def _require(path: str) -> hou.Node:
     node = hou.node(path)
@@ -70,7 +70,7 @@ def _walk(root: hou.Node, depth: int) -> Iterator[hou.Node]:
 
 
 def snippet_parm(node: hou.Node) -> hou.Parm | None:
-    """노드에서 VEX 스니펫 파라미터를 찾는다. wrangle 이 아니면 None."""
+    """Find the VEX snippet parameter on the node. None if it is not a wrangle."""
     names: list[str] = list(SNIPPET_PARMS)
     category = node.type().category().name()
     if category == "Vop" and node.type().name() in VOP_CODE_TYPES:
@@ -96,7 +96,7 @@ def _require_snippet_parm(node: hou.Node) -> hou.Parm:
 
 
 def _run_over_of(node: hou.Node, fallback: str = "point") -> str:
-    """노드의 class 파라미터에서 도는 요소를 읽는다. 없으면 fallback."""
+    """Read the element it runs over from the node's class parameter. fallback if absent."""
     parm = node.parm("class")
     if parm is None:
         return fallback
@@ -107,13 +107,13 @@ def _run_over_of(node: hou.Node, fallback: str = "point") -> str:
     return fallback
 
 
-# ---- 입력 어트리뷰트 ----------------------------------------------------
+# ---- input attributes ---------------------------------------------------
 
 
 def _connected_input_attribs(node: hou.Node) -> dict[int, dict[str, dict[str, str]]]:
-    """연결된 입력마다 geometry_attribs. 비지 않은 것만 담는다.
+    """geometry_attribs for each connected input. Only the non-empty ones are included.
 
-    인덱스가 그대로 `@opinput{N}_attr` 의 N 이다(0 번은 `@attr` 로 그냥 쓴다).
+    The index is directly the N of `@opinput{N}_attr` (input 0 is used plainly as `@attr`).
     """
     result: dict[int, dict[str, dict[str, str]]] = {}
     for index, upstream in enumerate(node.inputs()):
@@ -125,7 +125,7 @@ def _connected_input_attribs(node: hou.Node) -> dict[int, dict[str, dict[str, st
     return result
 
 
-# ---- 쿡 ------------------------------------------------------------------
+# ---- cook ----------------------------------------------------------------
 
 
 def _cook_report(
@@ -135,15 +135,15 @@ def _cook_report(
     write_names: tuple[str, ...] = (),
     force: bool = True,
 ) -> dict[str, Any]:
-    """쿡해 보고 결과를 요약한다. 만들어 놓고 되는지 모르는 일이 없게.
+    """Cook and summarize the result. So there is never a case of creating something without knowing whether it works.
 
-    pointCount()/primCount() 를 쓴다 - len(geo.points()) 는 점 배열 전체를
-    파이썬 리스트로 끌어올린 뒤 길이를 재므로 큰 지오에서 느리다(실측 차이는
-    지오 크기에 비례한다).
+    Uses pointCount()/primCount() - len(geo.points()) pulls the whole point array up into a
+    Python list and then measures the length, so it is slow on large geometry (the measured
+    difference is proportional to geometry size).
 
-    force=False 는 타입 정보 검사(typeinfo.enforce)가 방금 쿡한 뒤에 쓴다. 그 뒤로
-    코드나 값이 바뀌었으면 노드가 더러워져 다시 쿡하고, 아니면 같은 쿡을 두 번 하지
-    않는다(실측: cook(force=False) 는 needsToCook() 일 때만 쿡한다).
+    force=False is used right after the type info check (typeinfo.enforce) has just cooked. If the
+    code or values changed since, the node is dirty and cooks again; otherwise the same cook is not
+    done twice (measured: cook(force=False) cooks only when needsToCook()).
     """
     report: dict[str, Any] = {}
     try:
@@ -196,14 +196,14 @@ def _reject_on_error(result: dict[str, Any], what: str) -> None:
 
 
 def _recook(node: hou.Node) -> None:
-    """되돌린 코드로 다시 쿡한다. 되돌린 상태에 에러가 있어도 그건 원래 있던 것이다."""
+    """Cook again with the restored code. Even if the restored state has errors, they were there originally."""
     try:
         node.cook(force=True)
     except hou.OperationFailed:
         pass
 
 
-# ---- 툴 ---------------------------------------------------------------
+# ---- tools ---------------------------------------------------------------
 
 
 @tool()
@@ -290,6 +290,8 @@ def create_wrangle(
         display: True moves the display and render flags to this node (SOP
             only). Default False leaves the currently displayed node alone.
     """
+    # The snippet goes through Houdini string expansion when cooked - HScript inside backticks runs (codeguard).
+    codeguard.check_text("The wrangle code", code)
     if not comment or not comment.strip():
         raise ValueError(
             "comment is empty. Describe what this wrangle does."
@@ -305,8 +307,8 @@ def create_wrangle(
         )
 
     parent_node = _require(parent)
-    # 입력 경로는 노드를 만들기 전에 모두 푼다 - 잘못된 경로 때문에 반쪽 만든
-    # 노드가 씬에 남지 않게.
+    # Resolve all input paths before creating the node - so a half-made node does not
+    # remain in the scene because of a wrong path.
     input_nodes = [_require(ref) for ref in (input_paths or [])]
     result = check(code, context=DEFAULT_CONTEXT, attrib_types=attrib_types)
     _reject_on_error(result, "no node was created")
@@ -329,8 +331,8 @@ def create_wrangle(
             f"deformationwrangle, popwrangle, geometrywrangle, channelwrangle."
         )
 
-    # 여기서부터 실패하면 노드를 지운다. @undoable 은 Undo 그룹을 닫을 뿐
-    # 되돌리지 않으므로, 코멘트 없는 반쪽 노드가 씬에 남는다.
+    # From here on, if anything fails the node is deleted. @undoable only closes the Undo group
+    # and does not undo, so a half-made node with no comment would remain in the scene.
     try:
         parm.set(code)
         class_parm = node.parm("class")
@@ -362,9 +364,9 @@ def create_wrangle(
 
     node.moveToGoodPosition()
 
-    # 채널 파라미터와 타입 정보 검사. 타입 정보 검사는 채널 파라미터까지 붙인 뒤에 한다(실제와
-    # 같은 쿡). 어느 쪽이든 실패하면 노드를 통째로 지운다 - 반쯤 만든 노드가 남으면 모델이 다시
-    # 부를 때 이름 뒤에 숫자가 붙은 복제본이 쌓인다. 디스플레이 플래그는 그래서 그 뒤에 옮긴다.
+    # Channel parameters and the type info check. The type info check runs after the channel parameters are attached (the
+    # same cook as the real one). If either fails, the whole node is deleted - if a half-made node remained, calling
+    # again would pile up copies with a number after the name. The display flag is moved after that for this reason.
     verdict = None
     try:
         channel_report = channels.channel_report(
@@ -422,9 +424,11 @@ def update_wrangle(
         channel_values: Values to set on channel parameters, e.g. {"scale": 0.5}.
             Wrongly typed values go to invalid_values without raising.
     """
+    # The snippet goes through Houdini string expansion when cooked - HScript inside backticks runs (codeguard).
+    codeguard.check_text("The wrangle code", code)
     node = _require(path)
     parm = _require_snippet_parm(node)
-    # 코드를 바꾸기 전에 검사한다 - 바꾼 뒤 실패하면 씬만 바뀐 채 에러가 난다.
+    # Check before changing the code - if it fails after changing, only the scene changes and an error is raised.
     if comment is not None and not comment.strip():
         raise ValueError(
             "comment is empty. Omit comment to keep the current one, or describe "
@@ -436,8 +440,8 @@ def update_wrangle(
 
     parm.set(code)
     verdict = None
-    # 타입 정보 검사는 채널 파라미터를 건드리기 전에 한다 - 거절하면 코드만 되돌리면 된다. 채널
-    # 파라미터 단계가 실패해도 코드를 되돌린다(만들어진 스페어 파라미터는 해가 없어 남긴다).
+    # The type info check runs before touching the channel parameters - on rejection only the code needs restoring. The code is
+    # also restored if the channel parameter step fails (the spare parameters already created are harmless, so they are kept).
     try:
         if typeinfo.applies_to(node):
             verdict = typeinfo.enforce(node, code, what="so the code was not changed", retry="update_wrangle")
@@ -471,7 +475,7 @@ def _report(
     run_over: str,
     force_cook: bool = True,
 ) -> dict[str, Any]:
-    """만들거나 고친 뒤의 상태를 한 덩어리로. 모델이 다음을 정할 수 있게."""
+    """The state after creating or fixing, as one chunk. So the model can decide what comes next."""
     report: dict[str, Any] = {
         "path": node.path(),
         "name": node.name(),
@@ -545,8 +549,8 @@ def list_wrangles(root: str = "/obj", depth: int = 3, contains: str | None = Non
     scanned = 0
     for node in _walk(scope, depth):
         scanned += 1
-        # wrangle 은 안에 attribvop 같은 내부 노드를 품고 있다. 잠긴 HDA 안쪽은
-        # 사용자가 고칠 수 있는 것이 아니므로 목록에서 뺀다.
+        # A wrangle contains internal nodes such as attribvop inside. The inside of a locked HDA
+        # is not something the user can fix, so it is left out of the list.
         if getattr(node, "isInsideLockedHDA", lambda: False)():
             continue
         parm = snippet_parm(node)
@@ -650,7 +654,7 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
         write_names = tuple(sorted({b.name for b in bindings if b.write}))
         report["cook"] = _cook_report(node, run_over=run_over, write_names=write_names)
         if typeinfo.applies_to(node):
-            # 방금 쿡한 결과에서 메타데이터만 읽는다 - 값은 끌어오지 않으므로 싸다.
+            # Read only the metadata from the result of the cook just done - values are not pulled up, so it is cheap.
             report.update(typeinfo.diagnose_fields(node, typeinfo.raw_code(parm)))
 
     report["summary"] = _diagnosis(report)
@@ -658,7 +662,7 @@ def diagnose_wrangle(path: str, cook: bool = True) -> dict[str, Any]:
 
 
 def _diagnosis(report: dict[str, Any]) -> str:
-    """무엇부터 고쳐야 하는지 한 줄로."""
+    """One line on what to fix first."""
     compile_result = report["compile"]
     if not compile_result["ok"]:
         return compile_result["summary"]

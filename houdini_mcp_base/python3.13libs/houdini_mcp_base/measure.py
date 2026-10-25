@@ -1,16 +1,19 @@
 """Measure anything about a node's geometry with a VEX snippet, without changing the scene.
 
-전용 툴이 없는 측정을 모델이 run_python 의 파이썬 루프로 하던 일(조각별 낙하 판정, 주름의
-라플라시안, 루프 이음매 연속성, 가닥 방향 히스토그램 ...)을 VEX 로 하게 한다. Attribute VOP
-verb 로 지오메트리 사본 위에서 돌리므로 씬에 노드도 값도 남지 않는다(_vexrun). 계산은 VEX 가
-하고 파이썬은 결과 어트리뷰트를 통계로 줄이기만 한다 - 값 배열을 응답으로 보내지 않는다.
+Measurements that have no dedicated tool, which the model used to do with Python loops in run_python
+(per-piece fall judgment, Laplacian of wrinkles, loop seam continuity, strand direction histograms ...),
+are done in VEX. It runs on a copy of the geometry with an Attribute VOP verb, so neither nodes nor values
+are left in the scene (_vexrun). VEX does the computation and Python only reduces the result attributes
+to stats - value arrays are not sent in the response.
 
-overrides 는 측정하는 동안만 파라미터를 바꾸고 끝나면(실패해도) 되돌린다. "이 값이면 어떻게
-되나" 를 씬을 바꾸지 않고 본다. 키프레임·식이 걸린 파라미터도 그대로 되돌린다. Undo 기록은
-남기지 않는다(hou.undos.disabler).
+overrides changes parameters only during the measurement and restores them when done (even on failure). Lets you see
+"what happens with this value" without changing the scene. Parameters with keyframes or expressions are restored as they were.
+No Undo record is kept (hou.undos.disabler). This tool is visible even in read-only sessions, so values that
+could become code (script and command-line parameters, backticks) are always refused regardless of the code
+execution policy - set and cook, and it would run as is.
 
-그룹을 주면 그 밖의 요소에는 새 어트리뷰트가 기본값(0)으로 생긴다. 통계에 섞이지 않게 실제로
-계산된 요소에 표식(SEEN)을 달아 그것만 집계한다.
+When a group is given, the new attribute is created with the default (0) on elements outside it. To keep them out of the stats,
+elements that were actually computed are marked (SEEN) and only those are aggregated.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from typing import Any, Literal
 import hou
 import numpy
 
-from houdini_mcp import tool
+from houdini_mcp import codeguard, tool
 
 from ._common import jsonable, require, resolve_geometry
 from ._stats import check_percentiles, component_stats
@@ -35,7 +38,7 @@ MAX_OUTPUTS = 16
 TOP_STRINGS = 10
 
 SEEN = "__houdini_mcp_seen"
-"""스니펫이 실제로 돈 요소에 다는 표식. 그룹 밖 요소를 통계에서 뺀다."""
+"""Marker put on elements the snippet actually ran on. Takes elements outside the group out of the stats."""
 
 RunOver = Literal["point", "prim", "vertex", "detail"]
 
@@ -50,7 +53,7 @@ _ATTRIBS = {
 
 
 # --------------------------------------------------------------------------
-# overrides - 잠시 바꾸고 반드시 되돌린다
+# overrides - change briefly and always restore
 # --------------------------------------------------------------------------
 
 
@@ -64,7 +67,7 @@ def _snapshot(parm: hou.Parm) -> dict[str, Any]:
 
 
 def _restore(saved: list[dict[str, Any]]) -> list[str]:
-    """되돌리지 못한 파라미터 경로. 비어 있으면 전부 되돌렸다."""
+    """Paths of parameters that could not be restored. Empty means all were restored."""
     failed = []
     with hou.undos.disabler():
         for entry in reversed(saved):
@@ -81,7 +84,7 @@ def _restore(saved: list[dict[str, Any]]) -> list[str]:
 
 
 def _apply_overrides(overrides: dict[str, dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(되돌릴 기록, 적용한 값). 하나라도 실패하면 이미 바꾼 것을 되돌리고 에러."""
+    """(Restore records, values applied). If even one fails, restore what was already changed and raise an error."""
     saved: list[dict[str, Any]] = []
     applied: list[dict[str, Any]] = []
     try:
@@ -96,6 +99,7 @@ def _apply_overrides(overrides: dict[str, dict[str, Any]]) -> tuple[list[dict[st
                     except ValueError as exc:
                         raise ValueError(f"overrides[{path!r}]: {exc}") from exc
                     targets = list(plan.target) if isinstance(plan.target, hou.ParmTuple) else [plan.target]
+                    _refuse_code(path, targets, value)
                     for parm in targets:
                         saved.append(_snapshot(parm))
                         if parm.keyframes():
@@ -108,13 +112,24 @@ def _apply_overrides(overrides: dict[str, dict[str, Any]]) -> tuple[list[dict[st
     return saved, applied
 
 
+def _refuse_code(path: str, targets: list[hou.Parm], value: Any) -> None:
+    values = list(value) if isinstance(value, (list, tuple)) and len(targets) > 1 else [value] * len(targets)
+    for parm, item in zip(targets, values):
+        reason = codeguard.parm_value_reason(parm, item)
+        if reason:
+            raise ValueError(
+                f"overrides[{path!r}]: {parm.name()} cannot be overridden because {reason}. "
+                f"Overrides try values for a measurement; they never set code."
+            )
+
+
 # --------------------------------------------------------------------------
-# 결과 어트리뷰트 읽기
+# Reading result attributes
 # --------------------------------------------------------------------------
 
 
 def _find(geo: hou.Geometry, run_over: str, name: str) -> tuple[str, hou.Attrib] | None:
-    """run_over 클래스에서 먼저 찾고, 없으면 다른 클래스에서(스니펫이 setpointattrib 등으로 쓴 경우)."""
+    """Look first in the run_over class, then in other classes (when the snippet wrote with setpointattrib etc.)."""
     order = [run_over] + [c for c in ("point", "prim", "vertex", "detail") if c != run_over]
     for owner in order:
         attrib = geo.findGlobalAttrib(name) if owner == "detail" else getattr(geo, _ATTRIBS[owner][0])(name)
@@ -224,7 +239,7 @@ def _measure_once(
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 

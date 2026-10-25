@@ -1,10 +1,10 @@
 """Validate VEX without creating nodes (compile with vcc, optionally cross-check attributes).
 
-이 모듈의 툴은 **씬을 한 글자도 바꾸지 않는다.** 임시 디렉토리에 파일을 쓰고
-`vcc` 를 부르고 지우는 것이 전부다. 검증하려고 wrangle 을 만들어 쿡하던 기존
-방식과 갈라지는 지점이다.
+The tools in this module **do not change the scene by a single character.** All they do is write a file in a
+temp directory, call `vcc`, and delete it. This is where it parts from the existing approach of creating a
+wrangle and cooking it to validate.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ MODE_SNIPPET = "snippet"
 MODE_SOURCE = "source"
 
 DEFAULT_CONTEXT = "cvex"
-"""wrangle 스니펫은 전부 CVEX 로 돈다. 셰이더 소스를 볼 때만 바꾸면 된다."""
+"""wrangle snippets all run as CVEX. Only change this when looking at shader source."""
 
 ElementClass = Literal["point", "prim", "vertex", "detail"]
 ELEMENT_CLASSES: tuple[ElementClass, ...] = ("point", "prim", "vertex", "detail")
@@ -34,13 +34,13 @@ VexType = Literal[
 ]
 
 RUN_OVER_ALIASES = {"primitive": "prim", "points": "point", "prims": "prim"}
-"""부르는 사람마다 다르게 쓰는 이름. 대조할 때만 받아 준다."""
+"""Names that different callers spell differently. Accepted only when cross-checking."""
 
 MAX_SOURCE = 400
-"""진단에 붙이는 원문 한 줄의 최대 길이."""
+"""Maximum length of the one source line attached to a diagnostic."""
 
 _OPINPUT = re.compile(r"^opinput(\d+)_(.+)$")
-"""추가 입력의 어트리뷰트 바인딩. `@opinput1_P` 는 두 번째 입력(인덱스 1)의 P."""
+"""Attribute bindings of additional inputs. `@opinput1_P` is the P of the second input (index 1)."""
 
 
 def _require(path: str) -> hou.Node:
@@ -50,11 +50,11 @@ def _require(path: str) -> hou.Node:
     return node
 
 
-# ---- 지오메트리 어트리뷰트 --------------------------------------------
+# ---- geometry attributes --------------------------------------------
 
 
 def vex_type(attrib: hou.Attrib) -> str:
-    """hou.Attrib 을 VEX 타입 이름으로. 크기로 vector/matrix 를 가른다."""
+    """hou.Attrib as a VEX type name. Tells vector/matrix apart by size."""
     data = attrib.dataType()
     if data == hou.attribData.String:
         base = "string"
@@ -75,7 +75,7 @@ def vex_type(attrib: hou.Attrib) -> str:
 
 
 def geometry_attribs(node: hou.Node) -> dict[str, dict[str, str]]:
-    """노드가 내놓는 지오메트리의 어트리뷰트를 클래스별로. SOP 가 아니면 빈 dict."""
+    """Attributes the node outputs, per class. An empty dict if it is not a SOP."""
     getter = getattr(node, "geometry", None)
     if getter is None:
         return {}
@@ -109,7 +109,7 @@ def _check_one(
     *,
     extra: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """이름 하나를 클래스별 어트리뷰트와 대조한다. ("missing"|"mismatch"|"matched", 항목)."""
+    """Cross-check one name against the attributes per class. ("missing"|"mismatch"|"matched", entry)."""
     where = next((c for c in order if name in attribs.get(c, {})), None)
     if where is None:
         entry = {
@@ -142,20 +142,19 @@ def cross_check(
     run_over: str = "point",
     input_attribs: dict[int, dict[str, dict[str, str]]] | None = None,
 ) -> dict[str, Any]:
-    """스니펫이 읽는 어트리뷰트가 입력에 실제로 있는지 대조한다.
+    """Cross-check that the attributes the snippet reads actually exist on the input.
 
-    읽기만 하는 이름이 어디에도 없으면 값이 0 으로 들어온다 - 에러가 아니라서
-    컴파일러는 아무 말도 하지 않는다. 이것이 wrangle 이 조용히 틀리는 가장 흔한
-    이유다.
+    If a name that is only read exists nowhere, the value comes in as 0 - it is not an error, so
+    the compiler says nothing. This is the most common reason a wrangle is silently wrong.
 
     Args:
-        bindings: translate 가 뽑은 바인딩.
-        attribs: 첫 입력의 geometry_attribs 결과.
-        run_over: wrangle 이 도는 요소 클래스. 여기서 먼저 찾고 다른 클래스로 떨어진다.
-        input_attribs: 2 번째 이후 입력의 어트리뷰트. `{1: geometry_attribs(input1), ...}`
-            처럼 입력 인덱스로 준다. `@opinput1_P` 같은 바인딩을 그 입력과
-            대조하는 데 쓴다. 안 주면(기본) opinput 바인딩은 대조하지 않고
-            건너뛴다 - 예전 동작과 같다.
+        bindings: Bindings extracted by translate.
+        attribs: The geometry_attribs result of the first input.
+        run_over: The element class the wrangle runs over. Looked up here first, then falls back to other classes.
+        input_attribs: Attributes of the 2nd and later inputs. Given by input index, like
+            `{1: geometry_attribs(input1), ...}`. Used to cross-check bindings such as
+            `@opinput1_P` against that input. If not given (the default), opinput bindings are
+            not cross-checked and are skipped - same as the old behaviour.
     """
     if not attribs:
         return {"checked": False}
@@ -210,7 +209,7 @@ def cross_check(
     return result
 
 
-# ---- 검증 -------------------------------------------------------------
+# ---- validation -------------------------------------------------------
 
 
 def check(
@@ -221,7 +220,7 @@ def check(
     attrib_types: Mapping[str, str] | None = None,
     include_dirs: list[str] | None = None,
 ) -> dict[str, Any]:
-    """코드를 컴파일해 본다. 툴이 아니라 다른 모듈도 쓰는 공용 진입점."""
+    """Try compiling the code. Not a tool but a shared entry point other modules also use."""
     if mode not in (MODE_SNIPPET, MODE_SOURCE):
         raise ValueError(
             f"mode must be {MODE_SNIPPET!r} or {MODE_SOURCE!r}: {mode!r}. "
@@ -238,7 +237,7 @@ def check(
     bindings: list[snippet.Binding] = []
     conflicts: list[dict[str, Any]] = []
     if mode == MODE_SNIPPET:
-        source, bindings, conflicts = snippet.wrap(code, attrib_types=attrib_types)
+        source, bindings, conflicts = snippet.wrap(_as_houdini_sees(code), attrib_types=attrib_types)
     else:
         source = snippet.anchor(code, compiler.USER_LABEL) + "\n"
 
@@ -280,17 +279,88 @@ def check(
     if conflicts:
         result["type_conflicts"] = conflicts
     if assumed:
-        # 접두사가 없으면 float 로 본다. Houdini 도 그렇게 하지만, 모델이
-        # 의도한 타입이 아니었다면 여기서 바로잡을 수 있어야 한다.
+        # Without a prefix it is treated as float. Houdini does the same, but if it was not the type the model
+        # intended, it must be possible to correct it right here.
         result["assumed_float"] = assumed
     if outcome["notes"]:
         result["compiler_notes"] = outcome["notes"][:10]
+    hints = _hints(errors)
+    if hints:
+        result["hints"] = hints
     result["summary"] = _summary(result)
     return result
 
 
+_HOUDINI_VAR = re.compile(r"(?<!\\)\$(?:\{[A-Za-z_][A-Za-z0-9_]*\}|[A-Za-z_][A-Za-z0-9_]*)")
+"""Houdini variable tokens in the snippet (`$PI`, `${HIP}`). A `\\$` escaped with a backslash is excluded."""
+
+
+def _as_houdini_sees(code: str) -> str:
+    """A wrangle snippet goes through Houdini string expansion (`$VAR`, backticks, `\\\\`) before VEX compilation (measured).
+
+    The pre-compile must compile the same thing - if the original were fed to vcc as is, the real wrangle would
+    reject a received `$PI` as "Unknown token '$'" (2026-10-06 test session report H4).
+
+    Only `$VAR` tokens are expanded, one at a time. If the whole code went into expandString, HScript expressions
+    inside backticks would actually run - `system()` reaches shell commands (measured). This check also runs in
+    validate_vex, which creates no nodes, and validate_vex is visible even in read-only sessions, so it must not
+    become an execution channel. So the backtick and backslash layers are not imitated (rare in VEX code).
+    Line numbers stay the same.
+    """
+    if "$" not in code:
+        return code
+
+    def one(match: re.Match[str]) -> str:
+        token = match.group(0)
+        try:
+            return hou.text.expandString(token)
+        except hou.Error:
+            return token
+
+    return _HOUDINI_VAR.sub(one, code)
+
+
+_HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"Ambiguous call to function (\w+)\(\)"),
+        "{0}() cannot pick an overload. Functions that differ only by return type - point(), "
+        "prim(), vertex(), detail(), rand(), noise(), ident(), array() - must go into a typed "
+        'variable first (vector p = point(0, "P", pt);) or be cast (float(rand(s)), vector(...)) '
+        "before they are passed on.",
+    ),
+    (
+        re.compile(r"Call to undefined function '(smoothstep)'"),
+        "VEX has no {0}(); use smooth(min, max, value).",
+    ),
+    (
+        re.compile(r"Call to undefined function '(\w+)'"),
+        "No VEX function named {0}(). Find the right name with vex_function_info(query=...).",
+    ),
+    (
+        re.compile(r"Unknown token '\$'"),
+        "Use M_PI for pi in VEX, and @Frame / @Time for the frame and time.",
+    ),
+)
+"""Compile error text -> how to fix. Extracted from the 6/26 compile rejections in the 2026-10-06 tool log (H9)."""
+
+
+def _hints(errors: list[dict[str, Any]]) -> list[str]:
+    """The first guidance matching each error. The same guidance only once."""
+    found: list[str] = []
+    for diagnostic in errors:
+        message = diagnostic.get("message", "")
+        for pattern, template in _HINTS:
+            match = pattern.search(message)
+            if match:
+                hint = template.format(*match.groups())
+                if hint not in found:
+                    found.append(hint)
+                break
+    return found
+
+
 def _summary(result: dict[str, Any]) -> str:
-    """모델이 한 줄만 읽어도 다음 할 일을 알 수 있게."""
+    """So that the model can tell what to do next even if it reads only one line."""
     errors = result["errors"]
     if errors:
         first = errors[0]
@@ -312,7 +382,7 @@ def _summary(result: dict[str, Any]) -> str:
 
 
 def format_errors(result: dict[str, Any]) -> str:
-    """에러를 사람이 읽을 한 덩어리로. 노드를 만들기 전에 거절할 때 쓴다."""
+    """Errors as one human-readable chunk. Used when rejecting before creating a node."""
     lines = []
     for diagnostic in result["errors"]:
         if diagnostic.get("scope") == compiler.SCOPE_CODE:
@@ -322,10 +392,12 @@ def format_errors(result: dict[str, Any]) -> str:
         lines.append(head + diagnostic["message"])
         if diagnostic.get("source"):
             lines.append(f"      | {diagnostic['source']}")
+    for hint in result.get("hints", ()):
+        lines.append(f"  Hint: {hint}")
     return "\n".join(lines)
 
 
-# ---- 툴 ---------------------------------------------------------------
+# ---- tools ------------------------------------------------------------
 
 
 @tool()

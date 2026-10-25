@@ -1,18 +1,18 @@
 r"""Path helpers. No tools - not listed in TOOL_MODULES.
 
-`houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
-다른 툴 팩을 import 하지 않는다(코드 중복은 허용). 실측 규칙은 원본 docstring 과
-같다. 요점만 옮긴다.
+Copied from `houdini_mcp_base.paths` only the parts this pack uses. Packs are independent, so they
+do not import other tool packs (code duplication is allowed). The measured rules are the same as the original docstring.
+Only the gist is carried over.
 
-    노드 파라미터, hscript 인자      to_parm(raw)    변수 보존, 슬래시
-    파이썬 파일 조작, HOM 호출        to_path(raw)    전개한 Path
+    node parameters, hscript args       to_parm(raw)    variables kept, slashes
+    Python file ops, HOM calls          to_path(raw)    expanded Path
 
-- hou.text.expandString 은 **모르는 변수를 조용히 빈 문자열로** 만든다.
-  쓰기 전에 require_resolved 로 막는다.
-- **역슬래시를 이스케이프로 읽는다.** 그래서 전개하기 전에 os.sep 을 슬래시로 바꾼다.
-- `<UDIM>` 은 전개하지 않고 둔다. 글롭으로 바꿔 실제 타일을 센다.
+- hou.text.expandString turns **unknown variables silently into empty strings**.
+    Guard against it with require_resolved before writing.
+- **It reads backslashes as escapes.** So os.sep is converted to a slash before expanding.
+- `<UDIM>` is left unexpanded. It is turned into a glob to count the actual tiles.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/text.html
 """
 
 from __future__ import annotations
@@ -24,19 +24,21 @@ from pathlib import Path
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SEQUENCE_FILES = 5000
-"""시퀀스 하나에서 셀 파일 수 상한."""
+"""Upper limit on the number of files to count in one sequence."""
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`."""
+"""Variables whose value changes per frame. `$F` `$F4` `$FF` `$SF` `${F4}`."""
 
 UDIM_TOKENS = re.compile(r"<UDIM>|<udim>|%\(UDIM\)d")
-"""네 자리 타일 번호(1001~)로 풀리는 자리표시자."""
+"""Placeholder that expands to a four-digit tile number (1001~)."""
 
 TILE_TOKENS = re.compile(r"<UVTILE>|<uvtile>")
-"""`_u1_v1` 모양으로 풀리는 자리표시자."""
+"""Placeholder that expands to the `_u1_v1` shape."""
 
 PRINTF_TOKENS = re.compile(r"%0?\d*d")
 
@@ -46,47 +48,63 @@ SEQUENCE_TOKENS = re.compile(
         for pattern in (UDIM_TOKENS, TILE_TOKENS, FRAME_TOKENS, PRINTF_TOKENS)
     )
 )
-"""프레임·타일마다 값이 달라지는 토큰 전부."""
+"""All tokens whose value changes per frame / tile."""
 
 _UDIM_GLOB = "[0-9]" * 4
 
 CONTEXT_VARS = frozenset(
     {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
 )
-"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이라 모르는 변수와
-구별되지 않는다."""
+"""Variables that have a value only inside a cook context. Outside they are empty strings and
+indistinguishable from unknown variables."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. os.sep 이 슬래시인 플랫폼에서는 아무 일도 없다."""
+    """Separators to slash. Nothing happens on platforms where os.sep is a slash."""
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     return text
 
 
+def _expand_vars(text: str) -> str:
+    """Expand only variable tokens (`$HIP`, `${F4}`), one by one.
+
+    Passing the whole string to expandString actually runs HScript expressions inside backticks - they reach
+    shell commands through `system()` (measured). A path handed over by the model must not become an execution route (tools
+    visible even to read-only sessions go through this function), so backticks are left as literal characters. A leading `~` is `$HOME`, as in Houdini
+    (measured: only `~/x` and `~` are expanded; `a/~/b` and `~user` are left as is).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+    return _VAR.sub(lambda match: hou.text.expandString(match.group(0)), text)
+
+
 def expand(raw: str | Path) -> str:
-    """Houdini 변수·`~` 를 푼다. 모르는 변수는 빈 문자열이 된다."""
+    """Expand Houdini variables and `~`. Unknown variables become empty strings."""
     text = _normalize(raw)
     if not text:
         return ""
-    return hou.text.expandString(text)
+    return _expand_vars(text)
 
 
 def to_path(raw: str | Path) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """Expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시."""
-    return _normalize(raw)
+    """Original text to put into a node parameter. Variables kept as they are, separators as slashes."""
+    text = _normalize(raw)
+    # In sessions with code execution disabled, do not put a path containing backticks (HScript expressions) into a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that expand to an empty string. If empty, everything expands."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -100,7 +118,7 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 def require_resolved(raw: str | Path) -> None:
-    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    """Whether all variables expand. Call before writing - if they do not, it writes to the wrong place."""
     names = unresolved_vars(raw)
     if names:
         listed = ", ".join(f"${name}" for name in names)
@@ -115,7 +133,7 @@ def has_sequence_token(raw: str | Path) -> bool:
 
 
 def sequence_glob(raw: str | Path) -> str:
-    """시퀀스 토큰을 글롭 와일드카드로 바꾼 전개판 패턴. UDIM 은 네 자리 숫자만."""
+    """Expanded-form pattern with sequence tokens replaced by glob wildcards. UDIM is only four digits."""
     text = _normalize(raw)
     parts: list[str] = []
     last = 0
@@ -130,7 +148,7 @@ def sequence_glob(raw: str | Path) -> str:
 def resolve_files(
     raw: str | Path, limit: int = MAX_SEQUENCE_FILES
 ) -> tuple[list[Path], bool]:
-    """참조 하나가 실제로 가리키는 파일들과, 시퀀스인지 여부."""
+    """The files one reference actually points at, and whether it is a sequence."""
     if not has_sequence_token(raw):
         target = to_path(raw)
         return ([target] if target.is_file() else []), False

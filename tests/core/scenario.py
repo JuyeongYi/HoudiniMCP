@@ -1,11 +1,11 @@
-"""코어(houdini_mcp) 회귀 시나리오. hython 안에서 돈다.
+"""Regression scenario for the core (houdini_mcp). Runs inside hython.
 
-저장소의 모든 팩(`packages/*.json` 과 선택 팩 `*.json.example`)을 register_pack 으로
-등록하고, **실제 MCP SDK 경로**(MCPServer + ToolSync + list_tools)로 툴 목록을 뽑아
-모델이 받는 description 과 inputSchema 를 그대로 JSON 한 줄로 낸다. 테스트는 그것을
-검사한다(tests/package_order 와 같은 방식 - 시스템 python 이 이 파일을 hython 으로 띄운다).
+Registers every pack in the repository (`packages/*.json` and the optional packs `*.json.example`) with register_pack,
+extracts the tool list through the **real MCP SDK path** (MCPServer + ToolSync + list_tools), and
+emits the description and inputSchema the model receives as is, as one JSON line. The test
+checks that (same approach as tests/package_order - the system python launches this file with hython).
 
-코어 소유 팩(houdini_mcp_example)의 툴은 전부 호출한다.
+All tools of the core-owned pack (houdini_mcp_example) are called.
 """
 
 from __future__ import annotations
@@ -25,6 +25,101 @@ def _packs(repo: Path) -> list[str]:
         if "." not in name and (repo / name).is_dir():
             names.add(name)
     return sorted(names)
+
+
+def _http_checks(server) -> dict[str, int]:
+    """Send requests to the real HTTP app (build_app) and check two of the three layers that block external calls (localonly.py).
+
+    TestClient creates a loop separately with anyio, but Houdini's event loop policy (haio) rejects loops outside the main thread
+    (measured). Switch to the standard policy only for that time.
+    """
+    import asyncio
+
+    from starlette.testclient import TestClient
+
+    from houdini_mcp.localonly import HOST
+    from houdini_mcp.server import build_app
+
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    cases = {
+        "loopback": ("127.0.0.1", {}),
+        "remote_client": ("192.168.0.10", {}),
+        "evil_host": ("127.0.0.1", {"Host": "evil.example:22926"}),
+        "evil_origin": ("127.0.0.1", {"Origin": "https://evil.example"}),
+    }
+    saved = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(asyncio.DefaultEventLoopPolicy())
+    status: dict[str, int] = {}
+    try:
+        for key, (client, extra) in cases.items():
+            app = build_app(server, "/mcp", HOST)
+            with TestClient(app, base_url="http://127.0.0.1:22926", client=(client, 50000)) as http:
+                status[key] = http.post("/mcp", json=body, headers={**headers, **extra}).status_code
+    finally:
+        asyncio.set_event_loop_policy(saved)
+    return status
+
+
+def _modern_checks(server) -> dict[str, object]:
+    """The same app on protocol 2026-07-28 (no initialize, version and capabilities in every request's _meta).
+
+    Claude Code CLI connects this way. Pins that the Host/Origin checks apply here too, that server/discover
+    carries the instructions (there is no initialize to carry them any more) and tools.listChanged, and that a
+    registry change reaches the subscription bus that feeds subscriptions/listen streams.
+    """
+    import asyncio
+
+    from starlette.testclient import TestClient
+
+    from houdini_mcp.localonly import HOST
+    from houdini_mcp.server import ListChangedNotifier, _new_standard_loop, build_app
+
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"}}
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+               "MCP-Protocol-Version": "2026-07-28"}
+    cases = {
+        "discover": ("server/discover", {}),
+        "tools_list": ("tools/list", {}),
+        "evil_host": ("server/discover", {"Host": "evil.example:22926"}),
+        "evil_origin": ("server/discover", {"Origin": "https://evil.example"}),
+    }
+    out: dict[str, object] = {}
+    saved = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(asyncio.DefaultEventLoopPolicy())
+    try:
+        for key, (method, extra) in cases.items():
+            body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {"_meta": meta}}
+            with TestClient(build_app(server, "/mcp", HOST), base_url="http://127.0.0.1:22926",
+                            client=("127.0.0.1", 50000)) as http:
+                response = http.post("/mcp", json=body, headers={**headers, "Mcp-Method": method, **extra})
+            out[key] = response.status_code
+            if key == "discover" and response.status_code == 200:
+                result = response.json().get("result", {})
+                out["discover_instructions"] = result.get("instructions") == server.instructions
+                out["discover_tools_list_changed"] = result.get("capabilities", {}).get("tools", {}).get("listChanged")
+            if key == "tools_list" and response.status_code == 200:
+                out["tools_list_count"] = len(response.json().get("result", {}).get("tools", []))
+    finally:
+        asyncio.set_event_loop_policy(saved)
+
+    events: list[str] = []
+    bus = getattr(server, "_subscriptions", None)
+    unsubscribe = bus.subscribe(lambda event: events.append(type(event).__name__)) if bus is not None else None
+    loop = _new_standard_loop()
+    try:
+        notifier = ListChangedNotifier()
+        notifier.bind(loop, server)
+        loop.run_until_complete(notifier._flush())
+    finally:
+        loop.close()
+        if unsubscribe is not None:
+            unsubscribe()
+    out["bus_events"] = events
+    return out
 
 
 def main() -> int:
@@ -48,8 +143,17 @@ def main() -> int:
     loop = _new_standard_loop()
     try:
         listed = loop.run_until_complete(server.list_tools())
+        # Unknown arguments are rejected instead of silently discarded (H3: disconnect_input(input=4) disconnected input 0).
+        try:
+            loop.run_until_complete(server.call_tool("describe_tool", {"name": "create_node", "nmae": "x"}))
+            out["unknown_argument_error"] = ""
+        except Exception as exc:  # noqa: BLE001
+            out["unknown_argument_error"] = str(exc)
     finally:
         loop.close()
+
+    out["http"] = _http_checks(server)
+    out["modern"] = _modern_checks(server)
 
     tools = {}
     for item in listed:
@@ -65,7 +169,7 @@ def main() -> int:
     out["tools"] = tools
     out["packs"] = pack_status()
 
-    # tool_schema 는 서버가 내보내는 것과 같아야 한다(base 의 describe_tool 이 쓴다).
+    # tool_schema must equal what the server emits (base's describe_tool uses it).
     out["tool_schema_matches"] = {
         name: tool_schema(name)["input_schema"] == data["input_schema"]
         for name, data in tools.items()
@@ -75,8 +179,8 @@ def main() -> int:
     except KeyError as exc:
         out["unknown_tool_message"] = str(exc)
 
-    # 예시 팩 툴 호출. hython 에는 UI 가 없으므로 무엇을 하면 되는지 알려 주며 실패해야 한다
-    # (다이얼로그 자체는 GUI 세션에서만 확인할 수 있다).
+    # Example pack tool call. hython has no UI, so it must fail while telling what to do
+    # (the dialog itself can be checked only in a GUI session).
     called = []
     hello = get_registry().get("hello_houdini").fn
     try:

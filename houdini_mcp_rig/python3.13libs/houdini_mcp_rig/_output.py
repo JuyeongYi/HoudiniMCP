@@ -1,17 +1,20 @@
 """Disk-output helpers (ROP path and frame-range handling; no tools here).
 
-디스크 출력 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+Disk-output helpers. There are no tools here - do not put it in TOOL_MODULES.
 
-팩은 서로 독립이라(`CLAUDE.md` "팩은 서로 완전히 독립이다") base 의 `rop.py`,
-`paths.py` 를 import 하지 않고 이 팩이 쓰는 부분만 옮겨 왔다. 코드 중복은 허용이다.
+Packs are independent of each other (`CLAUDE.md` "packs are fully independent"), so this
+does not import base's `rop.py` and `paths.py`; it carries over only the parts this pack uses.
+Code duplication is allowed.
 
-실측(Houdini 22.0.368)으로 확인한 것이 전제다.
+It rests on what was confirmed by measurement (Houdini 22.0.368).
 
-- ROP 의 `f1`/`f2` 에는 `$FSTART`/`$FEND` 식이 걸려 있다. 식을 지우지 않고 값을
-  넣으면 식이 이긴다. `kinefx::motionclip` 의 `framerange` 도 마찬가지였다.
-- `hou.text.expandString` 은 역슬래시를 이스케이프로 읽고, 모르는 변수를 조용히
-  빈 문자열로 만든다. 그래서 슬래시로 바꾼 뒤 전개하고, 풀리지 않는 변수를 막는다.
-- 파라미터에는 원문(`$HIP/...`)을 건다. 씬을 옮겨도 풀리게 하려는 것이다.
+- A ROP's `f1`/`f2` carry `$FSTART`/`$FEND` expressions. Setting a value without
+  clearing the expression lets the expression win. The same was true of the
+  `framerange` of `kinefx::motionclip`.
+- `hou.text.expandString` reads backslashes as escapes and silently turns unknown
+  variables into an empty string. So convert to slashes before expanding, and block
+  variables that do not resolve.
+- The raw text (`$HIP/...`) is what goes on the parameter, so it still resolves after the scene moves.
 """
 
 from __future__ import annotations
@@ -23,31 +26,49 @@ from typing import Any, Sequence
 
 import hou
 
+from houdini_mcp import codeguard
+
 FRAME_PARMS = ("f1", "f2", "f3")
-"""ROP 의 프레임 범위 파라미터. 기본값이 식이라 지우고 써야 한다."""
+"""ROP frame-range parameters. Their defaults are expressions, so clear them before writing."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 _FRAME_VAR = re.compile(r"(?:SF|FF|F)\d*")
 
 
 def to_parm(raw: str) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로 두고 구분자만 슬래시로 바꾼다.
+    """Raw text to put on a node parameter. Leaves variables alone and only converts separators to slashes.
 
-    역슬래시가 든 경로를 ROP 파라미터에 넣으면 쓰기가 실패한다(base 실측).
+    Putting a path with backslashes on a ROP parameter makes the write fail (measured in base).
     """
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
+    # In a session with code execution off, a path containing backticks (HScript expressions) is not put on a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
     return text
 
 
+def _expand_vars(text: str) -> str:
+    """Expand only variable tokens (`$HIP`, `${F4}`), one at a time.
+
+    Passing the whole string to expandString makes HScript expressions inside backticks actually
+    run - `system()` reaches shell commands (measured). A path from the model must not become an
+    execution channel (tools visible even in read-only sessions go through this function), so
+    backticks are left as literal characters. A leading `~` is `$HOME`, as in Houdini
+    (measured: only `~/x` and `~` are expanded; `a/~/b` and `~user` are left as is).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+    return _VAR.sub(lambda match: hou.text.expandString(match.group(0)), text)
+
+
 def expand(raw: str) -> Path:
-    """파일시스템에 넘길 전개판."""
-    return Path(hou.text.expandString(to_parm(raw)))
+    """Expanded form to hand to the filesystem."""
+    return Path(_expand_vars(to_parm(raw)))
 
 
 def require_resolved(raw: str, what: str) -> None:
-    """빈 문자열로 풀리는 변수가 있으면 막는다. 그대로 두면 루트 같은 엉뚱한 곳에 쓴다."""
+    """Block if any variable resolves to an empty string. Left alone, it would write somewhere wrong, like the root."""
     missing: list[str] = []
     for match in _VAR.finditer(to_parm(raw)):
         name = match.group(1) or match.group(2)
@@ -64,7 +85,7 @@ def require_resolved(raw: str, what: str) -> None:
 
 
 def has_frame_expressions(node: hou.Node, names: Sequence[str] = FRAME_PARMS[:2]) -> bool:
-    """프레임 범위 파라미터에 식($FSTART 등)이 걸려 있는지."""
+    """Whether the frame-range parameter has an expression ($FSTART etc.) on it."""
     for name in names:
         parm = node.parm(name)
         if parm is None:
@@ -78,7 +99,7 @@ def has_frame_expressions(node: hou.Node, names: Sequence[str] = FRAME_PARMS[:2]
 
 
 def set_values(node: hou.Node, values: dict[str, float]) -> None:
-    """식을 지우고 값을 건다. 식을 남기면 넣은 값이 무시된다(실측)."""
+    """Clear the expression and set the value. Leaving the expression makes the value ignored (measured)."""
     for name, value in values.items():
         parm = node.parm(name)
         if parm is None:
@@ -90,7 +111,7 @@ def set_values(node: hou.Node, values: dict[str, float]) -> None:
 
 
 def parse_range(frame_range: Sequence[float] | None) -> tuple[float, float, float] | None:
-    """[start, end] 또는 [start, end, step] 을 검사해서 튜플로."""
+    """Validate [start, end] or [start, end, step] and return a tuple."""
     if frame_range is None:
         return None
     values = [float(v) for v in frame_range]
@@ -109,13 +130,13 @@ def parse_range(frame_range: Sequence[float] | None) -> tuple[float, float, floa
 
 
 def set_range(rop: hou.Node, frames: tuple[float, float, float]) -> dict[str, Any]:
-    """ROP 의 f1/f2/f3 에 범위를 건다. 식을 먼저 지운다."""
+    """Set the range on the ROP's f1/f2/f3. Clears the expression first."""
     set_values(rop, dict(zip(FRAME_PARMS, frames)))
     return {"start": frames[0], "end": frames[1], "step": frames[2]}
 
 
 def file_report(raw: str) -> dict[str, Any]:
-    """쓴 파일이 실제로 있는지. 있다고 말하기 전에 디스크를 본다."""
+    """Whether the written file really exists. Looks at the disk before claiming it does."""
     path = expand(raw)
     exists = path.is_file()
     return {

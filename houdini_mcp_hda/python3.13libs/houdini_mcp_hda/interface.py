@@ -1,22 +1,22 @@
 """Build the parameter interface of an HDA **definition**.
 
-`houdini_mcp_base` 의 parmedit 과 헷갈리면 안 된다.
+Do not confuse this with parmedit of `houdini_mcp_base`.
 
-| | base 의 `add_spare_parm` | 여기의 `add_hda_parm` |
+| | base's `add_spare_parm` | this pack's `add_hda_parm` |
 |---|---|---|
-| 대상 | 노드 인스턴스 하나 | HDA 정의 |
-| 범위 | 그 노드에만 남는다 | 그 타입의 **모든 인스턴스**가 함께 바뀐다 |
-| 저장 | hip 파일 | .hda 파일 |
+| Target | a single node instance | the HDA definition |
+| Scope | stays on that node only | **all instances** of that type change together |
+| Saved in | hip file | .hda file |
 
-파라미터 템플릿을 만드는 일은 이 팩 안의 `parmtemplate` 모듈이 한다(base 를
-참조하지 않는다 - 팩 독립).
-DialogScript 문자열을 조립하지 않는다 — 기존 구현들이 거기서 깨졌다.
+Building parameter templates is done by the `parmtemplate` module inside this pack (it does not
+reference base - pack independence).
+DialogScript strings are not assembled — existing implementations broke there.
 
-`promote_parm` 은 내부 노드의 템플릿을 **그대로 꺼내 올린다.** 이름·타입·범위·
-메뉴·기본값이 자동으로 따라오고, 올린 뒤 내부 파라미터에 식을 걸어 묶는다.
-문자열 조립으로는 이게 안 된다.
+`promote_parm` **pulls up the template of an internal node as it is.** The name, type, range,
+menu and default value follow automatically, and after promoting, an expression is set on the internal
+parameter to link them. This cannot be done by assembling strings.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplateGroup.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplateGroup.html
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from typing import Any, Literal
 
 import hou
 
-from houdini_mcp import tool, undoable
+from houdini_mcp import codeguard, tool, undoable
 
 from ._common import (
     definition_summary,
@@ -58,13 +58,13 @@ def _reject_conflict(group: hou.ParmTemplateGroup, name: str) -> None:
 def _place(
     group: hou.ParmTemplateGroup, template: hou.ParmTemplate, folder: list[str] | None
 ) -> None:
-    """템플릿을 그룹에 넣는다. 폴더를 주면 없을 때 만든다."""
+    """Put a template into the group. If a folder is given, it is created when absent."""
     if not folder:
         group.append(template)
         return
     existing = group.findFolder(tuple(folder))
     if existing is None:
-        # 중첩 폴더는 바깥부터 하나씩 만든다. 한 번에 만드는 API 가 없다.
+        # Nested folders are made one at a time from the outside in. There is no API that makes them in one go.
         trail: list[str] = []
         for label in folder:
             trail.append(label)
@@ -325,11 +325,11 @@ def promote_parm(
 
     promoted_names = component_names(template)
     links: list[dict[str, str]] = []
-    # 다시 잠그면 안쪽 노드가 정의에서 새로 만들어져 inner_node 참조가 죽는다. 먼저 뽑는다.
+    # Re-locking makes the inner nodes new from the definition and the inner_node reference dies. Extract it first.
     inner_path = inner_node.path()
     if link:
-        # 잠긴 내용물에는 식을 걸 수 없다. 편집을 열고 나면 정의를 이 인스턴스
-        # 내용으로 다시 구워야 다른 인스턴스에도 식이 간다.
+        # Expressions cannot be set on locked contents. After opening editing, the definition must be
+        # re-baked from this instance's contents for the expression to reach other instances too.
         node.allowEditingOfContents()
         relative = inner_node.relativePathTo(node)
         is_string = template.type() == hou.parmTemplateType.String
@@ -342,8 +342,8 @@ def promote_parm(
     saved = persist(definition, template_node=node if link else None)
     relocked = link and relock
     if relocked:
-        # 방금 이 인스턴스 내용으로 정의를 구웠으므로 잠가도 잃는 것이 없다 - 식은
-        # 정의에 들어 있다. 풀린 채 두면 이후 정의 갱신이 이 인스턴스에 안 들어온다.
+        # The definition was just baked from this instance's contents, so locking loses nothing - the expression
+        # is in the definition. If left unlocked, later definition updates would not come into this instance.
         node.matchCurrentDefinition()
 
     return _interface_result(
@@ -442,19 +442,19 @@ def reorder_hda_parms(target: str, order: list[str]) -> dict[str, Any]:
 
 
 def _range_cast(template: hou.ParmTemplate):
-    """범위 값을 템플릿 타입에 맞춘다. Int 템플릿에 1.5 를 주면 SWIG TypeError 가 난다(실측)."""
+    """Fit a range value to the template type. Giving 1.5 to an Int template raises a SWIG TypeError (measured)."""
     return int if isinstance(template, hou.IntParmTemplate) else float
 
 
 def _set_default(template: hou.ParmTemplate, default: Any) -> None:
-    """템플릿 종류에 맞춰 기본값을 편다. 종류마다 받는 파이썬 타입이 다르다."""
+    """Expand the default value according to the template kind. The Python type accepted differs per kind."""
     size = template.numComponents() if hasattr(template, "numComponents") else 1
     values = list(default) if isinstance(default, (list, tuple)) else [default] * size
 
     if isinstance(template, hou.ToggleParmTemplate):
         template.setDefaultValue((bool(values[0]),))
     elif isinstance(template, hou.MenuParmTemplate):
-        # 튜플이 아니라 맨 int 를 받는다(실측). 토큰 문자열도 인덱스로 푼다.
+        # It takes a bare int, not a tuple (measured). A token string is also resolved to an index.
         template.setDefaultValue(menu_index(template.menuItems(), default))
     elif isinstance(template, hou.StringParmTemplate):
         template.setDefaultValue(tuple(str(v) for v in values))
@@ -553,6 +553,7 @@ def edit_hda_parm(
     if help_text is not None:
         template.setHelp(help_text)
     if script_callback is not None:
+        codeguard.check_code(f"The script_callback of {template.name()!r}", "a parameter callback is a script")
         if script_callback_language not in ("python", "hscript"):
             raise ValueError(
                 f"script_callback_language must be python or hscript: "

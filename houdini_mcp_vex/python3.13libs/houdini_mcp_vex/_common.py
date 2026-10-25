@@ -1,12 +1,12 @@
-"""이 팩이 쓰는 경로 헬퍼. 툴은 없다.
+"""Path helpers this pack uses. It has no tools.
 
-팩은 서로 완전히 독립이어야 한다(CLAUDE.md 툴 팩
-분리 규칙) - `houdini_mcp_base` 를 import 하지 않는다. 원본은
-`houdini_mcp_base/paths.py` 에 있고 실측 메모도 거기가 더 자세하다. 여기서는
-이 팩이 실제로 쓰는 만큼만 옮겼다 - vcc 의 `-I`(include 디렉토리)와 OpenCL
-`kernelfile` 파라미터를 풀고 확인하는 데 쓴다.
+Packs must be fully independent of each other (see the tool pack separation rules
+in CLAUDE.md) - this does not import `houdini_mcp_base`. The original lives in
+`houdini_mcp_base/paths.py`, and the measurement notes there are more detailed.
+Only as much as this pack actually uses was copied over here - it is used to expand
+and check vcc's `-I` (include directories) and the OpenCL `kernelfile` parameter.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/text.html
 """
 
 from __future__ import annotations
@@ -19,15 +19,15 @@ from pathlib import Path
 import hou
 
 MAX_SIBLINGS = 8
-"""없는 디렉토리를 알릴 때 보여 줄 같은 곳의 다른 이름 수."""
+"""Number of other names in the same place to show when reporting a missing directory."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. hou.text.expandString 이 역슬래시를 이스케이프로
-    읽어 경로를 망가뜨리므로(실측, houdini_mcp_base/paths.py 참고) 전개 전에
-    반드시 거친다.
+    """Convert separators to slashes. hou.text.expandString reads backslashes as
+    escapes and mangles the path (measured, see houdini_mcp_base/paths.py), so this
+    must always run before expansion.
     """
     text = str(raw).strip()
     if os.sep != "/":
@@ -35,19 +35,34 @@ def _normalize(raw: str | Path) -> str:
     return text
 
 
+def _expand_vars(text: str) -> str:
+    """Expand only the variable tokens (`$HIP`, `${F4}`), one at a time.
+
+    If the whole string goes into expandString, HScript expressions inside backticks
+    actually run - `system()` reaches the shell (measured). A path supplied by the
+    model must not become an execution channel (tools visible even in a read-only
+    session go through this function), so backticks are left literally. A leading `~`
+    means `$HOME`, as in Houdini (measured: only `~/x` and `~` expand; `a/~/b` and
+    `~user` are left alone).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+    return _VAR.sub(lambda match: hou.text.expandString(match.group(0)), text)
+
+
 def expand(raw: str | Path) -> str:
-    """Houdini 변수를 푼다. 예외를 던지지 않는다 - 모르는 변수는 빈 문자열이 된다."""
+    """Expand Houdini variables. Never raises - an unknown variable becomes an empty string."""
     text = _normalize(raw)
-    return hou.text.expandString(text) if text else ""
+    return _expand_vars(text) if text else ""
 
 
 def to_path(raw: str | Path) -> Path:
-    """파일시스템에 넘길 전개판."""
+    """The expanded form to hand to the filesystem."""
     return Path(expand(raw))
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that expand to an empty string. If empty, all of them resolved."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -59,7 +74,7 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 def require_dir(raw: str | Path) -> Path:
-    """있는 디렉토리의 전개판. 없으면 무엇이 문제인지 알려 준다."""
+    """The expanded form of an existing directory. If missing, explains what is wrong."""
     resolved = to_path(raw)
     if resolved.is_dir():
         return resolved
@@ -84,10 +99,10 @@ def require_dir(raw: str | Path) -> Path:
 
 
 def hfs_bin(name: str) -> Path | None:
-    """`$HFS/bin` 의 실행 파일. 없으면 None.
+    """An executable in `$HFS/bin`. None if absent.
 
-    shutil.which 가 Windows 의 PATHEXT 를 봐서 `.exe` 를 찾아 준다. 확장자를
-    손으로 붙이지 않는다.
+    shutil.which honours Windows PATHEXT and finds the `.exe`. Do not append the
+    extension by hand.
     """
     hfs = expand("$HFS")
     if not hfs:
@@ -97,10 +112,10 @@ def hfs_bin(name: str) -> Path | None:
 
 
 def help_zip(name: str) -> Path | None:
-    """`$HFS/houdini/help` 아래의 도움말 zip. 없으면 None.
+    """A help zip under `$HFS/houdini/help`. None if absent.
 
     Args:
-        name: zip 파일 이름. 예: "vex.zip", "expressions.zip"
+        name: Zip file name. E.g. "vex.zip", "expressions.zip"
     """
     hfs = expand("$HFS")
     if not hfs:

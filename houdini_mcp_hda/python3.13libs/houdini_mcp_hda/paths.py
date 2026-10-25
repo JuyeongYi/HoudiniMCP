@@ -1,56 +1,56 @@
 r"""Path helpers; no tools here, so not listed in TOOL_MODULES.
 
-`houdini_mcp_base.paths` 를 이 팩 안으로 복사한 것이다. 팩은 서로 완전히
-독립이어야 하므로(다른 팩을 import 하지 않는다) base 를 참조하지 않고 그대로
-들고 있는다. 원본과 내용이 갈라지면 각자 맞게 갈라진 것이다 - 다시 합치지
-않는다. Houdini 22.0.368 에서 실측한 규칙이 있다. 어기면 조용히 틀린다 -
-예외가 나지 않는다.
+This is `houdini_mcp_base.paths` copied into this pack. Packs must be fully
+independent of each other (they do not import other packs), so it does not reference base and
+carries it as is. If the content diverges from the original, each diverged to suit itself - they are not
+merged back. There are rules measured in Houdini 22.0.368. Violating them is silently wrong -
+no exception is raised.
 
-## 원문과 전개판을 구분한다
+## Distinguish the raw text from the expanded form
 
-원문(`$HIP/geo/wall.$F4.bgeo.sc`)이 정본이다. 사용자가 준 것이고, 노드
-파라미터에 걸 것이며, 씬을 다른 기계로 옮겨도 풀린다. 전개판
-(`C:/Users/.../geo/wall.0012.bgeo.sc`)은 파일시스템을 실제로 만지는 순간에만
-만든다.
+The raw text (`$HIP/geo/wall.$F4.bgeo.sc`) is the source of truth. It is what the user gave, what will be
+set on a node parameter, and it resolves even if the scene is moved to another machine. The expanded form
+(`C:/Users/.../geo/wall.0012.bgeo.sc`) is made only at the moment of actually touching the filesystem.
 
-    노드 파라미터, hscript 인자      to_parm(raw)    변수 보존, 슬래시
-    모은 파일을 다시 걸 때            portable(raw)   절대 경로면 $HIP/$JOB 으로 접기
-    파이썬 파일 조작, HOM 호출        to_path(raw)    전개한 Path
-    툴 응답                           describe(raw)   둘 다
+    node parameter, hscript argument      to_parm(raw)    keep variables, slashes
+    re-attaching collected files          portable(raw)   if absolute, fold into $HIP/$JOB
+    Python file operations, HOM calls     to_path(raw)    the expanded Path
+    tool response                         describe(raw)   both
 
-## hou.text.expandString (실측)
+## hou.text.expandString (measured)
 
-- `~` 를 Houdini 의 `$HOME` 으로 푼다. **파이썬 Path.home() 과 다를 수 있다** -
-  Windows 에서 HOME 환경변수가 없으면(시작 메뉴로 띄운 보통의 경우) Houdini 는
-  HOME 을 `Documents` 로 잡는다. 그러니 `.expanduser()` 를 섞어 쓰면 같은 `~`
-  가 두 폴더로 갈라진다. 이 모듈 밖에서 expanduser 를 부르지 않는다.
-- 예외를 던지지 않는다. **모르는 변수는 조용히 빈 문자열이 된다.**
-  `$NOPE/x` 는 `/x` 가 되고, `$HIP/a_$F_b.exr` 은 `$F_b` 를 한 변수로 읽어
-  `a_.exr` 이 된다. unresolved_vars 가 이것을 잡는다.
-- `$SF` 도 빈 문자열이다. DOP 쿡 안에서만 뜻이 있어 모르는 변수와 구별되지
-  않으므로 CONTEXT_VARS 로 뺀다.
-- `$F4` 는 현재 프레임으로 굳는다. `<UDIM>` 은 전개하지 않고 둔다.
-- **역슬래시를 이스케이프로 읽는다.** `C:\tmp\$F4.exr` 은 `\$` 가 글자 `$` 가
-  되어 `C:\tmp$F4.exr` 로, UNC `\\server\share` 는 `\server\share` 로 망가진다.
-  그래서 전개하기 전에 os.sep 을 슬래시로 바꾼다.
-- `$FPS` `$FSTART` `$FEND` 가 있다. `$F` 로 시작한다고 프레임 토큰으로 보면
-  `x.$FPS.txt` 를 시퀀스로 오인한다.
+- `~` is expanded to Houdini's `$HOME`. **It can differ from Python's Path.home()** -
+  on Windows, if the HOME environment variable is absent (the usual case when launched from the Start menu), Houdini
+  takes HOME as `Documents`. So if `.expanduser()` is mixed in, the same `~`
+  splits into two folders. expanduser is not called outside this module.
+- **It runs HScript expressions inside backticks.** `system()` reaches shell commands. So the string is not
+  put in whole; only variable tokens are expanded one at a time (_expand_vars). Backticks are left literally.
+- It does not raise exceptions. **An unknown variable quietly becomes an empty string.**
+  `$NOPE/x` becomes `/x`, and `$HIP/a_$F_b.exr` reads `$F_b` as one variable and
+  becomes `a_.exr`. unresolved_vars catches this.
+- `$SF` is also an empty string. It has meaning only inside a DOP cook and cannot be told apart from an unknown variable,
+  so it is excluded via CONTEXT_VARS.
+- `$F4` solidifies to the current frame. `<UDIM>` is left unexpanded.
+- **It reads backslashes as escapes.** `C:\tmp\$F4.exr` has `\$` become a literal `$` and
+  breaks into `C:\tmp$F4.exr`, and the UNC `\\server\share` breaks into `\server\share`.
+  So os.sep is converted to a slash before expanding.
+- There are `$FPS` `$FSTART` `$FEND`. If anything starting with `$F` were treated as a frame token,
+  `x.$FPS.txt` would be mistaken for a sequence.
 
-## 원문 `$HIP` 을 그대로 받는가 (실측)
+## Does it accept the raw `$HIP` as is (measured)
 
-    ROP 파라미터, 슬래시              받는다. mkpath=1 이 디렉토리도 만든다
-    ROP 파라미터, 역슬래시            실패한다
-    hou.hipFile.save / load          실패한다
-    hou.ChopNode.saveClip            예외 없이 아무것도 쓰지 않는다
-    hscript chwrite, createDigitalAsset, hda.definitionsInFile   받는다
+    ROP parameter, slashes             accepts. mkpath=1 also makes the directory
+    ROP parameter, backslashes         fails
+    hou.hipFile.save / load            fails
+    hou.ChopNode.saveClip              writes nothing without an exception
+    hscript chwrite, createDigitalAsset, hda.definitionsInFile   accepts
 
-받는 것도 있지만 받지 않는 것을 외워 둘 수는 없다. HOM 에는 늘 전개판을
-넘긴다.
+Some accept it, but you cannot memorize which do not. HOM is always given the expanded form.
 
-`Path("$HIP/geo")` 는 변수를 모른다. 그대로 mkdir 하면 **현재 디렉토리에
-`$HIP` 이라는 폴더가 생긴다.** write_cache 와 write_sim_cache 가 실제로 그랬다.
+`Path("$HIP/geo")` does not know variables. If mkdir is called on it as is, **a folder named
+`$HIP` is created in the current directory.** write_cache and write_sim_cache actually did this.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/text.html
 """
 
 from __future__ import annotations
@@ -66,30 +66,32 @@ from typing import Any, Sequence
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SEQUENCE_FILES = 5000
-"""시퀀스 하나에서 셀 파일 수 상한. 캐시 디렉토리를 통째로 훑지 않기 위해서."""
+"""Upper limit on files counted in one sequence. So the whole cache directory is not swept."""
 
 MAX_SIBLINGS = 8
-"""없는 파일을 알릴 때 보여 줄 같은 디렉토리의 다른 이름 수."""
+"""Number of other names in the same directory to show when reporting a missing file."""
 
 # --------------------------------------------------------------------------
-# 토큰
+# Tokens
 # --------------------------------------------------------------------------
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`.
+"""Variables whose value changes per frame. `$F` `$F4` `$FF` `$SF` `${F4}`.
 
-뒤에 글자·숫자·밑줄이 이어지면 다른 변수다. Houdini 는 변수 이름을 끝까지
-읽는다(실측: `$F_b` 는 한 변수, `$FPS` 는 24).
+If letters, digits or underscores follow, it is a different variable. Houdini reads the variable name to
+the end (measured: `$F_b` is one variable, `$FPS` is 24).
 """
 
 UDIM_TOKENS = re.compile(r"<UDIM>|<udim>|%\(UDIM\)d")
-"""네 자리 타일 번호(1001~)로 풀리는 자리표시자."""
+"""A placeholder that resolves to a four-digit tile number (1001~)."""
 
 TILE_TOKENS = re.compile(r"<UVTILE>|<uvtile>")
-"""`_u1_v1` 모양으로 풀리는 자리표시자. 자릿수가 정해져 있지 않다."""
+"""A placeholder that resolves to the shape `_u1_v1`. The number of digits is not fixed."""
 
 PRINTF_TOKENS = re.compile(r"%0?\d*d")
 
@@ -99,30 +101,30 @@ SEQUENCE_TOKENS = re.compile(
         for pattern in (UDIM_TOKENS, TILE_TOKENS, FRAME_TOKENS, PRINTF_TOKENS)
     )
 )
-"""프레임·타일마다 값이 달라지는 토큰 전부. 글롭으로 바꿔 실제 파일을 센다."""
+"""All tokens whose value changes per frame/tile. Turned into globs to count the actual files."""
 
 _UDIM_GLOB = "[0-9]" * 4
 
 CONTEXT_VARS = frozenset(
     {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
 )
-"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이라 모르는 변수와
-구별되지 않는다. `$SF` 는 실측했고 나머지는 DOP 로컬 변수 문서를 따랐다."""
+"""Variables that have a value only inside a cook context. Outside they are an empty string and cannot be
+told apart from unknown variables. `$SF` was measured and the others follow the DOP local variable docs."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 # --------------------------------------------------------------------------
-# 원문 / 전개판
+# Raw text / expanded form
 # --------------------------------------------------------------------------
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. 앞뒤 공백을 걷는다.
+    """Convert separators to slashes. Strip surrounding whitespace.
 
-    expandString 이 역슬래시를 이스케이프로 읽어 경로를 망가뜨리므로(실측)
-    전개 전에 반드시 거친다. os.sep 이 슬래시인 플랫폼에서는 아무 일도 없다 -
-    거기서는 역슬래시가 파일 이름에 들어갈 수 있는 글자다.
+    expandString reads backslashes as escapes and mangles the path (measured), so this must
+    always run before expansion. On platforms where os.sep is a slash nothing happens -
+    there a backslash is a character that can be in a file name.
     """
     text = str(raw).strip()
     if os.sep != "/":
@@ -130,52 +132,72 @@ def _normalize(raw: str | Path) -> str:
     return text
 
 
-def expand(raw: str | Path, frame: float | None = None) -> str:
-    """Houdini 변수·백틱 식·`~` 를 푼다. 예외를 던지지 않는다.
+def _expand_vars(text: str, frame: float | None = None) -> str:
+    """Expand only the variable tokens (`$HIP`, `${F4}`), one at a time.
 
-    모르는 변수는 빈 문자열이 된다(Houdini 동작 그대로). 그 사실을 알아야 하는
-    자리에서는 unresolved_vars 를 함께 본다.
+    If the whole string goes into expandString, HScript expressions inside backticks actually run - `system()` reaches the
+    shell (measured). A path supplied by the model must not become an execution channel (tools visible even in
+    a read-only session go through this function), so backticks are left literally. A leading `~` means `$HOME`, as in Houdini
+    (measured: only `~/x` and `~` expand; `a/~/b` and `~user` are left alone).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+
+    def one(match: re.Match[str]) -> str:
+        if frame is None:
+            return hou.text.expandString(match.group(0))
+        return hou.text.expandStringAtFrame(match.group(0), float(frame))
+
+    return _VAR.sub(one, text)
+
+
+def expand(raw: str | Path, frame: float | None = None) -> str:
+    """Expand Houdini variables and a leading `~`. Backtick expressions are not expanded. Never raises.
+
+    An unknown variable becomes an empty string (exactly Houdini's behavior). Where that fact
+    must be known, also look at unresolved_vars.
 
     Args:
-        raw: 원문 경로.
-        frame: 주면 그 프레임에서 푼다. `$F4` 같은 토큰이 그 프레임 숫자가 된다.
+        raw: The raw path.
+        frame: If given, expand at that frame. A token like `$F4` becomes that frame number.
     """
     text = _normalize(raw)
     if not text:
         return ""
-    if frame is None:
-        return hou.text.expandString(text)
-    return hou.text.expandStringAtFrame(text, float(frame))
+    return _expand_vars(text, frame)
 
 
 def to_path(raw: str | Path, frame: float | None = None) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """The expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw, frame))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터와 hscript 인자에 넣을 원문. 변수는 그대로, 구분자는 슬래시.
+    """Raw text to put into a node parameter and hscript argument. Variables as they are, separators slashes.
 
-    역슬래시가 든 경로를 ROP 파라미터에 넣으면 쓰기가 실패한다(실측).
+    Putting a path containing backslashes into a ROP parameter makes the write fail (measured).
     """
-    return _normalize(raw)
+    text = _normalize(raw)
+    # In a session with code execution off, a path containing backticks (an HScript expression) is not put into a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def collapse(path: str | Path) -> str:
-    """전개된 경로를 `$HIP` / `$JOB` 원문으로 되돌린다. 해당하지 않으면 슬래시판.
+    """Turn an expanded path back into raw `$HIP` / `$JOB` text. If it does not apply, the slash form.
 
-    hou.text.collapseCommonVars 는 슬래시 경로만 알아본다(실측 - 역슬래시판은
-    그대로 돌려준다). 그래서 정규화한 뒤에 넘긴다.
+    hou.text.collapseCommonVars recognizes only slash paths (measured - it returns the backslash form
+    as is). So it is normalized before being passed.
     """
     return hou.text.collapseCommonVars(_normalize(path))
 
 
 def portable(raw: str | Path) -> str:
-    """파라미터에 걸 원문. 변수가 있으면 그대로, 절대 경로면 `$HIP`/`$JOB` 으로 접는다.
+    """Raw text to set on a parameter. Variables as they are; an absolute path is folded into `$HIP`/`$JOB`.
 
-    씬을 다른 기계로 옮겨도 풀리게 하려는 것이다. 사용자가 쓴 변수
-    (`$MYPROJ/tex`)는 건드리지 않는다 - collapseCommonVars 는 `$HIP`/`$JOB` 만
-    알아서, 전개했다가 다시 접으면 그 변수를 잃는다.
+    The aim is that it resolves even if the scene is moved to another machine. A variable the user wrote
+    (`$MYPROJ/tex`) is not touched - collapseCommonVars knows only `$HIP`/`$JOB`,
+    so expanding and folding again would lose that variable.
     """
     text = to_parm(raw)
     if _VAR.search(text):
@@ -184,10 +206,10 @@ def portable(raw: str | Path) -> str:
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다.
+    """Names of variables that expand to an empty string. If empty, all of them resolved.
 
-    `$NOPE/cache/x.bgeo.sc` 는 `/cache/x.bgeo.sc` 로 풀린다. 그대로 쓰면 루트에
-    쓴다. 쓰기 전에 이것으로 막는다.
+    `$NOPE/cache/x.bgeo.sc` resolves to `/cache/x.bgeo.sc`. Used as it is, it would write to
+    the root. This blocks that before writing.
     """
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
@@ -202,7 +224,7 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# 시퀀스
+# Sequences
 # --------------------------------------------------------------------------
 
 
@@ -211,11 +233,11 @@ def has_sequence_token(raw: str | Path) -> bool:
 
 
 def sequence_glob(raw: str | Path) -> str:
-    """시퀀스 토큰을 글롭 와일드카드로 바꾼 전개판 패턴.
+    """The expanded pattern with sequence tokens turned into glob wildcards.
 
-    토큰 치환이 전개보다 먼저다. 전개를 먼저 하면 `$F4` 가 현재 프레임 숫자로
-    굳는다. 토큰 사이 조각만 전개하고 glob.escape 로 감싼다 - 디렉토리 이름에
-    `[` 가 있으면 글롭 문자로 읽히기 때문이다. UDIM 은 네 자리 숫자만 맞춘다.
+    Token substitution comes before expansion. If expanded first, `$F4` solidifies into the current frame number.
+    Only the pieces between tokens are expanded and wrapped with glob.escape - because a `[` in a directory name
+    would be read as a glob character. For UDIM only four digits are matched.
     """
     text = _normalize(raw)
     parts: list[str] = []
@@ -231,10 +253,10 @@ def sequence_glob(raw: str | Path) -> str:
 def resolve_files(
     raw: str | Path, limit: int = MAX_SEQUENCE_FILES
 ) -> tuple[list[Path], bool]:
-    """참조 하나가 실제로 가리키는 파일들과, 시퀀스인지 여부.
+    """The files one reference actually points at, and whether it is a sequence.
 
-    시퀀스가 아니면 파일 하나(없으면 빈 목록). 시퀀스면 글롭으로 실제 있는 것만
-    센다 - 없는 프레임이 섞여 있어도 있는 것만 나온다.
+    If not a sequence, one file (an empty list if absent). If a sequence, only those that actually exist
+    are counted via glob - even if missing frames are mixed in, only those present come out.
     """
     if not has_sequence_token(raw):
         target = to_path(raw)
@@ -251,17 +273,16 @@ def resolve_files(
 
 
 # --------------------------------------------------------------------------
-# 응답과 검사
+# Responses and checks
 # --------------------------------------------------------------------------
 
 
 def describe(raw: str | Path, frame: float | None = None) -> dict[str, Any]:
-    """툴 응답에 넣을 경로 묶음.
+    """The bundle of paths to put in a tool response.
 
-    `path` 가 정본이다 - 다음 툴에 넣을 것도, 노드 파라미터에 걸 것도 이것이다.
-    `resolved` 는 이 기계에서 실제로 본 자리이고, 파라미터에 다시 꽂으라고 주는
-    값이 아니다. 툴 응답에서는 노드 경로와 섞이지 않게 `"file"` 같은 키 아래에
-    담는다.
+    `path` is the source of truth - it is what goes into the next tool and what is set on a node parameter.
+    `resolved` is the place actually seen on this machine, and is not a value to plug back into a parameter.
+    In a tool response it is put under a key like `"file"` so it is not mixed up with node paths.
     """
     entry: dict[str, Any] = {"path": to_parm(raw)}
     if frame is None and has_sequence_token(raw):
@@ -281,7 +302,7 @@ def describe(raw: str | Path, frame: float | None = None) -> dict[str, Any]:
 
 
 def file_stat(path: Path) -> dict[str, Any]:
-    """존재·크기·수정시각. 없으면 exists=False 만."""
+    """Existence, size, modification time. If absent, only exists=False."""
     try:
         info = path.stat()
     except OSError:
@@ -304,7 +325,7 @@ def _vars_hint(raw: str | Path) -> str:
 
 
 def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
-    """subject 는 "file" 이나 "directory"."""
+    """subject is "file" or "directory"."""
     hint = _vars_hint(raw)
     if not hint:
         parent = resolved.parent
@@ -318,7 +339,7 @@ def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
-    """있는 파일의 전개판. 없으면 무엇이 문제인지 알려 준다."""
+    """The expanded form of an existing file. If absent, explains what is wrong."""
     resolved = to_path(raw, frame)
     if resolved.is_file():
         return resolved
@@ -328,7 +349,7 @@ def require_file(raw: str | Path, frame: float | None = None) -> Path:
 
 
 def require_dir(raw: str | Path) -> Path:
-    """있는 디렉토리의 전개판."""
+    """The expanded form of an existing directory."""
     resolved = to_path(raw)
     if resolved.is_dir():
         return resolved
@@ -338,14 +359,14 @@ def require_dir(raw: str | Path) -> Path:
 
 
 def require_resolved(raw: str | Path) -> None:
-    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    """Whether all variables resolve. Call before writing - if they do not, it writes in the wrong place."""
     hint = _vars_hint(raw)
     if hint:
         raise ValueError(f"Cannot resolve the path: {to_parm(raw)}.{hint}")
 
 
 def require_absent(target: Path, overwrite: bool, what: str = "file") -> None:
-    """이미 있는 것을 말없이 덮어쓰지 않는다. base 의 save_scene 과 같은 규약."""
+    """Do not silently overwrite something that exists. Same convention as base's save_scene."""
     if target.exists() and not overwrite:
         raise ValueError(
             f"The {what} already exists: {target.as_posix()}. Pass overwrite=True to "
@@ -356,9 +377,9 @@ def require_absent(target: Path, overwrite: bool, what: str = "file") -> None:
 def prepare_output(
     raw: str | Path, overwrite: bool, frame: float | None = None
 ) -> Path:
-    """출력 경로를 확정하고 부모 디렉토리를 만든다. 전개판을 돌려준다.
+    """Settle the output path and create the parent directory. Returns the expanded form.
 
-    풀리지 않는 변수가 있으면 아무것도 만들기 전에 거절한다.
+    If there is a variable that does not resolve, it is rejected before anything is created.
     """
     require_resolved(raw)
     target = to_path(raw, frame)
@@ -372,7 +393,7 @@ def prepare_output(
 
 
 def ensure_parent(target: Path) -> None:
-    """전개판의 부모 디렉토리를 만든다. 원문을 Path 로 만들어 mkdir 하지 않는다."""
+    """Create the parent directory of the expanded form. Do not make the raw text into a Path and mkdir it."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -383,7 +404,7 @@ def ensure_parent(target: Path) -> None:
 
 
 def is_inside(child: Path, parent: Path) -> bool:
-    """child 가 parent 아래에 있는지. Windows 짧은 이름(PROGRA~1)도 풀어서 본다."""
+    """Whether child is under parent. Windows short names (PROGRA~1) are also resolved before looking."""
     try:
         child.resolve().relative_to(parent.resolve())
     except (ValueError, OSError):
@@ -397,10 +418,10 @@ def is_inside(child: Path, parent: Path) -> bool:
 
 
 def hfs_bin(name: str) -> Path | None:
-    """`$HFS/bin` 의 실행 파일. 없으면 None.
+    """An executable in `$HFS/bin`. None if absent.
 
-    shutil.which 가 Windows 의 PATHEXT 를 봐서 `.exe` 를 찾아 준다. 확장자를
-    손으로 붙이지 않는다.
+    shutil.which honours Windows PATHEXT and finds the `.exe`. Do not append the
+    extension by hand.
     """
     hfs = expand("$HFS")
     if not hfs:
@@ -410,7 +431,7 @@ def hfs_bin(name: str) -> Path | None:
 
 
 def require_hfs_bin(name: str) -> Path:
-    """`$HFS/bin` 의 실행 파일. 없으면 무엇을 확인할지 알려 준다."""
+    """An executable in `$HFS/bin`. If absent, says what to check."""
     found = hfs_bin(name)
     if found is None:
         raise RuntimeError(
@@ -423,10 +444,10 @@ def require_hfs_bin(name: str) -> Path:
 def run_hfs_tool(
     name: str, args: Sequence[str], timeout: float = 60.0
 ) -> dict[str, Any]:
-    """`$HFS/bin` 의 CLI 를 돌려 결과를 돌려준다. 예외를 던지지 않는다.
+    """Run a CLI in `$HFS/bin` and return the result. Never raises.
 
-    출력은 UTF-8 로 읽는다. 로케일 기본 코덱(한국어 Windows 는 cp949)으로 읽으면
-    디코딩에서 깨진다.
+    The output is read as UTF-8. Reading with the locale default codec (cp949 on a Korean Windows)
+    breaks decoding.
     """
     exe = hfs_bin(name)
     if exe is None:
@@ -453,10 +474,10 @@ def run_hfs_tool(
 
 
 def env_paths(variable: str) -> list[Path]:
-    """`HOUDINI_PATH` 처럼 여러 경로를 담는 변수를 가른다.
+    """Split a variable that holds several paths, like `HOUDINI_PATH`.
 
-    구분자는 플랫폼마다 다르므로 os.pathsep 으로 가른다. `&` 는 Houdini 의
-    "기본 경로 자리" 표시라 경로가 아니다.
+    The separator differs per platform, so it is split with os.pathsep. `&` is Houdini's
+    "default path slot" marker, not a path.
     """
     raw = hou.text.expandString(f"${variable}")
     return [Path(part) for part in raw.split(os.pathsep) if part and part != "&"]

@@ -1,20 +1,20 @@
 r"""Path helpers (no tools; not listed in TOOL_MODULES).
 
-`houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
-다른 툴 팩을 import 하지 않는다(코드 중복은 허용, 툴 중복은 불허). 규칙과 실측은
-base 쪽 모듈 docstring 과 같다 — 요점만 남긴다.
+Only the parts this pack uses were copied from `houdini_mcp_base.paths`. Packs are independent of each other,
+so it does not import other tool packs (code duplication is allowed, tool duplication is not). The rules and measurements are
+the same as in the base module docstring - only the gist is kept.
 
-- 원문(`$HIP/geo/wall.$F4.bgeo.sc`)이 정본이다. 노드 파라미터에는 원문을
-  (`to_parm`), 파일시스템과 HOM 에는 전개판(`to_path`)을 넘긴다.
-- `hou.text.expandString` 은 예외를 던지지 않는다. **모르는 변수는 조용히 빈
-  문자열이 된다.** 쓰기 전에 `require_resolved` 로 막는다.
-- `expandString` 은 역슬래시를 이스케이프로 읽는다. 그래서 전개 전에 os.sep 을
-  슬래시로 바꾼다(`_normalize`).
-- `$FPS` `$FSTART` `$FEND` 는 프레임 토큰이 아니다. `$F` 로 시작한다고 시퀀스로
-  보지 않는다.
-- `Path("$HIP/geo")` 는 변수를 모른다. 원문을 Path 로 만들어 mkdir 하지 않는다.
+- The original text (`$HIP/geo/wall.$F4.bgeo.sc`) is canonical. Node parameters get the original text
+  (`to_parm`), and the filesystem and HOM get the expanded form (`to_path`).
+- `hou.text.expandString` does not raise exceptions. **An unknown variable quietly becomes an empty
+  string.** It is blocked with `require_resolved` before writing.
+- `expandString` reads backslashes as escapes. So before expanding, os.sep is
+  turned into slashes (`_normalize`).
+- `$FPS` `$FSTART` `$FEND` are not frame tokens. Starting with `$F` does not
+  make something a sequence.
+- `Path("$HIP/geo")` does not know variables. Do not make the original text into a Path and mkdir it.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/text.html
 """
 
 from __future__ import annotations
@@ -30,17 +30,19 @@ from typing import Any, Sequence
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SEQUENCE_FILES = 5000
-"""시퀀스 하나에서 셀 파일 수 상한. 캐시 디렉토리를 통째로 훑지 않기 위해서."""
+"""Upper limit of files to count in one sequence. So as not to sweep a whole cache directory."""
 
 # --------------------------------------------------------------------------
-# 토큰
+# Tokens
 # --------------------------------------------------------------------------
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`."""
+"""Variables whose value changes every frame. `$F` `$F4` `$FF` `$SF` `${F4}`."""
 
 UDIM_TOKENS = re.compile(r"<UDIM>|<udim>|%\(UDIM\)d")
 TILE_TOKENS = re.compile(r"<UVTILE>|<uvtile>")
@@ -52,56 +54,76 @@ SEQUENCE_TOKENS = re.compile(
         for pattern in (UDIM_TOKENS, TILE_TOKENS, FRAME_TOKENS, PRINTF_TOKENS)
     )
 )
-"""프레임·타일마다 값이 달라지는 토큰 전부. 글롭으로 바꿔 실제 파일을 센다."""
+"""All tokens whose value changes per frame/tile. Turned into a glob to count actual files."""
 
 _UDIM_GLOB = "[0-9]" * 4
 
 CONTEXT_VARS = frozenset(
     {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
 )
-"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이라 모르는 변수와 구별되지 않는다."""
+"""Variables that have a value only inside a cook context. Outside they are empty strings and cannot be told apart from unknown variables."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 # --------------------------------------------------------------------------
-# 원문 / 전개판
+# Original text / expanded form
 # --------------------------------------------------------------------------
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로, 앞뒤 공백을 걷는다. 전개 전에 반드시 거친다."""
+    """Separators to slashes, strip surrounding whitespace. Always goes through this before expanding."""
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     return text
 
 
+def _expand_vars(text: str, frame: float | None = None) -> str:
+    """Expand only the variable tokens (`$HIP`, `${F4}`), one by one.
+
+    Putting the whole string into expandString really runs HScript expressions inside backticks - they
+    reach shell commands via `system()` (measured). A path the model passes must not become an execution route (tools
+    visible even in read-only sessions go through this function), so backticks are left literal. A leading `~` is `$HOME`
+    as in Houdini (measured: only `~/x` and `~` expand; `a/~/b` and `~user` are left as they are).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+
+    def one(match: re.Match[str]) -> str:
+        if frame is None:
+            return hou.text.expandString(match.group(0))
+        return hou.text.expandStringAtFrame(match.group(0), float(frame))
+
+    return _VAR.sub(one, text)
+
+
 def expand(raw: str | Path, frame: float | None = None) -> str:
-    """Houdini 변수·백틱 식·`~` 를 푼다. 예외를 던지지 않는다."""
+    """Expand Houdini variables and a leading `~`. Backtick expressions are not expanded. Never raises."""
     text = _normalize(raw)
     if not text:
         return ""
-    if frame is None:
-        return hou.text.expandString(text)
-    return hou.text.expandStringAtFrame(text, float(frame))
+    return _expand_vars(text, frame)
 
 
 def to_path(raw: str | Path, frame: float | None = None) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """The expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw, frame))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시.
+    """The original text to put in a node parameter. Variables kept, separators as slashes.
 
-    역슬래시가 든 경로를 ROP 파라미터에 넣으면 쓰기가 실패한다(실측).
+    Putting a path containing backslashes into a ROP parameter makes the write fail (measured).
     """
-    return _normalize(raw)
+    text = _normalize(raw)
+    # In sessions with code execution off, a path containing backticks (HScript expressions) is not put in a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that resolve to an empty string. Empty means all of them resolve."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -115,7 +137,7 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# 시퀀스
+# Sequences
 # --------------------------------------------------------------------------
 
 
@@ -124,10 +146,10 @@ def has_sequence_token(raw: str | Path) -> bool:
 
 
 def sequence_glob(raw: str | Path) -> str:
-    """시퀀스 토큰을 글롭 와일드카드로 바꾼 전개판 패턴.
+    """The expanded pattern with sequence tokens turned into glob wildcards.
 
-    토큰 치환이 전개보다 먼저다. 전개를 먼저 하면 `$F4` 가 현재 프레임 숫자로
-    굳는다.
+    Token substitution comes before expansion. If expansion came first, `$F4` would be
+    frozen into the current frame number.
     """
     text = _normalize(raw)
     parts: list[str] = []
@@ -143,7 +165,7 @@ def sequence_glob(raw: str | Path) -> str:
 def resolve_files(
     raw: str | Path, limit: int = MAX_SEQUENCE_FILES
 ) -> tuple[list[Path], bool]:
-    """참조 하나가 실제로 가리키는 파일들과, 시퀀스인지 여부."""
+    """The files one reference actually points to, and whether it is a sequence."""
     if not has_sequence_token(raw):
         target = to_path(raw)
         return ([target] if target.is_file() else []), False
@@ -159,12 +181,12 @@ def resolve_files(
 
 
 # --------------------------------------------------------------------------
-# 응답과 검사
+# Responses and checks
 # --------------------------------------------------------------------------
 
 
 def file_stat(path: Path) -> dict[str, Any]:
-    """존재·크기·수정시각. 없으면 exists=False 만."""
+    """Existence, size, modification time. Only exists=False if it does not exist."""
     try:
         info = path.stat()
     except OSError:
@@ -187,14 +209,14 @@ def _vars_hint(raw: str | Path) -> str:
 
 
 def require_resolved(raw: str | Path) -> None:
-    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    """Whether all variables resolve. Called before writing - if they do not resolve, it writes to a wrong place."""
     hint = _vars_hint(raw)
     if hint:
         raise ValueError(f"Cannot resolve the path: {to_parm(raw)}.{hint}")
 
 
 def require_absent(target: Path, overwrite: bool, what: str = "file") -> None:
-    """이미 있는 것을 말없이 덮어쓰지 않는다."""
+    """Do not silently overwrite what already exists."""
     if target.exists() and not overwrite:
         raise ValueError(
             f"The {what} already exists: {target.as_posix()}. Pass overwrite=True to "
@@ -203,7 +225,7 @@ def require_absent(target: Path, overwrite: bool, what: str = "file") -> None:
 
 
 def ensure_parent(target: Path) -> None:
-    """전개판의 부모 디렉토리를 만든다. 원문을 Path 로 만들어 mkdir 하지 않는다."""
+    """Create the parent directory of the expanded form. Do not make the original text into a Path and mkdir it."""
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -216,7 +238,7 @@ def ensure_parent(target: Path) -> None:
 def prepare_output(
     raw: str | Path, overwrite: bool, frame: float | None = None
 ) -> Path:
-    """출력 경로를 확정하고 부모 디렉토리를 만든다. 전개판을 돌려준다."""
+    """Fix the output path and create the parent directory. Returns the expanded form."""
     require_resolved(raw)
     target = to_path(raw, frame)
     if not target.name:
@@ -234,7 +256,7 @@ def prepare_output(
 
 
 def hfs_bin(name: str) -> Path | None:
-    """`$HFS/bin` 의 실행 파일. 없으면 None. PATHEXT 는 shutil.which 가 본다."""
+    """The executable in `$HFS/bin`. None if absent. PATHEXT is handled by shutil.which."""
     hfs = expand("$HFS")
     if not hfs:
         return None
@@ -255,10 +277,10 @@ def require_hfs_bin(name: str) -> Path:
 def run_hfs_tool(
     name: str, args: Sequence[str], timeout: float = 60.0
 ) -> dict[str, Any]:
-    """`$HFS/bin` 의 CLI 를 돌려 결과를 돌려준다. 예외를 던지지 않는다.
+    """Run a CLI in `$HFS/bin` and return the result. Never raises.
 
-    출력은 UTF-8 로 읽는다. 로케일 기본 코덱(한국어 Windows 는 cp949)으로 읽으면
-    디코딩에서 깨진다.
+    Output is read as UTF-8. Reading with the locale default codec (cp949 on Korean Windows)
+    breaks in decoding.
     """
     exe = hfs_bin(name)
     if exe is None:

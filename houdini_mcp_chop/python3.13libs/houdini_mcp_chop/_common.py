@@ -1,18 +1,20 @@
 """Shared helpers for the CHOP pack (node/track resolution, bulk sample reads, build, analysis). No tools here.
 
-네 가지를 모아 뒀다.
+Four groups of helpers are collected here.
 
-1. **노드·트랙·파라미터 해석** — 경로를 받아 CHOP 과 트랙을 꺼낸다. 쿡을
-   강제하고, 실패하면 노드 에러를 그대로 전한다.
-2. **벌크 샘플 읽기** — `hou.Track.allSamples()` 한 번으로 튜플을 받아 numpy 로
-   꽂는다. 실측으로 240샘플에 파이썬 루프의 1/360 이다. 지오메트리와 달리
-   바이트 버퍼 경로(`*AsString` 류)는 CHOP 에 없으므로 `numpy.asarray` 가
-   유일한 벌크 경로다.
-3. **조립과 리포트** — CHOP 을 만들어 잇고, 쿡해서 채널 요약을 돌려준다.
-4. **분석** — 이 팩의 존재 이유. 샘플 목록 대신 통계·튐·정지 구간·루프 판정·
-   스파크라인을 낸다. 전부 numpy 한두 줄이다.
+1. **Node, track and parameter resolution** - take a path and fetch the CHOP and its
+   tracks. Forces a cook and, on failure, passes the node error through as is.
+2. **Bulk sample reading** - one `hou.Track.allSamples()` call returns a tuple that is
+   loaded into numpy. Measured: 1/360 of a Python loop on 240 samples. Unlike geometry,
+   CHOPs have no byte-buffer path (`*AsString` family), so `numpy.asarray` is the only
+   bulk path.
+3. **Assembly and reporting** - create and wire CHOPs, cook them and return a channel
+   summary.
+4. **Analysis** - the reason this pack exists. Instead of sample lists it produces
+   statistics, spikes, flat ranges, loop verdicts and sparklines. All of it is a line or
+   two of numpy.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -21,27 +23,29 @@ import difflib
 from typing import Any, Sequence
 
 import hou
+
+from houdini_mcp import codeguard
 import numpy
 
 SPARKLINE_POINTS = 48
-"""스파크라인 기본 점 수. 모델이 읽을 수 있는 선에서 모양이 남는 크기."""
+"""Default number of sparkline points. Small enough for a model to read, large enough to keep the shape."""
 
 SPIKE_THRESHOLD = 6.0
-"""튐 판정 기본 문턱. 인접 샘플 차이의 MAD 대비 몇 배까지 정상으로 볼지."""
+"""Default spike threshold. How many multiples of the MAD of adjacent-sample differences still count as normal."""
 
 LOOP_TOLERANCE = 0.01
-"""루프 판정 기본 허용치. 값 범위 대비 비율이다."""
+"""Default loop tolerance, as a ratio of the value range."""
 
 INTERPOLATIONS = ("constant", "linear", "cubic", "bezier", "ease")
-"""키에 걸 보간. Houdini 는 보간을 `linear()` 같은 채널 식으로 표현한다.
+"""Interpolations to put on keys. Houdini expresses interpolation as a channel expression such as `linear()`.
 
-transfer 와 bake 가 같이 쓴다. 한쪽에 두고 import 하면 모듈 격리가 깨진다 —
-register_pack 이 모듈을 하나씩 따로 읽는 이유가 없어진다.
+Shared by transfer and bake. Putting it in one and importing it would break module isolation -
+that would defeat the reason register_pack loads modules separately.
 """
 
 
 # --------------------------------------------------------------------------
-# 노드·트랙·파라미터 해석
+# Node, track and parameter resolution
 # --------------------------------------------------------------------------
 
 
@@ -56,7 +60,7 @@ def require_node(path: str) -> hou.Node:
 
 
 def require_chop(path: str) -> hou.ChopNode:
-    """CHOP 노드를 얻는다. 아니면 무엇을 주면 되는지 알려 주고 실패한다."""
+    """Get a CHOP node. Otherwise fail and say what to pass instead."""
     node = require_node(path)
     if not isinstance(node, hou.ChopNode):
         raise ValueError(
@@ -68,7 +72,7 @@ def require_chop(path: str) -> hou.ChopNode:
 
 
 def require_chop_parent(path: str) -> hou.Node:
-    """CHOP 을 담을 수 있는 네트워크인지 확인한다."""
+    """Check that the node is a network that can hold CHOPs."""
     node = require_node(path)
     if node.childTypeCategory() != hou.chopNodeTypeCategory():
         raise ValueError(
@@ -80,9 +84,9 @@ def require_chop_parent(path: str) -> hou.Node:
 
 
 def resolve_parm(ref: str) -> hou.Parm:
-    """`/obj/box/tx` 또는 `/obj/box:tx` 형태의 참조를 파라미터로 푼다.
+    """Resolve a reference of the form `/obj/box/tx` or `/obj/box:tx` to a parameter.
 
-    CHOP 채널 이름이 `node:parm` 꼴을 쓰기 때문에 둘 다 받는다.
+    CHOP channel names use the `node:parm` form, so both are accepted.
     """
     if not ref.startswith("/"):
         raise ValueError(
@@ -118,10 +122,10 @@ def resolve_parm(ref: str) -> hou.Parm:
 
 
 def cooked_tracks(node: hou.ChopNode, output_index: int = 0) -> tuple[hou.Track, ...]:
-    """CHOP 을 쿡해서 트랙을 꺼낸다.
+    """Cook a CHOP and fetch its tracks.
 
-    `tracks()` 는 기본으로 쿡하고, 쿡이 실패하면 예외를 던진다. 여기서 그것을
-    노드 에러와 함께 다시 던져 모델이 무엇을 고쳐야 하는지 알게 한다.
+    `tracks()` cooks by default and raises if the cook fails. Here that is re-raised together
+    with the node error so the model knows what to fix.
     """
     try:
         return tuple(node.tracks(output_index))
@@ -136,7 +140,7 @@ def cooked_tracks(node: hou.ChopNode, output_index: int = 0) -> tuple[hou.Track,
 def pick_tracks(
     node: hou.ChopNode, channels: Sequence[str] | None, output_index: int = 0
 ) -> list[hou.Track]:
-    """이름으로 트랙을 고른다. 생략하면 전부. 없는 이름은 있는 목록을 알려 준다."""
+    """Pick tracks by name; all of them if omitted. For an unknown name, list the available ones."""
     tracks = cooked_tracks(node, output_index)
     if not tracks:
         raise ValueError(
@@ -160,20 +164,20 @@ def pick_tracks(
 
 
 def track_values(track: hou.Track) -> numpy.ndarray:
-    """트랙의 모든 샘플을 numpy 배열로.
+    """All samples of a track as a numpy array.
 
-    `allSamples()` 는 파이썬 float 튜플을 준다 — 지오메트리의 `*AsString` 같은
-    바이트 버퍼 경로가 CHOP 에는 없다. 그래도 C++ 호출 한 번이라 샘플마다
-    `evalAtSample` 을 부르는 것보다 실측 360배 빠르다.
+    `allSamples()` gives a tuple of Python floats - CHOPs have no byte-buffer path like
+    the geometry `*AsString` family. Still, it is one C++ call, which is measured 360x faster
+    than calling `evalAtSample` per sample.
     """
     return numpy.asarray(track.allSamples(), dtype=numpy.float64)
 
 
 def frame_axis(node: hou.ChopNode, count: int) -> tuple[float, float]:
-    """샘플 인덱스를 프레임으로 옮기는 (시작 프레임, 간격).
+    """(start frame, step) that maps a sample index to a frame.
 
-    `samplesToFrame` 은 선형이므로 두 번만 불러 기울기를 얻는다. 샘플마다
-    부르면 그것 자체가 파이썬 루프다.
+    `samplesToFrame` is linear, so call it twice to get the slope. Calling it per
+    sample would itself be a Python loop.
     """
     start = float(node.samplesToFrame(0))
     if count < 2:
@@ -182,17 +186,17 @@ def frame_axis(node: hou.ChopNode, count: int) -> tuple[float, float]:
 
 
 def frame_of(index: float, start: float, step: float) -> float:
-    """샘플 인덱스 하나를 프레임으로."""
+    """One sample index to a frame."""
     return round(float(start + index * step), 6)
 
 
 def frames_of(indices: numpy.ndarray, start: float, step: float) -> list[float]:
-    """샘플 인덱스 배열을 프레임 목록으로."""
+    """A sample index array to a list of frames."""
     return [frame_of(index, start, step) for index in indices]
 
 
 # --------------------------------------------------------------------------
-# 조립과 리포트
+# Assembly and reporting
 # --------------------------------------------------------------------------
 
 
@@ -205,18 +209,19 @@ def require_comment(comment: str) -> None:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Set the comment and make it visible in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
-    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다."""
+    """Skip values that are None. Vectors are set through the parmTuple."""
     for name, value in parms.items():
         if value is None:
             continue
         parm = node.parm(name)
         if parm is not None:
+            codeguard.check_parm_value(parm, value)
             parm.set(value)
             continue
         tuple_parm = node.parmTuple(name)
@@ -228,6 +233,8 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
                 f"{node.type().name()} has no parameter {name!r}.{hint} "
                 f"See the full list with list_parms."
             )
+        for component, item in zip(tuple_parm, value):
+            codeguard.check_parm_value(component, item)
         tuple_parm.set(tuple(value))
 
 
@@ -239,10 +246,10 @@ def build(
     parms: dict[str, Any] | None = None,
     inputs: Sequence[hou.ChopNode] = (),
 ) -> hou.ChopNode:
-    """CHOP 네트워크 안에 노드를 만들어 잇는다.
+    """Create a node in a CHOP network and wire it.
 
-    코멘트를 달고 네트워크 뷰에 보이게 하며, 디스플레이 플래그를 새 노드로
-    옮긴다. 새 노드가 체인의 끝이 되기 때문이다. CHOP 에는 렌더 플래그가 없다.
+    Sets the comment and makes it visible in the network view, and moves the display flag to
+    the new node, because the new node becomes the end of the chain. CHOPs have no render flag.
     """
     require_comment(comment)
     try:
@@ -263,14 +270,14 @@ def build(
     try:
         node.moveToGoodPosition()
     except hou.Error:
-        # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
+        # Layout has no effect on the result. Do not fail the tool if it fails.
         pass
     node.setDisplayFlag(True)
     return node
 
 
 def channel_brief(node: hou.ChopNode, track: hou.Track) -> dict[str, Any]:
-    """채널 한 줄 요약. 목록에 실을 만큼만 — 전체 분석은 channel_stats 다."""
+    """One-line channel summary. Only enough for a list - the full analysis is channel_stats."""
     values = track_values(track)
     brief: dict[str, Any] = {"name": track.name(), "samples": int(values.size)}
     if values.size:
@@ -292,10 +299,10 @@ def channel_brief(node: hou.ChopNode, track: hou.Track) -> dict[str, Any]:
 def node_report(
     node: hou.ChopNode, extra: dict[str, Any] | None = None, output_index: int = 0
 ) -> dict[str, Any]:
-    """만든 노드를 쿡해서 채널 요약과 함께 돌려준다.
+    """Cook the created node and return it with a channel summary.
 
-    조작 툴이 `{"ok": true}` 대신 돌려주는 것이 이것이다. 모델이 필터가 실제로
-    먹었는지 std 를 보고 알 수 있어야 한다.
+    This is what manipulation tools return instead of `{"ok": true}`. The model must be able
+    to tell from the std whether the filter actually took effect.
     """
     tracks = cooked_tracks(node, output_index)
     count = tracks[0].numSamples() if tracks else 0
@@ -316,12 +323,12 @@ def node_report(
 
 
 # --------------------------------------------------------------------------
-# 분석 — 이 팩의 존재 이유
+# Analysis - the reason this pack exists
 # --------------------------------------------------------------------------
 
 
 def sparkline(values: numpy.ndarray, points: int = SPARKLINE_POINTS) -> list[float]:
-    """등간격으로 추린 배열. 모양만 남기고 크기를 줄인다."""
+    """An evenly spaced reduction of the array. Keeps the shape and shrinks the size."""
     if values.size <= points:
         return [round(float(v), 6) for v in values]
     index = numpy.linspace(0, values.size - 1, points).round().astype(numpy.int64)
@@ -331,18 +338,18 @@ def sparkline(values: numpy.ndarray, points: int = SPARKLINE_POINTS) -> list[flo
 def spike_indices(
     values: numpy.ndarray, threshold: float = SPIKE_THRESHOLD
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
-    """튄 샘플의 인덱스와 그 점수.
+    """Indices of spiking samples and their scores.
 
-    인접 샘플 차이의 중앙값 절대편차(MAD)를 기준으로 본다. 평균·표준편차를
-    쓰면 튐 자체가 기준을 끌어올려 스스로를 가려버린다. 상수에 가까운 채널은
-    MAD 가 0 이 되므로 평균 편차로 떨어진다.
+    Judged against the median absolute deviation (MAD) of adjacent-sample differences. With
+    the mean and standard deviation, the spike itself would raise the reference and hide itself.
+    For channels close to constant the MAD becomes 0, so it falls back to the mean deviation.
 
-    기준에는 **바닥을 깔아야 한다.** 선형에 가까운 채널은 MAD 가 부동소수점
-    오차 수준(1e-17)까지 내려가고, 그러면 아무 의미 없는 마지막 자리 오차가
-    전부 튐으로 잡힌다 — 실측으로 확인한 오검출이다. 신호 크기의 1e-9 보다
-    작은 변화는 수치적으로 의미가 없으므로 거기서 끊는다.
+    The reference **needs a floor.** For channels close to linear the MAD drops to the
+    floating-point error level (1e-17), and then meaningless last-digit errors are all caught
+    as spikes - a false detection confirmed by measurement. Changes smaller than 1e-9 of the
+    signal magnitude are numerically meaningless, so cut off there.
 
-    차이 j 가 크면 샘플 j+1 에서 값이 뛴 것이다. 그래서 인덱스를 하나 민다.
+    If difference j is large, the value jumped at sample j+1. So the index is shifted by one.
     """
     if values.size < 3:
         return numpy.empty(0, dtype=numpy.int64), numpy.empty(0)
@@ -350,8 +357,8 @@ def spike_indices(
     diff = numpy.diff(values)
     deviation = numpy.abs(diff - numpy.median(diff))
     mad = 1.4826 * float(numpy.median(deviation))
-    # MAD 가 정확히 0 이면(절반 이상이 같은 간격) 평균 편차로 떨어진다. 평균은
-    # 튐 자체에 끌려 올라가므로 최후의 수단으로만 쓴다.
+    # If the MAD is exactly 0 (at least half of the steps are equal), fall back to the mean deviation. The mean
+    # is pulled up by the spikes themselves, so use it only as a last resort.
     floor = 1e-9 * max(float(numpy.abs(values).max()), 1.0)
     scale = max(mad if mad > 0.0 else float(deviation.mean()), floor)
 
@@ -363,10 +370,10 @@ def spike_indices(
 def still_runs(
     values: numpy.ndarray, tolerance: float, min_length: int = 3
 ) -> list[tuple[int, int]]:
-    """변화가 허용치 이하인 연속 구간의 (시작, 끝) 샘플 인덱스.
+    """(begin, end) sample indices of consecutive ranges where the change is within tolerance.
 
-    `numpy.diff` 로 낸 불리언 배열의 경계만 찾는다. 파이썬으로 샘플을 훑지
-    않는다.
+    Only finds the boundaries of the boolean array produced by `numpy.diff`. Does not walk
+    the samples in Python.
     """
     if values.size < 2:
         return []
@@ -374,12 +381,12 @@ def still_runs(
     if not flat.any():
         return []
 
-    # 경계에 0 을 덧대면 상승/하강 엣지가 구간의 시작과 끝이 된다.
+    # Padding the boundaries with False makes the rising/falling edges the start and end of a range.
     padded = numpy.concatenate(([False], flat, [False]))
     edges = numpy.flatnonzero(padded[1:] != padded[:-1])
     runs = []
     for begin, end in zip(edges[0::2], edges[1::2]):
-        # diff 인덱스 begin..end-1 이 평평하다 = 샘플 begin..end 가 같은 값이다.
+        # diff indices begin..end-1 are flat = samples begin..end have the same value.
         if end - begin + 1 >= min_length:
             runs.append((int(begin), int(end)))
     return runs
@@ -388,14 +395,14 @@ def still_runs(
 def loop_verdict(
     values: numpy.ndarray, tolerance: float = LOOP_TOLERANCE
 ) -> dict[str, Any]:
-    """루프가 되는지 실제 값으로 판정한다.
+    """Judge from the actual values whether it loops.
 
-    두 가지를 본다. 값이 제자리로 돌아오는가(위치 연속), 그리고 들어오는
-    기울기와 나가는 기울기가 같은가(속도 연속). 값만 맞고 기울기가 다르면
-    이어 붙인 자리에서 꺾여 보인다.
+    Two things are checked: whether the value returns to its place (position continuity), and
+    whether the incoming slope equals the outgoing slope (velocity continuity). If only the
+    value matches and the slopes differ, it looks kinked at the join.
 
-    허용치는 값 범위에 대한 비율이다. 진폭이 100 인 채널과 0.01 인 채널에
-    같은 절대값을 들이대면 한쪽은 언제나 통과하고 한쪽은 언제나 실패한다.
+    The tolerance is a ratio of the value range. Applying the same absolute value to a channel
+    with amplitude 100 and one with 0.01 makes one always pass and the other always fail.
     """
     if values.size < 3:
         return {
@@ -465,7 +472,7 @@ def analyze(
     loop_tolerance: float = LOOP_TOLERANCE,
     sparkline_points: int = SPARKLINE_POINTS,
 ) -> dict[str, Any]:
-    """채널 하나의 전체 분석. 샘플 목록은 돌려주지 않는다."""
+    """Full analysis of one channel. Does not return the sample list."""
     count = int(values.size)
     result: dict[str, Any] = {"samples": count}
     if count == 0:
@@ -488,7 +495,7 @@ def analyze(
         result["reason"] = "All samples are NaN/inf. Check the upstream nodes."
         return result
 
-    # NaN 을 끼워 넣고 nanargmin 으로 찾으면 비유한 샘플을 건너뛴 위치가 나온다.
+    # Inserting NaN and finding with nanargmin gives a position that skips the non-finite samples.
     safe = numpy.where(finite_mask, values, numpy.nan)
     quantiles = numpy.quantile(finite, [0.05, 0.5, 0.95])
     result["stats"] = {
@@ -545,22 +552,22 @@ def analyze(
 
 
 # --------------------------------------------------------------------------
-# ROP 출력 — export_channels 가 쓴다
+# ROP output - used by export_channels
 # --------------------------------------------------------------------------
 #
-# `houdini_mcp_base.rop` 의 부분 복사다(결정 1 — 팩은 base 를 import 하지
-# 않는다). 이 팩은 채널 ROP(chopoutput 파라미터) 하나만 포그라운드로 누르면
-# 되므로 백그라운드 hython 실행(`launch`)은 옮기지 않았다.
+# A partial copy of `houdini_mcp_base.rop` (decision 1 - packs do not import base). This pack
+# only needs to press a single Channel ROP (chopoutput parameter) in the foreground, so
+# background hython execution (`launch`) was not carried over.
 
 FRAME_PARMS = ("f1", "f2", "f3")
-"""ROP 의 프레임 범위 파라미터. 기본값이 $FSTART/$FEND 식이라 지우고 써야 한다."""
+"""Frame-range parameters of a ROP. Their default is a $FSTART/$FEND expression, so it must be cleared before writing."""
 
 
 def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopNode:
-    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다.
+    """Reuse a ROP with the same name if it exists, otherwise create one.
 
-    같은 작업을 다시 구울 때마다 노드가 쌓이지 않게 한다. 남은 ROP 은 사람이
-    버튼으로 같은 작업을 다시 돌릴 수 있는 기록이기도 하다.
+    Keeps nodes from piling up each time the same job is baked again. The remaining ROP is also
+    a record that lets a person re-run the same job with the button.
     """
     network = hou.node(parent)
     if network is None:
@@ -588,10 +595,10 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
 def set_range(
     rop: hou.RopNode, start: float | None, end: float | None, step: float = 1.0
 ) -> dict[str, Any]:
-    """프레임 범위를 건다. start 가 없으면 현재 프레임 하나만(trange 끔).
+    """Set the frame range. If start is absent, only the current frame (trange off).
 
-    `f1`/`f2`/`f3` 의 기본 식($FSTART/$FEND)을 먼저 지운다. 지우지 않으면
-    값을 넣어도 식이 이긴다.
+    First clear the default expression ($FSTART/$FEND) of `f1`/`f2`/`f3`. If not cleared,
+    the expression wins even when a value is set.
     """
     trange = rop.parm("trange")
     if start is None:
@@ -610,6 +617,6 @@ def set_range(
         parm = rop.parm(parm_name)
         if parm is None:
             continue
-        parm.deleteAllKeyframes()  # 기본 식($FSTART 등)을 지운다. 안 지우면 값이 무시된다.
+        parm.deleteAllKeyframes()  # Clear the default expression ($FSTART etc.). If not cleared, the value is ignored.
         parm.set(float(value))
     return {"mode": "range", "start": start, "end": end, "step": step}

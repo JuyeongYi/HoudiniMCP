@@ -1,18 +1,18 @@
-"""모델이 받는 툴 설명의 회귀 테스트 (hython).
+"""Regression test for the tool descriptions the model receives (hython).
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌린다. 시나리오는 저장소의 모든 팩을
-등록하고 실제 MCP SDK 경로로 tools/list 를 뽑는다. 여기서 못 박는 것:
+Launches hython as a subprocess and runs scenario.py. The scenario registers every pack in the repository
+and extracts tools/list through the real MCP SDK path. What is pinned here:
 
-  - 툴 description 은 docstring 첫 문단이 아니라 **Args 절을 뺀 docstring 전체**다.
-  - 모든 툴의 모든 인자가 inputSchema 에 description 을 갖는다(docstring Args 절에서 온다).
-  - `typing.Literal` 인자는 스키마에 enum 으로 나간다.
-  - registry.pack_status / tool_schema 가 base 와 맞춘 계약대로 돈다.
-  - 서버 instructions 에 적힌 툴 이름이 실제로 등록돼 있다.
+  - A tool description is not the first paragraph of the docstring but **the whole docstring minus the Args section**.
+  - Every argument of every tool has a description in inputSchema (it comes from the docstring Args section).
+  - `typing.Literal` arguments go out as an enum in the schema.
+  - registry.pack_status / tool_schema work to the contract agreed with base.
+  - The tool names written in the server instructions are actually registered.
 
-다른 팩이 Args 절을 채우는 중이면 인자 설명 테스트가 실패할 수 있다. 실패 메시지가
-팩·툴·인자 목록을 준다.
+If another pack is in the middle of filling in its Args sections, the argument description test may fail. The failure message
+gives the list of packs, tools and arguments.
 
-실행:
+Run:
     python -m pytest tests/core -q
 """
 
@@ -36,7 +36,7 @@ TIMEOUT = 600
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다(다른 팩의 scenario 와 섞이지 않게)."""
+    """Read scenario.py under a name dedicated to this test (so it does not mix with other packs' scenario)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_core_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -51,7 +51,7 @@ def _run_scenario() -> dict:
     hfs = find_hfs()
     tag = python_tag(hfs)
     env = dict(os.environ)
-    env.pop("HOME", None)   # Git Bash 의 HOME 이 pref 디렉토리를 빗나가게 한다(harness 참고)
+    env.pop("HOME", None)   # keeps Git Bash's HOME from missing the pref directory (see harness)
     env.pop("HOUDINI_MCP_PACKS", None)
     lib_dirs = [str(p) for p in sorted(REPO.glob(f"houdini_mcp*/python{tag}libs"))]
     if env.get("PYTHONPATH"):
@@ -70,7 +70,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -97,14 +97,14 @@ class ToolDocsTest(unittest.TestCase):
             name for name, tool in self.result["tools"].items()
             if tool["description"] != tool["expected_description"]
         ]
-        self.assertEqual(wrong, [], "description 이 docstring 전체(Args 절 제외)가 아닌 툴")
+        self.assertEqual(wrong, [], "Tools whose description is not the whole docstring (minus the Args section)")
 
     def test_description_has_no_args_section(self) -> None:
         leaked = [
             name for name, tool in self.result["tools"].items()
             if re.search(r"^Args:\s*$", tool["description"], re.M)
         ]
-        self.assertEqual(leaked, [], "Args 절은 inputSchema 로 옮기고 description 에서 뺀다")
+        self.assertEqual(leaked, [], "The Args section is moved to inputSchema and removed from description")
 
     def test_every_argument_has_a_description(self) -> None:
         missing = []
@@ -114,13 +114,44 @@ class ToolDocsTest(unittest.TestCase):
                     missing.append(f"{tool['pack']}.{name}({arg})")
         self.assertEqual(
             missing, [],
-            "docstring Args 절에 설명이 없는 인자입니다. 각 툴 docstring 의 Args: 에 한 줄씩 적으세요.",
+            "Arguments with no description in the docstring Args section. Add one line each in the Args: of every tool docstring.",
         )
 
     def test_literal_becomes_enum(self) -> None:
         kind = self.result["tools"]["hello_houdini"]["input_schema"]["properties"]["kind"]
         self.assertEqual(kind["enum"], ["info", "warning"])
         self.assertEqual(kind["default"], "info")
+
+    def test_only_this_computer_can_call(self) -> None:
+        """Blocking external calls (localonly.py): accept only loopback requests, reject other addresses, Hosts and Origins."""
+        status = self.result["http"]
+        self.assertEqual(status["loopback"], 200)
+        self.assertEqual(status["remote_client"], 403)  # LocalOnlyGate
+        self.assertEqual(status["evil_host"], 421)  # SDK DNS rebinding protection
+        self.assertEqual(status["evil_origin"], 403)  # SDK - the path where a web page calls through the browser
+
+    def test_protocol_2026_07_28(self) -> None:
+        """The stateless protocol Claude Code CLI uses: same Host/Origin checks, instructions and list changes still arrive."""
+        modern = self.result["modern"]
+        self.assertEqual(modern["discover"], 200)
+        self.assertEqual(modern["tools_list"], 200)
+        self.assertEqual(modern["tools_list_count"], len(self.result["tools"]))
+        self.assertEqual(modern["evil_host"], 421)
+        self.assertEqual(modern["evil_origin"], 403)
+        # There is no initialize any more, so server/discover is the only place the instructions travel.
+        self.assertTrue(modern["discover_instructions"])
+        self.assertTrue(modern["discover_tools_list_changed"])
+        # load_package reaches subscriptions/listen streams through the SDK subscription bus.
+        self.assertEqual(modern["bus_events"], ["ToolsListChanged"])
+
+    def test_unknown_arguments_are_rejected(self) -> None:
+        """A wrong argument name does not silently run with the default - the schema also has additionalProperties: false."""
+        self.assertIn("nmae", self.result["unknown_argument_error"])
+        # Give the list of correct arguments too so the wrong name can be fixed (H10: load_package(key=...)).
+        self.assertIn("Valid arguments: name", self.result["unknown_argument_error"])
+        loose = [name for name, tool in self.result["tools"].items()
+                 if tool["input_schema"].get("additionalProperties") is not False]
+        self.assertEqual(loose, [])
 
     def test_tool_schema_matches_server(self) -> None:
         differ = [name for name, same in self.result["tool_schema_matches"].items() if not same]
@@ -142,29 +173,29 @@ class ToolDocsTest(unittest.TestCase):
         self.assertEqual(example["tools"], ["hello_houdini"])
         self.assertEqual(example["failed"], [])
         broken = {name: item["failed"] for name, item in packs.items() if item["failed"]}
-        self.assertEqual(broken, {}, "로드에 실패한 모듈이 있습니다")
+        self.assertEqual(broken, {}, "Some modules failed to load")
 
     def test_undoable_is_recorded(self) -> None:
         self.assertTrue(self.result["tools"]["create_node"]["undoable"])
-        self.assertFalse(self.result["tools"]["hello_houdini"]["undoable"])  # 씬을 바꾸지 않는다
+        self.assertFalse(self.result["tools"]["hello_houdini"]["undoable"])  # does not change the scene
 
     def test_hello_failure_says_what_to_do(self) -> None:
-        """hython 에는 UI 가 없다 - 다이얼로그 대신 GUI 세션에서 부르라고 알린다."""
+        """hython has no UI - instead of a dialog, it says to call it from a GUI session."""
         self.assertFalse(self.result["ui_available"])
         self.assertIn("needs a GUI Houdini session", self.result["hello_error"])
         self.assertIn("message is empty", self.result["hello_empty_error"])
 
     def test_instruction_tools_exist(self) -> None:
-        """서버 instructions 가 부르는 툴 이름이 실제로 등록돼 있어야 한다."""
+        """The tool names called by the server instructions must actually be registered."""
         text, names = _instructions()
         for name in names:
-            self.assertIn(name, text, f"INSTRUCTION_TOOLS 의 {name} 이 INSTRUCTIONS 에 없다")
+            self.assertIn(name, text, f"{name} in INSTRUCTION_TOOLS is not in INSTRUCTIONS")
         missing = sorted(set(names) - set(self.result["tools"]))
-        self.assertEqual(missing, [], "instructions 에 적었지만 등록되지 않은 툴")
+        self.assertEqual(missing, [], "Tools written in instructions but not registered")
 
 
 def _instructions() -> tuple[str, tuple[str, ...]]:
-    """server.py 의 INSTRUCTIONS 와 INSTRUCTION_TOOLS 를 AST 로 읽는다(import 하지 않는다)."""
+    """Read the server.py INSTRUCTIONS and INSTRUCTION_TOOLS with AST (without importing)."""
     import ast
 
     libs = sorted(REPO.glob("houdini_mcp/python3.*libs"))[-1]

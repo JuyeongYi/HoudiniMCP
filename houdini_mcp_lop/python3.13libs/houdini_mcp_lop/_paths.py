@@ -1,17 +1,17 @@
 r"""Path helpers (no tools; not in TOOL_MODULES).
 
-`houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 독립이라
-(CLAUDE.md "팩은 서로 완전히 독립이다") base 를 import 하지 않는다. 코드 중복은
-허용한다. 규칙의 근거(실측)는 base 쪽 모듈 docstring 에 있다. 요점만 옮긴다.
+Only the parts this pack uses were copied from `houdini_mcp_base.paths`. Packs are independent of each other
+(CLAUDE.md "packs are fully independent"), so it does not import base. Code duplication is
+allowed. The rationale for the rules (measurements) is in the base module docstring. Only the gist is carried over.
 
-    노드 파라미터에 걸 것       to_parm(raw)    변수 보존, 슬래시
-    파이썬 파일 조작, HOM 호출  to_path(raw)    전개한 Path
-    툴 응답                     describe(raw)   둘 다
+    To set on a node parameter       to_parm(raw)    keeps variables, slashes
+    Python file ops, HOM calls       to_path(raw)    expanded Path
+    Tool responses                   describe(raw)   both
 
-- `hou.text.expandString` 은 역슬래시를 이스케이프로 읽는다. 전개 전에 os.sep 을
-  슬래시로 바꾼다(_normalize).
-- 모르는 변수는 예외 없이 빈 문자열이 된다. unresolved_vars 가 그것을 잡는다.
-- `Path("$HIP/x")` 는 변수를 모른다. 파일시스템에는 늘 전개판을 넘긴다.
+- `hou.text.expandString` reads backslashes as escapes. Before expanding, os.sep is
+  turned into slashes (_normalize).
+- An unknown variable becomes an empty string without raising. unresolved_vars catches that.
+- `Path("$HIP/x")` does not know variables. Always hand the filesystem the expanded form.
 """
 
 from __future__ import annotations
@@ -23,53 +23,75 @@ from typing import Any
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SIBLINGS = 8
-"""없는 파일을 알릴 때 보여 줄 같은 디렉토리의 다른 이름 수."""
+"""Number of other names in the same directory to show when reporting a missing file."""
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`."""
+"""Variables whose value changes every frame. `$F` `$F4` `$FF` `$SF` `${F4}`."""
 
 CONTEXT_VARS = frozenset(
     {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
 )
-"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이라 모르는 변수와
-구별되지 않으므로 검사에서 뺀다."""
+"""Variables that have a value only inside a cook context. Outside they are empty strings and
+cannot be told apart from unknown variables, so they are left out of the check."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. 앞뒤 공백을 걷는다."""
+    """Separators to slashes. Strips surrounding whitespace."""
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     return text
 
 
+def _expand_vars(text: str, frame: float | None = None) -> str:
+    """Expand only the variable tokens (`$HIP`, `${F4}`), one by one.
+
+    Putting the whole string into expandString really runs HScript expressions inside backticks - they
+    reach shell commands via `system()` (measured). A path the model passes must not become an execution route (tools
+    visible even in read-only sessions go through this function), so backticks are left literal. A leading `~` is `$HOME`
+    as in Houdini (measured: only `~/x` and `~` expand; `a/~/b` and `~user` are left as they are).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+
+    def one(match: re.Match[str]) -> str:
+        if frame is None:
+            return hou.text.expandString(match.group(0))
+        return hou.text.expandStringAtFrame(match.group(0), float(frame))
+
+    return _VAR.sub(one, text)
+
+
 def expand(raw: str | Path, frame: float | None = None) -> str:
-    """Houdini 변수·백틱 식·`~` 를 푼다. 예외를 던지지 않는다."""
+    """Expand Houdini variables and a leading `~`. Backtick expressions are not expanded. Never raises."""
     text = _normalize(raw)
     if not text:
         return ""
-    if frame is None:
-        return hou.text.expandString(text)
-    return hou.text.expandStringAtFrame(text, float(frame))
+    return _expand_vars(text, frame)
 
 
 def to_path(raw: str | Path, frame: float | None = None) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """The expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw, frame))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시."""
-    return _normalize(raw)
+    """The original text to put in a node parameter. Variables kept, separators as slashes."""
+    text = _normalize(raw)
+    # In sessions with code execution off, a path containing backticks (HScript expressions) is not put in a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that resolve to an empty string. Empty means all of them resolve."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -83,10 +105,10 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 def describe(raw: str | Path, frame: float | None = None) -> dict[str, Any]:
-    """툴 응답에 넣을 경로 묶음. `path` 가 정본(파라미터에 건 원문)이다.
+    """The path bundle to put in a tool response. `path` is the canonical one (the original text set on the parameter).
 
-    base 판과 달리 시퀀스 토큰은 다루지 않는다. 이 팩이 받는 경로는 USD 레이어
-    하나다.
+    Unlike the base version, sequence tokens are not handled. The path this pack accepts is a single
+    USD layer.
     """
     resolved = to_path(raw, frame)
     entry: dict[str, Any] = {
@@ -109,7 +131,7 @@ def _vars_hint(raw: str | Path) -> str:
 
 
 def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
-    """subject 는 명사구다("file")."""
+    """subject is a noun phrase ("file")."""
     hint = _vars_hint(raw)
     if not hint:
         parent = resolved.parent
@@ -123,7 +145,7 @@ def _not_found(raw: str | Path, resolved: Path, subject: str) -> ValueError:
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
-    """있는 파일의 전개판. 없으면 무엇이 문제인지 알려 준다."""
+    """The expanded form of an existing file. If it does not exist, say what the problem is."""
     resolved = to_path(raw, frame)
     if resolved.is_file():
         return resolved

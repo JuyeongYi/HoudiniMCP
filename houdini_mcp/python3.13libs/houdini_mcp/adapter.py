@@ -1,7 +1,7 @@
-"""레지스트리의 ToolSpec 을 MCP 툴로 바꿔 서버에 붙인다.
+"""Wrap the registry's ToolSpecs as MCP tools and attach them to the server.
 
-UE 의 FToolsetRegistryToolAdapter 와 같은 자리다. 레지스트리는 MCP 를 모르고,
-MCP 서버는 개별 툴을 모른다. 둘을 아는 것은 이 모듈뿐이다.
+Same role as UE's FToolsetRegistryToolAdapter. The registry does not know MCP,
+and the MCP server does not know individual tools. Only this module knows both.
 """
 
 from __future__ import annotations
@@ -16,28 +16,30 @@ from .logs import ENABLED, LOG_VALUES, fields, get_logger, get_tool_logger
 from .mainthread import run_in_main_thread
 from .registry import AFFINITY_MAIN, ToolRegistry, ToolSpec
 from .schema import attach as attach_arg_docs
+from .schema import forbid_unknown_arguments
 
 _log = get_logger("adapter")
 
 ACTIVITY_ENV = "HOUDINI_MCP_SHOW_ACTIVITY"
 SHOW_ACTIVITY = env_flag(ACTIVITY_ENV)
-"""켜져 있으면 메인 스레드 툴이 끝날 때마다 Houdini 상태바에 무엇을 했는지 띄운다.
+"""When on, show what was done in the Houdini status bar each time a main-thread tool finishes.
 
-사용자가 보고 있는 씬을 모델이 바꾸는 중이라는 것을 알리기 위해서다. 툴이 도는 동안은
-메인 스레드가 붙잡혀 UI 가 다시 그려지지 않으므로, 끝난 뒤의 한 줄만 보인다.
+This is to let the user know that the model is changing the scene they are looking at. While a tool runs,
+the main thread is held and the UI is not redrawn, so only the one line after it finishes is visible.
 """
 
 VALUE_CHARS = 200
-"""HOUDINI_MCP_LOG_VALUES 로 남기는 인자 값 하나의 최대 길이."""
+"""Maximum length of one argument value logged with HOUDINI_MCP_LOG_VALUES."""
 
 
 def bind(spec: ToolSpec) -> Callable[..., Any]:
-    """ToolSpec 을 MCP 가 호출할 함수로 감싼다.
+    """Wrap a ToolSpec as a function for MCP to call.
 
-    `hou` 를 만지는 툴(affinity "main")은 메인 스레드로 넘기고, 로깅이 켜져 있으면
-    호출을 기록하고, 예외는 ToolError 로 바꿔 메시지가 모델에 닿게 한다.
-    functools.wraps 로 원래 시그니처를 보존한다 - MCPServer 가 그것으로 입력 스키마를 만든다.
-    그 위에 docstring Args 절의 인자 설명을 실은 `__signature__` 를 건다(schema.py).
+    Tools that touch `hou` (affinity "main") are handed to the main thread, calls are logged
+    when logging is on, and exceptions are turned into ToolError so the message reaches the model.
+    The original signature is preserved with functools.wraps - MCPServer builds the input schema from it.
+    On top of that a `__signature__` carrying the Args-section argument descriptions of the docstring is set
+    (schema.py).
     """
     fn = spec.fn
     if spec.affinity == AFFINITY_MAIN:
@@ -56,7 +58,7 @@ def bind(spec: ToolSpec) -> Callable[..., Any]:
 
 
 def _with_activity(spec: ToolSpec) -> Callable[..., Any]:
-    """메인 스레드에서 툴을 돌리고 상태바에 결과 한 줄을 띄운다. 상태바 실패는 무시한다."""
+    """Run the tool on the main thread and show a one-line result in the status bar. Status bar failures are ignored."""
     fn = spec.fn
 
     def run(*args: Any, **kwargs: Any) -> Any:
@@ -79,12 +81,12 @@ def _status(message: str, warning: bool = False) -> None:
         if hou.isUIAvailable():
             severity = hou.severityType.Warning if warning else hou.severityType.Message
             hou.ui.setStatusMessage(message, severity=severity)
-    except Exception:  # noqa: BLE001 - 알림 실패가 툴 결과를 바꾸면 안 된다
+    except Exception:  # noqa: BLE001 - a notification failure must not change the tool result
         pass
 
 
 def _brief(value: Any) -> Any:
-    """로그에 남길 인자 값. 문자열과 JSON 은 앞부분만 남기고 원래 길이를 붙인다."""
+    """Argument value to log. Strings and JSON keep only the head, with the original length appended."""
     if isinstance(value, (bool, int, float)) or value is None:
         return value
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
@@ -94,16 +96,16 @@ def _brief(value: Any) -> Any:
 
 
 def _logged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
-    """call / done / failed 를 그 팩의 로거에 남긴다. scripts/tool_stats.py 가 이 필드를 집계한다.
+    """Log call / done / failed to the pack's logger. scripts/tool_stats.py aggregates these fields.
 
-    `call` 을 실행 전에 따로 남기는 이유: Houdini 가 잠기면 `done` 없는 마지막 `call` 이 범인이다.
-    스키마 검증에서 거부된 호출은 여기까지 오지 않는다 - observe.py 가 잡는다.
+    Why `call` is logged separately before running: when Houdini hangs, the last `call` without a `done` is the culprit.
+    Calls rejected by schema validation do not get this far - observe.py catches them.
     """
     logger = get_tool_logger(spec.package or "unknown")
     name = spec.name
 
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        sent = sorted(kwargs)   # 기본은 인자 이름만. 값은 씬 경로·코드 조각이라 켰을 때만 남긴다
+        sent = sorted(kwargs)   # by default only argument names. Values are scene paths / code snippets, so logged only when enabled
         extra: dict[str, Any] = {"event": "call", "tool": name, "args": sent}
         if LOG_VALUES:
             extra["values"] = {key: _brief(value) for key, value in kwargs.items()}
@@ -126,7 +128,7 @@ def _unlogged(spec: ToolSpec, fn: Callable[..., Any]) -> Callable[..., Any]:
 
 
 logged = _logged if ENABLED else _unlogged
-"""import 때 한 번 고른다. 꺼져 있으면 툴 호출에 로깅 비용이 없다."""
+"""Chosen once at import. When off, tool calls pay no logging cost."""
 
 
 def _ms(started: float) -> int:
@@ -134,19 +136,19 @@ def _ms(started: float) -> int:
 
 
 def _as_tool_error(exc: Exception) -> Exception:
-    """예외를 ToolError 로 바꿔 메시지가 모델에 닿게 한다.
+    """Turn an exception into ToolError so the message reaches the model.
 
-    MCP SDK 는 ToolError 만 메시지를 클라이언트에 실어 보낸다. 다른 예외는
-    크래시로 보고 `Error executing tool <name>` 만 돌려주므로, 모델이 무엇이
-    잘못됐는지 알 수 없어 스스로 고칠 기회를 잃는다.
+    The MCP SDK sends a message to the client only for ToolError. Other exceptions are
+    treated as crashes and only `Error executing tool <name>` is returned, so the model cannot tell what
+    went wrong and loses the chance to fix it itself.
 
-    원본 예외와 스택은 (로깅이 켜져 있으면) 이미 로그에 ERROR 로 남아 있으므로
-    진단 정보는 잃지 않는다.
+    The original exception and stack are already logged as ERROR (when logging is on), so
+    no diagnostic information is lost.
     """
     try:
         from mcp.server.mcpserver.exceptions import ToolError
     except ImportError:
-        # SDK 가 없으면 그대로 올린다. 단위 테스트 경로다.
+        # Without the SDK, re-raise as is. This is the unit test path.
         return exc
     if isinstance(exc, ToolError):
         return exc
@@ -154,10 +156,10 @@ def _as_tool_error(exc: Exception) -> Exception:
 
 
 class ToolSync:
-    """레지스트리 내용을 MCP 서버에 반영하고, 이후 변경도 따라간다.
+    """Reflect the registry contents on the MCP server, and follow later changes too.
 
-    서버가 뜨기 전에 등록된 툴은 첫 sync() 에서 붙고, 뜬 뒤에 등록된 툴은
-    구독 콜백으로 붙는다. 덕분에 패키지 로드 순서를 신경 쓸 필요가 없다.
+    Tools registered before the server starts are attached at the first sync(), and tools registered after it starts
+    are attached by the subscription callback. Thanks to this, package load order does not matter.
     """
 
     def __init__(
@@ -166,19 +168,19 @@ class ToolSync:
         self._server = server
         self._registry = registry
         self._on_change = on_change
-        """툴이 붙거나 빠진 뒤 부른다. 서버가 클라이언트에 목록 변경을 알리는 데 쓴다."""
+        """Called after tools are attached or removed. Used by the server to tell clients about the list change."""
         self._bound: set[str] = set()
         self._unsubscribe: Callable[[], None] | None = None
 
     def sync(self) -> tuple[list[str], list[str]]:
-        """레지스트리와 서버를 맞춘다. (추가된 이름, 제거된 이름)을 돌려준다."""
+        """Sync the registry and the server. Returns (added names, removed names)."""
         current = {spec.name: spec for spec in self._registry.all()}
 
         removed = sorted(self._bound - set(current))
         for name in removed:
             try:
                 self._server.remove_tool(name)
-            except Exception:  # noqa: BLE001 - 이미 없으면 그만이다
+            except Exception:  # noqa: BLE001 - fine if it is already gone
                 pass
             self._bound.discard(name)
 
@@ -194,13 +196,16 @@ class ToolSync:
                 description=spec.description or None,
                 meta=spec.meta or None,
             )
+            manager = getattr(self._server, "_tool_manager", None)
+            if manager is not None:
+                forbid_unknown_arguments(manager.get_tool(spec.name))
             self._bound.add(name)
             added.append(name)
 
         return added, removed
 
     def start(self) -> None:
-        """첫 동기화를 하고 이후 변경을 구독한다."""
+        """Do the first sync and subscribe to later changes."""
         if self._unsubscribe is None:
             self._unsubscribe = self._registry.subscribe(self._on_registry_changed)
         self.sync()
@@ -214,7 +219,7 @@ class ToolSync:
         added, removed = self.sync()
         if added or removed:
             _log.info(
-                "툴 갱신 +%d -%d (추가: %s)", len(added), len(removed), ", ".join(added)
+                "tools updated +%d -%d (added: %s)", len(added), len(removed), ", ".join(added)
             )
             if self._on_change is not None:
                 self._on_change()

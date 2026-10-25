@@ -1,25 +1,25 @@
-"""houdini_mcp_base 회귀 테스트.
+"""houdini_mcp_base regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 결과가 기대한 값인지 검사한다.
-tests/sop 과 같은 방식이다 - 시스템 python 으로도 돌아간다.
+Starts hython as a subprocess to run scenario.py and checks that the results are as expected.
+Same approach as tests/sop - it also runs with the system python.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - 등록된 툴이 전부 호출된다(시나리오에서 빠뜨리면 실패)
-  - set_parms / create_node 가 벡터·메뉴 토큰·라벨·인덱스를 받고, 틀리면 후보를 준다
-  - create_node 가 실패하면 노드를 남기지 않는다(원자성)
-  - run_rop 이 $FSTART/$FEND 식이 걸린 전체 범위를 범위 없이 돌리지 않는다
-  - 백그라운드 ROP·캐시가 잡 파일을 남기고 job_status 로 끝까지 따라갈 수 있다
-  - cancel_job 이 도는 잡을 끊고, job_status 가 요약 파일(TOP 규약)을 싣는다
-  - connect_nodes 가 포트 이름을 받고, VOP/COP 에서 Houdini 가 변환 못 하는 타입은 거절한다
-  - node_info / node_type_info 의 ports 가 포트 이름·데이터 타입·연결을 준다
-  - network_graph 가 직접 연결과 간접 참조를 한 edge 스키마로 준다
-  - create_node(report=True) 가 CHOP 이면 채널 요약을 준다
-  - delete_unused 가 참조되는 노드를 지키고, 플래그 없는 네트워크는 거절한다
-  - 설치본 도움말(nodes.zip)에서 노드 요약과 파라미터 설명을 읽는다
-  - make_video 가 OpenGL ROP 으로 프레임을 굽는다
+  - Every registered tool is called (it fails if the scenario misses one)
+  - set_parms / create_node accept vectors, menu tokens, labels and indices, and give candidates when wrong
+  - If create_node fails it leaves no node (atomicity)
+  - run_rop does not run a full range with $FSTART/$FEND expressions when no range is given
+  - Background ROP and cache leave a job file and can be followed to the end with job_status
+  - cancel_job cuts off a running job, and job_status carries the summary file (TOP convention)
+  - connect_nodes accepts port names and refuses types Houdini cannot convert in VOP/COP
+  - The ports of node_info / node_type_info give port names, data types and connections
+  - network_graph gives direct connections and indirect references in one edge schema
+  - create_node(report=True) gives a channel summary for CHOP
+  - delete_unused protects referenced nodes and refuses networks with no flags
+  - Reads the node summary and parameter descriptions from the install's help (nodes.zip)
+  - make_video bakes frames with the OpenGL ROP
 
-실행:
+Run:
     python -m pytest tests/base -q
 """
 
@@ -39,7 +39,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """시나리오 모듈을 팩 전용 이름으로 읽는다(tests/rig 의 주석 참고)."""
+    """Load the scenario module under a pack-specific name (see the comment in tests/rig)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_base_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -54,7 +54,7 @@ GUI_ONLY = _SCENARIO.GUI_ONLY
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_base")
-"""PYTHONPATH 에 올릴 패키지들. 팩은 서버 레지스트리가 있어야 등록된다."""
+"""Packages to put on PYTHONPATH. Packs are registered only when the server registry is present."""
 
 TIMEOUT = 900
 
@@ -64,7 +64,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -85,7 +85,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -101,7 +101,7 @@ class BaseToolsTest(unittest.TestCase):
             raise unittest.SkipTest(str(exc)) from exc
         cls.result = _run_scenario()
 
-    # ---- 등록과 호출 -----------------------------------------------------
+    # ---- registration and calls ------------------------------------------
 
     def test_no_step_failed(self) -> None:
         self.assertEqual(self.result["errors"], {})
@@ -121,7 +121,7 @@ class BaseToolsTest(unittest.TestCase):
             self.assertIn(expected, names)
 
     def test_merged_tools_are_gone(self) -> None:
-        """병합으로 없앤 툴이 다시 생기지 않는다(툴 중복 불허)."""
+        """Tools removed by merging do not come back (duplicate tools are not allowed)."""
         names = set(self.result["registered"])
         for removed in (
             "sample_points", "scene_path", "houdini_version", "node_flags", "spare_parms",
@@ -134,13 +134,13 @@ class BaseToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. tests/base/scenario.py 에 추가하세요.",
+            "Some tools were never called in the scenario. Add them to tests/base/scenario.py.",
         )
 
     def test_gui_only_tools_explain_missing_ui(self) -> None:
         self.assertEqual(sorted(self.result["gui_messages"]), sorted(GUI_ONLY))
 
-    # ---- 생성·파라미터 ---------------------------------------------------
+    # ---- creation, parameters --------------------------------------------
 
     def test_create_node_takes_vectors_and_menu_labels(self) -> None:
         self.assertEqual(self.result["box_type"], "polymesh")
@@ -153,7 +153,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["create_bad_parm_left_nodes"], 0)
         self.assertIn("sizex", self.result["create_bad_parm"])
         self.assertIn("node not created", self.result["create_bad_parm"])
-        # 표시 플래그가 없는 ROP 에 display=True 를 줘도 노드가 남지 않는다.
+        # Even with display=True on a ROP that has no display flag, no node is left behind.
         self.assertIn("has no display flag", self.result["create_display_no_flag"])
         self.assertFalse(self.result["create_display_left"])
 
@@ -161,6 +161,18 @@ class BaseToolsTest(unittest.TestCase):
         message = self.result["create_bad_type"]
         self.assertIn("box", message)
         self.assertIn("list_node_types", message)
+
+    def test_code_cannot_ride_on_values(self) -> None:
+        """measure_geometry overrides are always allowed; the rest refuse values that could become code under HOUDINI_MCP_ALLOW_CODE=0."""
+        self.assertIn("python code", self.result["measure_override_script"])
+        self.assertIn("backticks", self.result["measure_override_backtick"])
+        self.assertEqual(self.result["measure_override_backtick_ran"], "")
+        for key in ("code_off_script_parm", "code_off_backtick", "code_off_expression", "code_off_python_expression",
+                    "code_off_language_token", "code_off_language_index"):
+            self.assertIn("HOUDINI_MCP_ALLOW_CODE=0", self.result[key], key)
+        self.assertIn("system()", self.result["code_off_expression"])
+        self.assertTrue(self.result["code_off_safe_expression"])
+        self.assertTrue(self.result["code_on_script_parm"])
 
     def test_menu_tokens_and_indices(self) -> None:
         self.assertEqual(self.result["set_menu_token"][0]["value"], "primitive")
@@ -171,6 +183,10 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["string_menu_index"], "beta")
         self.assertEqual(self.result["int_menu_token"], "mesh")
         self.assertIn("out of range", self.result["int_menu_out_of_range"])
+        # A menu that fills only after a value changes also accepts tokens; a wrong token is refused and leaves the value unchanged.
+        self.assertEqual(self.result["dynamic_menu_token"], "color3")
+        self.assertIn("color3", self.result["dynamic_menu_bad_token"])
+        self.assertEqual(self.result["dynamic_menu_after_bad"], "color3")
         self.assertIn("keyframe", self.result["keyframe_warning"])
         self.assertNotIn("bezier", self.result["keyframe_warning"])
 
@@ -190,7 +206,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("wall_height", self.result["spare_only"])
         self.assertIn("lock_parm", self.result["locked_parm"])
 
-    # ---- 포트·연결 -------------------------------------------------------
+    # ---- ports, connections ----------------------------------------------
 
     def test_connect_by_port_name(self) -> None:
         self.assertEqual(self.result["connect_by_name"],
@@ -243,7 +259,7 @@ class BaseToolsTest(unittest.TestCase):
     def test_set_selection_empty_paths_clears(self) -> None:
         self.assertEqual(self.result["select_cleared"], 0)
 
-    # ---- 지오메트리 ------------------------------------------------------
+    # ---- geometry --------------------------------------------------------
 
     def test_geometry_reads_obj_display_sop(self) -> None:
         self.assertEqual(self.result["geometry_stats_obj"], "/obj/regression/attrs_wrangle")
@@ -266,11 +282,11 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["set_keyframes"]["keys_written"], 6)
         self.assertEqual(self.result["clear_expression"]["removed_keyframes"], 1)
 
-    # ---- 참조·정리 -------------------------------------------------------
+    # ---- references, cleanup ---------------------------------------------
 
     def test_used_by_finds_object_merge(self) -> None:
         self.assertIn("/obj/merge_holder/pull_sphere", self.result["used_by"])
-        # 식 안의 상대 경로는 식을 가진 노드 기준으로 푼다.
+        # A relative path inside an expression is resolved relative to the node holding the expression.
         self.assertEqual(self.result["relative_used_by"], ["/obj/rel_user"])
 
     def test_delete_unused_keeps_referenced(self) -> None:
@@ -286,7 +302,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertTrue(self.result["delete_unused_capped_flag"])
         self.assertIn("stopped at its limit", self.result["delete_unused_capped"])
 
-    # ---- 발견 ------------------------------------------------------------
+    # ---- discovery -------------------------------------------------------
 
     def test_offline_help(self) -> None:
         self.assertIn("box", self.result["type_summary"].lower())
@@ -305,7 +321,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["describe_tool"]["pack"], "houdini_mcp_base")
         self.assertTrue(self.result["describe_tool"]["undoable"])
 
-    # ---- 출력 ------------------------------------------------------------
+    # ---- output ----------------------------------------------------------
 
     def test_run_rop_refuses_expression_range(self) -> None:
         self.assertIn("frame_range", self.result["rop_range_refused"])
@@ -331,16 +347,25 @@ class BaseToolsTest(unittest.TestCase):
         self.assertFalse(self.result["cancel_again"])
         self.assertIn("job_status", self.result["cancel_unknown"])
 
+    def test_job_liveness_without_a_process_handle(self) -> None:
+        states = self.result["job_liveness"]
+        self.assertEqual(states["own_pid"], "running")
+        if sys.platform != "darwin":  # macOS has no cheap creation time, so a reused pid looks alive
+            self.assertNotEqual(states["reused_pid"], "running")
+        self.assertEqual(states["abandoned"], "unknown")
+        self.assertEqual(states["done"], "finished")
+        self.assertEqual(states["render_done"], "finished")
+
     def test_write_cache(self) -> None:
         self.assertEqual(self.result["write_cache"], 2)
-        # file_path 를 생략하면 실제로 쓰는 sopoutput 경로를 본다.
+        # If file_path is omitted, look at the sopoutput path actually written.
         self.assertEqual(self.result["write_cache_default"], 1)
         self.assertIn(self.result["cache_status_default"], ("up_to_date", "present"))
         self.assertEqual(self.result["clear_cache_default"], 1)
         self.assertEqual(self.result["filecache_fragments_listed"], [])
 
     def test_filename_input_parms_are_not_outputs(self) -> None:
-        # filename 은 ROP 이 아닌 노드(File COP, heightfield_file)에서는 입력이다.
+        # filename is an input on nodes that are not ROPs (File COP, heightfield_file).
         self.assertEqual(
             self.result["filename_inputs_listed"], {"heightfield_file": "input", "cop_file": "input"}
         )
@@ -348,14 +373,14 @@ class BaseToolsTest(unittest.TestCase):
     def test_make_video_rejects_non_camera(self) -> None:
         message = self.result.get("make_video_not_camera")
         if message is None:
-            self.skipTest("ffmpeg 이 없어 make_video 를 돌리지 않았습니다.")
+            self.skipTest("ffmpeg is missing, so make_video was not run.")
         self.assertIn("not a camera", message)
         self.assertIn("video_cam", message)
 
     def test_make_video_uses_opengl_rop(self) -> None:
         video = self.result["make_video"]
         if video is None:
-            self.skipTest("FFMPEG_BIN_PATH 가 없어 영상은 건너뛰었습니다.")
+            self.skipTest("FFMPEG_BIN_PATH is missing, so the video part was skipped.")
         self.assertEqual(video["source"]["kind"], "opengl_rop")
         self.assertEqual(video["frames"], 3)
 
@@ -367,10 +392,10 @@ class BaseToolsTest(unittest.TestCase):
     def test_create_network_builds_and_wires(self) -> None:
         built = self.result["network_built"]
         self.assertEqual(built["children"], ["merge_parts", "part_a", "part_b"])
-        self.assertEqual(built["inputs"], ["part_a", "part_b"])  # 뒤에 나오는 노드를 앞에서 참조
+        self.assertEqual(built["inputs"], ["part_a", "part_b"])  # a node that appears later is referenced earlier
         self.assertTrue(built["display"])
         self.assertEqual(built["comment"], "Join both parts")
-        self.assertEqual(len(built["report_paths"]), 1)  # 끝 노드만 쿡해서 보고한다
+        self.assertEqual(len(built["report_paths"]), 1)  # only the end node is cooked and reported
         self.assertGreater(built["report_points"], 8)
 
     def test_create_network_dry_run_leaves_nothing(self) -> None:
@@ -399,20 +424,20 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["update_mode"], {"manual": "manual", "restored": "auto", "read": "auto"})
 
     def test_update_mode_leaves_no_undo_step(self) -> None:
-        """모드 전환 뒤의 undo 가 모드 전환이 아니라 그 앞의 툴 호출을 되돌린다."""
+        """An undo after a mode switch reverts the tool call before it, not the mode switch."""
         self.assertEqual(
             self.result["undo_after_mode_switch"], {"undone": ["MCP: Create node"], "gone": True}
         )
 
     def test_set_parms_runs_callbacks_only_when_asked(self) -> None:
         callbacks = self.result["callbacks"]
-        self.assertIsNone(callbacks["without"])  # parm.set() 은 콜백을 부르지 않는다
+        self.assertIsNone(callbacks["without"])  # parm.set() does not call the callback
         self.assertEqual(callbacks["with"], "3.0")
         self.assertEqual(callbacks["listed"], ["gain"])
 
     def test_attrib_stats_percentiles_and_table(self) -> None:
         self.assertEqual(self.result["percentile_keys"], ["p01", "p50", "p99.9"])
-        # 노드 3개. 지오메트리가 비어 P 가 없는 null 은 실패가 아니라 error 줄이다.
+        # Three nodes. A null with empty geometry and no P is an error line, not a failure.
         self.assertEqual(self.result["stats_table"]["rows"], 3)
         self.assertTrue(self.result["stats_table"]["has_p50"])
 
@@ -420,14 +445,14 @@ class BaseToolsTest(unittest.TestCase):
         sampled = self.result["sample_volume"]
         self.assertEqual(sampled["fields"], ["density", "surface"])
         self.assertGreater(sampled["inside"]["density"], 0.5)
-        self.assertLess(sampled["inside"]["surface"], 0.0)  # SDF 안쪽은 음수
+        self.assertLess(sampled["inside"]["surface"], 0.0)  # inside an SDF is negative
         self.assertEqual(sampled["outside"]["density"], 0.0)
         self.assertGreater(sampled["outside"]["surface"], 0.0)
         self.assertEqual(self.result["sample_from_points"], 8)
-        self.assertIn("density", self.result["sample_bad_field"])  # 있는 필드를 알려 준다
+        self.assertIn("density", self.result["sample_bad_field"])  # it tells which fields exist
 
     def test_sampling_method_changes_the_value(self) -> None:
-        """index 는 복셀 값 그대로, linear/smooth/cubic 은 각자 다르게 섞는다(VEX)."""
+        """index is the voxel value as is; linear/smooth/cubic each blend differently (VEX)."""
         modes = self.result["sampling_modes"]
         self.assertEqual(len({round(v, 4) for v in modes.values()}), 4)
         self.assertTrue(all(0.0 < v < 1.1 for v in modes.values()), modes)
@@ -436,7 +461,7 @@ class BaseToolsTest(unittest.TestCase):
 
     def test_cop_sampling_index_and_linear(self) -> None:
         cop = self.result["cop_sampling"]
-        self.assertIn(cop["index"], (cop["p10"], cop["p11"]))  # 섞지 않는다
+        self.assertIn(cop["index"], (cop["p10"], cop["p11"]))  # no blending
         self.assertAlmostEqual(cop["linear"], (cop["p10"] + cop["p11"]) / 2, places=5)
         self.assertAlmostEqual(cop["centre"], 0.5, places=2)
         self.assertIn("index", self.result["cop_cubic"])
@@ -451,7 +476,7 @@ class BaseToolsTest(unittest.TestCase):
         compared = self.result["compare_volumes"]
         self.assertEqual(compared["bands"], 4)
         self.assertAlmostEqual(compared["share_sum"], 1.0, places=1)
-        # 밀도는 SDF 가 음수(안쪽)인 띠에 몰려 있다.
+        # Density is concentrated in the band where the SDF is negative (inside).
         self.assertGreater(compared["inside_share"], 0.9)
         self.assertLess(compared["correlation"], 0.0)
 
@@ -467,12 +492,12 @@ class BaseToolsTest(unittest.TestCase):
         self.assertAlmostEqual(basic["max"], 1.0, places=5)
         self.assertEqual(basic["elements"], 8)
         self.assertEqual(basic["sample"], 3)
-        self.assertEqual(self.result["measure_group"], 4)  # 그룹 밖 요소는 집계에서 빠진다
+        self.assertEqual(self.result["measure_group"], 4)  # elements outside the group are left out of the aggregate
         self.assertEqual(self.result["measure_frames"], [1.0, 2.0])
         self.assertGreaterEqual(self.result["measure_input_min"], 0.0)
         self.assertEqual(self.result["measure_detail"], {"class": "detail", "value": 8})
         self.assertEqual(self.result["measure_strings"], 2)
-        self.assertIn("(1,", self.result["measure_compile_error"])  # 줄,열 위치
+        self.assertIn("(1,", self.result["measure_compile_error"])  # line,col position
         self.assertIn("f@nope", self.result["measure_missing_output"])
 
     def test_measure_overrides_are_restored(self) -> None:
@@ -489,7 +514,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(batch["sizex"], 1.5)
         self.assertEqual(batch["undo_top"], "MCP: Set parameters")
         self.assertIn("nosuch", self.result["batch_parms_bad"])
-        self.assertEqual(self.result["batch_parms_untouched"], 1.5)  # 검증에서 막혀 아무것도 안 걸렸다
+        self.assertEqual(self.result["batch_parms_untouched"], 1.5)  # blocked by validation, so nothing was set
 
     def test_batch_connect_restores_on_failure(self) -> None:
         self.assertEqual(self.result["batch_connect"]["made"], 2)
@@ -497,7 +522,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("connections[1]", self.result["batch_connect_bad"])
         self.assertEqual(self.result["batch_connect_restored"], ["part_a", "part_b"])
 
-    # ---- annotate: 네트워크 박스, 스티키 노트 --------------------------------------
+    # ---- annotate: network boxes, sticky notes --------------------------------------
 
     def test_network_box_and_sticky_note_are_created(self) -> None:
         created = self.result["annotate_created"]
@@ -507,7 +532,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(created["box"]["color"], [0.3, 0.4, 0.6])
         self.assertTrue(created["note_text"].startswith("WIP: windows"))
         width, height = created["note_size"]
-        self.assertGreater(width, 2.5)  # 가장 긴 줄에 맞춰 기본 폭보다 넓다
+        self.assertGreater(width, 2.5)  # wider than the default width, fitted to the longest line
         self.assertGreaterEqual(height, 1.0)
 
     def test_sticky_note_is_placed_beside_anchor_without_overlap(self) -> None:
@@ -515,7 +540,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertEqual(self.result["annotate_note_overlaps"], [])
 
     def test_reading_tools_list_boxes_and_notes(self) -> None:
-        """사람이 그래프에 남긴 설명을 읽기 툴이 보여 준다(노트는 가장 가까운 노드와 함께)."""
+        """Read tools show the descriptions people left on the graph (a note comes with its nearest node)."""
         graph = self.result["annotate_graph"]
         self.assertEqual(graph["boxes"], [["Wall body", ["wall_bevel", "wall_body"]]])
         self.assertEqual(graph["notes"], [["WIP: windows are not cut yet.", "OUT_wall"]])
@@ -528,7 +553,7 @@ class BaseToolsTest(unittest.TestCase):
         self.assertIn("__stickynote1", changed["items"])
         self.assertTrue(changed["minimized"])
         self.assertEqual(self.result["annotate_note_changed"], "Windows are cut now.")
-        self.assertEqual(self.result["annotate_layout_refit"], 1)  # 배치 뒤 박스를 다시 맞춘다
+        self.assertEqual(self.result["annotate_layout_refit"], 1)  # the box is refitted after layout
 
     def test_annotate_failures_say_what_to_do(self) -> None:
         self.assertIn("title is empty", self.result["annotate_box_no_title"])
@@ -558,12 +583,12 @@ class BaseToolsTest(unittest.TestCase):
         info = self.result["typeinfo"]
         self.assertEqual(info["N"], "normal")
         self.assertEqual(info["Cd"], "color")
-        self.assertIsNone(info["dir"])  # 사용자 이름은 선언하지 않으면 type info 가 없다
+        self.assertIsNone(info["dir"])  # a user-named attribute has no type info unless declared
         self.assertEqual(info["P"], "point")
 
     def test_list_parms_pattern_takes_several_patterns(self) -> None:
         names = self.result["list_parms_multi"]
-        # "size? t?" 는 OR - 크기 성분과 이동 성분이 함께 나와야 한다.
+        # "size? t?" is an OR - the size component and the translate component must both appear.
         for expected in ("sizex", "sizey", "sizez", "tx", "ty", "tz"):
             self.assertIn(expected, names)
         self.assertNotIn("rx", names)

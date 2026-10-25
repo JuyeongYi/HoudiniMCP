@@ -1,16 +1,16 @@
 r"""Path helpers. No tools.
 
-houdini_mcp_base.paths 에서 이 팩이 쓰는 부분만 복사했다. 팩은 서로 import 하지
-않는다(팩 독립 원칙 - 코드 중복은 허용한다). 규칙과 실측 근거는 base 의 paths
-모듈 docstring 과 같다. 요점만:
+Copied from houdini_mcp_base.paths only the parts this pack uses. Packs do not import
+each other (pack independence principle - code duplication is allowed). The rules and the measurement
+basis are the same as in base's paths module docstring. Only the gist:
 
-- 원문(`$HIP/render/beauty.$F4.exr`)이 정본이다. 노드 파라미터에는 원문을 건다
-  (`to_parm`). 파일시스템을 만질 때만 전개판을 만든다(`to_path`).
-- `hou.text.expandString` 은 역슬래시를 이스케이프로 읽는다. 전개 전에 os.sep 을
-  슬래시로 바꾼다.
-- 모르는 변수는 조용히 빈 문자열이 된다. 쓰기 전에 `require_resolved` 로 막는다.
+- The original text (`$HIP/render/beauty.$F4.exr`) is the source of truth. The original text is set on node parameters
+    (`to_parm`). The expanded form is made only when touching the filesystem (`to_path`).
+- `hou.text.expandString` reads backslashes as escapes. Convert os.sep to a
+    slash before expanding.
+- Unknown variables silently become empty strings. Guard against it with `require_resolved` before writing.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/text.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/text.html
 """
 
 from __future__ import annotations
@@ -23,16 +23,18 @@ from pathlib import Path
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SEQUENCE_FILES = 5000
 MAX_SIBLINGS = 8
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. `$F` `$F4` `$FF` `$SF` `${F4}`."""
+"""Variables whose value changes per frame. `$F` `$F4` `$FF` `$SF` `${F4}`."""
 
 UDIM_TOKENS = re.compile(r"<UDIM>|<udim>|%\(UDIM\)d")
-"""네 자리 타일 번호(1001~)로 풀리는 자리표시자."""
+"""Placeholder that expands to a four-digit tile number (1001~)."""
 
 TILE_TOKENS = re.compile(r"<UVTILE>|<uvtile>")
 PRINTF_TOKENS = re.compile(r"%0?\d*d")
@@ -54,35 +56,55 @@ _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. expandString 이 역슬래시를 이스케이프로 읽기 때문이다."""
+    """Separators to slash. Because expandString reads backslashes as escapes."""
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     return text
 
 
+def _expand_vars(text: str, frame: float | None = None) -> str:
+    """Expand only variable tokens (`$HIP`, `${F4}`), one by one.
+
+    Passing the whole string to expandString actually runs HScript expressions inside backticks - they reach
+    shell commands through `system()` (measured). A path handed over by the model must not become an execution route (tools
+    visible even to read-only sessions go through this function), so backticks are left as literal characters. A leading `~` is `$HOME`, as in Houdini
+    (measured: only `~/x` and `~` are expanded; `a/~/b` and `~user` are left as is).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+
+    def one(match: re.Match[str]) -> str:
+        if frame is None:
+            return hou.text.expandString(match.group(0))
+        return hou.text.expandStringAtFrame(match.group(0), float(frame))
+
+    return _VAR.sub(one, text)
+
+
 def expand(raw: str | Path, frame: float | None = None) -> str:
-    """Houdini 변수·백틱 식·`~` 를 푼다. 예외를 던지지 않는다."""
+    """Expand Houdini variables and a leading `~`. Backtick expressions are not expanded. Does not raise exceptions."""
     text = _normalize(raw)
     if not text:
         return ""
-    if frame is None:
-        return hou.text.expandString(text)
-    return hou.text.expandStringAtFrame(text, float(frame))
+    return _expand_vars(text, frame)
 
 
 def to_path(raw: str | Path, frame: float | None = None) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """Expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw, frame))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시."""
-    return _normalize(raw)
+    """Original text to put into a node parameter. Variables kept as they are, separators as slashes."""
+    text = _normalize(raw)
+    # In sessions with code execution disabled, do not put a path containing backticks (HScript expressions) into a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that expand to an empty string. If empty, everything expands."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -100,7 +122,7 @@ def has_sequence_token(raw: str | Path) -> bool:
 
 
 def sequence_glob(raw: str | Path) -> str:
-    """시퀀스 토큰을 글롭 와일드카드로 바꾼 전개판 패턴. UDIM 은 네 자리 숫자만."""
+    """Expanded-form pattern with sequence tokens replaced by glob wildcards. UDIM is only four digits."""
     text = _normalize(raw)
     parts: list[str] = []
     last = 0
@@ -115,7 +137,7 @@ def sequence_glob(raw: str | Path) -> str:
 def resolve_files(
     raw: str | Path, limit: int = MAX_SEQUENCE_FILES
 ) -> tuple[list[Path], bool]:
-    """참조 하나가 실제로 가리키는 파일들과, 시퀀스인지 여부."""
+    """The files one reference actually points at, and whether it is a sequence."""
     if not has_sequence_token(raw):
         target = to_path(raw)
         return ([target] if target.is_file() else []), False
@@ -138,7 +160,7 @@ def _vars_hint(raw: str | Path) -> str:
 
 
 def require_file(raw: str | Path, frame: float | None = None) -> Path:
-    """있는 파일의 전개판. 없으면 무엇이 문제인지 알려 준다."""
+    """Expanded form of an existing file. If it does not exist, tell what the problem is."""
     resolved = to_path(raw, frame)
     if resolved.is_file():
         return resolved
@@ -157,14 +179,14 @@ def require_file(raw: str | Path, frame: float | None = None) -> Path:
 
 
 def require_resolved(raw: str | Path) -> None:
-    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    """Whether all variables expand. Call before writing - if they do not, it writes to the wrong place."""
     hint = _vars_hint(raw)
     if hint:
         raise ValueError(f"Cannot resolve path: {to_parm(raw)}.{hint}")
 
 
 def hfs_bin(name: str) -> Path | None:
-    """`$HFS/bin` 의 실행 파일. 없으면 None. PATHEXT 는 shutil.which 가 본다."""
+    """Executable in `$HFS/bin`. None if missing. PATHEXT is handled by shutil.which."""
     hfs = expand("$HFS")
     if not hfs:
         return None
@@ -173,7 +195,7 @@ def hfs_bin(name: str) -> Path | None:
 
 
 def require_hfs_bin(name: str) -> Path:
-    """`$HFS/bin` 의 실행 파일. 없으면 무엇을 확인할지 알려 준다."""
+    """Executable in `$HFS/bin`. If missing, tell what to check."""
     found = hfs_bin(name)
     if found is None:
         raise RuntimeError(

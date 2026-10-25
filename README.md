@@ -83,6 +83,11 @@ claude mcp add --transport http houdini http://127.0.0.1:22926/mcp
 Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI_MCP_PORT`,
 `scripts/run-houdini.ps1 -Port 22927`). 같은 포트면 먼저 뜬 쪽만 서버를 연다.
 
+서버는 **이 컴퓨터에서 온 요청만** 받는다. `127.0.0.1` 에만 열고(바꾸는 설정이 없다), 다른 주소에서 온
+요청과 다른 Host·Origin(브라우저를 거친 요청)은 거절한다. 인증 토큰은 없다 - 같은 PC 의 다른 사용자
+계정은 막지 않으니 여러 사람이 쓰는 PC 에서는 켜지 않는다. 다른 PC 에서 써야 하면 SSH 터널로 붙는다
+(`ssh -L 22926:127.0.0.1:22926 <Houdini 가 도는 PC>`).
+
 ## 환경변수
 
 값은 Houdini 패키지 JSON(`packages/houdini_mcp.json` 의 `env`)에서 정한다. 기본값이 있는 변수는 거기에
@@ -102,14 +107,14 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 | `HOUDINI_MCP` | 예 (패키지 JSON 이 정함) | 디렉토리 경로 | `$HOUDINI_PACKAGE_PATH/../houdini_mcp` | 서버 패키지 위치. `hpath` 가 쓴다 - 고치지 않는다 |
 | `CRYPTOGRAPHY_OPENSSL_NO_LEGACY` | 예 (패키지 JSON 이 정함) | `1` | `1` | Houdini 파이썬의 `cryptography` 가 OpenSSL legacy provider 를 읽다 실패하지 않게 한다 - 고치지 않는다 |
 | `AUTO_ENABLE_HOUDINI_MCP` | 아니오 | `0`·`1` | `1` | Houdini 가 뜰 때 서버를 자동으로 띄울지. 끄면 쉘프 "Houdini MCP" 로 켠다 |
-| `HOUDINI_MCP_HOST` | 아니오 | IP 주소·호스트 이름 | `127.0.0.1` | 서버가 듣는 주소. 아직 인증이 없으므로 `0.0.0.0` 처럼 밖으로 열지 않는다 |
 | `HOUDINI_MCP_PORT` | 아니오 (셸 권장) | 정수 1–65535 | `22926` | 서버 포트. Houdini 를 여럿 띄우면 서로 다르게 준다. 정수가 아니면 기본값 |
 | `HOUDINI_MCP_PATH` | 아니오 | `/` 로 시작하는 URL 경로 | `/mcp` | MCP 엔드포인트 경로 |
 | `HOUDINI_MCP_MAX_PACKAGES` | 아니오 (셸 권장) | 0 이상의 정수 | `3` | 동시에 올릴 수 있는 팩 수(base 제외). `0` 이면 base 만 쓴다 |
 | `HOUDINI_MCP_PRELOAD` | 아니오 (셸 권장) | 쉼표로 가른 glob. 전체 이름과 키 양쪽에 맞추고 대소문자를 가린다 | 없음 | 시작할 때 올릴 팩. 이름 순으로 상한 안에서. 예: `sop,dop*` |
 | `HOUDINI_MCP_DISABLE_PACKAGES` | 아니오 | `HOUDINI_MCP_PRELOAD` 와 같음 | 없음 | 올리지 못하게 막을 팩. 미리 올리기보다 우선하고 base 는 막지 않는다 |
 | `HOUDINI_MCP_DISABLE_TOOLS` | 아니오 | 쉼표로 가른 툴 이름 glob | 없음 | 올리지 않을 툴. 예: `run_python,*_hda*`. 코어 툴은 막지 않는다 |
-| `HOUDINI_MCP_READ_ONLY` | 아니오 | `0`·`1` | `0` | 씬을 바꾸거나 파일·프로세스·세션 상태를 바꾸는 툴을 올리지 않는다 |
+| `HOUDINI_MCP_READ_ONLY` | 아니오 | `0`·`1` | `0` | 씬을 바꾸거나 파일·프로세스·세션 상태를 바꾸는 툴, 코드를 실행하는 툴을 올리지 않는다 |
+| `HOUDINI_MCP_ALLOW_CODE` | 아니오 | `0`·`1` | `1` | 끄면 코드를 실행하는 길을 모두 닫는다: `run_python`·HDA 스크립트 섹션 툴을 올리지 않고, 스크립트·명령줄 파라미터(Python SOP `python`, ROP pre/post 스크립트, Unix SOP `cmd` ...)와 백틱이 든 값, 파이썬 식과 HScript 의 `system()`·`run()` 같은 실행 함수, HDA 파라미터 콜백을 거절한다 |
 | `HOUDINI_MCP_MAIN_THREAD_TIMEOUT` | 아니오 | 0 보다 큰 수(초) | `120` | 툴이 메인 스레드를 기다리는 한도. 클라이언트의 툴 타임아웃보다 짧게 준다 |
 | `HOUDINI_MCP_EXTRA_INSTRUCTIONS` | 아니오 | UTF-8 텍스트 파일 경로 | 없음 | 서버 안내 뒤에 붙일 내용(스튜디오 규칙, 캐시 경로 등). 8000자까지 |
 | `HOUDINI_MCP_JOB_DIR` | 아니오 | 디렉토리 경로 | 임시 폴더/`houdini_mcp_jobs` | 백그라운드 잡 파일 위치 |

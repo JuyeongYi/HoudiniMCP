@@ -128,7 +128,7 @@ houdini_mcp                  서버 + 레지스트리 + 패키지 엔트리 (코
   상위 팩도 함께 넣는다: `"requires": ["houdini_mcp", "houdini_mcp_dop"]`.
   순서 보장이 아니라 **존재 보장**이 목적이다. `houdini_mcp_base` 는 다른 팩의
   상위 팩이 아니다.
-- 툴 팩은 서버를 import 하지 않는다. `houdini_mcp` 의 레지스트리만 안다.
+- 툴 팩은 서버를 import 하지 않는다. `houdini_mcp` 의 레지스트리와 정책 헬퍼(`codeguard`)만 안다.
 - **팩은 서로 완전히 독립이다.** 다른 툴 팩(`houdini_mcp_base` 포함)을 import
   하지 않는다. 팩 하나만 설치해도 동작해야 하고, 한 팩을 고칠 때 다른 팩이 깨지면 안
   된다. 필요한 헬퍼는 팩 안(`_common.py` 등)에 둔다. **코드 중복은 허용한다.**
@@ -183,6 +183,21 @@ def create_node(...):
 비우기, 시뮬 캐시·업데이트 모드 같은 세션 상태 - 은 `@tool(writes=True)` 로 표시한다. 읽기 전용
 세션(`HOUDINI_MCP_READ_ONLY`)은 `@undoable` 툴과 이 표시가 붙은 툴을 올리지 않는다. 씬만 바꾸는 툴은
 `@undoable` 로 충분하다. 표시가 빠지면 읽기 전용 세션에서 파일을 쓰는 툴이 그대로 보인다.
+
+### 코드가 실행되는 길은 codeguard 로 막는다
+
+`HOUDINI_MCP_ALLOW_CODE=0` 이면 코드를 실행하는 길을 모두 닫는다. run_python 만 막아서는 닫히지 않는다.
+
+- 모델이 준 코드를 그대로 실행하는 툴(run_python, set_hda_section)은 `@tool(code=True)` 로 표시한다.
+  코드 실행을 끈 세션과 읽기 전용 세션에서 올라가지 않는다.
+- 값에 코드가 실릴 수 있는 길은 코어 `houdini_mcp.codeguard` 의 `check_*` 로 값을 본다: 임의의 파라미터를
+  거는 setter(스크립트·명령줄 파라미터, 백틱), 식(파이썬 전체, HScript 의 `system()`·`run()`·`eval()`
+  등), 경로를 파라미터 값으로 바꾸는 `to_parm`, 파라미터 콜백·문자열 기본값, wrangle 코드. 새 setter 를
+  만들면 같은 검사를 넣는다.
+- 모델이 준 문자열을 `hou.text.expandString` 에 통째로 넣지 않는다. 백틱 속 HScript 가 `system()` 으로
+  셸까지 닿는다(실측). 변수 토큰만 하나씩 푼다(각 팩의 `_expand_vars`).
+- 읽기 전용에도 보이는 툴이 파라미터를 잠시 거는 경우(`measure_geometry` overrides)는 정책과 상관없이
+  `codeguard.parm_value_reason` 으로 거절한다.
 
 ### wrangle 코드는 vex 팩으로만 쓴다
 
@@ -248,9 +263,10 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 코멘트, `@undoable` 레이블, 상태바·대화상자 문구가 여기 해당한다. 씬을 여는 사람의
 로케일과 무관해야 하고, 다른 도구에서도 읽히기 때문이다.
 
-### 모델이 읽는 텍스트는 영어로
+### 코드 안의 텍스트는 전부 영어로
 
-모델에게 가는 텍스트는 전부 영어로 쓴다. 영어가 토큰을 덜 먹고, 모델이 더 정확히 읽는다.
+코드에 들어가는 텍스트는 전부 영어로 쓴다(사용자 결정 2026-10-22). 영어가 토큰을 덜 먹고, 모델이 더
+정확히 읽으며, 이 저장소를 여는 누구나 읽을 수 있다. 특히 모델에게 가는 것은 빠뜨리지 않는다:
 
 - `@tool` 함수의 docstring 전체 — 요약, 본문, `Args:`, `Returns:`. MCP 툴 설명과 인자
   설명이 이것에서 만들어진다.
@@ -258,8 +274,9 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
   문구(`note`, `hint`, `next_steps`, 경고 등).
 - 서버 instructions(`server.py`), 팩 `__init__.py` docstring 첫 문단(엔트리 설명이 된다).
 
-그 밖의 코드 주석, 툴이 아닌 함수·모듈의 docstring, 로그 메시지는 한국어를 그대로 쓴다.
-그것은 이 저장소 안에만 있다. 팩 README 는 영어 docstring 에서 생성한다.
+그 밖의 코드 주석, 툴이 아닌 함수·모듈의 docstring, 로그 메시지, 테스트, 스크립트·커널 주석도 영어로 쓴다.
+예외는 한국어 처리를 시험하는 테스트 데이터처럼 한국어 자체가 값인 경우뿐이다. 팩 README 는 영어 docstring 에서
+생성한다. 사람이 읽는 문서 가운데 한국어판 `README.md`(영어판은 `README.en.md`)와 이 파일은 한국어로 둔다.
 
 ### 실패는 다음에 무엇을 할지 알려 준다
 
@@ -300,6 +317,13 @@ def create_node(parent: str, node_type: str, comment: str, name: str | None = No
 - 팩의 `__init__.py` 는 모듈을 import 하지 않고 `TOOL_MODULES` 로 선언만 한다.
   `register_pack` 이 하나씩 격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은
   등록된다.
+
+## 서버는 로컬 전용이다
+
+서버는 `127.0.0.1` 에만 열고, 주소를 바꾸는 설정을 두지 않는다. 루프백이 아닌 주소에서 온 요청은 거절하고
+(`LocalOnlyGate`), 다른 Host·Origin 은 SDK 가 거절한다(`houdini_mcp/localonly.py`). 인증 토큰은 두지 않는다 -
+같은 OS 계정의 프로그램은 토큰 파일을 읽을 수 있어 어차피 막지 못하고, 다른 계정은 "여러 사람이 쓰는 PC
+에서는 켜지 않는다"로 다룬다. 원격으로 여는 기능을 넣지 않는다. 다른 PC 에서는 SSH 터널로 붙는다.
 
 ## 환경변수
 

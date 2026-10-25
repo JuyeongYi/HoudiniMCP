@@ -1,9 +1,9 @@
 """Parameter expressions and keyframes: get/set expressions, set/get/delete keyframes, list animated parms.
 
-set_parms 는 값만 건다. 값 대신 식을 걸거나 시간에 따라 변하게 하려면 다른
-경로가 필요하다. 컨텍스트를 가리지 않으므로 base 에 둔다.
+set_parms only sets values. Setting an expression instead of a value, or making a value change over time,
+needs a different path. It does not depend on the context, so it lives in base.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ from typing import Any, Literal
 
 import hou
 
-from houdini_mcp import tool, undoable
+from houdini_mcp import codeguard, tool, undoable
 
 LANGUAGES = {"hscript": hou.exprLanguage.Hscript, "python": hou.exprLanguage.Python}
 
-# 보간 이름 -> Houdini 채널 식. 값 키에 이 식을 걸어 보간 방식을 정한다.
+# Interpolation name -> Houdini channel expression. Applying this expression to a value key sets the interpolation.
 INTERP_EXPR = {
     "constant": "constant",
     "linear": "linear",
@@ -33,7 +33,7 @@ Language = Literal["hscript", "python"]
 Interpolation = Literal["constant", "linear", "cubic", "bezier", "ease", "easein", "easeout", "spline"]
 
 MAX_KEYS = 500
-"""set_keyframes 한 번에 받을 키 수."""
+"""Number of keys set_keyframes accepts in one call."""
 
 
 def _require_parm(path: str, name: str) -> hou.Parm:
@@ -96,6 +96,7 @@ def set_expression(
     if language not in LANGUAGES:
         raise ValueError(f"language must be one of {', '.join(LANGUAGES)}: {language!r}")
     parm = _require_parm(path, name)
+    codeguard.check_expression(parm.path(), expression, language)
     try:
         parm.setExpression(expression, language=LANGUAGES[language])
     except hou.OperationFailed as exc:
@@ -130,7 +131,7 @@ def clear_expression(path: str, name: str, keep_value: bool = True) -> dict[str,
 
 
 def _targets(node: hou.Node, name: str, value: Any) -> list[tuple[hou.Parm, Any]]:
-    """키를 찍을 (파라미터, 값) 목록. 벡터 이름(t)이면 성분으로 펼친다."""
+    """List of (parameter, value) pairs to key. A vector name (t) is expanded into its components."""
     parm = node.parm(name)
     if parm is not None:
         if isinstance(value, (list, tuple)):
@@ -193,6 +194,8 @@ def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
         expression = key.get("expression")
         slope = key.get("slope")
         for parm, value in _targets(node, str(key["parm"]), key.get("value")):
+            if expression is not None:
+                codeguard.check_expression(f"keys[{index}] ({parm.path()})", str(expression), "hscript")
             planned.append((parm, float(key["frame"]), value, expression, interpolation, slope))
 
     written: dict[str, int] = {}
@@ -203,7 +206,7 @@ def set_keyframes(path: str, keys: list[dict[str, Any]]) -> dict[str, Any]:
             key.setExpression(str(expression), hou.exprLanguage.Hscript)
         else:
             key.setValue(parm.evalAtFrame(frame) if value is None else float(value))
-            # Houdini 는 보간을 식으로 표현한다. linear() / cubic() / constant() 처럼.
+            # Houdini expresses interpolation as an expression, like linear() / cubic() / constant().
             key.setExpression(f"{INTERP_EXPR[interpolation]}()", hou.exprLanguage.Hscript)
         if slope is not None:
             key.setSlope(float(slope))

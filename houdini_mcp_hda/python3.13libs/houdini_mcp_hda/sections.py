@@ -1,24 +1,24 @@
 """Read and write sections inside an HDA definition: callback scripts and help.
 
-섹션은 .hda 파일 안의 이름 붙은 파일이다. 노드의 동작을 파이썬으로 확장하는
-자리이며, 여기 없으면 에셋은 파라미터만 있는 껍데기다.
+A section is a named file inside the .hda file. It is the place to extend a node's behavior with Python,
+and without it the asset is a shell with only parameters.
 
-| 섹션 | 언제 도는가 |
+| Section | When it runs |
 |---|---|
-| `PythonModule` | `hou.phm()` 으로 부르는 에셋 전용 함수들 |
-| `OnCreated` | 인스턴스를 만들 때 |
-| `OnLoaded` | hip 파일에서 읽힐 때 |
-| `OnDeleted` | 지울 때 |
-| `OnInputChanged` | 입력 연결이 바뀔 때 |
-| `OnUpdated` | 정의가 갱신될 때 |
-| `PreFirstCreate` | 그 타입의 첫 인스턴스를 만들기 직전 |
-| `Help` | 노드 도움말 (wiki 문법) |
+| `PythonModule` | asset-specific functions called with `hou.phm()` |
+| `OnCreated` | when an instance is created |
+| `OnLoaded` | when read from a hip file |
+| `OnDeleted` | when deleted |
+| `OnInputChanged` | when the input connection changes |
+| `OnUpdated` | when the definition is updated |
+| `PreFirstCreate` | right before the first instance of that type is created |
+| `Help` | node help (wiki syntax) |
 
-스크립트 섹션이 파이썬인지 HScript 인지는 섹션 내용이 아니라 `extraFileOptions`
-의 `<섹션>/IsPython` 플래그가 정한다. 이걸 빠뜨리면 파이썬 코드가 HScript 로
-실행돼서 알 수 없는 에러가 난다 — `set_hda_section` 이 대신 채운다.
+Whether a script section is Python or HScript is decided not by the section content but by the
+`<section>/IsPython` flag of `extraFileOptions`. If you leave it out, Python code runs as HScript
+and gives an inscrutable error — `set_hda_section` fills it in for you.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/HDASection.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/HDASection.html
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from houdini_mcp import tool, undoable
 from ._common import definition_summary, persist, require_definition
 
 PREVIEW_CHARS = 200
-"""목록에서 보여 줄 내용 앞부분 길이. 전체는 get_hda_section 으로 읽는다."""
+"""Length of the beginning of the content to show in the list. Read the whole with get_hda_section."""
 
 PYTHON_OPTION = "IsPython"
 
@@ -42,9 +42,9 @@ LANGUAGES = {
     "hscript": False,
     "text": None,
 }
-"""언어 이름 -> IsPython 플래그. text 는 스크립트가 아닌 섹션(Help 등)."""
+"""Language name -> IsPython flag. text is for sections that are not scripts (Help etc.)."""
 
-# 정의를 이루는 뼈대라 손으로 건드리면 에셋이 깨진다.
+# These form the skeleton of the definition, so touching them by hand breaks the asset.
 PROTECTED = frozenset(
     {
         "Contents",
@@ -67,7 +67,7 @@ def _is_python(definition: hou.HDADefinition, name: str) -> bool | None:
 
 
 def _decode(section: hou.HDASection) -> tuple[str | None, bool]:
-    """섹션 내용을 텍스트로. 바이너리면 (None, True)."""
+    """Section content as text. (None, True) if it is binary."""
     try:
         return section.contents(), False
     except (UnicodeDecodeError, hou.OperationFailed):
@@ -166,8 +166,8 @@ EVENT_SECTIONS: dict[str, str] = {
     "PreFirstCreate": "just before the first instance of the type is created",
     "Help": "node help (wiki syntax, not a script)",
 }
-"""알려진 이벤트 섹션 이름 -> 언제 도는가. 사용자 정의 섹션도 만들 수 있으므로
-이름을 강제하지는 않는다 - 오타를 알아채라고 경고만 한다."""
+"""Known event section name -> when it runs. User-defined sections can also be made, so
+names are not enforced - only a warning is given so you notice a typo."""
 
 
 def _name_hint(name: str) -> str:
@@ -177,7 +177,7 @@ def _name_hint(name: str) -> str:
     return f" Similar names: {', '.join(close)}. If it is a typo, use one of those."
 
 
-@tool()
+@tool(code=True)
 @undoable("Set HDA section")
 def set_hda_section(
     target: str,

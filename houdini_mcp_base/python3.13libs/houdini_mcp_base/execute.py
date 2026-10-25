@@ -1,23 +1,23 @@
 """Escape hatch for what no tool covers: run Python inside Houdini. A last resort.
 
-툴은 흔한 작업을 안전하게 만들지만 Houdini 가 할 수 있는 일의 일부만 덮는다.
-덮이지 않은 곳에서 막히면 작업 자체가 멈추므로 탈출구를 둔다. 조사한 기존 구현
-다섯 중 넷이 같은 툴을 갖고 있다.
+Tools make common tasks safe but cover only part of what Houdini can do.
+If work gets stuck where they do not reach, the task itself stops, so an escape hatch is provided. Four of the
+five existing implementations surveyed have the same tool.
 
-**이건 위험한 툴이다.** 임의 코드가 사용자 씬에서 그대로 실행된다. 다음을
-지킨다.
+**This is a dangerous tool.** Arbitrary code runs as is in the user's scene. Observe
+the following.
 
-  - 전용 툴이 있으면 그것을 쓴다. 이건 마지막 수단이다.
-  - 무엇을 왜 하는지 comment 에 남긴다. 로그에 코드와 함께 기록된다.
-  - 되돌릴 수 있도록 Undo 그룹으로 묶는다.
-  - 캐시·렌더·익스포트처럼 디스크로 나가는 결과물은 여기서 만들지 않는다. ROP 툴
-    (run_rop, write_cache, 각 팩의 익스포트 툴)로 만든다 - ROP 은 씬에 남아 사람이
-    다시 돌릴 수 있고, 파이썬 직접 쓰기는 흔적이 남지 않는다.
+  - If a dedicated tool exists, use it. This is the last resort.
+  - Record what and why in comment. It is logged together with the code.
+  - It is bundled into an Undo group so it can be reverted.
+  - Do not produce disk output such as caches, renders and exports here. Make them with ROP tools
+    (run_rop, write_cache, the export tools of each pack) - a ROP stays in the scene so a person can
+    rerun it, whereas writing directly from Python leaves no trace.
 
-HScript 전용 기능(opparm, chwrite 등)도 여기서 `hou.hscript("...")` 로 부른다. 따로
-있던 run_hscript 툴은 comment 도 Undo 도 없어 이 툴로 합쳤다.
+HScript-only features (opparm, chwrite, etc.) are also called here with `hou.hscript("...")`. The separate
+run_hscript tool had neither a comment nor Undo, so it was merged into this tool.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ _log = get_logger("execute")
 MAX_OUTPUT = 8000
 
 
-@tool()
+@tool(code=True)
 @undoable("Run Python")
 def run_python(code: str, comment: str) -> dict[str, Any]:
     """Run Python inside Houdini. Use only when no dedicated tool can do the job.
@@ -77,11 +77,11 @@ def run_python(code: str, comment: str) -> dict[str, Any]:
 
     try:
         with contextlib.redirect_stdout(stdout):
-            exec(compile(code, "<mcp>", "exec"), namespace)  # noqa: S102 - 의도된 탈출구
+            exec(compile(code, "<mcp>", "exec"), namespace)  # noqa: S102 - intentional escape hatch
     except Exception as exc:
-        _log.exception("run_python 실패: %s", comment.strip())
+        _log.exception("run_python failed: %s", comment.strip())
         detail = traceback.format_exc().splitlines()
-        # 사용자 코드의 마지막 프레임만 보여 준다. 내부 스택은 잡음이다.
+        # Show only the last frame of the user's code. The internal stack is noise.
         raise ValueError(
             f"{type(exc).__name__}: {exc}\n" + "\n".join(detail[-4:])
         ) from exc
@@ -94,7 +94,7 @@ def run_python(code: str, comment: str) -> dict[str, Any]:
     if "result" in namespace:
         value = namespace["result"]
         try:
-            # JSON 으로 못 내는 값(hou.Node, Vector ...)은 미리 repr 로 내린다.
+            # Values that cannot go out as JSON (hou.Node, Vector ...) are converted to repr beforehand.
             json.dumps(value)
             result["result"] = value
         except (TypeError, ValueError):

@@ -1,24 +1,24 @@
 """Shared engine that sets parameter values. Has no tools, so it is not listed in TOOL_MODULES.
 
-`set_parms` 와 `create_node(parms=...)` 가 함께 쓴다. 전에는 값을 그대로
-`parm.set()` 에 넘겨서 Houdini 원문 예외('Invalid menu item')가 모델에게 그대로
-갔고, 벡터는 거절했고, 틀린 이름에는 후보가 없었다.
+Shared by `set_parms` and `create_node(parms=...)`. Previously the value was passed straight
+to `parm.set()`, so Houdini's raw exception ('Invalid menu item') went to the model as is,
+vectors were rejected, and a wrong name offered no candidates.
 
-여기서 하는 일:
+What it does here:
 
-- **먼저 전부 검증하고 그다음에 건다.** 이름 하나가 틀려 절반만 걸리는 일이 없다.
-- 벡터(`t`)에 리스트를 주면 `parmTuple` 로 건다. 성분 이름(`tx`)도 그대로 받는다.
-- 메뉴는 **인스턴스** `parm.menuItems()` 로 대조한다(동적 메뉴도 채워진다).
-  토큰·라벨·정수 인덱스를 모두 받는다. 메뉴가 붙은 정수 파라미터는 토큰을
-  거부하므로(실측) 인덱스로 바꿔 건다.
-- 이름에 `:` 가 든 USD 속성 이름(`inputs:intensity`)은 `hou.text.encode` 로 다시
-  찾는다(LOP 노드의 파라미터 이름 규칙).
-- 없는 이름이면 비슷한 이름 5개와 `list_parms` 안내를 준다.
-- 버튼이면 `press_button`, 램프면 `set_ramp` 로 안내한다.
-- 식·키프레임이 걸린 파라미터는 값이 무시될 수 있어 경고한다.
-- 건 뒤 실제 eval 값을 돌려준다 - 들어갔는지 눈으로 확인할 수 있게.
+- **Validate everything first, then apply.** One wrong name never leaves things half applied.
+- A list given for a vector (`t`) is applied via `parmTuple`. Component names (`tx`) are accepted as is.
+- Menus are checked against the **instance** `parm.menuItems()` (dynamic menus are filled too).
+  Tokens, labels and integer indices are all accepted. An integer parameter with a menu rejects
+  tokens (measured), so the value is converted to an index and applied.
+- USD attribute names containing `:` (`inputs:intensity`) are looked up again with `hou.text.encode`
+  (the parameter name rule of LOP nodes).
+- For a missing name, 5 similar names and a pointer to `list_parms` are given.
+- For a button it points to `press_button`, for a ramp to `set_ramp`.
+- A parameter with an expression or keyframes may ignore the value, so a warning is given.
+- After applying, the actual eval value is returned - so you can confirm by eye that it went in.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
 """
 
 from __future__ import annotations
@@ -29,20 +29,22 @@ from typing import Any
 
 import hou
 
+from houdini_mcp import codeguard
+
 from ._common import jsonable, suggest
 
 ParmValue = float | int | str | bool | list[float] | list[int] | list[str]
-"""파라미터로 받을 수 있는 값. 벡터는 리스트로 통째로 주거나 성분 이름으로 준다."""
+"""Values accepted for a parameter. A vector is given whole as a list or by component names."""
 
 MAX_LISTED_MENU = 30
 
 
 @dataclass
 class _Plan:
-    """검증을 마친 설정 하나."""
+    """One validated setting."""
 
     name: str
-    target: Any  # hou.Parm 또는 hou.ParmTuple
+    target: Any  # hou.Parm or hou.ParmTuple
     value: Any
     warnings: list[str] = field(default_factory=list)
 
@@ -52,7 +54,7 @@ _INTERPOLATION = re.compile(
     r"qlinear|quintic|spline|match|matchin|matchout|repeat|repeatt|cycle|cyclet|"
     r"cycleoffset|cycleoffsett|vmatch|vmatchin|vmatchout)\(\)$"
 )
-"""키프레임이 붙이는 보간 식. 이것뿐이면 식이 아니라 키프레임이다."""
+"""Interpolation expressions that keyframes attach. If it is only these, it is a keyframe, not an expression."""
 
 
 def _template_type(template: hou.ParmTemplate) -> str:
@@ -60,7 +62,7 @@ def _template_type(template: hou.ParmTemplate) -> str:
 
 
 def find_parm(node: hou.Node, name: str) -> hou.Parm | hou.ParmTuple | None:
-    """이름으로 파라미터나 파라미터 튜플을 찾는다. USD 속성 이름도 받는다."""
+    """Find a parameter or parameter tuple by name. USD attribute names are also accepted."""
     for candidate in (name, _encoded(name)):
         if not candidate:
             continue
@@ -74,7 +76,7 @@ def find_parm(node: hou.Node, name: str) -> hou.Parm | hou.ParmTuple | None:
 
 
 def _encoded(name: str) -> str | None:
-    """`inputs:intensity` 같은 이름을 Houdini 파라미터 이름 규칙으로 인코딩한다."""
+    """Encode a name like `inputs:intensity` with the Houdini parameter name rule."""
     if ":" not in name:
         return None
     try:
@@ -84,7 +86,7 @@ def _encoded(name: str) -> str | None:
 
 
 def not_found(node: hou.Node, name: str) -> ValueError:
-    """없는 이름이면 비슷한 이름과 다음 호출을 알려 준다."""
+    """For a missing name, say similar names and the next call."""
     names = [p.name() for p in node.parms()] + [t.name() for t in node.parmTuples()]
     labels = {p.parmTemplate().label().lower(): p.name() for p in node.parms()}
     close = suggest(name, names)
@@ -98,7 +100,7 @@ def not_found(node: hou.Node, name: str) -> ValueError:
 
 
 def menu_items(parm: hou.Parm) -> tuple[list[str], list[str]]:
-    """인스턴스 메뉴 항목과 라벨. 동적(스크립트) 메뉴도 여기서는 채워진다."""
+    """Instance menu items and labels. Dynamic (script) menus are filled here too."""
     try:
         items = list(parm.menuItems() or [])
         labels = list(parm.menuLabels() or [])
@@ -108,7 +110,7 @@ def menu_items(parm: hou.Parm) -> tuple[list[str], list[str]]:
 
 
 def _menu_is_strict(template: hou.ParmTemplate) -> bool:
-    """토큰을 강제하는 메뉴인지. replace 류 메뉴는 자유 문자열을 받는다."""
+    """Whether the menu enforces tokens. Replace-type menus accept free strings."""
     getter = getattr(template, "menuType", None)
     if getter is None:
         return True
@@ -128,8 +130,45 @@ def _menu_listing(items: list[str], labels: list[str]) -> str:
     return ", ".join(pairs) + more
 
 
+def _match_menu(value: str, items: list[str], labels: list[str]) -> str | None:
+    """The token matching a token or label (case-insensitive). None if none."""
+    if value in items:
+        return value
+    lowered = [label.lower() for label in labels]
+    if value.lower() in lowered:
+        return items[lowered.index(value.lower())]
+    return None
+
+
+def _refreshed_menu(parm: hou.Parm, candidate: str) -> tuple[list[str], list[str]]:
+    """Fill and re-read a dynamic menu that only fills after the value changes.
+
+    The signature menu of MaterialX shows only the current value ('default') right after creation.
+    Setting the same value again, cooking, or setting another value and restoring it without reading
+    all leave it unchanged. After setting another value and reading once, then restoring, the full
+    list (color3, vector3 ...) shows (measured, Houdini 22.0). The decision uses the list read after
+    restoring - the list while set interleaves the current value, so any token would pass.
+    It ends at the original value, so the scene is unchanged. Parameters with keys or expressions
+    are not touched.
+    """
+    # Do not set if it has keys or an expression, or if the trial value itself could be evaluated
+    # (backticks) - the value may be evaluated while reading the menu, and this path is also passed by
+    # measure_geometry overrides, which are visible in read-only sessions too.
+    if _animated(parm) is not None or codeguard.text_reason(candidate):
+        return menu_items(parm)
+    before = parm.unexpandedString()
+    try:
+        parm.set(candidate)
+        menu_items(parm)
+    except (hou.OperationFailed, TypeError):
+        pass
+    finally:
+        parm.set(before)
+    return menu_items(parm)
+
+
 def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
-    """메뉴 파라미터에 넣을 값을 정한다. 틀리면 쓸 수 있는 값을 나열한다."""
+    """Decide the value to put into a menu parameter. If wrong, list the usable values."""
     template = parm.parmTemplate()
     items, labels = menu_items(parm)
     if not items or isinstance(value, bool):
@@ -138,21 +177,19 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
     kind = _template_type(template)
 
     if isinstance(value, str):
-        if value in items:
-            token = value
-        else:
-            lowered = [label.lower() for label in labels]
-            if value.lower() in lowered:
-                token = items[lowered.index(value.lower())]
-            elif not strict:
+        token = _match_menu(value, items, labels)
+        if token is None and strict and kind == "String":
+            items, labels = _refreshed_menu(parm, value)
+            token = _match_menu(value, items, labels)
+        if token is None:
+            if not strict:
                 return value
-            else:
-                raise ValueError(
-                    f"{parm.path()}: {value!r} is not a menu value. Valid values: "
-                    f"{_menu_listing(items, labels)}. Pass a token or a 0-based integer index."
-                )
-        # 메뉴가 달린 정수 파라미터는 토큰을 받지 않고 인덱스를 저장한다(실측:
-        # 토큰이 '2','5','9' 인 메뉴에 1 을 걸면 1 로 읽힌다). 인덱스로 건다.
+            raise ValueError(
+                f"{parm.path()}: {value!r} is not a menu value. Valid values: "
+                f"{_menu_listing(items, labels)}. Pass a token or a 0-based integer index."
+            )
+        # An integer parameter with a menu does not accept tokens and stores the index (measured:
+        # setting 1 on a menu with tokens '2','5','9' reads back as 1). Set it by index.
         if kind == "Int":
             return items.index(token)
         return token
@@ -160,8 +197,8 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
     if isinstance(value, int):
         in_range = 0 <= value < len(items)
         if kind == "String" and in_range:
-            # 문자열 메뉴는 정수를 받지 않는다(Houdini 가 C++ 오버로드 목록을 뱉는다).
-            # 0부터 센 인덱스를 토큰으로 바꾼다.
+            # A string menu does not accept integers (Houdini spits out the C++ overload list).
+            # Convert the 0-based index to a token.
             return items[value]
         if strict and not in_range:
             raise ValueError(
@@ -174,16 +211,16 @@ def _resolve_menu(parm: hou.Parm, value: Any) -> Any:
 
 
 def _animated(parm: hou.Parm) -> str | None:
-    """식이나 키가 걸려 있으면 무엇이 걸렸는지."""
+    """What is attached, if an expression or keys are attached."""
     try:
         keys = parm.keyframes()
     except hou.OperationFailed:
         return None
     if not keys:
         return None
-    # 키프레임을 찍으면 키마다 bezier() 같은 보간 식이 붙는다(실측). 키가 둘
-    # 이상이거나, 시각이 0 이 아니거나, 식이 보간 함수뿐이면 키프레임으로 알린다.
-    # 식이라고 부르는 것은 식을 직접 건 시간 무관한 키 하나일 때뿐이다.
+    # Setting keyframes attaches an interpolation expression such as bezier() to each key (measured). If there are two
+    # or more keys, the time is not 0, or the expression is only an interpolation function, it is reported as keyframes.
+    # It is called an expression only when it is a single time-independent key with a hand-set expression.
     key = keys[0]
     if len(keys) > 1 or key.time() != 0.0:
         return f"{len(keys)} keyframe(s)"
@@ -197,14 +234,14 @@ def _animated(parm: hou.Parm) -> str | None:
 
 
 WRANGLE_CODE_PARMS = ("snippet", "vexsnippet")
-"""wrangle 의 VEX 코드가 들어가는 파라미터. vex 팩의 create_wrangle/update_wrangle 로만 쓴다."""
+"""Parameters that take wrangle VEX code. Use only through create_wrangle/update_wrangle in the vex pack."""
 
 
 def _refuse_wrangle_code(node: hou.Node, name: str) -> None:
-    """wrangle 코드를 일반 파라미터처럼 걸지 못하게 한다.
+    """Prevent wrangle code from being set like a normal parameter.
 
-    create_wrangle/update_wrangle 은 코드를 먼저 컴파일하고, 새로 만드는 위치·방향류 어트리뷰트에
-    type info 가 빠졌는지 본다. 여기서 코드를 바로 걸면 그 둘을 건너뛴다(진입점은 하나).
+    create_wrangle/update_wrangle compile the code first and check whether newly created
+    position/direction-type attributes lack type info. Setting the code directly here would skip both (one entry point).
     """
     if name not in WRANGLE_CODE_PARMS:
         return
@@ -240,6 +277,8 @@ def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
                     f"{name!r} has {len(target)} components ({', '.join(components)}) but got "
                     f"{len(value)} value(s)."
                 )
+            for parm, item in zip(target, value):
+                codeguard.check_parm_value(parm, item)
             plan = _Plan(name, target, tuple(value))
             for parm in target:
                 reason = _animated(parm)
@@ -269,6 +308,7 @@ def _plan_one(node: hou.Node, name: str, value: Any) -> _Plan:
             return _plan_one(node, tuple_parm.name(), list(value))
         raise ValueError(f"{parm.path()} takes a single value. Pass one value, not a list.")
 
+    codeguard.check_parm_value(parm, value)
     plan = _Plan(parm.name(), parm, _resolve_menu(parm, value))
     reason = _animated(parm)
     if reason:
@@ -292,7 +332,7 @@ def _set(plan: _Plan) -> None:
     try:
         target.set(value)
     except TypeError:
-        # 메뉴가 달린 정수 파라미터에 토큰이 들어간 경우(검증을 통과한 토큰).
+        # A token went into an integer parameter with a menu (a token that passed validation).
         items, _ = menu_items(target)
         if isinstance(value, str) and value in items:
             target.set(items.index(value))
@@ -301,13 +341,13 @@ def _set(plan: _Plan) -> None:
 
 
 def _evaluated(target: Any) -> Any:
-    """건 뒤의 실제 값. 메뉴는 인덱스가 아니라 토큰으로 보여 준다."""
+    """The actual value after applying. A menu is shown by token, not by index."""
     if isinstance(target, hou.ParmTuple):
         return jsonable(target.eval())
     items, _labels = menu_items(target)
     if items:
         if _template_type(target.parmTemplate()) == "Int":
-            # 정수 메뉴의 evalAsString 은 '1' 같은 인덱스다. 토큰으로 바꿔 준다.
+            # evalAsString of an integer menu is an index like '1'. Convert it to a token.
             index = target.eval()
             if isinstance(index, int) and 0 <= index < len(items):
                 return items[index]
@@ -317,14 +357,14 @@ def _evaluated(target: Any) -> Any:
 
 
 def apply_parms(node: hou.Node, parms: dict[str, Any], run_callbacks: bool = False) -> dict[str, Any]:
-    """파라미터를 검증한 뒤 전부 건다.
+    """Validate the parameters and then apply all of them.
 
-    돌려주는 것: {"applied": [{name, value}], "warnings": [...]}. 검증에서 하나라도
-    틀리면 아무것도 걸지 않고 실패한다. 거는 도중 Houdini 가 거절하면 무엇이 이미
-    걸렸는지 에러에 담는다.
+    Returns: {"applied": [{name, value}], "warnings": [...]}. If even one fails validation,
+    nothing is applied and it fails. If Houdini refuses midway through applying, the error says
+    what was already applied.
 
-    run_callbacks 면 값을 건 뒤 그 파라미터의 콜백 스크립트를 UI 에서 고친 것처럼 돌린다.
-    `parm.set()` 은 콜백을 부르지 않는다(실측). 돌린 것은 "callbacks" 에 싣는다.
+    With run_callbacks, after applying values the callback script of that parameter is run as if edited in the UI.
+    `parm.set()` does not call callbacks (measured). What was run goes into "callbacks".
     """
     plans = [_plan_one(node, name, value) for name, value in parms.items()]
     applied: list[dict[str, Any]] = []
@@ -345,11 +385,11 @@ def apply_parms(node: hou.Node, parms: dict[str, Any], run_callbacks: bool = Fal
 
 
 def _run_callbacks(plans: list[_Plan], warnings: list[str]) -> list[str]:
-    """값을 건 파라미터 가운데 콜백이 있는 것을 돌린다. 실패는 경고로 남긴다."""
+    """Run the callbacks among the parameters whose values were applied. Failures are left as warnings."""
     ran: list[str] = []
     for plan in plans:
         targets = list(plan.target) if isinstance(plan.target, hou.ParmTuple) else [plan.target]
-        # 벡터는 성분이 콜백 하나를 함께 쓴다. 한 번만 돌린다.
+        # For a vector, the components share one callback. Run it only once.
         parm = targets[0]
         if not parm.parmTemplate().scriptCallback():
             continue
@@ -363,10 +403,10 @@ def _run_callbacks(plans: list[_Plan], warnings: list[str]) -> list[str]:
 
 
 def apply_many(batch: dict[str, dict[str, Any]], run_callbacks: bool = False) -> list[dict[str, Any]]:
-    """여러 노드의 파라미터. 모든 노드의 모든 값을 먼저 검증한 뒤 건다.
+    """Parameters of several nodes. Validate all values of all nodes first, then apply.
 
-    노드 경로나 이름 하나라도 틀리면 아무것도 걸지 않는다. 거는 도중 Houdini 가 거절하면
-    무엇이 이미 걸렸는지 에러에 담는다(호출 전체가 Undo 하나라 Ctrl+Z 로 되돌릴 수 있다).
+    If even one node path or name is wrong, nothing is applied. If Houdini refuses midway, the error says
+    what was already applied (the whole call is one Undo, so Ctrl+Z can revert it).
     """
     from ._common import require
 

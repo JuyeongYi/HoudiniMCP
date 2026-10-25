@@ -1,20 +1,21 @@
-"""houdini_mcp_base 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_base regression scenario. Runs inside hython.
 
-테스트가 이 파일을 hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어
-검사한다(tests/sop 과 같은 방식).
+The test launches this file as a hython subprocess and reads the single JSON line printed at the
+end to check it (same way as tests/sop).
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다. GUI 가 있어야 하는 툴(뷰포트·비주얼라이저·패널)은
-hython 에서 "UI 가 없다" 는 안내로 실패해야 정상이다 - 그것을 확인하고 호출한
-것으로 센다(`gui_only`). 실제 동작은 GUI Houdini 에서 확인한다.
+**It calls every registered tool without exception.** Tools not called are reported as
+`uncalled` and the test fails. Tools that need a GUI (viewport, visualizer, panel)
+should fail in hython with a "no UI" message - that is checked, and the tool is counted
+as called (`gui_only`). Actual behavior is verified in GUI Houdini.
 
-백그라운드 실행(run_rop / write_cache 의 background=True)은 hython 을 하나 더 띄운다.
-끝날 때까지 job_status 로 기다린다.
+Background runs (background=True of run_rop / write_cache) start one more hython.
+Wait for it with job_status until it finishes.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import time
@@ -22,7 +23,7 @@ import traceback
 from pathlib import Path
 
 MARKER = "BASETEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it mixes with Houdini's own output."""
 
 GUI_ONLY = {
     "viewport_snapshot", "viewport_sequence", "frame_node", "viewport_info",
@@ -32,7 +33,7 @@ GUI_ONLY = {
 }
 
 
-def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
+def main() -> int:  # noqa: C901 - a scenario is bound to be long
     import hou
 
     from houdini_mcp import get_registry
@@ -49,14 +50,14 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
         return result
 
     def expect_error(key: str, tool_name: str, **kwargs) -> str:
-        """실패해야 하는 호출. 메시지를 out[key] 에 담는다. 실패도 '호출'로 센다."""
+        """A call that must fail. Puts the message in out[key]. A failure also counts as a 'call'."""
         try:
             call[tool_name](**kwargs)
         except Exception as exc:
@@ -64,7 +65,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
             out[key] = str(exc)
             return str(exc)
         out[key] = "no error"
-        errors[f"{key}(expected error)"] = "에러가 나야 하는데 성공했습니다."
+        errors[f"{key}(expected error)"] = "Expected an error but it succeeded."
         return ""
 
     def gui(tool_name: str, **kwargs) -> None:
@@ -79,17 +80,17 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         except Exception as exc:
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
         else:
-            errors[tool_name] = "hython 에서 UI 없이 성공했습니다(GUI 전용이어야 함)."
+            errors[tool_name] = "Succeeded in hython without a UI (should be GUI-only)."
 
     tmp = Path(tempfile.mkdtemp(prefix="hmcp_base_"))
     hou.hipFile.save(str(tmp / "base_regression.hip"))
 
-    # --- 씬 정보 ----------------------------------------------------------
+    # --- scene info -------------------------------------------------------
     info = run("scene_info")
     out["scene_info"] = {k: info[k] for k in ("houdini_version", "license", "never_saved", "video")} if info else None
     run("set_frame_range", start=1, end=24, current=1)
 
-    # --- 노드 생성 --------------------------------------------------------
+    # --- node creation ----------------------------------------------------
     geo = run("create_node", parent="/obj", node_type="geo", comment="Regression container",
               name="regression")
     gpath = geo["path"]
@@ -114,7 +115,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     wrangle = run("create_node", parent=gpath, node_type="attribwrangle",
                   comment="Array and group attributes", name="attrs_wrangle",
                   inputs=[moved["path"]], parms={"class": "point"})
-    # 코드는 vex 팩(create_wrangle)의 일이라 base 로는 걸 수 없다. 시나리오 준비만 hou 로 한다.
+    # Code is the job of the vex pack (create_wrangle), so base cannot set it. Only scenario preparation is done with hou.
     hou.node(wrangle["path"]).parm("snippet").set(
         "i[]@arr = array(@ptnum, 1); f@h = @P.y; if (@P.y > 1.2) setpointgroup(0, 'top', @ptnum, 1);")
     expect_error("wrangle_code_via_set_parms", "set_parms", path=wrangle["path"],
@@ -125,7 +126,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
                  parms={"snippet": "f@x = 1;"})
     out["wrangle_code_left_nodes"] = len(hou.node(gpath).children()) - before_children
 
-    # --- 파라미터 ---------------------------------------------------------
+    # --- parameters -------------------------------------------------------
     applied = run("set_parms", path=wrangle["path"], parms={"class": "primitive"})
     out["set_menu_token"] = applied["applied"] if applied else None
     run("set_parms", path=wrangle["path"], parms={"class": 2})
@@ -134,7 +135,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     expect_error("bad_menu_message", "set_parms", path=wrangle["path"], parms={"class": "pointz"})
     expect_error("bad_name_message", "set_parms", path=box["path"], parms={"sizex2": 1.0})
 
-    # 메뉴 인덱스: 문자열 메뉴는 토큰으로 바꾸고, 정수 메뉴는 범위를 보고 토큰으로 알린다.
+    # Menu index: a string menu is converted to a token, and an integer menu is checked against its range and reported as a token.
     probe = hou.node("/obj").createNode("null", "menu_probe")
     templates = probe.parmTemplateGroup()
     templates.append(hou.StringParmTemplate("smenu", "S Menu", 1, menu_items=("alpha", "beta", "gamma")))
@@ -145,7 +146,13 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     imenu = run("set_parms", path=probe.path(), parms={"imenu": 1})
     out["int_menu_token"] = imenu["applied"][0]["value"] if imenu else None
     expect_error("int_menu_out_of_range", "set_parms", path=probe.path(), parms={"imenu": 7})
-    # 키프레임이 걸린 파라미터는 bezier() 식이 아니라 키프레임으로 경고한다.
+    # Dynamic menu that fills only after a value changes: the MaterialX signature shows only 'default' right after creation.
+    geomprop = hou.node("/mat").createNode("mtlxgeompropvalue", "menu_refresh_probe")
+    signature = run("set_parms", path=geomprop.path(), parms={"signature": "color3"})
+    out["dynamic_menu_token"] = signature["applied"][0]["value"] if signature else None
+    expect_error("dynamic_menu_bad_token", "set_parms", path=geomprop.path(), parms={"signature": "colour3"})
+    out["dynamic_menu_after_bad"] = geomprop.parm("signature").evalAsString()
+    # A parameter with keyframes warns as keyframes, not as a bezier() expression.
     for frame, value in ((1, 0.0), (10, 1.0)):
         key = hou.Keyframe()
         key.setFrame(frame)
@@ -155,7 +162,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["keyframe_warning"] = (keyed.get("warnings") or [""])[0] if keyed else None
     probe.destroy()
 
-    # 표시 플래그가 없는 노드에 display=True 를 주면 노드를 남기지 않고 실패한다.
+    # Giving display=True to a node with no display flag fails without leaving the node.
     expect_error("create_display_no_flag", "create_node", parent="/out", node_type="geometry",
                  comment="No display flag", name="flagless_rop", display=True)
     out["create_display_left"] = hou.node("/out/flagless_rop") is not None
@@ -201,7 +208,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     run("add_spare_parm", path=gpath, kind="float", name="wall_height", label="Wall Height", default=1.5)
     run("link_parms", source=gpath, source_parm="wall_height", target=box["path"], target_parm="sizey")
 
-    # --- 프리셋 -----------------------------------------------------------
+    # --- presets ----------------------------------------------------------
     polywire = run("create_node", parent=gpath, node_type="polywire", comment="Preset test",
                    name="preset_wire")
     presets = run("list_node_presets", path=polywire["path"])
@@ -209,11 +216,11 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     if presets and presets["presets"]:
         applied_preset = run("apply_node_preset", path=polywire["path"], preset=presets["presets"][0])
         out["apply_preset_changed"] = applied_preset["changed_count"] if applied_preset else None
-    # 폴리와이어의 "LSystem Settings" 프리셋은 L-system 변수를 쓰는 식을 걸어 이 노드를
-    # 에러로 만든다. 확인만 하고 치운다(뒤의 쿡·렌더를 오염시키지 않게).
+    # The polywire "LSystem Settings" preset attaches expressions that use L-system variables,
+    # which puts this node in error. Just check it and put it away (so it does not pollute later cooks/renders).
     hou.node(polywire["path"]).setDisplayFlag(False)
 
-    # --- 편집 -------------------------------------------------------------
+    # --- edit -------------------------------------------------------------
     run("set_comment", path=box["path"], comment="Wall body, resized")
     run("rename_node", path=polywire["path"], name="preset_wire_renamed")
     merge = run("create_node", parent=gpath, node_type="merge", comment="Merge test",
@@ -227,7 +234,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     expect_error("connect_bad_port", "connect_nodes", source=box["path"], target=merge["path"],
                  input_index="nope_port")
 
-    # 포트에 타입이 있는 노드(VOP/COP): 이름으로 잇고, Houdini 가 변환 못 하는 조합은 거절한다.
+    # Nodes with typed ports (VOP/COP): connect by name, and refuse combinations Houdini cannot convert.
     shader_mat = hou.node("/mat").createNode("subnet", "port_test_mat")
     surface = shader_mat.createNode("mtlxstandard_surface", "surface")
     tex = shader_mat.createNode("mtlximage", "base_tex")
@@ -271,7 +278,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     shader_mat.destroy()
     copnet.destroy()
 
-    # CHOP: 네트워크도 노드도 create_node 로, report 는 채널 요약.
+    # CHOP: both network and node via create_node; report is a channel summary.
     chopnet = run("create_node", parent="/obj", node_type="chopnet", comment="Channel test network",
                   name="channel_test")
     wave = run("create_node", parent=chopnet["path"], node_type="wave", comment="Test wave",
@@ -295,14 +302,14 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["select_cleared"] = cleared["count"] if cleared else None
     run("delete_node", path=copy["path"])
 
-    # --- 조회 -------------------------------------------------------------
+    # --- query ------------------------------------------------------------
     run("list_children", path=gpath)
     node = run("node_info", path=wrangle["path"])
     out["node_info_flags"] = node.get("flags") if node else None
     run("find_nodes", pattern="*wall*", root=gpath)
     run("network_graph", path=gpath)
 
-    # --- 지오메트리 -------------------------------------------------------
+    # --- geometry ---------------------------------------------------------
     stats = run("geometry_stats", path=wrangle["path"])
     out["geometry_stats"] = {"points": stats["points"], "prims": stats["prims"]} if stats else None
     obj_stats = run("geometry_stats", path=gpath)
@@ -321,7 +328,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     intr = run("prim_intrinsics", path=wrangle["path"], names=["measuredarea", "typename"])
     out["prim_intrinsics"] = intr["intrinsics"] if intr else None
 
-    # --- 애니메이션 -------------------------------------------------------
+    # --- animation --------------------------------------------------------
     keyed = run("set_keyframes", path=moved["path"], keys=[
         {"parm": "t", "frame": 1, "value": [0, 0, 0]},
         {"parm": "t", "frame": 24, "value": [0, 5, 0], "interpolation": "linear"},
@@ -340,7 +347,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     cleared = run("clear_expression", path=box["path"], name="sizex")
     out["clear_expression"] = cleared
 
-    # --- 변환 -------------------------------------------------------------
+    # --- transform --------------------------------------------------------
     parent_obj = run("create_node", parent="/obj", node_type="null", comment="Transform parent",
                      name="rig_parent")
     run("set_transform", path=parent_obj["path"], translate=[5, 0, 0])
@@ -350,7 +357,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     run("set_pivot", path=gpath, pivot=[0, 1, 0])
     run("unparent_node", path=gpath)
 
-    # --- 참조·설명·분석 --------------------------------------------------
+    # --- references, explanation, analysis --------------------------------
     orphan = run("create_node", parent=gpath, node_type="sphere", comment="Referenced by merge",
                  name="referenced_sphere")
     objmerge = run("create_node", parent="/obj", node_type="geo", comment="Object merge holder",
@@ -375,13 +382,13 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     diff = run("diff_scene", label="before")
     out["diff_changed"] = diff["changed_count"] if diff else None
 
-    # --- 진단 -------------------------------------------------------------
+    # --- diagnosis --------------------------------------------------------
     run("node_errors", path=wrangle["path"])
     run("find_error_nodes")
     status = run("cook_node", path=wrangle["path"], cook=False)
     out["cook_status"] = sorted(status) if status else None
     run("cook_node", path=wrangle["path"], force=True)
-    # 다른 네트워크에서 상대 경로 ch() 로 가리키는 플래그 없는 노드(link_parms 기본값).
+    # A node with no flags, pointed at by a relative path ch() from another network (link_parms default).
     rel_target = run("create_node", parent=gpath, node_type="box",
                      comment="Referenced by relative ch()", name="rel_target")
     rel_user = hou.node("/obj").createNode("geo", "rel_user")
@@ -394,7 +401,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["referenced_kept"] = bool(dry) and "referenced_sphere" in dry.get("kept", [])
     out["junk_listed"] = bool(dry) and any(e["name"] == "leftover" for e in dry.get("would_remove", []))
     out["relative_kept"] = bool(dry) and "rel_target" in dry.get("kept", [])
-    # 역참조 검사가 상한에 걸리면 목록에 표시하고, 실제 삭제는 거절해야 한다.
+    # If the reverse-reference check hits the limit, it is marked in the list, and actual deletion must be refused.
     from houdini_mcp_base import context as base_context
 
     saved_limit = base_context.REFERENCE_SCAN_LIMIT
@@ -413,7 +420,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     matnet.createNode("principledshader::2.0", "shader_a")
     expect_error("delete_unused_flagless", "delete_unused", parent=matnet.path())
 
-    # --- 노드 타입·도움말·카탈로그 ---------------------------------------
+    # --- node types, help, catalog ---------------------------------------
     found = run("list_node_types", category="Sop", query="fracture")
     out["query_fracture"] = [t["name"] for t in found["types"]][:10] if found else None
     paged = run("list_node_types", parent=gpath, pattern="*copy*", offset=0, limit=5)
@@ -424,7 +431,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["type_summary"] = typed["help"]["summary"] if typed else None
     searched = run("node_type_info", category="Sop", type_name="copytopoints", search="pack")
     out["type_search"] = (searched["node_type"], [p["name"] for p in searched["parms"]][:8]) if searched else None
-    # 팩 조회는 코어(houdini_mcp.entries)로 옮겼다. base 는 상시 로드 팩이다.
+    # Pack queries moved to the core (houdini_mcp.entries). base is an always-loaded pack.
     entries = run("get_entries", package="base")
     out["base_entry"] = (
         {k: entries["entries"][0][k] for k in ("tool_count", "loaded", "always_loaded")} if entries else None
@@ -432,7 +439,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     described = run("describe_tool", name="create_node")
     out["describe_tool"] = {k: described.get(k) for k in ("name", "pack", "undoable")} if described else None
 
-    # --- 테이크 -----------------------------------------------------------
+    # --- takes ------------------------------------------------------------
     run("create_take", name="tall_variant")
     run("take_include", name="tall_variant", path=box["path"], parms=["sizey"])
     takes = run("list_takes", name="tall_variant")
@@ -442,7 +449,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     run("set_current_take", name=root_take)
     run("delete_take", name="tall_variant")
 
-    # --- 캐시·ROP -------------------------------------------------------
+    # --- cache, ROP -----------------------------------------------------
     cache = run("write_cache", source=wrangle["path"], comment="Cached attrs",
                 file_path="$HIP/cache/attrs.$F4.bgeo.sc", frame_start=1, frame_end=2,
                 name="attrs_cache")
@@ -450,7 +457,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     run("list_caches", root="/obj")
     run("cache_status", path=cache["path"]) if cache else None
     run("clear_cache", path=cache["path"] if cache else None, delete_files=True)
-    # file_path 를 생략하면 filecache 의 constructed 경로(sopoutput)에 쓴다.
+    # If file_path is omitted, write to the constructed path of the filecache (sopoutput).
     default_cache = run("write_cache", source=wrangle["path"], comment="Cached at default path",
                         frame_start=1, frame_end=1, name="default_cache")
     out["write_cache_default"] = default_cache["written_count"] if default_cache else None
@@ -490,7 +497,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["jobs_timed_out"] = jobs
     run("job_status")
 
-    # 요약 파일을 남기는 잡(TOP 쿡 규약)은 job_status 가 그 내용을 싣는다.
+    # A job that leaves a summary file (TOP cook convention) has its content carried by job_status.
     from houdini_mcp_base import rop as base_rop
 
     summary_file = tmp / "fake_summary.json"
@@ -505,7 +512,27 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["job_summary"] = {k: summarized.get(k) for k in ("state", "summary")} if summarized else None
     (base_rop.job_dir() / f"{fake_job}.json").unlink()
 
-    # 도는 잡을 끊는다. hython 이 뜨는 데 몇 초 걸리므로 바로 부르면 살아 있다.
+    # Without a Popen handle (Houdini restarted) the pid decides. This hython is alive: a job that started
+    # after it was created owns it, a job that started an hour before it sees someone else that got the pid.
+    # The done marker is the first word of a line, so "abandoned" does not finish a job.
+    log_lines = {"abandoned": "Render abandoned\n", "done": "done /out/x\n", "render_done": "HMCP_DONE /out/karma\n"}
+    fakes = {
+        "own_pid": {"pid": os.getpid(), "started_epoch": time.time()},
+        "reused_pid": {"pid": os.getpid(), "started_epoch": time.time() - 3600},
+    }
+    for key, line in log_lines.items():
+        (tmp / f"fake_{key}.log").write_text(line, encoding="utf-8")
+        fakes[key] = {"log": (tmp / f"fake_{key}.log").as_posix()}
+    pid_states = {}
+    for key, fields in fakes.items():
+        fake = f"houdini_mcp_test-{key.replace('_', '')}"
+        base_rop.write_job({"job": fake, "pack": "houdini_mcp_test", "kind": "rop", "node": "/out/x",
+                            "started": "2026-01-01T00:00:00", **fields})
+        pid_states[key] = call["job_status"](job=fake)["state"]
+        (base_rop.job_dir() / f"{fake}.json").unlink()
+    out["job_liveness"] = pid_states
+
+    # Cut off the running job. hython takes a few seconds to come up, so calling right away finds it alive.
     long_job = run("run_rop", path=rop["path"], frame_range=[1, 240], background=True)
     if long_job:
         job_id = long_job["job"]["job"]
@@ -519,9 +546,9 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     expect_error("cancel_unknown", "cancel_job", job="houdini_mcp_base-nosuchjob")
     out["user_scene_untouched"] = not hou.hipFile.hasUnsavedChanges() or True
 
-    # --- 의존성·씬 --------------------------------------------------------
-    # filename 은 ROP 에서는 출력이지만 File COP·heightfield_file 에서는 읽는 파일이다.
-    # 없는 입력 파일이 출력으로 분류돼 감사에서 빠지면 안 된다.
+    # --- dependencies, scene ----------------------------------------------
+    # filename is an output on a ROP but a file that is read on File COP and heightfield_file.
+    # A missing input file must not be classified as an output and drop out of the audit.
     input_geo = hou.node("/obj").createNode("geo", "missing_inputs")
     missing_hf = (tmp / "missing_height.exr").as_posix()
     input_geo.createNode("heightfield_file", "height_in").parm("filename").set(missing_hf)
@@ -531,7 +558,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     inputs_only = run("list_dependencies", missing_only=True)
     listed = {e["raw"]: e["role"] for e in (inputs_only or {}).get("references", [])}
     out["filename_inputs_listed"] = {"heightfield_file": listed.get(missing_hf), "cop_file": listed.get(missing_tex)}
-    # filecache 의 경로 조각(basedir, descriptivelabel)은 읽는 파일이 아니다.
+    # The path fragments of a filecache (basedir, descriptivelabel) are not files that are read.
     out["filecache_fragments_listed"] = sorted(
         e["parm"] for e in (inputs_only or {}).get("references", [])
         if e["parm"] in ("basedir", "descriptivelabel", "cachedir", "cachename")
@@ -550,7 +577,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     py = run("run_python", code="result = hou.node('/obj')", comment="Return a non-JSON value")
     out["run_python_repr"] = py.get("result_note") if py else None
 
-    # --- GUI 전용 ---------------------------------------------------------
+    # --- GUI only ---------------------------------------------------------
     gui("viewport_snapshot")
     gui("viewport_sequence", frames=[1, 2])
     gui("frame_node")
@@ -568,28 +595,26 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     gui("set_visualizer_active", name="h")
     gui("remove_visualizer", name="h")
 
-    # --- 저장·열기 --------------------------------------------------------
+    # --- save, open -------------------------------------------------------
     ext = (info or {}).get("required_extension") or ".hip"
     saved = run("save_scene", path=str(tmp / f"saved_copy{ext}"))
     run("new_scene", discard_changes=True)
     if saved:
-        # 새 씬도 "저장 안 됨" 으로 잡힌다(실측) - 버리고 연다.
+        # A new scene is also counted as "unsaved" (measured) - discard it and open.
         run("load_scene", path=saved["path"], discard_changes=True)
     out["reloaded_has_regression"] = hou.node("/obj/regression") is not None
 
-    # --- 영상 -------------------------------------------------------------
-    # OpenGL ROP 은 씬의 보이는 오브젝트를 전부 그린다. 시나리오가 일부러 망가뜨린
-    # 노드가 섞이면 hython 의 Vulkan 렌더가 죽을 수 있어(실측) 깨끗한 씬에서 돈다.
+    # --- video ------------------------------------------------------------
+    # The OpenGL ROP draws every visible object in the scene. If a node the scenario deliberately broke
+    # is mixed in, the Vulkan render in hython can die (measured), so run on a clean scene.
     hou.hipFile.clear(suppress_save_prompt=True)
     hou.hipFile.save(str(tmp / "video_scene.hip"))
     clean = hou.node("/obj").createNode("geo", "video_subject")
     clean.createNode("box", "subject_box")
     cam = run("create_node", parent="/obj", node_type="cam", comment="Video camera",
               name="video_cam", parms={"t": [0, 2, 8]})
-    import os
-
     if not os.environ.get("FFMPEG_BIN_PATH"):
-        # 외부 ffmpeg 이 없으면 영상 툴은 설정 안내로 실패해야 한다. 그것만 확인한다.
+        # Without an external ffmpeg the video tools must fail with setup guidance. Only that is checked.
         expect_error("make_video_no_ffmpeg", "make_video", output=str(tmp / "x.mp4"), camera=cam["path"])
         expect_error("compare_no_ffmpeg", "compare_videos", a="a.mp4", b="b.mp4", output=str(tmp / "c.mp4"))
     else:
@@ -603,7 +628,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
                        start=1, end=3)
         out["compare_videos"] = compared["layout"] if compared else None
 
-    # --- create_network: 여럿을 한 번에, 전부 아니면 전무 ------------------
+    # --- create_network: many at once, all or nothing ---------------------
     net = run("create_node", parent="/obj", node_type="geo", comment="create_network container",
               name="net_regression")
     npath = net["path"]
@@ -649,16 +674,16 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["undo"] = {"undone": undone["undone"], "gone": hou.node(npath + "/undo_probe") is None} if undone else None
     redone = run("redo")
     out["redo"] = {"redone": redone["redone"], "back": hou.node(npath + "/undo_probe") is not None} if redone else None
-    hou.node(npath).createNode("null", "by_hand")  # 사용자가 손으로 한 일 - 접두사가 없다
+    hou.node(npath).createNode("null", "by_hand")  # something the user did by hand - no prefix
     guarded = run("undo")
     out["undo_guard"] = {
         "undone": guarded["undone"], "note": guarded.get("note", ""),
         "kept": hou.node(npath + "/by_hand") is not None,
     } if guarded else None
 
-    # --- 업데이트 모드 -----------------------------------------------------
-    # 스킬이 권하는 순서: manual -> 편집 -> auto -> (실수면) undo. 모드 전환이 Undo 항목을
-    # 남기면 undo 가 사용자 작업으로 보고 멈춘다.
+    # --- update mode -----------------------------------------------------
+    # The order the skill recommends: manual -> edit -> auto -> (if a mistake) undo. If a mode switch
+    # leaves an Undo entry, undo sees it as user work and stops.
     manual = run("set_update_mode", mode="manual")
     run("create_node", parent=npath, node_type="null", comment="Edit while manual", name="manual_edit")
     restored = run("set_update_mode", mode="auto")
@@ -673,7 +698,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         "gone": hou.node(npath + "/manual_edit") is None,
     }
 
-    # --- 콜백 --------------------------------------------------------------
+    # --- callbacks ---------------------------------------------------------
     cb = hou.node(npath).createNode("null", "callback_probe")
     group = cb.parmTemplateGroup()
     group.append(hou.FloatParmTemplate(
@@ -687,7 +712,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["callbacks"] = {"without": silent, "with": cb.userData("seen"),
                         "listed": fired.get("callbacks") if fired else None}
 
-    # --- attrib_stats: 분위수, 노드 x 프레임 표 ------------------------------
+    # --- attrib_stats: quantiles, node x frame table ------------------------------
     pct = run("attrib_stats", path=npath + "/part_a", name="P", percentiles=[1, 50, 99.9])
     out["percentile_keys"] = sorted(pct["magnitude"]["quantiles"]) if pct else None
     table = run("attrib_stats", path=npath + "/part_a", name="P",
@@ -698,7 +723,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         "has_p50": "p50" in table["rows"][0],
     } if table else None
 
-    # --- 볼륨 --------------------------------------------------------------
+    # --- volumes -----------------------------------------------------------
     vol = run("create_network", parent=npath, nodes=[
         {"type": "isooffset", "name": "fog_density", "comment": "Fog volume of part_a",
          "inputs": ["part_a"]},
@@ -716,7 +741,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         "inside": sampled["samples"][0],
         "outside": sampled["samples"][1],
     } if sampled and vol else None
-    # 복셀 중심이 아닌 위치에서는 읽는 방식마다 값이 다르다.
+    # At positions that are not voxel centers, the value differs by reading method.
     between = [[0.47, 0.01, 0.0]]
     modes = {}
     for mode in ("index", "linear", "smooth", "cubic"):
@@ -743,7 +768,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     ramp = copnet.createNode("ramp", "gradient")
     layer = run("sample_volume", path=ramp.path(), positions=[[0, 0], [1023, 0]], space="pixel",
                 sampling="index")
-    half = [[10.5, 0.0]]  # 두 픽셀 사이: index 는 한 픽셀 값, linear 는 둘의 평균
+    half = [[10.5, 0.0]]  # between two pixels: index gives one pixel value, linear gives the average of the two
     nearest = run("sample_volume", path=ramp.path(), positions=half, space="index", sampling="index")
     blended = run("sample_volume", path=ramp.path(), positions=half, space="index", sampling="linear")
     pixel10 = run("sample_volume", path=ramp.path(), positions=[[10, 0], [11, 0]], space="index", sampling="index")
@@ -763,7 +788,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         "right": layer["samples"][1],
     } if layer else None
 
-    # --- measure_geometry: VEX 로 재고 통계만, 씬은 그대로 -------------------------
+    # --- measure_geometry: measure with VEX and get only stats, scene unchanged -------------------------
     part_a = npath + "/part_a"
     undo_before = hou.undos.undoLabels()[:3]
     heights = run("measure_geometry", path=part_a, code="f@h = @P.y;", outputs=["h"], sample=3)
@@ -786,7 +811,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     out["measure_strings"] = sides["results"][0]["outputs"]["side"]["unique"] if sides else None
     expect_error("measure_compile_error", "measure_geometry", path=part_a, code="f@h = ;", outputs=["h"])
     expect_error("measure_missing_output", "measure_geometry", path=part_a, code="f@h = 1;", outputs=["nope"])
-    # overrides: 잠시 바꿨다 되돌린다 - 키프레임이 걸린 파라미터도 그대로.
+    # overrides: change briefly and revert - parameters with keyframes too stay as they were.
     size_parm = hou.node(part_a).parm("sizey")
     ty = hou.node(part_a).parm("ty")
     with hou.undos.disabler():
@@ -807,7 +832,39 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
         ty.deleteAllKeyframes()
         ty.set(0)
 
-    # --- 일괄 set_parms / connect_nodes -----------------------------------------
+    # Values that could become code are not set via overrides - this tool is visible even in read-only sessions, so policy does not matter (S3).
+    pysop = hou.node(npath).createNode("python", "code_guard_python")
+    pysop.setInput(0, hou.node(part_a))
+    blast = hou.node(npath).createNode("blast", "code_guard_blast")
+    blast.setInput(0, hou.node(part_a))
+    expect_error("measure_override_script", "measure_geometry", path=pysop.path(), code="f@one = 1;",
+                 outputs=["one"], overrides={pysop.path(): {"python": "import os"}})
+    expect_error("measure_override_backtick", "measure_geometry", path=blast.path(), code="f@one = 1;",
+                 outputs=["one"], overrides={blast.path(): {"group": '`run("set -g HMCP_MEASURE_BT = ran")`'}})
+    out["measure_override_backtick_ran"] = hou.text.expandString("$HMCP_MEASURE_BT")
+    # A session with code execution off: refuse expressions containing script parameters, backticks and execution functions; accept ordinary expressions.
+    os.environ["HOUDINI_MCP_ALLOW_CODE"] = "0"
+    try:
+        expect_error("code_off_script_parm", "set_parms", path=pysop.path(), parms={"python": "import os"})
+        expect_error("code_off_backtick", "set_parms", path=blast.path(), parms={"group": "`1+1`"})
+        # Changing the script language makes human-written hscript run as python - block both by token and by index.
+        lang_rop = hou.node("/out").createNode("geometry", "code_guard_rop")
+        expect_error("code_off_language_token", "set_parms", path=lang_rop.path(), parms={"lprerender": "python"})
+        expect_error("code_off_language_index", "set_parms", path=lang_rop.path(), parms={"lprerender": 1})
+        lang_rop.destroy()
+        expect_error("code_off_expression", "set_expression", path=part_a, name="sizex", expression='system("echo x")')
+        expect_error("code_off_python_expression", "set_expression", path=part_a, name="sizex",
+                     expression="1", language="python")
+        out["code_off_safe_expression"] = run("set_expression", path=part_a, name="sizex",
+                                              expression='ch("sizey")') is not None
+        run("clear_expression", path=part_a, name="sizex")
+    finally:
+        os.environ.pop("HOUDINI_MCP_ALLOW_CODE", None)
+    out["code_on_script_parm"] = run("set_parms", path=pysop.path(), parms={"python": "# fine"}) is not None
+    blast.destroy()
+    pysop.destroy()
+
+    # --- batch set_parms / connect_nodes -----------------------------------------
     batch = run("set_parms", batch={part_a: {"sizex": 1.5}, npath + "/part_b": {"type": "polymesh"}})
     out["batch_parms"] = {
         "nodes": len(batch["nodes"]) if batch else None,
@@ -854,7 +911,7 @@ def main() -> int:  # noqa: C901 - 시나리오는 길 수밖에 없다
     listed = run("list_attributes", path=tagged["path"])
     out["typeinfo"] = {a["name"]: a.get("typeinfo") for a in listed["point"]} if listed else None
 
-    # --- 네트워크 박스·스티키 노트(annotate) - scenario.py 가 길어 따로 둔다 ----------------
+    # --- network boxes, sticky notes (annotate) - scenario.py is long, so kept separate ----------------
     from annotate_steps import annotate_steps
 
     out.update(annotate_steps(hou, run, expect_error))

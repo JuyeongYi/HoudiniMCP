@@ -1,17 +1,20 @@
-"""경로 헬퍼. 툴은 없다 - TOOL_MODULES 에 넣지 않는다.
+"""Path helpers. There are no tools here - do not put it in TOOL_MODULES.
 
-`houdini_mcp_base.paths` 에서 이 팩이 쓰는 부분만 복사해 왔다. 팩은 서로 import
-하지 않는다(팩 독립 규칙). 코드 중복은 허용하고, 대신 실측 규칙을 여기에도 적어
-둔다. 어기면 조용히 틀린다 - 예외가 나지 않는다.
+Only the parts this pack uses were copied from `houdini_mcp_base.paths`. Packs do not
+import each other (pack independence rule). Code duplication is allowed, so the measured rules are written
+here too. Breaking them goes wrong silently - no exception is raised.
 
-- 원문(`$HIP/sim/x.$SF.sim`)이 정본이다. 노드 파라미터에는 원문을 건다. 파일
-  시스템을 만질 때만 전개판을 만든다.
-- `hou.text.expandString` 은 모르는 변수를 조용히 빈 문자열로 만든다. `$SF` 도
-  DOP 쿡 밖에서는 빈 문자열이라 모르는 변수와 구별되지 않으므로 CONTEXT_VARS 로
-  뺀다.
-- expandString 은 역슬래시를 이스케이프로 읽는다. 전개하기 전에 os.sep 을
-  슬래시로 바꾼다.
-- `Path("$HIP/sim")` 를 그대로 mkdir 하면 현재 디렉토리에 `$HIP` 폴더가 생긴다.
+- The raw text (`$HIP/sim/x.$SF.sim`) is canonical. The raw text goes on node parameters.
+  The expanded form is made only when touching the filesystem.
+- `hou.text.expandString` **runs HScript expressions inside backticks** - `system()` reaches
+  shell commands. So the whole string is not passed in; only variable tokens are
+  expanded one at a time (_expand_vars). Backticks are left as literal characters.
+- `hou.text.expandString` silently turns unknown variables into an empty string. `$SF` too
+  is empty outside a DOP cook and so indistinguishable from an unknown variable, so it is
+  excluded via CONTEXT_VARS.
+- expandString reads backslashes as escapes. Convert os.sep to a
+  slash before expanding.
+- mkdir on `Path("$HIP/sim")` as is creates a `$HIP` folder in the current directory.
 """
 
 from __future__ import annotations
@@ -25,13 +28,15 @@ from typing import Any
 
 import hou
 
+from houdini_mcp import codeguard
+
 MAX_SEQUENCE_FILES = 5000
-"""시퀀스 하나에서 셀 파일 수 상한. 캐시 디렉토리를 통째로 훑지 않기 위해서."""
+"""Upper limit on cell files counted in one sequence. So the cache directory is not swept whole."""
 
 _WORD_END = r"(?![A-Za-z0-9_])"
 
 FRAME_TOKENS = re.compile(r"\$\{(?:SF|FF|F)\d*\}|\$(?:SF|FF|F)\d*" + _WORD_END)
-"""프레임마다 값이 달라지는 변수. 뒤에 글자가 이어지면 다른 변수다($FPS)."""
+"""Variables whose value differs every frame. If characters follow, it is a different variable ($FPS)."""
 
 PRINTF_TOKENS = re.compile(r"%0?\d*d")
 
@@ -40,37 +45,54 @@ SEQUENCE_TOKENS = re.compile(f"(?:{FRAME_TOKENS.pattern})|(?:{PRINTF_TOKENS.patt
 CONTEXT_VARS = frozenset(
     {"SF", "ST", "SFPS", "TIMESTEP", "SNOBJ", "OBJ", "OBJID", "OBJNAME", "DOPNET"}
 )
-"""쿡 문맥 안에서만 값이 있는 변수. 밖에서는 빈 문자열이다."""
+"""Variables that have a value only inside the cook context. Outside, they are an empty string."""
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def _normalize(raw: str | Path) -> str:
-    """구분자를 슬래시로. expandString 이 역슬래시를 이스케이프로 읽기 때문이다."""
+    """Separator to slash. Because expandString reads backslashes as escapes."""
     text = str(raw).strip()
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     return text
 
 
+def _expand_vars(text: str) -> str:
+    """Expand only variable tokens (`$HIP`, `${F4}`), one at a time.
+
+    Passing the whole string to expandString makes HScript expressions inside backticks actually
+    run - `system()` reaches shell commands (measured). A path from the model must not become an
+    execution channel (tools visible even in read-only sessions go through this function), so
+    backticks are left as literal characters. A leading `~` is `$HOME`, as in Houdini
+    (measured: only `~/x` and `~` are expanded; `a/~/b` and `~user` are left as is).
+    """
+    if text == "~" or text.startswith("~/"):
+        text = "$HOME" + text[1:]
+    return _VAR.sub(lambda match: hou.text.expandString(match.group(0)), text)
+
+
 def expand(raw: str | Path) -> str:
-    """Houdini 변수를 푼다. 모르는 변수는 빈 문자열이 된다(Houdini 동작 그대로)."""
+    """Expand Houdini variables. Unknown variables become an empty string (Houdini's behavior as is)."""
     text = _normalize(raw)
-    return hou.text.expandString(text) if text else ""
+    return _expand_vars(text) if text else ""
 
 
 def to_path(raw: str | Path) -> Path:
-    """파일시스템과 HOM 에 넘길 전개판."""
+    """Expanded form to hand to the filesystem and HOM."""
     return Path(expand(raw))
 
 
 def to_parm(raw: str | Path) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시."""
-    return _normalize(raw)
+    """Raw text to put on a node parameter. Variables stay, separators become slashes."""
+    text = _normalize(raw)
+    # In a session with code execution off, a path containing backticks (HScript expressions) is not put on a parameter (codeguard).
+    codeguard.check_text(f"The path {text!r}", text)
+    return text
 
 
 def unresolved_vars(raw: str | Path) -> list[str]:
-    """빈 문자열로 풀리는 변수 이름들. 비어 있으면 전부 풀린다."""
+    """Names of variables that resolve to an empty string. If empty, everything resolves."""
     names: list[str] = []
     for match in _VAR.finditer(_normalize(raw)):
         name = match.group(1) or match.group(2)
@@ -84,7 +106,7 @@ def unresolved_vars(raw: str | Path) -> list[str]:
 
 
 def require_resolved(raw: str | Path) -> None:
-    """모든 변수가 풀리는지. 쓰기 전에 부른다 - 안 풀리면 엉뚱한 곳에 쓴다."""
+    """Whether every variable resolves. Call before writing - if not, it writes somewhere wrong."""
     names = unresolved_vars(raw)
     if names:
         listed = ", ".join(f"${name}" for name in names)
@@ -99,7 +121,7 @@ def has_sequence_token(raw: str | Path) -> bool:
 
 
 def sequence_glob(raw: str | Path) -> str:
-    """시퀀스 토큰을 `*` 로 바꾼 전개판 패턴. 토큰 사이 조각만 전개한다."""
+    """Expanded pattern with sequence tokens replaced by `*`. Only the pieces between tokens are expanded."""
     text = _normalize(raw)
     parts: list[str] = []
     last = 0
@@ -112,7 +134,7 @@ def sequence_glob(raw: str | Path) -> str:
 
 
 def resolve_files(raw: str | Path, limit: int = MAX_SEQUENCE_FILES) -> list[Path]:
-    """참조 하나가 실제로 가리키는 파일들. 시퀀스면 있는 것만 센다."""
+    """Files a reference actually points to. For a sequence, counts only those that exist."""
     if not has_sequence_token(raw):
         target = to_path(raw)
         return [target] if target.is_file() else []
@@ -127,7 +149,7 @@ def resolve_files(raw: str | Path, limit: int = MAX_SEQUENCE_FILES) -> list[Path
 
 
 def describe(raw: str | Path) -> dict[str, Any]:
-    """툴 응답에 넣을 경로 묶음. `path` 가 정본(원문)이다."""
+    """Path bundle to put in a tool response. `path` is the canonical (raw) one."""
     entry: dict[str, Any] = {"path": to_parm(raw)}
     if has_sequence_token(raw):
         files = resolve_files(raw)
@@ -146,7 +168,7 @@ def describe(raw: str | Path) -> dict[str, Any]:
 
 
 def require_hfs_bin(name: str) -> Path:
-    """`$HFS/bin` 의 실행 파일. shutil.which 가 Windows 의 PATHEXT 를 봐 준다."""
+    """Executable in `$HFS/bin`. shutil.which handles Windows' PATHEXT for us."""
     hfs = expand("$HFS")
     found = shutil.which(name, path=str(Path(hfs) / "bin")) if hfs else None
     if found is None:

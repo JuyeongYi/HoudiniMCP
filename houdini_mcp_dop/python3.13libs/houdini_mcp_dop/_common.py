@@ -1,17 +1,17 @@
-"""팩 전체가 쓰는 헬퍼 1 — 노드 해석과 조립, dopnet 구조 읽기.
+"""Shared helper 1 for the whole pack - node resolution and assembly, reading the dopnet structure.
 
-쿡된 시뮬의 상태를 읽는 쪽은 `_state.py`, 오브젝트 타입별 레시피 표는
-`_recipes.py`, 경로·ROP 은 `_paths.py` / `_rop.py` 에 있다. 이 파일을 가른 기준은
-**씬을 만지는가** 다.
+`_state.py` reads the state of a cooked sim, `_recipes.py` holds the per-object-type recipe tables,
+and `_paths.py` / `_rop.py` hold paths and ROPs. The criterion for splitting this file was
+**whether it touches the scene**.
 
-1. **노드 해석과 조립** — dopnet 경로를 받아 검증하고, 노드를 만들어 잇고
-   코멘트를 단다. 파라미터 이름이 틀리면 가까운 이름과 벡터 성분을 알려 준다.
-2. **dopnet 구조 읽기** — 출력까지 실제로 이어진 노드가 무엇인지, 오브젝트가
-   어느 솔버에 물려 있는지. dopnet 안에 있어도 체인 밖이면 시뮬에 참여하지 않는다.
+1. **Node resolution and assembly** - takes a dopnet path and validates it, creates nodes and wires
+   them up, and attaches comments. For a wrong parameter name, it reports close names and vector components.
+2. **Reading the dopnet structure** - which nodes are really connected through to the output, and which
+   solver an object is attached to. A node inside the dopnet but outside the chain does not take part in the sim.
 
-실측(Houdini 22.0.368): `doptoolutils` 의 셋업 매크로(`genericConvertToDopObject`)는
-셸프 툴 문맥(`hou.shelves.runningTool()`, `hou.ui`)을 요구해 MCP 에서 rbd·flip
-계열이 실패한다. 그래서 조립은 우리가 직접 하고 doptoolutils 에서는 데이터만 읽는다.
+Measured (Houdini 22.0.368): the setup macros of `doptoolutils` (`genericConvertToDopObject`)
+require a shelf-tool context (`hou.shelves.runningTool()`, `hou.ui`), so the rbd and flip
+families fail from MCP. So we do the assembly ourselves and only read data from doptoolutils.
 """
 
 from __future__ import annotations
@@ -21,15 +21,17 @@ from typing import Any
 
 import hou
 
+from houdini_mcp import codeguard
+
 from ._recipes import base_name, solver_rank
 
 # --------------------------------------------------------------------------
-# 노드 해석
+# Node resolution
 # --------------------------------------------------------------------------
 
 
 def require_dopnet(path: str) -> hou.Node:
-    """DOP 네트워크(dopnet)를 얻는다. 아니면 무엇을 주면 되는지 알려 준다."""
+    """Get a DOP network (dopnet). If it is not one, say what to pass instead."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -52,7 +54,7 @@ def require_dopnet(path: str) -> hou.Node:
 
 
 def require_dop_node(path: str) -> hou.DopNode:
-    """dopnet 안의 DOP 노드 하나를 얻는다."""
+    """Get one DOP node inside a dopnet."""
     node = hou.node(path)
     if node is None:
         raise ValueError(f"No such node: {path}. Check the dopnet contents with list_children.")
@@ -65,7 +67,7 @@ def require_dop_node(path: str) -> hou.DopNode:
 
 
 def require_object_node(dopnet: hou.Node, target: str) -> hou.DopNode:
-    """dopnet 안의 DOP 오브젝트 노드를 경로나 이름으로 얻는다."""
+    """Get a DOP object node inside a dopnet by path or name."""
     node = hou.node(target) if target.startswith("/") else dopnet.node(target)
     if node is None or not isinstance(node, hou.DopNode) or "object" not in node.type().name():
         objects = [
@@ -81,7 +83,7 @@ def require_object_node(dopnet: hou.Node, target: str) -> hou.DopNode:
 
 
 def require_source_object(path: str) -> hou.ObjNode:
-    """시뮬에 넣을 원본 지오메트리 오브젝트(/obj 아래 geo)를 얻는다."""
+    """Get the source geometry object (a geo under /obj) to put into the sim."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -102,7 +104,7 @@ def require_source_object(path: str) -> hou.ObjNode:
 
 
 def require_sop(path: str, what: str) -> hou.SopNode:
-    """SOP 노드 하나. 쿡해서 지오메트리가 나오는지도 본다."""
+    """One SOP node. Also checks that it cooks to geometry."""
     node = hou.node(path)
     if node is None or not isinstance(node, hou.SopNode):
         kind = "no such node" if node is None else f"{node.type().category().name()} node"
@@ -120,7 +122,7 @@ def require_sop(path: str, what: str) -> hou.SopNode:
 
 
 def require_sim_object(dopnet: hou.Node, name: str) -> hou.DopObject:
-    """시뮬레이션 오브젝트를 이름으로 찾는다. 없으면 있는 이름을 알려 준다."""
+    """Find a simulation object by name. If missing, list the names that exist."""
     sim = dopnet.simulation()
     found = sim.findObject(name)
     if found is None:
@@ -142,13 +144,13 @@ def require_comment(comment: str) -> None:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Attach a comment and show it in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 def _parm_suggestions(node: hou.Node, name: str) -> str:
-    """틀린 파라미터 이름에 대한 안내. 가까운 이름과 벡터 성분을 함께 준다."""
+    """Guidance for a wrong parameter name. Gives close names and vector components together."""
     tuples = {pt.name(): pt for pt in node.parmTuples()}
     names = sorted(set(tuples) | {p.name() for p in node.parms()})
     close = difflib.get_close_matches(name, names, n=6, cutoff=0.5)
@@ -168,10 +170,10 @@ def _parm_suggestions(node: hou.Node, name: str) -> str:
 
 
 def set_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
-    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다. 실제로 건 것을 돌려준다.
+    """Skip entries whose value is None. Vectors are set via parmTuple. Returns what was actually set.
 
-    메뉴 파라미터에 토큰을 주면 토큰으로, 토큰을 거부하는 정수 메뉴면 인덱스로
-    다시 건다(File DOP 의 mode 가 그렇다 - 실측).
+    A token given to a menu parameter is set as a token; for an integer menu that rejects tokens,
+    it is set again by index (File DOP's mode behaves this way - measured).
     """
     applied: dict[str, Any] = {}
     for name, value in parms.items():
@@ -179,6 +181,7 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
             continue
         parm = node.parm(name)
         if parm is not None:
+            codeguard.check_parm_value(parm, value)
             if isinstance(value, str) and parm.parmTemplate().type() == hou.parmTemplateType.Menu:
                 set_menu(node, name, value)
             else:
@@ -197,16 +200,18 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> dict[str, Any]:
                 f"{name!r} is a vector with {len(tuple_parm)} components. "
                 f"Pass a list, or set the components by name: {components}"
             )
+        for component, item in zip(tuple_parm, value):
+            codeguard.check_parm_value(component, item)
         tuple_parm.set(tuple(value))
         applied[name] = list(value)
     return applied
 
 
 def set_parms_or_discard(node: hou.Node, parms: dict[str, Any], *also: hou.Node | None) -> dict[str, Any]:
-    """방금 만든 노드에 parms 를 건다. 실패하면 그 노드(와 also)를 지우고 다시 던진다.
+    """Set parms on the node just created. On failure, delete that node (and also) and re-raise.
 
-    `@undoable` 은 예외가 나도 되돌리지 않으므로, 이름이 틀린 파라미터 하나 때문에
-    반쯤 만든 노드가 남아 고쳐 부를 때 side_wind1 같은 중복이 쌓인다(GUI 실측).
+    `@undoable` does not roll back on an exception, so one wrongly named parameter would leave
+    a half-built node behind, and retrying piles up duplicates like side_wind1 (measured in the GUI).
     """
     try:
         return set_parms(node, parms)
@@ -218,7 +223,7 @@ def set_parms_or_discard(node: hou.Node, parms: dict[str, Any], *also: hou.Node 
 
 
 def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
-    """메뉴 파라미터를 토큰으로 건다. 토큰을 못 받는 정수 메뉴는 인덱스로 다시 건다."""
+    """Set a menu parameter by token. An integer menu that cannot take tokens is set again by index."""
     parm = node.parm(parm_name)
     if parm is None:
         raise ValueError(
@@ -238,7 +243,7 @@ def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
 
 
 def create_in(parent: hou.Node, node_type: str, name: str | None, comment: str) -> hou.Node:
-    """네트워크 안에 노드를 만들고 코멘트를 단다."""
+    """Create a node in the network and attach a comment."""
     try:
         node = parent.createNode(node_type, node_name=name)
     except hou.OperationFailed as exc:
@@ -251,7 +256,7 @@ def create_in(parent: hou.Node, node_type: str, name: str | None, comment: str) 
 
 
 def described(node: hou.Node, role: str, parms: dict[str, Any] | None = None) -> dict[str, Any]:
-    """만든 노드 하나를 설명으로. 셋업 툴이 블랙박스가 되지 않게 하는 장치다."""
+    """Describe one created node. A device that keeps setup tools from being black boxes."""
     entry: dict[str, Any] = {
         "path": node.path(),
         "name": node.name(),
@@ -267,12 +272,12 @@ def described(node: hou.Node, role: str, parms: dict[str, Any] | None = None) ->
 def wire_into_input(
     net: hou.Node, target: hou.Node, index: int, node: hou.Node, merge_name: str
 ) -> dict[str, Any]:
-    """target 의 index 번 입력에 node 를 문다. 이미 무언가 있으면 잃지 않게 잇는다.
+    """Plug node into input number index of target. If something is already there, wire so it is not lost.
 
-    - 비어 있으면 바로 문다.
-    - merge 가 있으면 거기에 더한다.
-    - node 가 입력을 받으면 기존 것을 node 의 첫 입력으로 체인한다.
-    - 입력이 없는 노드(POP Source, Vellum Source)면 merge 를 새로 만든다.
+    - If empty, plug in directly.
+    - If there is a merge, add to it.
+    - If node takes inputs, chain the existing one into node's first input.
+    - For a node with no inputs (POP Source, Vellum Source), create a new merge.
     """
     upstream = target.inputs()[index] if index < len(target.inputs()) else None
     label = target.inputLabels()[index] if index < len(target.inputLabels()) else str(index)
@@ -298,19 +303,19 @@ def wire_into_input(
 
 
 # --------------------------------------------------------------------------
-# dopnet 구조 읽기
+# Reading the dopnet structure
 # --------------------------------------------------------------------------
 
 
 def output_node(dopnet: hou.Node) -> hou.DopNode | None:
-    """dopnet 의 디스플레이 노드. 시뮬 체인의 끝이다."""
+    """The dopnet's display node. The end of the sim chain."""
     return dopnet.displayNode()
 
 
 def chain_nodes(dopnet: hou.Node) -> list[hou.DopNode]:
-    """디스플레이 노드로 실제로 흘러 들어가는 노드 전부.
+    """Every node that actually flows into the display node.
 
-    dopnet 안에 노드가 있어도 출력에 연결돼 있지 않으면 시뮬에 참여하지 않는다.
+    A node inside the dopnet that is not connected to the output does not take part in the sim.
     """
     out = output_node(dopnet)
     if out is None:
@@ -332,13 +337,13 @@ def is_solver(node: hou.Node) -> bool:
 
 
 def solver_nodes(dopnet: hou.Node) -> list[hou.DopNode]:
-    """체인에 연결된 솔버 노드들. 머지 순서대로 정렬해 돌려준다."""
+    """Solver nodes connected to the chain. Returned sorted in merge order."""
     solvers = [node for node in chain_nodes(dopnet) if is_solver(node)]
     return sorted(solvers, key=lambda n: solver_rank(n.type().name()))
 
 
 def find_solver(dopnet: hou.Node, solver_type: str) -> hou.DopNode | None:
-    """체인에서 같은 타입의 솔버를 찾는다. 버전 접미사(::2.0)는 무시한다."""
+    """Find a solver of the same type in the chain. Ignores the version suffix (::2.0)."""
     base = base_name(solver_type)
     for node in chain_nodes(dopnet):
         if base_name(node.type().name()) == base:
@@ -347,7 +352,7 @@ def find_solver(dopnet: hou.Node, solver_type: str) -> hou.DopNode | None:
 
 
 def solver_of(object_node: hou.Node) -> tuple[hou.DopNode | None, int | None]:
-    """오브젝트 노드가 흘러 들어가는 첫 솔버와 그 입력 번호. merge 를 건너 따라간다."""
+    """The first solver an object node flows into and its input number. Follows through merges."""
     frontier = [object_node]
     seen = {object_node.path()}
     while frontier:
@@ -366,11 +371,11 @@ def solver_of(object_node: hou.Node) -> tuple[hou.DopNode | None, int | None]:
 
 
 def solver_merge(dopnet: hou.Node) -> hou.DopNode | None:
-    """솔버들을 모으는 최상위 merge 노드. create_dopnet 이 만든 것이다."""
+    """The top-level merge node that collects the solvers. The one create_dopnet made."""
     for node in chain_nodes(dopnet):
         if node.type().name() == "merge" and node.name().endswith("solver_merge"):
             return node
-    # 이름이 바뀌었을 수 있다. 출력에서 가장 가까운 merge 를 쓴다.
+    # The name may have changed. Use the merge closest to the output.
     for node in chain_nodes(dopnet):
         if node.type().name() == "merge":
             return node
@@ -378,7 +383,7 @@ def solver_merge(dopnet: hou.Node) -> hou.DopNode | None:
 
 
 def input_summary(node: hou.Node) -> list[dict[str, Any]]:
-    """입력 라벨과 연결. 솔버의 소스·힘 입력이 어디인지 모델이 여기서 본다."""
+    """Input labels and connections. Here the model sees where a solver's source and force inputs are."""
     inputs = node.inputs()
     return [
         {"index": i, "label": label, "path": inputs[i].path() if i < len(inputs) and inputs[i] else None}

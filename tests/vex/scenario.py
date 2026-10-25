@@ -1,40 +1,41 @@
-"""houdini_mcp_vex 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_vex regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/package_order, tests/sop 가 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test launches this
+file as a hython subprocess and reads and checks the one JSON line printed at the end.
+Same approach as tests/package_order and tests/sop.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - VEXpression 을 순수 VEX 로 옮겨 vcc 로 컴파일한다는 것(줄·열 번호 보존)
-  - 컴파일이 실패하면 노드를 만들지도, 기존 코드를 덮지도 않는다는 것
-  - opinputN 바인딩이 두 번째 이후 입력과 대조된다는 것
-  - ch() 계열 호출이 스페어 파라미터로 자동 생성된다는 것(create_channel_parms). Houdini 버튼과
-    같은 폴더(스니펫 바로 앞)에 만들고, 만든 뒤 스니펫을 다시 넣어 값이 결과에 실제로 반영된다는 것
-    (코드를 넣은 뒤 만든 파라미터는 다시 넣기 전까지 0 을 읽는다 - Houdini bug #123616)
-  - 다른 노드를 가리키는 ch() 경로(`ch("../ctrl/amp")`)나 유효하지 않은
-    이름은 스페어 파라미터로 만들지 않고 external_refs/unresolved_channel_refs
-    로 따로 알린다는 것(2026-09 리뷰 major #1, #6)
-  - channel_values 의 타입이 안 맞아도 예외 없이 invalid_values 로 알리고
-    노드는 그대로 남는다는 것(2026-09 리뷰 major #2)
-  - 설치본 도움말(vex.zip/expressions.zip)에서 요약·인자 이름을 뽑는다는 것
-  - OpenCL SOP 의 두 함정(빈 Bindings 항목, kernelname 불일치)을 정확히
-    진단한다는 것
-  - OpenCL 컴파일러 진단(`<kernel>:line:col: error: ...`)이 실제 에러
-    텍스트와 매칭되고, 생성된 프로그램의 줄 번호가 아니라 사용자 kernelcode
-    의 줄 번호로 되짚힌다는 것(2026-09 리뷰 minor #3)
-  - unresolved_binds 가 바인딩의 클래스 안에서만 어트리뷰트를 찾고,
-    'Invalid attribute' 에러가 나면 요약이 그 힌트를 우선한다는 것
-    (2026-09 리뷰 minor #4)
-  - wrangle 은 어트리뷰트를 자유롭게 만들되, 이름이 위치·방향·법선·회전·변환을 뜻하는
-    새 float 벡터·행렬에 type info 가 없으면 노드를 남기지 않고(create) 이전 코드를
-    지키며(update) 거절한다는 것. 만드는 쪽이 정한다 - 거절 메시지가 코드에 넣을
-    setattribtypeinfo 줄을 주고, 코드의 리터럴 호출은 "none" 과 점 0 개까지 선언으로
-    친다. 앞에서 만들어 둔 것(create_attributes 가 만드는 모양)에 쓰면 type info 가
-    그대로라는 것
+  - A VEXpression is translated to plain VEX and compiled with vcc (line/column numbers preserved)
+  - If the compile fails, no node is created and the existing code is not overwritten
+  - opinputN bindings are cross-checked against the second and later inputs
+  - ch()-family calls are auto-created as spare parameters (create_channel_parms). They are made in
+    the same folder as the Houdini button (right before the snippet), and after creation the snippet is
+    re-entered so the value is actually reflected in the result
+    (a parameter made after the code was entered reads 0 until re-entered - Houdini bug #123616)
+  - ch() paths pointing to another node (`ch("../ctrl/amp")`) and invalid names are not made into
+    spare parameters but reported separately as external_refs/unresolved_channel_refs
+    (2026-09 review major #1, #6)
+  - Even if the type of channel_values does not match, it is reported via invalid_values without an
+    exception and the node stays as it is (2026-09 review major #2)
+  - Summaries and argument names are extracted from the installed help (vex.zip/expressions.zip)
+  - The two pitfalls of the OpenCL SOP (empty Bindings entry, kernelname mismatch) are
+    diagnosed accurately
+  - OpenCL compiler diagnostics (`<kernel>:line:col: error: ...`) match the real error
+    text and are traced back to the line number in the user's kernelcode, not the line number
+    of the generated program (2026-09 review minor #3)
+  - unresolved_binds looks for attributes only within the binding's class, and when an
+    'Invalid attribute' error occurs the summary prefers that hint
+    (2026-09 review minor #4)
+  - A wrangle may create attributes freely, but a new float vector/matrix whose name means position, direction,
+    normal, rotation or transform is rejected if it has no type info: no node is left (create) and the
+    previous code is kept (update). Whoever creates it decides - the rejection message gives the
+    setattribtypeinfo line to put in the code, and literal calls in the code count as declarations, even
+    "none" and the 0-point case. Writing to something made earlier (the shape create_attributes makes)
+    leaves the type info as is
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** Tools not called are reported as `uncalled`
+and the test fails.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ import sys
 import traceback
 
 MARKER = "VEXTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the one line with this prefix is read by the test. Because it is mixed with the output of Houdini itself."""
 
 WORKING_KERNEL = """#bind point P float3
 kernel void k(int nelem, __global float3* P)
@@ -63,8 +64,8 @@ kernel void k(int nelem, __global float3* P)
     P[idx].x = P[idx].x +
 }
 """
-"""6번째 줄이 연산자만 있고 피연산자가 없다(실측: clang 이 다음 줄의 `}` 에서
-'expected expression' 을 낸다 - 그래서 못 박는 줄 번호는 7이다)."""
+"""The 6th line has only an operator and no operand (measured: clang gives
+'expected expression' at the `}` on the next line - so the line number pinned down is 7)."""
 
 AT_SYNTAX_ERROR_KERNEL = """#bind point &P float3
 
@@ -76,9 +77,9 @@ AT_SYNTAX_ERROR_KERNEL = """#bind point &P float3
     @P.set(qq);
 }
 """
-"""@-바인딩 모드 커널. 5번째 줄은 유일, 6·7번째 줄은 같은 텍스트, 8번째 줄은
-clang 이 `AT_P_set(qq);` 로 에코한다(GUI 실측) - 셋 다 kernelcode 줄로 되짚혀야
-한다."""
+"""Kernel in @-binding mode. Line 5 is unique, lines 6 and 7 have the same text, and line 8 is
+echoed by clang as `AT_P_set(qq);` (measured in the GUI) - all three must be traced back to kernelcode
+lines."""
 
 WRITE_MISSING_ATTRIB_KERNEL = """#bind point &missing float3
 kernel void k(int nelem, __global float3* missing)
@@ -88,9 +89,9 @@ kernel void k(int nelem, __global float3* missing)
     missing[idx].x = missing[idx].x + 1.0f;
 }
 """
-"""`missing` 은 입력에 없는 점 어트리뷰트다. 쓰기(&) 바인딩이라 실측대로
-`Invalid attribute 'missing'` 쿡 에러가 난다(읽기였다면 경고만 남고 에러는
-안 난다)."""
+"""`missing` is a point attribute that is not on the input. Because it is a write (&) binding, the
+`Invalid attribute 'missing'` cook error occurs as measured (a read would leave only a warning and no
+error)."""
 
 CLASS_MISMATCH_KERNEL = """#bind prim P float3
 kernel void k(int nelem, __global float3* P)
@@ -99,8 +100,8 @@ kernel void k(int nelem, __global float3* P)
     if (idx >= nelem) return;
 }
 """
-"""`P` 는 점 어트리뷰트지 프리미티브 어트리뷰트가 아니다 - class 를 무시하고
-아무 클래스에서나 찾으면 이 바인딩이 (잘못) 풀린 것으로 나온다."""
+"""`P` is a point attribute, not a primitive attribute - if the class were ignored and it were
+looked for in any class, this binding would (wrongly) come out as resolved."""
 
 
 _FINDERS = {
@@ -117,17 +118,17 @@ DECLARE_SNIPPET = (
     '{ vector value = {0, 0, 0}; addattrib(0, "point", "rest", value); '
     'setattribtypeinfo(0, "point", "rest", "point"); }'
 )
-"""create_attributes(sop 팩)가 만드는 선언 노드의 모양. vex 팩은 sop 팩을 모르므로 hou 로 흉내 낸다."""
+"""The shape of the declaration node that create_attributes (sop pack) makes. The vex pack does not know the sop pack, so it is imitated with hou."""
 
 
 def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
-    """type info 규칙 시나리오. 거절은 노드·코드를 남기지 않는지까지 본다."""
+    """Type info rule scenario. Also checks that a rejection leaves no node or code behind."""
     out: dict[str, object] = {}
 
     def attempt(tool: str, **kwargs) -> str:
         try:
             call[tool](**kwargs)
-        except Exception as exc:  # 거절 메시지가 다음에 무엇을 할지 알려 주는지 본다.
+        except Exception as exc:  # Check that the rejection message says what to do next.
             return str(exc)
         return ""
 
@@ -143,7 +144,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
 
     inputs = [box.path()]
 
-    # 방향·위치로 보이는데 type info 가 없는 dir, rest 는 거절하고 노드를 남기지 않는다.
+    # dir and rest look like direction/position but have no type info, so they are rejected and no node is left.
     out["typeinfo_rejected_message"] = attempt(
         "create_wrangle", parent=parent, code="v@dir = {0, 1, 0};\nv@rest = @P;",
         comment="Undeclared direction and position must be rejected (regression)",
@@ -151,7 +152,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
     )
     out["typeinfo_rejected_absent"] = hou.node(parent + "/dir_undeclared") is None
 
-    # 앞에서 선언된 것에 쓰면 통과하고 type info 가 그대로다.
+    # Writing to something declared earlier passes and the type info stays as is.
     declared = hou.node(parent).createNode("attribwrangle", node_name="declare_dir_rest")
     declared.setInput(0, box)
     declared.parm("class").set(0)
@@ -168,8 +169,8 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
         "code": code_of(fill["path"]),
     }
 
-    # 그 밖의 새 어트리뷰트는 막지 않는다: 스칼라, int, 문자열, 배열, 뜻을 모르는 벡터, 색, UV,
-    # 표준 이름(자동으로 type info 를 받는다).
+    # Other new attributes are not blocked: scalar, int, string, array, a vector of unknown meaning, color, UV,
+    # standard names (they get type info automatically).
     free = run(
         "create_wrangle", parent=parent,
         code=(
@@ -182,7 +183,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
     )
     out["typeinfo_free"] = created(free)
 
-    # 행렬은 변환으로 본다. 이름에 local 이 들면 부모 기준이라 보지 않는다.
+    # A matrix counts as a transform. A name containing local is relative to a parent, so it does not count.
     out["typeinfo_matrix_message"] = attempt(
         "create_wrangle", parent=parent, code="4@xform = ident();",
         comment="Undeclared transform matrix must be rejected (regression)",
@@ -195,8 +196,8 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
     )
     out["typeinfo_local_matrix"] = created(local)
 
-    # 만드는 코드가 setattribtypeinfo 로 정하면 통과한다. "none" 은 결과에서 안 정한 것과 같아 보이고,
-    # 점이 없으면 호출이 돌지 않으므로 코드의 리터럴 호출을 읽어 선언으로 친다.
+    # It passes if the creating code sets it via setattribtypeinfo. "none" looks the same in the result as not set,
+    # and with no points the call does not run, so literal calls in the code are read and counted as declarations.
     in_code = run(
         "create_wrangle", parent=parent,
         code='v@aim = {1, 0, 0};\nsetattribtypeinfo(0, "point", "aim", "vector");',
@@ -218,7 +219,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
     )
     out["typeinfo_no_points"] = created(no_points)
 
-    # update 가 방향류를 새로 만들면 거절하고 이전 코드를 그대로 둔다.
+    # If update newly creates a direction-like attribute, it is rejected and the previous code is left as is.
     before = code_of(free["path"])
     message = attempt("update_wrangle", path=free["path"], code=before + "\nv@offset = {0, 1, 0};")
     out["typeinfo_update_reject"] = {
@@ -228,7 +229,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
         "box": box.path(),
     }
 
-    # 입력이 없는 생성기: 늘 있는 P 는 새로 만든 것으로 세지 않는다. 위치를 만들면 빈 Add SOP 를 안내한다.
+    # Generator with no input: the always-present P is not counted as newly created. Creating a position points to an empty Add SOP.
     gen = run(
         "create_wrangle", parent=parent, code="addpoint(0, {0, 0, 0});",
         comment="Generator that only makes points (regression)", name="gen_points",
@@ -242,7 +243,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
         name="gen_center", run_over="detail",
     )
 
-    # 볼륨 wrangle 은 보지 않는다.
+    # Volume wranglers are not examined.
     volume = run(
         "create_wrangle", parent=parent, code="@density = 1;",
         comment="Volume wrangles are not checked (regression)", name="volume_density",
@@ -252,7 +253,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
         key: volume.get(key) for key in ("attributes_created", "typeinfo_check")
     }
 
-    # 쿡이 실패하면 보지 않고 그렇다고 알린다(노드는 남는다).
+    # If the cook fails, it is not examined and says so (the node stays).
     broken = hou.node(parent).createNode("attribwrangle", node_name="broken_upstream")
     broken.setInput(0, box)
     broken.parm("snippet").set("@P.y += ;")
@@ -263,7 +264,7 @@ def _typeinfo_steps(hou, call, run, parent: str, box) -> dict[str, object]:
     )
     out["typeinfo_unchecked"] = downstream.get("typeinfo_check")
 
-    # 툴을 거치지 않고 만든 wrangle 은 diagnose_wrangle 이 짚는다.
+    # A wrangle made without going through the tools is pointed out by diagnose_wrangle.
     raw = hou.node(parent).createNode("attribwrangle", node_name="raw_untyped_dir")
     raw.setInput(0, box)
     raw.parm("snippet").set("v@dir = {0, 1, 0};")
@@ -291,7 +292,7 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test must know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -313,19 +314,30 @@ def main() -> int:
     out["expr_ch"] = run("expression_function_info", name="ch")
     out["expr_search"] = run("expression_function_info", query="clamp value")
 
-    # --- validate (컴파일만, 씬을 안 건드린다) -------------------------
+    # --- validate (compile only, does not touch the scene) -------------
     out["validate_ok"] = run(
         "validate_vex", code="@P.y += 1;", mode="snippet", context="cvex"
     )
     out["validate_cross_check"] = run(
         "validate_vex", code="@P.y += @nosuch;", input_path=box.path()
     )
+    # The pre-compile sees the same thing as the wrangle: it does not reject the $PI that Houdini expands first (H4).
+    out["validate_dollar_pi"] = call["validate_vex"](code="@P.y += 2 * $PI;", mode="snippet")["ok"]
+    # HScript expressions inside backticks are not executed - a check tool visible even in read-only sessions must not become an execution channel.
+    call["validate_vex"](code='string s = "`run("set -g HMCP_BACKTICK = ran")`";', mode="snippet")
+    out["validate_backtick_ran"] = hou.text.expandString("$HMCP_BACKTICK")
+    # Common compile errors come with how to fix them (H9).
+    hinted = call["validate_vex"](
+        code="vector c = lerp({0, 0, 0}, {1, 1, 1}, rand(@ptnum));\nfloat s = smoothstep(0, 1, @P.y);",
+        mode="snippet",
+    )
+    out["validate_hints"] = hinted.get("hints", [])
     broken = call["validate_vex"](code="@P.y +=;;; garbage", mode="snippet")
     out["validate_broken_ok"] = broken["ok"]
     out["validate_broken_error_line"] = broken["errors"][0]["line"] if broken["errors"] else None
     called.add("validate_vex")
 
-    # --- create_wrangle: 다중 입력, 채널 파라미터 자동 생성 ------------
+    # --- create_wrangle: multiple inputs, auto-creating channel parameters -
     wrangle = run(
         "create_wrangle",
         parent=parent,
@@ -359,12 +371,12 @@ def main() -> int:
         "previous_line_count": updated["previous_line_count"],
     }
 
-    # --- create_wrangle: ch() 가 다른 노드를 가리키는 경로/유효하지 않은
-    # 이름이면 스페어 파라미터를 만들지 않고 external_refs 로 알린다는 것
-    # (2026-09 리뷰 major #1, #6) -------------------------------------------
+    # --- create_wrangle: if ch() is a path pointing at another node / an invalid
+    # name, no spare parameter is created and it is reported via external_refs
+    # (2026-09 review major #1, #6) -----------------------------------------
     ctrl = hou.node(parent).createNode("null", node_name="ctrl_amp")
     ctrl.addSpareParmTuple(hou.FloatParmTemplate("amp", "Amp", 1))
-    ctrl.addSpareParmTuple(hou.FloatParmTemplate("offset", "Offset", 3))  # ParmTuple 로 풀리는 경로
+    ctrl.addSpareParmTuple(hou.FloatParmTemplate("offset", "Offset", 3))  # a path that resolves to a ParmTuple
     ext_wrangle = run(
         "create_wrangle",
         parent=parent,
@@ -382,8 +394,8 @@ def main() -> int:
         "unresolved_channel_refs": ext_wrangle.get("unresolved_channel_refs"),
     }
 
-    # --- create_wrangle: channel_values 타입이 안 맞아도 노드가 깨진 채로
-    # 남지 않는다는 것(2026-09 리뷰 major #2) --------------------------------
+    # --- create_wrangle: even if the channel_values type does not match, the node is not
+    # left broken (2026-09 review major #2) ---------------------------------
     bad_values_wrangle = run(
         "create_wrangle",
         parent=parent,
@@ -405,8 +417,8 @@ def main() -> int:
     diag = run("diagnose_wrangle", path=wrangle["path"], cook=True)
     out["diagnose_summary"] = diag["summary"]
 
-    # 컴파일이 실패해도 노드를 만들지 않는다는 것 + 깨진 코드가 다음에
-    # 무엇을 할지 알려 준다는 것.
+    # Even if the compile fails, no node is created + broken code says
+    # what to do next.
     try:
         call["create_wrangle"](
             parent=parent, code="@P.y +=;;; garbage",
@@ -417,15 +429,15 @@ def main() -> int:
         out["reject_message"] = str(exc)
     out["broken_wrangle_absent"] = hou.node(parent + "/broken_wrangle") is None
 
-    # comment 필수라는 것
+    # comment is required
     try:
         call["create_wrangle"](parent=parent, code="@P.y += 1;", comment="   ", name="no_comment")
         out["comment_required_message"] = ""
     except Exception as exc:
         out["comment_required_message"] = str(exc)
 
-    # 잘못된 입력 경로 / 없는 group 파라미터: 노드를 만든 뒤 실패해도 반쪽
-    # 노드가 씬에 남지 않는다(2026-09 재리뷰 major).
+    # Wrong input path / missing group parameter: even if it fails after creating the node, no half-made
+    # node remains in the scene (2026-09 re-review major).
     try:
         call["create_wrangle"](
             parent=parent, code="@P.y += 1;", comment="bad input path must not leave a node",
@@ -447,7 +459,7 @@ def main() -> int:
         not out["bad_input_index_raised"] or hou.node(parent + "/bad_input_index") is None
     )
 
-    # update_wrangle 의 빈 comment 는 코드를 바꾸기 전에 거부한다(재리뷰 minor).
+    # An empty comment in update_wrangle is rejected before the code is changed (re-review minor).
     target = run(
         "create_wrangle", parent=parent, code="@P.y += 1;",
         comment="target for empty comment update", name="empty_comment_target",
@@ -459,7 +471,7 @@ def main() -> int:
         out["update_empty_comment_message"] = str(exc)
     out["update_empty_comment_code"] = hou.node(target["path"]).parm("snippet").eval()
 
-    # 같은 이름을 다른 모양의 ch 함수로 읽으면 만들지 않고 conflicts 로 알린다.
+    # If the same name is read by ch functions of different shapes, it is not created and is reported via conflicts.
     mixed = run(
         "create_wrangle", parent=parent,
         code='@P.y += chf("k"); @Cd = chv("k");',
@@ -467,7 +479,7 @@ def main() -> int:
     )
     out["mixed_ch_parms"] = mixed["channel_parms"]
 
-    # 만든 ch() 파라미터가 결과를 실제로 바꾼다(박스 위쪽 0.5 + lift). 폴더는 Houdini 버튼과 같다.
+    # The created ch() parameters actually change the result (top of the box 0.5 + lift). The folder is the same as the Houdini button.
     lift_code = '@P.y += chf("lift");\nv@Cd = vector(chramp("palette", @P.y));'
     lifted = run(
         "create_wrangle", parent=parent, code=lift_code,
@@ -496,7 +508,7 @@ def main() -> int:
     )
     out["channel_rebind"]["top_after_update"] = top()
 
-    # --- 새 어트리뷰트의 type info ------------------------------------------
+    # --- type info of new attributes ----------------------------------------
     out.update(_typeinfo_steps(hou, call, run, parent, box))
 
     # --- diagnose_opencl --------------------------------------------------
@@ -519,9 +531,9 @@ def main() -> int:
     called.add("diagnose_opencl")
     out["opencl_working"] = working_diag
 
-    # 실제 컴파일 에러 텍스트가 kernel_diagnostics 로 파싱되고, 생성된 프로그램
-    # 줄 번호(수천 줄)가 아니라 사용자 kernelcode 의 줄 번호로 되짚힌다는 것
-    # (2026-09 리뷰 minor #3).
+    # The real compile error text is parsed into kernel_diagnostics, and traced back to the
+    # line number in the user's kernelcode, not the line number of the generated program
+    # (thousands of lines) (2026-09 review minor #3).
     ocl_syntax_error = hou.node(parent).createNode("opencl", node_name="ocl_syntax_error")
     ocl_syntax_error.setInput(0, box)
     ocl_syntax_error.parm("usecode").set(1)
@@ -539,8 +551,8 @@ def main() -> int:
     ocl_at_error.parm("kernelcode").set(AT_SYNTAX_ERROR_KERNEL)
     out["opencl_at_error"] = call["diagnose_opencl"](path=ocl_at_error.path())
 
-    # unresolved_binds 가 'Invalid attribute' 쿡 에러보다 먼저 요약에 뜬다는 것
-    # (2026-09 리뷰 minor #4).
+    # unresolved_binds shows up in the summary before the 'Invalid attribute' cook error
+    # (2026-09 review minor #4).
     ocl_invalid_attr = hou.node(parent).createNode("opencl", node_name="ocl_invalid_attr")
     ocl_invalid_attr.setInput(0, box)
     ocl_invalid_attr.parm("usecode").set(1)
@@ -552,8 +564,8 @@ def main() -> int:
         path=ocl_invalid_attr.path(), input_path=box.path()
     )
 
-    # unresolved_binds 가 바인딩의 클래스 안에서만 어트리뷰트를 찾는다는 것
-    # (2026-09 리뷰 minor #4).
+    # unresolved_binds looks for attributes only within the binding's class
+    # (2026-09 review minor #4).
     ocl_class_mismatch = hou.node(parent).createNode("opencl", node_name="ocl_class_mismatch")
     ocl_class_mismatch.setInput(0, box)
     ocl_class_mismatch.parm("usecode").set(1)

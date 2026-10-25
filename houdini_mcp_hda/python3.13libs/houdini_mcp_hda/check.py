@@ -1,20 +1,20 @@
 """Verify that a built HDA actually works by instantiating and cooking it.
 
-기존 구현 다섯 중 이걸 하는 것이 하나도 없다. 굽고 끝내면 정의가 깨져 있어도
-누군가 그 노드를 놓아 볼 때까지 모른다.
+Of the five existing implementations, none does this. If you bake and stop, you do not find out the definition is
+broken until someone places that node.
 
-`validate_hda` 가 하는 일:
+What `validate_hda` does:
 
-1. 임시 컨테이너를 만든다 (SOP 이면 `/obj` 밑의 geo, LOP 이면 lopnet ...)
-2. 그 안에 에셋 인스턴스를 하나 놓는다
-3. 파라미터를 걸고 **쿡한다**
-4. 에러·경고·지오메트리 통계를 읽고, 인터페이스가 인스턴스에 다 나타났는지 본다
-5. **임시 노드를 지운다** — 성공했든 실패했든 씬을 더럽히지 않는다
+1. Make a temporary container (for SOP a geo under `/obj`, for LOP a lopnet ...)
+2. Place one asset instance in it
+3. Set the parameters and **cook**
+4. Read errors, warnings and geometry statistics, and see whether the interface fully appeared on the instance
+5. **Delete the temporary nodes** — success or failure, the scene is not left dirty
 
-ROP(Driver) 카테고리는 쿡이 곧 렌더라 쿡하지 않는다. 인스턴스화와 파라미터만
-확인한다.
+The ROP (Driver) category is not cooked because a cook is a render. Only instantiation and the
+parameters are checked.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Node.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Node.html
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from typing import Any, Literal
 
 import hou
 
-from houdini_mcp import tool, undoable
+from houdini_mcp import codeguard, tool, undoable
 
 from ._common import (
     TEMP_PREFIX,
@@ -36,15 +36,15 @@ from ._common import (
 from .parmtemplate import component_names
 
 NO_COOK = frozenset({"Driver"})
-"""쿡이 곧 렌더/실행인 카테고리. 검증하느라 렌더를 돌리지 않는다."""
+"""Categories where a cook is a render/run. A render is not run just for validation."""
 
 
 def _expected_parm_names(definition: hou.HDADefinition) -> list[str]:
-    """정의가 내놓기로 한 실제 파라미터 이름들. 폴더는 빼고 성분까지 편다.
+    """The actual parameter names the definition is supposed to provide. Folders are left out and components are expanded.
 
-    램프와 멀티파름 블록은 개수 파라미터 이름 하나만 기대한다. 그 안의
-    `rp#pos` 같은 `#` 템플릿은 인스턴스가 생길 때 번호가 붙는 틀이라, 그 이름
-    그대로의 파라미터는 없다(실측).
+    For a ramp and a multiparm block, only the count parameter name is expected. The `#` templates
+    inside it, like `rp#pos`, are templates that get a number when an instance is made, so no
+    parameter with that exact name exists (measured).
     """
     names: list[str] = []
     for template in walk_leaves(definition.parmTemplateGroup().parmTemplates()):
@@ -53,7 +53,7 @@ def _expected_parm_names(definition: hou.HDADefinition) -> list[str]:
 
 
 TEST_INPUT_SHAPES = {"box": "box", "grid": "grid"}
-"""test_input 이 받는 이름 -> 만들 SOP 노드 타입. Sop 카테고리에서만 쓴다."""
+"""Names test_input accepts -> the SOP node type to create. Used only in the Sop category."""
 
 
 def _wire_inputs(
@@ -62,12 +62,12 @@ def _wire_inputs(
     inputs: list[str] | None,
     test_input: str | None,
 ) -> list[dict[str, Any]]:
-    """검증용 인스턴스에 입력을 건다. 건 자리들의 기록을 돌려준다.
+    """Wire inputs to the instance for validation. Returns a record of the places wired.
 
-    Sop 카테고리에서 인스턴스와 다른 네트워크에 있는 입력은 임시
-    `object_merge` 로 끌어온다(실측: Sop 은 같은 부모 안의 노드만 바로
-    setInput 할 수 있다). 다른 카테고리는 경로를 바로 잇는다 — Lop/Vop 등은
-    보통 같은 네트워크 안에서 검증하기 때문이다.
+    In the Sop category, an input in a network different from the instance is pulled in with a temporary
+    `object_merge` (measured: in Sop only nodes in the same parent can be set directly with
+    setInput). Other categories wire the path directly — because Lop/Vop and the like
+    are usually validated inside the same network.
     """
     wired: list[dict[str, Any]] = []
     if test_input:
@@ -125,7 +125,7 @@ def _wire_inputs(
 
 
 def _geometry_stats(node: hou.Node) -> dict[str, Any] | None:
-    """SOP 이면 만들어진 지오메트리 통계. 빈 결과도 정보다."""
+    """If it is a SOP, the statistics of the geometry produced. An empty result is information too."""
     getter = getattr(node, "geometry", None)
     if getter is None:
         return None
@@ -240,6 +240,7 @@ def validate_hda(
         for name, value in (parms or {}).items():
             parm = instance.parm(name)
             if parm is not None:
+                codeguard.check_parm_value(parm, value)
                 parm.set(value)
                 applied[name] = parm.eval()
                 continue
@@ -247,6 +248,8 @@ def validate_hda(
             if parm_tuple is None:
                 unknown.append(name)
                 continue
+            for component, item in zip(parm_tuple, value if isinstance(value, (list, tuple)) else [value]):
+                codeguard.check_parm_value(component, item)
             parm_tuple.set(tuple(value) if isinstance(value, (list, tuple)) else value)
             applied[name] = list(parm_tuple.eval())
 
@@ -300,13 +303,13 @@ def validate_hda(
         if stats is not None:
             result["geometry"] = stats
 
-        # Driver 는 쿡을 일부러 건너뛰므로 cooked 가 늘 False 다 - 그걸로 떨어뜨리지 않는다.
+        # Driver deliberately skips the cook so cooked is always False - do not fail on that.
         result["ok"] = (
             (cooked or category in NO_COOK) and not result["errors"] and not missing
         )
         return result
     finally:
-        # 성공하든 실패하든 씬을 원래대로 둔다.
+        # Leave the scene as it was, whether it succeeded or failed.
         if restore_frame is not None:
             hou.setFrame(restore_frame)
         if temporary is not None:

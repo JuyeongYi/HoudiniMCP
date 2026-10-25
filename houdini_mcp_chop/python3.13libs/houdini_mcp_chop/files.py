@@ -1,26 +1,27 @@
 """Read and write channels as Houdini-format files (.clip/.bclip, .chan/.bchan) and analyze audio files (.wav/.aif/.aiff).
 
-**두 포맷은 서로 다른 경로다.** 실측으로 확인했고 교차는 통하지 않는다.
+**The two formats are different paths.** Confirmed by measurement; they do not cross over.
 
-    .clip .bclip .bclip.sc   CHOP 클립.  hou.ChopNode.saveClip / hou.Clip
-    .chan .bchan             파라미터 채널. hscript chwrite / chread
-    .wav .aif .aiff          오디오. File CHOP 이 그대로 읽는다.
+    .clip .bclip .bclip.sc   CHOP clip.  hou.ChopNode.saveClip / hou.Clip
+    .chan .bchan             Parameter channel. hscript chwrite / chread
+    .wav .aif .aiff          Audio. The File CHOP reads them as they are.
 
-`chopnode.saveClip("x.chan")` 은 실패하고, `chwrite ... x.clip` 은
-"Unrecognized channel extension" 을 낸다. File CHOP 은 넷 다(+오디오) 읽는다 —
-다만 `.chan`/`.bchan` 에는 채널 이름이 없어 `chan0`, `chan1`... 로 붙는다.
+`chopnode.saveClip("x.chan")` fails, and `chwrite ... x.clip` gives
+"Unrecognized channel extension". The File CHOP reads all four (plus audio) -
+but `.chan`/`.bchan` carry no channel names, so they come in as `chan0`, `chan1`...
 
-`.chan` 은 컬럼 텍스트라 Maya 나 Nuke 가 읽는다. 다른 DCC 와 주고받을 때 쓴다.
+`.chan` is column text, so Maya or Nuke can read it. Use it when exchanging with other DCCs.
 
-`import_channels` 가 오디오(.wav/.aif/.aiff)를 읽으면 File CHOP 을 만드는 데서 끝내지 않고
-파형까지 분석한다(길이·샘플레이트·채널마다 피크·RMS·클리핑·포락선). 읽은
-직후 소리가 실제로 들어 있는지, 씬 FPS 와 샘플레이트가 맞는지 모델이 바로
-알아야 하기 때문이다. 분석은 File CHOP 이 쿡한 트랙으로 하므로 포맷에 매이지
-않는다. Houdini 22.0.368 에서 .wav 와 손으로 쓴 16bit PCM .aif/.aiff 를
-File CHOP 이 읽는 것을 실측했다(Python 3.13 에 `aifc` 가 없어 struct 로 썼다).
-그 밖의 포맷은 확인하지 않아 채널 파일로 다룬다(분석 없음).
+When `import_channels` reads audio (.wav/.aif/.aiff), it does not stop at creating a File CHOP
+but also analyzes the waveform (length, sample rate, per-channel peak, RMS, clipping,
+envelope). This is because right after reading, the model needs to know immediately whether
+there is actually sound in it and whether the scene FPS and the sample rate match. The analysis
+uses the tracks the File CHOP cooked, so it is not tied to a format. In Houdini 22.0.368 it was
+measured that the File CHOP reads .wav and hand-written 16bit PCM .aif/.aiff (Python 3.13 has
+no `aifc`, so struct was used). Other formats were not checked and are treated as channel
+files (no analysis).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -37,23 +38,23 @@ from . import _common as c
 from . import _paths as paths
 
 CLIP_SUFFIXES = (".clip", ".bclip", ".bclip.sc")
-"""CHOP 클립 포맷. saveClip 이 확장자로 포맷을 정한다."""
+"""CHOP clip formats. saveClip decides the format from the extension."""
 
 CHAN_SUFFIXES = (".chan", ".bchan")
-"""파라미터 채널 포맷. hscript chwrite/chread 만 다룬다."""
+"""Parameter channel formats. Only hscript chwrite/chread handles them."""
 
 AUDIO_SUFFIXES = (".wav", ".aif", ".aiff")
-"""오디오로 취급해 파형을 분석할 확장자. File CHOP 이 읽는 것을 실측한 것만 둔다."""
+"""Extensions treated as audio and analyzed as waveforms. Only those measured to be read by the File CHOP are included."""
 
 ENVELOPE_POINTS = 64
-"""오디오 포락선 점 수. 구간마다 최대 진폭을 하나씩 낸다."""
+"""Number of audio envelope points. One maximum amplitude per segment."""
 
 
 def _envelope(values: numpy.ndarray, points: int) -> list[float]:
-    """구간별 최대 절대값. 오디오는 등간격 추출로는 모양이 남지 않는다.
+    """Maximum absolute value per segment. For audio, even-interval picking does not keep the shape.
 
-    44,100 샘플에서 64개를 골라 뽑으면 파형이 아니라 잡음이 나온다. 구간마다
-    최대 진폭을 내야 소리가 어디서 큰지가 보인다.
+    Picking 64 out of 44,100 samples gives noise, not a waveform. Taking the maximum
+    amplitude per segment is what shows where the sound is loud.
     """
     if values.size == 0:
         return []
@@ -64,7 +65,7 @@ def _envelope(values: numpy.ndarray, points: int) -> list[float]:
 
 
 def _suffix_of(path: Path) -> str:
-    """`.bclip.sc` 처럼 두 겹인 확장자까지 알아본다."""
+    """Also recognizes double extensions such as `.bclip.sc`."""
     name = path.name.lower()
     for suffix in CLIP_SUFFIXES + CHAN_SUFFIXES:
         if name.endswith(suffix):
@@ -73,16 +74,17 @@ def _suffix_of(path: Path) -> str:
 
 
 def _hscript_path(path: Path) -> str:
-    """hscript 인자로 넣을 경로. 큰따옴표로 감싸면 공백이 든 경로도 통한다(실측).
+    """The path to pass as an hscript argument. Wrapping in double quotes lets paths with spaces work (measured).
 
-    Houdini 는 어느 플랫폼에서든 슬래시 경로를 받는다. hscript 는 역슬래시를
-    이스케이프로 읽으므로 여기서만 바꿔 넣는다.
+    Houdini accepts slash paths on any platform. hscript reads backslashes as escapes, so
+    they are converted only here.
     """
     text = path.as_posix()
-    if '"' in text:
-        raise ValueError(
-            f'The path contains a double quote and cannot be passed to hscript: {text}'
-        )
+    # Even inside double quotes hscript evaluates expressions in backticks - it reaches the shell through system() (measured).
+    # Block it regardless of policy. A file path never needs a backtick.
+    for char, label in (('"', "a double quote"), ("`", "a backtick")):
+        if char in text:
+            raise ValueError(f"The path contains {label} and cannot be passed to hscript: {text}")
     return f'"{text}"'
 
 
@@ -225,7 +227,7 @@ def import_channels(
         raise ValueError(f"envelope_points must be at least 1: {envelope_points}")
 
     net = c.require_chop_parent(parent)
-    # 파라미터에는 원문을 건다. 씬을 옮겨도 `$HIP` 이 풀린다.
+    # Set the original on the parameter. `$HIP` resolves even after the scene is moved.
     node = c.build(net, "file", comment, name, {"file": paths.to_parm(file_path)})
 
     if is_audio:

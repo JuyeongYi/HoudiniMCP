@@ -7,13 +7,13 @@
             "CRYPTOGRAPHY_OPENSSL_NO_LEGACY": "1"
         },
         {
-            "HOUDINI_MCP_HOST": "127.0.0.1"
-        },
-        {
             "HOUDINI_MCP_PATH": "/mcp"
         },
         {
             "HOUDINI_MCP_READ_ONLY": "0"
+        },
+        {
+            "HOUDINI_MCP_ALLOW_CODE": "1"
         },
         {
             "HOUDINI_MCP_MAIN_THREAD_TIMEOUT": "120"

@@ -1,17 +1,17 @@
 """Shared helper that builds and reads `hou.ParmTemplate`. Not a tool module.
 
-스페어 파라미터를 붙이는 일(`parmedit`)과 HDA 인터페이스를 짜는 일
-(`houdini_mcp_hda`)은 같은 것을 필요로 한다 - 타입 이름을 받아 알맞은
-`hou.ParmTemplate` 서브클래스를 만드는 것. 두 곳에서 각각 만들면 곧 갈라지므로
-여기 한 번만 둔다.
+Attaching spare parameters (`parmedit`) and laying out an HDA interface
+(`houdini_mcp_hda`) need the same thing - taking a type name and building the matching
+`hou.ParmTemplate` subclass. Building it separately in two places would soon diverge, so
+it is kept here only once.
 
-**문자열 조립을 하지 않는다.** 기존 구현들은 파라미터를 붙일 때 `.ds` 파일
-문법이나 HScript `opparm` 문자열을 짜 맞춘다. 그러면 이스케이프가 새고, 타입이
-틀려도 실행하기 전까지 모른다. 여기서는 서브클래스 생성자만 쓴다.
+**No string assembly.** Existing implementations piece together `.ds` file syntax or HScript
+`opparm` strings when attaching parameters. That leaks escaping, and a wrong type is not
+known until execution. Here only the subclass constructors are used.
 
-TOOL_MODULES 에 넣지 않는다. 여기에는 툴이 없다.
+Not put in TOOL_MODULES. There are no tools here.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplate.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/ParmTemplate.html
 """
 
 from __future__ import annotations
@@ -20,7 +20,9 @@ from typing import Any
 
 import hou
 
-# 툴에서 받는 종류 이름 -> 설명. 에러 메시지에 그대로 쓴다.
+from houdini_mcp import codeguard
+
+# Kind name accepted by the tools -> description. Used as is in error messages.
 KINDS: dict[str, str] = {
     "float": "float. size makes it a vector (size 3 gives three components, like tx/ty/tz)",
     "int": "integer",
@@ -50,11 +52,19 @@ def _kind_error(kind: str) -> ValueError:
     )
 
 
-def _as_tuple(default: Any, size: int, cast) -> tuple:
-    """default 를 성분 수에 맞춘 튜플로 편다.
+def _string_default(name: str, default: Any, size: int) -> tuple:
+    """String default. Backticks run as HScript when evaluated - refused in sessions with code execution off."""
+    values = _as_tuple(default, size, str) or ("",) * size
+    for value in values:
+        codeguard.check_text(f"The default of {name!r}", value)
+    return values
 
-    하나만 주면 모든 성분에 같은 값이 들어간다. 벡터 파라미터에 값을 하나만
-    주는 일이 흔해서 그쪽을 편하게 한다.
+
+def _as_tuple(default: Any, size: int, cast) -> tuple:
+    """Expand default into a tuple matching the component count.
+
+    Giving a single value fills every component with the same value. Giving a single value
+    to a vector parameter is common, so that case is made easy.
     """
     if default is None:
         return ()
@@ -83,25 +93,25 @@ def build_parm_template(
     help_text: str | None = None,
     disable_when: str | None = None,
 ) -> hou.ParmTemplate:
-    """종류 이름으로 `hou.ParmTemplate` 을 만든다.
+    """Build a `hou.ParmTemplate` from a kind name.
 
     Args:
-        kind: KINDS 의 키. float / int / string / toggle / menu / button /
+        kind: Key of KINDS. float / int / string / toggle / menu / button /
             ramp_float / ramp_color / separator.
-        name: 파라미터 내부 이름. 식과 set_parms 가 이걸 쓴다.
-        label: UI 에 뜨는 이름. Houdini UI 에 그대로 나오므로 영어로 쓴다.
-        size: 성분 수. float/int/string 에만 의미가 있다.
-        default: 기본값. 벡터면 목록으로 주거나 값 하나로 전부 채운다.
-        min_value: 슬라이더 최솟값 (float/int).
-        max_value: 슬라이더 최댓값 (float/int).
-        menu_items: menu 종류일 때 고를 값들.
-        menu_labels: 그 값들의 표시 이름. 생략하면 값을 그대로 쓴다.
-        string_type: string 종류일 때 regular / file / node / node_list.
-        help_text: 파라미터 툴팁.
-        disable_when: 비활성 조건식. 예: `{ usefile == 0 }`
+        name: Internal parameter name. Expressions and set_parms use it.
+        label: Name shown in the UI. It appears in the Houdini UI as is, so write it in English.
+        size: Component count. Meaningful only for float/int/string.
+        default: Default value. For a vector, give a list or one value to fill all.
+        min_value: Slider minimum (float/int).
+        max_value: Slider maximum (float/int).
+        menu_items: Values to choose from for the menu kind.
+        menu_labels: Display names of those values. If omitted, the values are used as is.
+        string_type: For the string kind, regular / file / node / node_list.
+        help_text: Parameter tooltip.
+        disable_when: Disable condition expression. Example: `{ usefile == 0 }`
 
     Returns:
-        hou.ParmTemplate 서브클래스 인스턴스.
+        Instance of a hou.ParmTemplate subclass.
     """
     if kind not in KINDS:
         raise _kind_error(kind)
@@ -110,7 +120,7 @@ def build_parm_template(
     if size < 1:
         raise ValueError(f"size must be at least 1: {size}")
 
-    # 모든 서브클래스가 공통으로 받는 것만 여기 모은다.
+    # Gather here only what every subclass accepts in common.
     common: dict[str, Any] = {}
     if help_text:
         common["help"] = help_text
@@ -158,14 +168,14 @@ def build_parm_template(
             name,
             label,
             size,
-            default_value=_as_tuple(default, size, str) or ("",) * size,
+            default_value=_string_default(name, default, size),
             string_type=STRING_TYPES[string_type],
             menu_items=tuple(menu_items or ()),
             menu_labels=tuple(menu_labels or menu_items or ()),
             **common,
         )
 
-    # float / int - 범위는 주지 않으면 생성자 기본값을 그대로 둔다.
+    # float / int - if no range is given, leave the constructor defaults as they are.
     cast = float if kind == "float" else int
     numeric: dict[str, Any] = dict(common)
     if min_value is not None:
@@ -183,7 +193,7 @@ def build_parm_template(
 
 
 def describe_parm_template(template: hou.ParmTemplate) -> dict[str, Any]:
-    """템플릿을 사람이 읽을 수 있는 요약으로. 붙인 뒤 확인용으로 돌려준다."""
+    """Turn a template into a human-readable summary. Returned for confirmation after attaching."""
     entry: dict[str, Any] = {
         "name": template.name(),
         "label": template.label(),
@@ -216,11 +226,11 @@ def describe_parm_template(template: hou.ParmTemplate) -> dict[str, Any]:
 
 
 def component_names(template: hou.ParmTemplate) -> list[str]:
-    """템플릿이 만들 실제 파라미터 이름들.
+    """The actual parameter names the template will create.
 
-    성분이 여럿이면 `size1`/`size2` 처럼 이름이 갈라진다. set_parms 에 어떤
-    이름을 줘야 하는지 알려 주려면 이게 필요하다. nodetypes 모듈이 같은 일을
-    하지만 그쪽은 노드 타입에서, 여기는 템플릿에서 뽑는다.
+    With several components the names split, like `size1`/`size2`. This is needed to tell
+    which names to give set_parms. The nodetypes module does the same thing,
+    but it extracts from the node type, whereas this extracts from the template.
     """
     getter = getattr(template, "numComponents", None)
     count = getter() if getter else 1

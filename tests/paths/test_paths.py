@@ -1,12 +1,12 @@
-"""houdini_mcp_base.paths 회귀 테스트.
+"""houdini_mcp_base.paths regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고 결과를 검사한다.
-tests/sop 와 같은 방식이라 시스템 python 으로도 돌아간다.
+Starts hython as a subprocess to run scenario.py and checks the results.
+Same approach as tests/sop, so it also runs with the system python.
 
-여기 있는 단정은 전부 실측으로 드러난 조용한 실패를 막는다. 이유는 각 테스트의
-docstring 과 houdini_mcp_base/paths.py 의 모듈 docstring 에 있다.
+Every assertion here prevents a silent failure found by measurement. The reasons are in each test's
+docstring and the module docstring of houdini_mcp_base/paths.py.
 
-실행:
+Run:
     python -m pytest tests/paths -q
 """
 
@@ -26,12 +26,12 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다.
+    """Load scenario.py under a name dedicated to this test.
 
-    팩마다 tests/<팩>/scenario.py 를 두므로 `from scenario import ...` 로 읽으면
-    먼저 읽힌 쪽이 sys.modules["scenario"] 를 차지하고, 나중에 읽는 쪽이 남의
-    MARKER 를 쓰게 된다. 이 파일을 더하면서 실제로 밟았다 -
-    알파벳 순으로 paths 가 sop 보다 먼저 수집되어 sop 테스트 17개가 깨졌다.
+    Each pack has its own tests/<pack>/scenario.py, so loading with `from scenario import ...`
+    makes whichever is loaded first take sys.modules["scenario"], and the one loaded later ends up
+    using someone else's MARKER. This was actually stepped on when this file was added -
+    paths was collected before sop in alphabetical order and 17 sop tests broke.
     """
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_paths_scenario", path)
@@ -54,7 +54,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -75,7 +75,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -93,39 +93,46 @@ class PathsTest(unittest.TestCase):
     def test_no_check_raised(self) -> None:
         self.assertEqual(self.result["errors"], {})
 
-    # --- 전개 ---------------------------------------------------------------
+    # --- expansion ----------------------------------------------------------
 
     def test_native_separator_does_not_eat_variables(self) -> None:
-        """`C:\\tmp\\$F4.exr` 에서 `\\$` 가 이스케이프로 먹히면 변수가 안 풀린다."""
+        """If `\\$` in `C:\\tmp\\$F4.exr` is eaten as an escape, the variable is not resolved."""
         entry = self.result["backslash_frame"]
         self.assertEqual(entry["expanded"], entry["expected"])
 
     def test_expand_at_frame(self) -> None:
         self.assertTrue(self.result["at_frame"].endswith("/r.0007.exr"))
 
-    def test_tilde_is_houdini_home(self) -> None:
-        """`~` 는 Houdini 의 `$HOME` 이다. 파이썬 Path.home() 과 다를 수 있다.
+    def test_backticks_are_not_run(self) -> None:
+        """Expand only variables and leave a backtick expression as literal text (it is not executed)."""
+        entry = self.result["backtick"]
+        self.assertEqual(entry["ran"], "")
+        self.assertIn('`run("set -g HMCP_PATH_BACKTICK = ran")`', entry["expanded"])
+        self.assertFalse(entry["expanded"].startswith("$HIP"))
 
-        Windows 에서 HOME 이 없으면 Houdini 가 Documents 로 잡는다(실측). 이
-        테스트 하네스도 HOME 을 지우고 띄우므로 실제로 갈라지는 조건에서 돈다.
+    def test_tilde_is_houdini_home(self) -> None:
+        """`~` is Houdini's `$HOME`. It may differ from Python's Path.home().
+
+        Without HOME on Windows, Houdini falls back to Documents (measured). This
+        test harness also launches with HOME removed, so it runs under the condition that actually diverges.
         """
         entry = self.result["tilde"]
         self.assertEqual(entry["expanded"], entry["houdini_home"] + "/x.exr")
 
     def test_unc_keeps_both_leading_slashes(self) -> None:
         if not self.result["windows"]:
-            self.skipTest("UNC 는 Windows 에만 있다")
+            self.skipTest("UNC exists only on Windows")
         self.assertTrue(self.result["unc"].startswith("//server/share"))
 
     def test_to_parm_uses_forward_slashes(self) -> None:
-        """역슬래시가 든 경로를 ROP 파라미터에 넣으면 쓰기가 실패한다."""
+        """Putting a path with backslashes into a ROP parameter makes the write fail."""
         self.assertNotIn("\\", self.result["to_parm"])
 
     def test_collapse_accepts_native_separator(self) -> None:
         self.assertEqual(self.result["collapse_backslash"], "$HIP/geo/a.bgeo.sc")
 
     def test_portable_folds_absolute_but_keeps_user_variables(self) -> None:
-        """전개했다 다시 접으면 `$HIP`/`$JOB` 이 아닌 사용자 변수를 잃는다."""
+        """Expanding and then folding back loses user variables other than `$HIP`/`$JOB`."""
         self.assertEqual(self.result["portable"], {
             "absolute_inside_hip": "$HIP/geo/a.bgeo.sc",
             "keeps_user_variable": "$HMCP_USER_ROOT/tex/a.exr",
@@ -133,20 +140,20 @@ class PathsTest(unittest.TestCase):
             "outside": "D:/elsewhere/x.exr",
         })
 
-    # --- 변수 ---------------------------------------------------------------
+    # --- variables ----------------------------------------------------------
 
     def test_unknown_variable_is_reported(self) -> None:
         self.assertEqual(self.result["unresolved_unknown"], ["HMCP_NO_SUCH_VAR"])
 
     def test_known_and_context_variables_are_not_reported(self) -> None:
-        """`$SF` 는 DOP 밖에서 비지만 모르는 변수가 아니다. `$FPS` 는 실재한다."""
+        """`$SF` is empty outside DOP but is not an unknown variable. `$FPS` really exists."""
         self.assertEqual(self.result["unresolved_known"], [])
 
     def test_glued_variable_name_is_reported(self) -> None:
-        """Houdini 는 `$F_b` 를 한 변수로 읽어 지운다."""
+        """Houdini reads `$F_b` as one variable and removes it."""
         self.assertEqual(self.result["unresolved_glued"], ["F_b"])
 
-    # --- 시퀀스 -------------------------------------------------------------
+    # --- sequence -----------------------------------------------------------
 
     def test_sequence_tokens(self) -> None:
         tokens = self.result["tokens"]
@@ -156,7 +163,7 @@ class PathsTest(unittest.TestCase):
             self.assertTrue(tokens[text], text)
 
     def test_frame_like_variables_are_not_sequences(self) -> None:
-        """`$FPS` `$FSTART` 는 프레임마다 바뀌지 않는다."""
+        """`$FPS` and `$FSTART` do not change per frame."""
         tokens = self.result["tokens"]
         for text in ("$HIP/x.$FPS.txt", "$HIP/$FSTART.txt", "$HIP/x.exr"):
             self.assertFalse(tokens[text], text)
@@ -176,7 +183,7 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(self.result["single_file"], {"names": ["wall.0002.exr"], "sequence": False})
         self.assertEqual(self.result["single_missing"], {"names": [], "sequence": False})
 
-    # --- 응답 ---------------------------------------------------------------
+    # --- response -----------------------------------------------------------
 
     def test_describe_keeps_variable_form(self) -> None:
         entry = self.result["describe_file"]
@@ -194,10 +201,10 @@ class PathsTest(unittest.TestCase):
     def test_describe_reports_unresolved(self) -> None:
         self.assertEqual(self.result["describe_unresolved"]["unresolved"], ["HMCP_NO_SUCH_VAR"])
 
-    # --- 쓰기 준비 -----------------------------------------------------------
+    # --- write preparation -----------------------------------------------------
 
     def test_prepare_output_creates_real_directory_not_literal_variable(self) -> None:
-        """원문을 Path 로 mkdir 하면 현재 디렉토리에 `$HIP` 폴더가 생겼다."""
+        """Doing mkdir on the raw text as a Path created a `$HIP` folder in the current directory."""
         entry = self.result["prepare_output"]
         self.assertEqual(entry["target"], f"{self.result['hip']}/out/deep/a.bgeo.sc")
         self.assertTrue(entry["parent_exists"])
@@ -222,7 +229,7 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(self.result["require_dir_ok"], "seq")
 
     def test_missing_messages_read_naturally(self) -> None:
-        """모델에게 가는 메시지가 파일/디렉토리 이름에 맞게 나온다."""
+        """The message sent to the model comes out matching the file/directory name."""
         self.assertTrue(self.result["require_file_missing"].startswith("No such file"))
         self.assertTrue(self.result["require_dir_missing"].startswith("No such directory"))
 
@@ -231,7 +238,7 @@ class PathsTest(unittest.TestCase):
         self.assertEqual(self.result["file_stat"]["absent"], {"exists": False})
 
     def test_is_inside_handles_short_names(self) -> None:
-        """$HFS 는 PROGRA~1 같은 짧은 이름으로 풀린다."""
+        """$HFS resolves to a short name like PROGRA~1."""
         entry = self.result["is_inside"]
         self.assertEqual(entry, {"inside": True, "outside": False, "hfs_short_name": True})
 

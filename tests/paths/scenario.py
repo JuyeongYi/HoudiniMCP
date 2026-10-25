@@ -1,15 +1,15 @@
-"""houdini_mcp_base.paths 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_base.paths regression scenario. Runs inside hython.
 
-시스템 python 에는 `hou` 가 없으므로 테스트는 이 파일을 hython 서브프로세스로
-띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다(tests/sop 와 같은 방식).
+The system python has no `hou`, so the test launches this file as a hython subprocess
+and reads the single JSON line printed at the end to check it (same way as tests/sop).
 
-여기서 못 박는 것은 전부 **예외 없이 조용히 틀리던 것**이다.
+Everything pinned down here was **silently wrong without raising an exception**.
 
-  - 역슬래시가 이스케이프로 먹혀 `C:\\tmp\\$F4.exr` 가 망가지던 것
-  - `$FPS` 를 프레임 토큰으로 오인해 시퀀스로 보던 것
-  - 모르는 변수가 빈 문자열이 되어 루트 경로에 쓰던 것
-  - 원문을 Path 로 만들어 mkdir 해서 현재 디렉토리에 `$HIP` 폴더가 생기던 것
-  - 디렉토리 이름의 `[` 가 글롭 문자로 읽히던 것
+  - A backslash eaten as an escape broke `C:\\tmp\\$F4.exr`
+  - `$FPS` mistaken for a frame token and treated as a sequence
+  - An unknown variable became an empty string and wrote to the root path
+  - The raw text turned into a Path and mkdir created a `$HIP` folder in the current directory
+  - `[` in a directory name was read as a glob character
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import traceback
 from pathlib import Path
 
 MARKER = "PATHSTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it mixes with Houdini's own output."""
 
 
 def main() -> int:
@@ -36,7 +36,7 @@ def main() -> int:
     def check(name: str, fn) -> None:
         try:
             out[name] = fn()
-        except Exception as exc:  # 어느 검사가 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which check broke and why.
             errors[name] = f"{type(exc).__name__}: {exc}"
 
     root = Path(tempfile.mkdtemp(prefix="hmcp_paths_"))
@@ -49,7 +49,7 @@ def main() -> int:
     hou.setFrame(12)
     hip = hou.text.expandString("$HIP")
 
-    # --- 전개 ---------------------------------------------------------------
+    # --- expansion ----------------------------------------------------------
     native = str(hip_dir) + os.sep + "$F4.exr"
     check("backslash_frame", lambda: {
         "expanded": paths.expand(native),
@@ -60,6 +60,11 @@ def main() -> int:
         "expanded": paths.expand("~/x.exr"),
         "houdini_home": hou.text.expandString("$HOME"),
         "python_home": Path.home().as_posix(),
+    })
+    # HScript inside backticks reaches the shell through system() - path expansion must not become an execution channel.
+    check("backtick", lambda: {
+        "expanded": paths.expand('$HIP/`run("set -g HMCP_PATH_BACKTICK = ran")`.exr'),
+        "ran": hou.text.expandString("$HMCP_PATH_BACKTICK"),
     })
     if os.sep != "/":
         check("unc", lambda: paths.expand("\\\\server\\share\\x.exr"))
@@ -72,12 +77,12 @@ def main() -> int:
         "outside": paths.portable("D:/elsewhere/x.exr"),
     })
 
-    # --- 변수 ---------------------------------------------------------------
+    # --- variables ----------------------------------------------------------
     check("unresolved_unknown", lambda: paths.unresolved_vars("$HMCP_NO_SUCH_VAR/cache/x.bgeo.sc"))
     check("unresolved_known", lambda: paths.unresolved_vars("$HIP/$F4/$SF/$FPS/${F4}/~/x"))
     check("unresolved_glued", lambda: paths.unresolved_vars("$HIP/a_$F_b.exr"))
 
-    # --- 시퀀스 토큰 ----------------------------------------------------------
+    # --- sequence tokens ------------------------------------------------------
     check("tokens", lambda: {
         text: paths.has_sequence_token(text)
         for text in (
@@ -106,12 +111,12 @@ def main() -> int:
     check("single_file", lambda: files("$HIP/seq/wall.0002.exr"))
     check("single_missing", lambda: files("$HIP/seq/nope.exr"))
 
-    # --- 응답 ---------------------------------------------------------------
+    # --- response -----------------------------------------------------------
     check("describe_file", lambda: paths.describe("$HIP/seq/wall.0001.exr"))
     check("describe_sequence", lambda: paths.describe("$HIP/seq/wall.$F4.exr"))
     check("describe_unresolved", lambda: paths.describe("$HMCP_NO_SUCH_VAR/x.exr"))
 
-    # --- 쓰기 준비 -----------------------------------------------------------
+    # --- write preparation -----------------------------------------------------
     def prepared() -> dict[str, object]:
         target = paths.prepare_output("$HIP/out/deep/a.bgeo.sc", overwrite=False)
         return {

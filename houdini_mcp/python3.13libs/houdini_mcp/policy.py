@@ -1,25 +1,27 @@
-"""환경변수로 정하는 노출 정책 - 읽기 전용, 툴·팩 차단, 미리 올리기 패턴.
+"""Exposure policy set by environment variables - read-only, tool/pack blocking, preload patterns.
 
-값은 Houdini 패키지 JSON(`packages/houdini_mcp.json` 의 env)에서 정한다. 패키지 JSON 의 값은
-셸에서 넣은 같은 이름의 환경변수를 덮어쓰고, 빈 문자열("")은 변수를 아예 지운다(실측,
-Houdini 22.0.368). 그래서 쓰지 않는 변수는 JSON 에 빈 값으로 두지 말고 항목을 빼 둔다.
+Values are set in the Houdini package JSON (the env of `packages/houdini_mcp.json`). Values in the package JSON
+override environment variables of the same name set in the shell, and an empty string ("") removes the variable entirely (measured,
+Houdini 22.0.368). So for variables that are not used, drop the entry instead of leaving an empty value in the JSON.
 
-패턴은 쉼표로 가른 glob 이다(fnmatchcase - `*`, `?`, `[...]`, 대소문자 구분). 정규식이 아닌 이유:
+Patterns are comma-separated globs (fnmatchcase - `*`, `?`, `[...]`, case-sensitive). Why not regex:
 
-  - 패키지 JSON 은 값 안의 `$이름` 을 변수로 전개한다. `^sop$` 같은 정규식은 `$` 에서 깨진다.
-  - glob 은 전체 일치가 기본이라 `dop` 은 dop 만, `dop*` 은 dop 계열 전체를 잡는다. 정규식의
-    search/fullmatch 혼동이나 `.` 이 아무 글자를 잡는 문제가 없다.
-  - 저장소의 다른 패턴 인자(find_nodes, list_parms)도 와일드카드다.
+  - Package JSON expands `$name` inside values as a variable. A regex like `^sop$` breaks at the `$`.
+  - A glob matches the whole name by default, so `dop` catches only dop and `dop*` catches the whole dop family. There is no
+    search/fullmatch confusion of regex, and no problem of `.` matching any character.
+  - The other pattern arguments in the repository (find_nodes, list_parms) are wildcards too.
 
-팩 패턴은 전체 이름(houdini_mcp_sop)과 짧은 키(sop) 양쪽에 맞춘다.
+Pack patterns are matched against both the full name (houdini_mcp_sop) and the short key (sop).
 
-규칙:
-  - 거부(HOUDINI_MCP_DISABLE_PACKAGES)가 미리 올리기(HOUDINI_MCP_PRELOAD)보다 우선한다.
-  - 상시 로드 팩(base)과 코어 툴(houdini_mcp)은 막지 않는다. 패턴이 맞으면 경고만 남긴다.
-  - 읽기 전용(HOUDINI_MCP_READ_ONLY)은 씬을 바꾸는 툴(@undoable)과 파일·프로세스·세션을
-    바꾸는 툴(@tool(writes=True))을 올리지 않는다.
+Rules:
+  - Denial (HOUDINI_MCP_DISABLE_PACKAGES) takes priority over preloading (HOUDINI_MCP_PRELOAD).
+  - Always-loaded packs (base) and core tools (houdini_mcp) are not blocked. If a pattern matches them, only a warning is left.
+  - Read-only (HOUDINI_MCP_READ_ONLY) does not load tools that change the scene (@undoable), tools that change files,
+    processes or sessions (@tool(writes=True)), or tools that run code (@tool(code=True)).
+  - Code execution off (HOUDINI_MCP_ALLOW_CODE=0) does not load tools that run code (@tool(code=True)).
+    Code carried in the values of other tools is rejected by codeguard.
 
-이 모듈은 레지스트리처럼 순수 파이썬이다(hou·mcp 를 import 하지 않는다).
+This module is pure Python like the registry (it does not import hou or mcp).
 """
 
 from __future__ import annotations
@@ -34,22 +36,27 @@ PRELOAD_ENV = "HOUDINI_MCP_PRELOAD"
 DISABLE_PACKAGES_ENV = "HOUDINI_MCP_DISABLE_PACKAGES"
 DISABLE_TOOLS_ENV = "HOUDINI_MCP_DISABLE_TOOLS"
 READ_ONLY_ENV = "HOUDINI_MCP_READ_ONLY"
+ALLOW_CODE_ENV = "HOUDINI_MCP_ALLOW_CODE"
 
 CORE_PACKAGE = "houdini_mcp"
-"""코어 툴(get_entries 등)이 사는 패키지. 정책으로 막지 않는다 - 막으면 팩을 올릴 길이 없다."""
+"""Package where the core tools (get_entries, etc.) live. Not blocked by policy - blocking it would leave no way to load packs."""
 
 def read_only() -> bool:
     return env_flag(READ_ONLY_ENV)
 
 
+def code_allowed() -> bool:
+    return env_flag(ALLOW_CODE_ENV, True)
+
+
 def patterns(env: str) -> list[str]:
-    """쉼표로 가른 glob 목록. 비어 있으면 []."""
+    """Comma-separated glob list. [] if empty."""
     raw = os.environ.get(env, "")
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 def first_match(pats: Iterable[str], *names: str) -> str | None:
-    """names 중 하나에라도 맞는 첫 패턴. 없으면 None."""
+    """First pattern matching any of names. None if none."""
     for pattern in pats:
         if any(fnmatch.fnmatchcase(name, pattern) for name in names if name):
             return pattern
@@ -57,13 +64,13 @@ def first_match(pats: Iterable[str], *names: str) -> str | None:
 
 
 def unmatched(pats: Iterable[str], names: Iterable[str]) -> list[str]:
-    """어느 이름에도 맞지 않는 패턴. 오타가 조용히 묻히지 않게 경고하는 데 쓴다."""
+    """Patterns that match no name. Used to warn so typos are not silently buried."""
     pool = [name for name in names if name]
     return [p for p in pats if not any(fnmatch.fnmatchcase(name, p) for name in pool)]
 
 
 def package_block_reason(package: str, key: str) -> str | None:
-    """팩을 거부하는 이유. 막지 않으면 None. 상시 로드 여부는 호출하는 쪽이 본다."""
+    """Reason a pack is denied. None if not blocked. Whether it is always-loaded is checked by the caller."""
     pattern = first_match(patterns(DISABLE_PACKAGES_ENV), package, key)
     if pattern is None:
         return None
@@ -74,14 +81,18 @@ def preload_pattern(package: str, key: str) -> str | None:
     return first_match(patterns(PRELOAD_ENV), package, key)
 
 
-def tool_block_reason(name: str, *, package: str, undoable: bool, writes: bool) -> str | None:
-    """툴을 올리지 않는 이유. 올리면 None."""
+def tool_block_reason(
+    name: str, *, package: str, undoable: bool, writes: bool, code: bool = False
+) -> str | None:
+    """Reason a tool is not loaded. None if it is loaded."""
     if package == CORE_PACKAGE:
         return None
     pattern = first_match(patterns(DISABLE_TOOLS_ENV), name)
     if pattern is not None:
         return f"disabled by {DISABLE_TOOLS_ENV} (pattern {pattern!r})"
-    if read_only() and (undoable or writes):
-        what = "changes the scene" if undoable else "writes files or changes the session"
+    if read_only() and (undoable or writes or code):
+        what = "changes the scene" if undoable else "writes files or changes the session" if writes else "runs code"
         return f"this session is read-only ({READ_ONLY_ENV}=1) and the tool {what}"
+    if code and not code_allowed():
+        return f"running code is switched off ({ALLOW_CODE_ENV}=0) and the tool runs code"
     return None
