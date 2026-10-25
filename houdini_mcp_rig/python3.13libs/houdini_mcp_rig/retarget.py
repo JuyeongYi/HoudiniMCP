@@ -1,20 +1,21 @@
 """Retarget animation from one skeleton to another and measure the result.
 
-조립은 SideFX 표준 체인을 그대로 쓴다(실측 확인, Houdini 22.0.368):
+Assembly uses the standard SideFX chain as is (confirmed by measurement, Houdini 22.0.368):
 
-    rigmatchpose (0 대상, 1 원본)      두 레스트 포즈를 맞춘다. 출력 둘
-      -> mappoints (0 대상, 1 원본)    대상 점에 `mapping` 딕셔너리를 단다
-      -> fullbodyik (0 대상, 1 원본)   매핑된 조인트를 원본에 맞춰 푼다
-      -> null                          결과 스켈레톤
+    rigmatchpose (0 target, 1 source)      matches the two rest poses. Two outputs
+      -> mappoints (0 target, 1 source)    attaches a `mapping` dictionary to the target points
+      -> fullbodyik (0 target, 1 source)   solves the mapped joints to follow the source
+      -> null                              result skeleton
 
-mappoints 의 멀티파라미터는 0 부터 센다(`from0`/`to0`). `from` 이 대상, `to` 가
-원본이다. **`reftype` 을 attribvalue(1) 로 하고 값을 `@name=<조인트>` 로 넣어야**
-이름으로 매핑된다 — 이름만 넣으면 조용히 아무것도 매핑되지 않는다. 결과
-`mapping` 은 `{'reference': 'name', 'value': '<원본 조인트>'}` 모양이다.
+mappoints' multiparms count from 0 (`from0`/`to0`). `from` is the target and `to` is
+the source. **`reftype` must be attribvalue(1) with the value `@name=<joint>`** for
+names to map - giving only the name silently maps nothing. The resulting
+`mapping` has the shape `{'reference': 'name', 'value': '<source joint>'}`.
 
-검증(`retarget_report`)은 위치를 직접 비교하지 않는다. 두 리그는 비율도 조인트
-축도 다르기 때문이다. 대신 기준 프레임에서부터의 **월드 회전 변화**가 같은지,
-키로 정규화한 루트 이동이 같은지, 발이 땅에 붙은 동안 미끄러지는지를 잰다.
+Validation (`retarget_report`) does not compare positions directly, because the two
+rigs differ in proportions and in joint axes. Instead it measures whether the **world
+rotation change** from the reference frame is the same, whether the root translation
+normalized by height is the same, and whether the feet slide while planted.
 """
 
 from __future__ import annotations
@@ -46,10 +47,10 @@ from ._common import (
 )
 
 MAPPING_ATTRIB = "mapping"
-"""mappoints 가 대상 점에 다는 딕셔너리 어트리뷰트."""
+"""Dictionary attribute that mappoints attaches to the target points."""
 
 MAX_FRAMES = 120
-"""retarget_report 가 평가하는 프레임 수 상한. 넘으면 고르게 솎는다."""
+"""Upper limit on frames evaluated by retarget_report. Above it, frames are thinned out evenly."""
 
 MAX_NAMES = 20
 
@@ -57,12 +58,12 @@ FOOT_PATTERN = re.compile(r"foot|ankle|toe|ball", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------
-# 매핑
+# Mapping
 # --------------------------------------------------------------------------
 
 
 def _plain(name: str) -> str:
-    """이름 비교용 정규형. 네임스페이스(mixamorig:)와 기호를 걷고 소문자로."""
+    """Canonical form for name comparison. Strips the namespace (mixamorig:) and symbols and lowercases."""
     return re.sub(r"[^a-z0-9]", "", name.rsplit(":", 1)[-1].lower())
 
 
@@ -78,7 +79,7 @@ def _check_names(names: Sequence[str], wanted: Sequence[str], side: str) -> None
 
 
 def _mapping_attrib(geo: hou.Geometry, names: list[str]) -> dict[str, str]:
-    """mappoints 가 단 mapping 딕셔너리에서 대상->원본 이름을 읽는다."""
+    """Read target->source names from the mapping dictionary that mappoints attached."""
     if geo.findPointAttrib(MAPPING_ATTRIB) is None:
         return {}
     out: dict[str, str] = {}
@@ -95,9 +96,9 @@ def resolve_mapping(
     mapping: dict[str, str] | None,
     target_geo: hou.Geometry | None = None,
 ) -> tuple[list[tuple[int, int]], str]:
-    """대상 조인트 번호와 원본 조인트 번호의 쌍. 두 번째 값은 어디서 얻었는지.
+    """Pairs of target joint index and source joint index. The second value is where it came from.
 
-    순서: 명시한 mapping -> 대상의 mapping 어트리뷰트 -> 같은 이름 -> 정규화한 이름.
+    Order: explicit mapping -> the target's mapping attribute -> same name -> normalized name.
     """
     if mapping:
         _check_names(target.names, list(mapping), "target")
@@ -137,7 +138,7 @@ def _no_mapping_error(target: Skeleton, source: Skeleton) -> ValueError:
 
 
 # --------------------------------------------------------------------------
-# 조립
+# Assembly
 # --------------------------------------------------------------------------
 
 
@@ -192,7 +193,7 @@ def retarget_skeleton(
         match, "kinefx::mappoints", f"{text} (joint mapping)",
         name=f"{base}_map", extra_inputs=((match, 1),), display=False,
     )
-    mapper.parm("reftype").set(1)  # attribvalue: from/to 를 이름으로 읽는다
+    mapper.parm("reftype").set(1)  # attribvalue: read from/to as names
     mapper.parm("mappings").set(len(pairs))
     for slot, (t, s) in enumerate(pairs):
         mapper.parm(f"from{slot}").set(f"@name={target_skeleton.names[t]}")
@@ -229,7 +230,7 @@ def retarget_skeleton(
 
 
 # --------------------------------------------------------------------------
-# 검증
+# Validation
 # --------------------------------------------------------------------------
 
 
@@ -250,7 +251,7 @@ def _frames(source: hou.SopNode, frame_range: Sequence[float] | None) -> numpy.n
 
 
 def _sample(node: hou.SopNode, frames: numpy.ndarray, count: int) -> tuple[numpy.ndarray, numpy.ndarray | None]:
-    """프레임마다 위치와 (스케일을 걷은) 회전을 읽는다. 조인트 수가 바뀌면 실패한다."""
+    """Read position and (scale-stripped) rotation per frame. Fails if the joint count changes."""
     positions, rotations = [], []
     for frame in frames:
         geo = node.geometryAtFrame(float(frame))
@@ -273,7 +274,7 @@ def _height(pos: numpy.ndarray) -> float:
 
 
 def _slide(pos: numpy.ndarray, tolerance: float) -> dict[str, Any]:
-    """접지한 동안의 수평 이동. pos 는 (frames, 3)."""
+    """Horizontal travel while grounded. pos is (frames, 3)."""
     heights = pos[:, 1]
     contact = heights <= heights.min() + tolerance
     both = contact[1:] & contact[:-1]
@@ -352,7 +353,7 @@ def retarget_report(
     }
 
     if t_rot is not None and s_rot is not None:
-        # 행벡터 규약: R_f = R_ref @ D  ->  D = R_ref^T @ R_f (월드 축 회전 변화)
+        # Row-vector convention: R_f = R_ref @ D  ->  D = R_ref^T @ R_f (world-axis rotation change)
         t_delta = numpy.transpose(t_rot[0][ti], (0, 2, 1))[None] @ t_rot[:, ti]
         s_delta = numpy.transpose(s_rot[0][si], (0, 2, 1))[None] @ s_rot[:, si]
         frames_n, pairs_n = t_delta.shape[:2]

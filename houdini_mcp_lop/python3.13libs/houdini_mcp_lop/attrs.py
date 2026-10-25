@@ -1,16 +1,16 @@
 """Read and write USD attributes on the composed stage.
 
-읽기는 컴포지션이 끝난 스테이지에서 바로 한다. 쓰기는 `pythonscript` LOP 을
-끼워 넣어서 한다 - 자세한 이유는 usdcommon 의 모듈 docstring 을 본다.
+Reads go straight to the stage after composition has finished. Writes are done by
+inserting a `pythonscript` LOP - see the usdcommon module docstring for the reasons.
 
-쓰기는 한 번 부를 때 노드 하나(Undo 하나)다. 속성 하나는 name/value 로, 여럿은
-values 로 받는다. 새 속성의 타입은 스키마 레지스트리(_schemas)에서 정하고, 그 속성을
-정의하는 API 스키마가 프림에 아직 없으면 먼저 적용한다 - 셰이핑·섀도 속성은 API 가
-붙어 있어야 렌더러가 읽는다. 라이트 값 고치기도 이 툴 하나로 한다(라이트 속성도
-어트리뷰트다). 이름은 USD 이름 그대로 받는다.
+A write is one node (one Undo) per call. One attribute is given as name/value, several as
+values. The type of a new attribute is decided from the schema registry (_schemas), and if the prim does not yet have the API schema
+that defines the attribute, it is applied first - the renderer reads shaping/shadow attributes only when the API
+is attached. Editing light values is also done with this one tool (light attributes are
+attributes too). Names are accepted as the USD names.
 
-툴 이름에 `usd` 가 붙는 이유는 `houdini_mcp_base` 에 지오메트리 어트리뷰트를
-다루는 `list_attributes` 가 이미 있기 때문이다. 둘은 다른 것이다.
+The tool names carry `usd` because `houdini_mcp_base` already has `list_attributes`,
+which handles geometry attributes. They are different things.
 """
 
 from __future__ import annotations
@@ -34,15 +34,15 @@ from .usdcommon import (
 DEFAULT_LOP = "/stage"
 
 UsdValue = float | int | str | bool | list[Any] | None
-"""어트리뷰트에 넣을 수 있는 값. 벡터와 배열은 리스트로 준다.
+"""A value that can be put in an attribute. Vectors and arrays are given as lists.
 
     3.5                     double / float
     [1, 2, 3]               float3 / double3
     [[0,0,0], [1,1,1]]      float3[]
     "over"                  token / string
 
-None 은 "주지 않음"이다. USD 는 None 을 값으로 받지 않는다(Set 이 타입 불일치로
-실패한다, 22.0.368 실측).
+None means "not given". USD does not accept None as a value (Set fails with a type
+mismatch, measured on 22.0.368).
 """
 
 TYPE_NAME_EXAMPLES = "double, float, float3, double3, color3f, token, string, bool, int, asset, float3[]"
@@ -55,7 +55,7 @@ FIX_VALUES = (
     "Fix the name, or set this attribute alone with name, value and type_name to author "
     "it as a plain attribute. Look up schema attribute names and types with usd_schema_info."
 )
-"""타입을 정하지 못했을 때 메시지 끝에 붙이는 "어떻게 고치나". 형식마다 다르다."""
+"""The "how to fix" appended to the end of the message when the type could not be decided. Differs per form."""
 
 
 @tool()
@@ -160,7 +160,7 @@ def get_usd_attribute(
 def _requested(
     name: str | None, value: Any, values: dict[str, Any] | None, type_name: str | None
 ) -> dict[str, Any]:
-    """name+value 와 values 중 정확히 하나를 받았는지 보고 {이름: 값} 으로 맞춘다."""
+    """Check that exactly one of name+value and values was received, and shape it into {name: value}."""
     if values:
         if name is not None or value is not None:
             raise ValueError(
@@ -209,18 +209,18 @@ def _check_type_name(type_name: str) -> None:
 
 
 def _resolve(prim, name: str, type_name: str | None, fix: str) -> tuple[str, str | None]:
-    """속성 하나의 (USD 타입, 먼저 적용할 API 스키마 또는 None). 못 정하면 ValueError.
+    """One attribute's (USD type, API schema to apply first or None). ValueError if it cannot be decided.
 
-    순서:
-      1. 프림에 이미 있는 속성. 값이 없어도 프림 타입이나 적용된 API 가 정의하면 있다.
-      2. 그 이름을 정의하는 단일 적용 API 스키마 중 이 프림에 적용할 수 있는 것이
-         하나뿐이면 그 타입을 쓰고 API 를 먼저 적용한다(inputs:shaping:* -> ShapingAPI).
-      3. type_name(단일 형식에서만 온다). 스키마가 정하지 못한 새 속성이다.
-    다른 구체 프림 타입만 정의하는 이름(DistantLight 에 inputs:radius)은 쓰지 않고
-    실패시킨다. 렌더러가 무시하는 값이 씬에 남을 뿐이고, 160 여 개 타입 중 어딘가에는
-    있을 법한 오타도 통과한다(inputs:brightness 는 KarmaGelLightFilter 의 것이다 -
-    22.0.368 실측). 그 타입 이름은 메시지에 실어 무엇이 틀렸는지 보이게 한다.
-    `fix` 는 실패 메시지 끝에 붙일 "어떻게 고치나" 문구다.
+    Order:
+      1. An attribute already on the prim. Even with no value it exists if the prim type or an applied API defines it.
+      2. Among the single-apply API schemas that define that name, if exactly one can be applied to this prim,
+         use its type and apply the API first (inputs:shaping:* -> ShapingAPI).
+      3. type_name (comes only from the single form). A new attribute the schemas could not decide.
+    A name defined only by another concrete prim type (inputs:radius on a DistantLight) is not used
+    and fails. It would only leave a value in the scene that the renderer ignores, and a typo that could
+    plausibly exist somewhere among the 160 or so types would also pass (inputs:brightness belongs to
+    KarmaGelLightFilter - measured on 22.0.368). That type name is put in the message so it is visible what was wrong.
+    `fix` is the "how to fix" text to append to the end of the failure message.
     """
     attr = prim.GetAttribute(name)
     if attr:
@@ -352,7 +352,7 @@ def set_usd_attribute(
         except ValueError as exc:
             if single:
                 raise
-            # 하나씩 고치며 여러 번 다시 부르지 않게 실패를 모아 한 번에 알린다.
+            # Collect failures and report them at once so the caller is not made to fix them one by one and call again.
             failures.append(str(exc))
             continue
         if api:
@@ -373,7 +373,7 @@ def set_usd_attribute(
     created = author_attributes(node, label, comment, spec)
     edited = created["node"]
 
-    # 실제로 걸렸는지 읽어서 돌려준다. 툴이 결과를 알려줘야 한다.
+    # Read back whether it was actually applied and return that. The tool must report the result.
     after = prim_at(stage_of(edited, frame), path)
     time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()
     readback: dict[str, Any] = {}

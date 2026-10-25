@@ -1,13 +1,14 @@
-// 카드 방향 탐색 (논문 4.2, Eq. 1-2). OpenCL SOP @-바인딩 스니펫.
+// Card orientation search (paper 4.2, Eq. 1-2). OpenCL SOP @-binding snippet.
 //
-// 작업 항목 = (클러스터 k, 루트 노멀 후보 c) 점 하나. 입력 0 은 그 작업 점들,
-// 입력 1 은 클러스터로 정렬된 스트랜드(점은 p*ns+j 로 연속, cluster_start/count
-// detail 배열 포함), 입력 2 는 평균 스트랜드(점 k*ns+j).
+// Work item = one point (cluster k, root normal candidate c). Input 0 holds those work points,
+// input 1 holds the strands sorted by cluster (points contiguous as p*ns+j, including the
+// cluster_start/count detail arrays), input 2 holds the mean strand (point k*ns+j).
 //
-// 후보 c 의 루트 노멀로 Bishop 프레임을 평행 이동시켜 세우고, 바이노멀 방향
-// 최대 편차로 폭 W_j 를 잡아 쿼드 스트립을 만든 뒤, 소속 스트랜드의 모든 샘플이
-// 스트립에서 얼마나 떨어져 있는지(Eq. 2) 평균해 err 에 쓴다. 가장 작은 후보가
-// 이긴다 - 논문처럼 반원 위 후보를 다 시험한다. 투영은 미분 불가라 탐색이다.
+// Parallel-transport the Bishop frame with candidate c's root normal, take the width W_j as the
+// maximum deviation along the binormal and build a quad strip, then average how far all samples
+// of the member strands are from the strip (Eq. 2) and write it to err. The smallest candidate
+// wins - like the paper, all candidates on the half circle are tried. Projection is not
+// differentiable, so this is a search.
 
 #bind point cluster int
 #bind point cand int
@@ -23,7 +24,7 @@
 
 #define MAXNS 48
 
-// t 에 수직인 단위 벡터 하나. 성분이 가장 작은 축과 외적해 특이점을 피한다.
+// One unit vector perpendicular to t. Cross with the axis of the smallest component to avoid singularities.
 float3 hc_perp(float3 t)
 {
     float3 ax = fabs(t.x) < fabs(t.y)
@@ -32,18 +33,18 @@ float3 hc_perp(float3 t)
     return normalize(cross(t, ax));
 }
 
-// from -> to 로 가는 최소 회전을 v 에 적용한다 (Rodrigues). Bishop 평행 이동.
+// Apply the minimal rotation from -> to to v (Rodrigues). Bishop parallel transport.
 float3 hc_rotate_to(float3 v, float3 from, float3 to)
 {
     float3 axis = cross(from, to);
     float s = length(axis);
     float c = dot(from, to);
-    if (s < 1e-7f) return v;          // 같은 방향(또는 정반대): 그대로 둔다
+    if (s < 1e-7f) return v;          // Same direction (or exactly opposite): leave as is
     axis /= s;
     return v * c + cross(axis, v) * s + axis * dot(axis, v) * (1.0f - c);
 }
 
-// 삼각형 abc 위에서 p 에 가장 가까운 점 (Ericson, Real-Time Collision Detection 5.1.5).
+// The point on triangle abc closest to p (Ericson, Real-Time Collision Detection 5.1.5).
 float3 hc_closest_on_tri(float3 p, float3 a, float3 b, float3 c)
 {
     float3 ab = b - a, ac = c - a, ap = p - a;
@@ -66,7 +67,7 @@ float3 hc_closest_on_tri(float3 p, float3 a, float3 b, float3 c)
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
 
-// 쿼드(l0 r0 r1 l1)까지의 거리 = 두 삼각형 중 가까운 쪽.
+// Distance to the quad (l0 r0 r1 l1) = the nearer of the two triangles.
 float hc_dist_quad(float3 p, float3 l0, float3 r0, float3 l1, float3 r1)
 {
     float3 q0 = hc_closest_on_tri(p, l0, r0, r1);
@@ -83,17 +84,17 @@ float hc_dist_quad(float3 p, float3 l0, float3 r0, float3 l1, float3 r1)
     float3 m[MAXNS], t[MAXNS], b[MAXNS];
     float  W[MAXNS];
 
-    // 평균 스트랜드와 접선
+    // Mean strand and tangents
     for (int j = 0; j < ns; j++) m[j] = @Pm.getAt(k * ns + j);
     for (int j = 0; j < ns - 1; j++) t[j] = normalize(m[j + 1] - m[j]);
     t[ns - 1] = t[ns - 2];
 
-    // 루트 노멀 후보: t0 에 수직인 원 위, 반원을 ncand 등분 (n 과 -n 은 같은 카드)
+    // Root normal candidates: on the circle perpendicular to t0, the half circle split into ncand (n and -n are the same card)
     float theta = M_PI_F * (float)c / (float)@ncand;
     float3 a0 = hc_perp(t[0]);
     float3 n  = cos(theta) * a0 + sin(theta) * cross(t[0], a0);
 
-    // Bishop 프레임: 접선 변화만큼 노멀을 평행 이동, 접선 성분 제거로 재직교화
+    // Bishop frame: parallel-transport the normal by the tangent change, re-orthogonalize by removing the tangent component
     for (int j = 0; j < ns; j++) {
         if (j > 0) n = hc_rotate_to(n, t[j - 1], t[j]);
         n = normalize(n - t[j] * dot(n, t[j]));
@@ -103,7 +104,7 @@ float hc_dist_quad(float3 p, float3 l0, float3 r0, float3 l1, float3 r1)
     int start = @cluster_start.compAt(0, k);
     int cnt   = @cluster_count.compAt(0, k);
 
-    // 폭 (Eq. 1): 바이노멀 방향 편차의 최대
+    // Width (Eq. 1): the maximum of the deviation along the binormal
     for (int j = 0; j < ns; j++) W[j] = 0.0f;
     for (int i = 0; i < cnt; i++) {
         int base = (start + i) * ns;
@@ -114,7 +115,7 @@ float hc_dist_quad(float3 p, float3 l0, float3 r0, float3 l1, float3 r1)
     }
     for (int j = 0; j < ns; j++) W[j] = max(W[j] + @width_margin, @width_min);
 
-    // 투영 오차 (Eq. 2): 샘플 j 는 스트립 행 j 근처에만 투영되므로 이웃 쿼드만 본다
+    // Projection error (Eq. 2): sample j projects only near strip row j, so only the neighboring quads are examined
     float e = 0.0f;
     for (int i = 0; i < cnt; i++) {
         int base = (start + i) * ns;

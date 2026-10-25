@@ -1,13 +1,13 @@
 """Stage validation: find what is missing before rendering.
 
-USD 에서 가장 흔한 실수들을 한 번에 훑는다. 전부 컴포지션이 끝난 스테이지에서
-확인하므로, "노드 파라미터는 맞는데 결과가 이상하다"는 경우를 잡을 수 있다.
+Sweeps the most common USD mistakes at once. Everything is checked on the stage after composition has finished,
+so it can catch the case "the node parameters are right but the result is odd".
 
-각 항목은 무엇이 잘못됐는지와 **어떻게 고치는지**를 함께 준다. 심각도는 셋이다.
+Each item gives both what is wrong and **how to fix it**. There are three severities.
 
-    error    이대로면 렌더가 실패하거나 빈 화면이 나온다
-    warning  의도한 것일 수도 있지만 대개 실수다
-    info     알아 두면 좋은 것
+    error    As is, the render fails or comes out blank
+    warning  May be intentional, but is usually a mistake
+    info     Good to know
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from .usdcommon import HOUDINI_LAYER_INFO, resolve_lop, stage_of
 DEFAULT_LOP = "/stage"
 
 PER_CATEGORY = 20
-"""항목 하나당 보고할 프림 수 상한. 수십만 개가 같은 문제를 가질 수 있다."""
+"""Upper limit of prims to report per item. Hundreds of thousands can have the same problem."""
 
 
 def _issue(severity: str, kind: str, message: str, fix: str, paths: list[str]):
@@ -68,7 +68,7 @@ def validate_stage(
     render_settings: list[str] = []
     total = 0
 
-    # 비활성 프림까지 봐야 "왜 안 보이지"를 답할 수 있다.
+    # Inactive prims have to be examined too in order to answer "why can't I see it".
     predicate = Usd.PrimIsDefined & ~Usd.PrimIsAbstract
     for prim in Usd.PrimRange(stage.GetPseudoRoot(), predicate):
         if prim.IsPseudoRoot() or prim.GetTypeName() == HOUDINI_LAYER_INFO:
@@ -89,7 +89,7 @@ def validate_stage(
         if prim.IsA(UsdRender.Settings):
             render_settings.append(path)
 
-        # 에셋 경로가 풀리지 않으면 텍스처도 레퍼런스도 조용히 사라진다.
+        # If the asset path does not resolve, both textures and references silently disappear.
         for attr in prim.GetAttributes():
             if not attr.HasAuthoredValue():
                 continue

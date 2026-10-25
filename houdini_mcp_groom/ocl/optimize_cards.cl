@@ -1,19 +1,21 @@
-// 카드 정점 최적화 (논문 4.5 의 조인트 최적화를 지오메트리 공간 최소제곱으로).
+// Card vertex optimization (the joint optimization of paper 4.5, as least squares in geometry space).
 //
-// 작업 항목 = 카드 코너 점 (card*2*ns + 2*row + side). 노드의 Iterations 로 반복.
-// 각 코너는 자기가 속한 두 쿼드(행 row-1, row)에 투영된 샘플을 모아(gather)
-//   recon = wa*a + wb*b + wc*c + z*n★      (Eq. 3, uv/z 고정)
+// Work item = a card corner point (card*2*ns + 2*row + side). Iterated by the node's Iterations.
+// Each corner gathers the samples projected onto the two quads it belongs to (rows row-1, row)
+//   recon = wa*a + wb*b + wc*c + z*n★      (Eq. 3, uv/z fixed)
 //   res   = recon - s
-// 의 잔차에 자기 무게 w 를 곱해 누적하고, Gauss-Newton 대각 스텝
+// accumulates the residual multiplied by its own weight w, and moves with the Gauss-Newton
+// diagonal step
 //   delta = -step * Σ w·res / Σ w²
-// 으로 움직인다. 샘플이 거의 없는 코너가 튀지 않게 행 방향 라플라시안을 더하고,
-// 두상 SDF 안으로 들어가면 margin 까지 그라디언트 방향으로 밀어낸다(Eq. 8).
-// 단, 모근은 일부러 두피 안으로 밀어 넣었으므로(roots_inward) 그 코너에 투영된
-// 샘플들이 실제로 있는 깊이까지는 허용한다 - margin 은 min(margin, 샘플 SDF 최소).
-// 뿌리 행은 pin_roots 로 고정할 수 있다.
+// A row-direction Laplacian is added so corners with few samples do not jump, and if it goes
+// inside the head SDF it is pushed along the gradient up to margin (Eq. 8).
+// However, the hair roots were deliberately pushed into the scalp (roots_inward), so depth is
+// allowed down to where the samples projected onto that corner actually lie - margin is
+// min(margin, minimum sample SDF).
+// The root row can be fixed with pin_roots.
 //
-// 입력 0 = 카드 코너 점, 입력 1 = (카드, 행) 키로 정렬된 샘플 + quad_start/count,
-// 입력 2 = 두상 SDF VDB (이름 surface).
+// Input 0 = card corner points, input 1 = samples sorted by (card, row) key + quad_start/count,
+// input 2 = head SDF VDB (named surface).
 
 #bind point &P float3
 #bind point card int
@@ -48,7 +50,7 @@
     int base = k * 2 * ns;
     float3 g = (float3)(0, 0, 0);
     float  h = 0.0f;
-    float  target_sdf_min = INFINITY;   // 이 코너의 샘플들이 실제로 있는 가장 깊은 곳
+    float  target_sdf_min = INFINITY;   // The deepest place where this corner's samples actually lie
 
     for (int r = max(row - 1, 0); r <= min(row, nq - 1); r++) {
         int iL0 = base + 2 * r, iR0 = iL0 + 1, iL1 = iL0 + 2, iR1 = iL0 + 3;
@@ -77,14 +79,14 @@
 
     float3 delta = (h > 0.0f) ? -@step * g / (h + 1e-6f) : (float3)(0, 0, 0);
 
-    // 행 방향 라플라시안: 샘플이 적은 코너가 혼자 튀는 것을 막는다
+    // Row-direction Laplacian: keeps a corner with few samples from jumping on its own
     if (row > 0 && row < ns - 1) {
         float3 Pm = @P.getAt(base + 2 * (row - 1) + side);
         float3 Pp = @P.getAt(base + 2 * (row + 1) + side);
         delta += @smooth_weight * (0.5f * (Pm + Pp) - P);
     }
 
-    // 두상 충돌 (Eq. 8): margin 안쪽이면 그라디언트 방향으로 밀어낸다
+    // Head collision (Eq. 8): if inside the margin, push along the gradient direction
     float3 Pn = P + delta;
     float sdf = @surface.worldSample(Pn);
     float margin = (h > 0.0f) ? min(@collision_margin, target_sdf_min) : @collision_margin;

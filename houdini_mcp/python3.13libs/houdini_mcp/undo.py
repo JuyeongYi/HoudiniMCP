@@ -1,8 +1,8 @@
-"""씬을 바꾸는 툴을 Houdini Undo 그룹으로 감싸는 데코레이터.
+"""Decorator that wraps scene-changing tools in a Houdini Undo group.
 
-툴 하나의 호출이 Undo 하나가 되어야 한다. 그래야 사용자가 Ctrl+Z 한 번으로
-모델이 한 일을 되돌릴 수 있다. 툴 안에서 노드를 만들고 파라미터를 걸고 연결까지
-했더라도 마찬가지다.
+One tool call must be one Undo. That way the user can revert
+what the model did with a single Ctrl+Z. This holds even if the tool creates nodes, sets parameters
+and connects them.
 
     from houdini_mcp import tool, undoable
 
@@ -11,8 +11,8 @@
     def create_node(...):
         ...
 
-데코레이터 순서가 중요하다. `@undoable` 이 아래(먼저 적용)에 와야 레지스트리에
-등록되는 것이 Undo 로 감싼 함수가 된다.
+Decorator order matters. `@undoable` must be below (applied first) so that what is
+registered in the registry is the function wrapped for Undo.
 """
 
 from __future__ import annotations
@@ -25,18 +25,18 @@ from .registry import UNDO_MARKER
 F = TypeVar("F", bound=Callable[..., Any])
 
 LABEL_PREFIX = "MCP: "
-"""Undo 히스토리에서 모델이 한 일을 사람이 한 일과 구분하기 위한 접두사."""
+"""Prefix to tell what the model did apart from what a person did in the Undo history."""
 
 
 def undoable(label: str | None = None) -> Callable[[F], F]:
-    """툴 호출 하나를 Undo 하나로 묶는다.
+    """Bundle one tool call into one Undo.
 
-    예외가 나도 그룹은 닫힌다. 중간까지 한 변경은 남으므로, 되돌리려면 사용자가
-    Undo 를 누르면 된다.
+    The group is closed even on an exception. Changes made up to that point remain, so to revert
+    the user can just press Undo.
 
     Args:
-        label: Undo 히스토리에 보일 이름. Houdini UI 에 그대로 뜨므로 영어로 쓴다.
-            생략하면 함수 이름을 쓴다.
+        label: Name shown in the Undo history. It appears in the Houdini UI as is, so write it in English.
+            If omitted, the function name is used.
     """
 
     def decorate(fn: F) -> F:
@@ -49,7 +49,7 @@ def undoable(label: str | None = None) -> Callable[[F], F]:
             with hou.undos.group(f"{LABEL_PREFIX}{name}"):
                 return fn(*args, **kwargs)
 
-        # 레지스트리가 이 표식으로 "씬을 바꾸는 툴" 을 안다(describe_tool 의 undoable).
+        # The registry knows which tools "change the scene" by this marker (undoable in describe_tool).
         setattr(wrapper, UNDO_MARKER, name)
         return wrapper  # type: ignore[return-value]
 

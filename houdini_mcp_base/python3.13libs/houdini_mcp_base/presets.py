@@ -1,12 +1,12 @@
 """Find and apply node parameter presets, both shipped with Houdini and user-saved.
 
-실무자는 프리셋에서 출발한다. 프리셋을 모르면 모델은 수십 개 파라미터 값을
-기억에서 재구성해야 한다. HOM 에는 프리셋 API 가 없어 HScript `oppresetls` /
-`oppresetload` 를 감싼다(실측: `oppresetls /obj/geo1/polywire1` 이
-"LSystem Settings" 를 준다. 빌트인 프리셋은 `$HFS/houdini/presets/<카테고리>/<타입>.idx`
-에 있고, 사용자가 저장한 것도 같은 명령으로 나온다).
+Practitioners start from presets. Without knowing presets, the model has to reconstruct dozens of parameter
+values from memory. HOM has no preset API, so this wraps HScript `oppresetls` /
+`oppresetload` (measured: `oppresetls /obj/geo1/polywire1` gives
+"LSystem Settings". Built-in presets are in `$HFS/houdini/presets/<category>/<type>.idx`,
+and ones the user saved come out of the same command).
 
-MaterialX 문서 프리셋(.mtlx)은 이것이 아니다 - houdini_mcp_mat 이 다룬다.
+MaterialX document presets (.mtlx) are not this - houdini_mcp_mat handles them.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from ._common import jsonable, require
 
 
 def _quote(text: str) -> str:
-    """HScript 인자로 쓸 수 있게 따옴표로 감싼다."""
+    """Wrap in quotes so it can be used as an HScript argument."""
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 

@@ -1,27 +1,27 @@
-"""vcc — Houdini 가 실행 파일로 들고 있는 VEX 컴파일러.
+"""vcc — the VEX compiler Houdini ships as an executable.
 
-기존 MCP 구현들은 VEX 를 검증하려고 wrangle 노드를 만들어 쿡한다. 씬이
-오염되고, 쿡은 컴파일보다 훨씬 비싸고, 에러가 노드 단위로 뭉개진다. Houdini 는
-컴파일러를 `$HFS/bin/vcc` 에 그대로 갖고 있으므로 그걸 부르면 된다.
+Existing MCP implementations validate VEX by creating a wrangle node and cooking it. That
+pollutes the scene, a cook is far more expensive than a compile, and errors get lumped
+together per node. Houdini keeps the compiler as-is at `$HFS/bin/vcc`, so we can just call it.
 
-Houdini 22.0.368 에서 실측한 것:
+Measured in Houdini 22.0.368:
 
-    vcc -c <context> -o <out> <src.vfl>     컴파일. 진단은 stderr 로 나온다.
-    vcc -X                                  컨텍스트 목록
-    vcc --list-context-json=<context>       전역 변수 + 함수 시그니처 (JSON)
-    vcc -I <dir>                            include 검색 경로 추가
-    vcc -u <file>                           다이얼로그 스크립트 출력
+    vcc -c <context> -o <out> <src.vfl>     compile. Diagnostics come out on stderr.
+    vcc -X                                  list of contexts
+    vcc --list-context-json=<context>       global variables + function signatures (JSON)
+    vcc -I <dir>                            add an include search path
+    vcc -u <file>                           print a dialog script
 
-진단 한 줄의 형식은 이렇다. 열 번호는 범위로 나오기도 한다.
+The format of one diagnostic line is as follows. The column may also come as a range.
 
     vex:3:2: Error 1088: Syntax error, unexpected identifier, expecting ';'.
     vex:1:5-9: Warning 2005: Implicit cast from float to int.
 
-맨 앞의 `vex` 는 파일 이름이 아니라 우리가 소스에 심어 둔 `#line` 라벨이다.
-덕분에 임시 파일 경로가 새지 않고, 줄 번호가 사용자가 준 코드 기준 그대로
-나온다.
+The leading `vex` is not a file name but the `#line` label we plant in the source. Thanks to
+this the temp file path does not leak, and line numbers come out relative to the code the
+user gave, as is.
 
-한 번 컴파일에 0.4초 정도 걸린다(실측). 쿡보다 훨씬 싸다.
+One compile takes about 0.4 s (measured). Far cheaper than a cook.
 """
 
 from __future__ import annotations
@@ -36,13 +36,13 @@ from pathlib import Path
 from typing import Any
 
 TIMEOUT = 60
-"""vcc 한 번에 허용할 시간(초)."""
+"""Time allowed for one vcc run (seconds)."""
 
 USER_LABEL = "vex"
-"""사용자 코드 구간에 심는 #line 라벨. 진단의 파일 자리에 그대로 나온다."""
+"""The #line label planted in the user code section. Appears as-is in the file slot of diagnostics."""
 
 BINDING_LABEL = "vex_bindings"
-"""우리가 생성한 래퍼 구간의 라벨. 여기서 난 진단은 사용자 코드 탓이 아니다."""
+"""Label of the wrapper section we generate. Diagnostics from here are not the user code's fault."""
 
 SCOPE_CODE = "code"
 SCOPE_BINDINGS = "bindings"
@@ -52,24 +52,24 @@ _DIAGNOSTIC = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+)(?:-(?P<end_column>\d+))?:\s+"
     r"(?P<severity>Error|Warning|Info)\s+(?P<code>\d+):\s+(?P<message>.*)$"
 )
-"""진단 한 줄. 파일 자리에 Windows 경로(C:\\...)가 와도 non-greedy 로 되짚는다."""
+"""One diagnostic line. Even if a Windows path (C:\\...) comes in the file slot, it backtracks non-greedily."""
 
 _vcc_path: Path | None = None
 _contexts: tuple[str, ...] | None = None
 _context_json: dict[str, dict[str, Any]] = {}
 
 
-# ---- vcc 찾기 ---------------------------------------------------------
+# ---- locating vcc -----------------------------------------------------
 
 
 def vcc_path() -> Path:
-    """vcc 실행 파일 경로. `$HFS/bin` 을 먼저, 없으면 PATH 를 본다."""
+    """Path to the vcc executable. Looks in `$HFS/bin` first, then PATH."""
     global _vcc_path
     if _vcc_path is not None:
         return _vcc_path
 
-    # _common 은 hou 를 import 한다. 진단 파서는 hou 없이도 읽혀야 하므로
-    # 여기서만 부른다.
+    # _common imports hou. The diagnostic parser must be readable without hou,
+    # so it is only called here.
     from . import _common
 
     found = _common.hfs_bin("vcc")
@@ -86,22 +86,22 @@ def vcc_path() -> Path:
 
 
 def _include_dir(raw: str) -> str:
-    """`-I` 에 넘길 디렉토리. `$HIP` 같은 변수를 풀고, 없으면 먼저 알린다."""
+    """Directory to pass to `-I`. Expands variables like `$HIP` and reports first if it is missing."""
     from . import _common
 
     return str(_common.require_dir(raw))
 
 
 def _spawn_options() -> dict[str, Any]:
-    """자식 프로세스 생성 옵션."""
+    """Options for spawning the child process."""
     if sys.platform == "win32":
-        # Windows 에서 vcc 를 부를 때마다 콘솔 창이 깜빡이지 않게 한다.
+        # Keep a console window from flashing every time vcc is called on Windows.
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
 
 
 def run_vcc(args: list[str], *, timeout: int = TIMEOUT) -> subprocess.CompletedProcess:
-    """vcc 를 부르고 결과를 그대로 돌려준다."""
+    """Call vcc and return the result as is."""
     command = [str(vcc_path()), *args]
     try:
         return subprocess.run(
@@ -120,11 +120,11 @@ def run_vcc(args: list[str], *, timeout: int = TIMEOUT) -> subprocess.CompletedP
         ) from exc
 
 
-# ---- 진단 파싱 --------------------------------------------------------
+# ---- diagnostic parsing -----------------------------------------------
 
 
 def parse_diagnostics(text: str) -> tuple[list[dict[str, Any]], list[str]]:
-    """vcc 출력에서 진단을 뽑는다. (진단, 형식이 다른 나머지 줄)."""
+    """Extract diagnostics from vcc output. (diagnostics, remaining lines in a different format)."""
     diagnostics: list[dict[str, Any]] = []
     notes: list[str] = []
     for line in text.splitlines():
@@ -158,10 +158,10 @@ def parse_diagnostics(text: str) -> tuple[list[dict[str, Any]], list[str]]:
 
 
 def attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
-    """사용자 코드에서 난 진단에 그 줄의 원문을 붙인다.
+    """Attach the source text of the line to diagnostics raised in the user code.
 
-    줄 번호만 주면 모델이 다시 코드를 세어 봐야 한다. 원문을 같이 주면 바로
-    고칠 수 있다.
+    If only the line number is given, the model has to count through the code again. With
+    the source text alongside it can fix the problem right away.
     """
     lines = code.splitlines()
     for diagnostic in diagnostics:
@@ -172,7 +172,7 @@ def attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
             diagnostic["source"] = lines[index]
 
 
-# ---- 컴파일 -----------------------------------------------------------
+# ---- compiling --------------------------------------------------------
 
 
 def compile_source(
@@ -181,14 +181,14 @@ def compile_source(
     context: str = "cvex",
     include_dirs: list[str] | None = None,
 ) -> dict[str, Any]:
-    """VEX 소스 한 덩어리를 컴파일한다. 노드는 만들지 않는다.
+    """Compile one chunk of VEX source. Creates no nodes.
 
-    출력 .vex 는 임시 디렉토리에 쓰고 바로 버린다. 우리가 원하는 건 진단뿐이다.
+    The output .vex is written to a temp directory and discarded immediately. We only want the diagnostics.
 
     Args:
-        source: `#line` 라벨까지 포함해 vcc 에 그대로 넘길 소스.
-        context: vcc 컨텍스트 이름(`sop`, `cvex`, `surface` …).
-        include_dirs: 추가 include 검색 경로.
+        source: Source to pass to vcc as is, including the `#line` labels.
+        context: vcc context name (`sop`, `cvex`, `surface` ...).
+        include_dirs: Additional include search paths.
     """
     with tempfile.TemporaryDirectory(prefix="houdini_mcp_vex_") as workdir:
         work = Path(workdir)
@@ -215,11 +215,11 @@ def compile_source(
     }
 
 
-# ---- 컨텍스트 정보 ----------------------------------------------------
+# ---- context info -----------------------------------------------------
 
 
 def contexts() -> tuple[str, ...]:
-    """vcc 가 아는 컨텍스트 이름들. 프로세스 수명 동안 한 번만 묻는다."""
+    """Context names vcc knows. Asked only once per process lifetime."""
     global _contexts
     if _contexts is None:
         proc = run_vcc(["-X"])
@@ -229,7 +229,7 @@ def contexts() -> tuple[str, ...]:
 
 
 def context_info(context: str) -> dict[str, Any]:
-    """컨텍스트의 전역 변수와 함수 시그니처. 컨텍스트당 700KB 라 캐시한다."""
+    """Global variables and function signatures of a context. 700KB per context, so cached."""
     cached = _context_json.get(context)
     if cached is not None:
         return cached

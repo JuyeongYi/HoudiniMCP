@@ -1,25 +1,24 @@
-"""houdini_mcp_hda 회귀 테스트.
+"""houdini_mcp_hda regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 결과가 기대한 값인지
-검사한다. tests/sop 와 같은 방식이다 - 시스템 python 으로도 돌아간다.
+Launches hython as a subprocess to run scenario.py and checks that the results are the
+expected values. Same approach as tests/sop - it also runs under the system python.
 
-hda 팩은 base 를 import 하지 않는다(팩 독립, `_common.md` 결정 1). PACKAGES 에
-`houdini_mcp_base` 를 올리지 않는 것 자체가 그 회귀를 잡는다 - base 를 참조하는
-코드가 남아 있으면 PYTHONPATH 에 없는 모듈을 import 하려다 scenario 가
-`errors` 로 실패한다.
+The hda pack does not import base (pack independence, `_common.md` decision 1). Not putting
+`houdini_mcp_base` in PACKAGES itself catches that regression - if code that references base
+remains, the scenario fails with `errors` by trying to import a module that is not on PYTHONPATH.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - base 를 import 하지 않고도 팩이 통째로 동작한다(팩 독립)
-  - 편집 루프(collapse_to_subnet -> create_hda -> set_hda_editable ->
-    save_hda_contents)가 왕복한다
-  - edit_hda_parm 이 promote_parm 이 건 식을 깨지 않고 라벨/기본값을 고친다
-  - validate_hda 의 inputs/test_input 와이어링(object_merge 경로 포함)
-  - set_hda_section 이 알려지지 않은 이벤트 섹션 이름에 경고를 붙인다
-  - set_hda_options 가 min/max 입력 개수를 구운 뒤에도 바꾼다
-  - 실패 메시지가 다음에 무엇을 할지 알려 준다
+  - The pack works as a whole without importing base (pack independence)
+  - The edit loop (collapse_to_subnet -> create_hda -> set_hda_editable ->
+    save_hda_contents) round-trips
+  - edit_hda_parm fixes the label/default without breaking the expression promote_parm set
+  - validate_hda's inputs/test_input wiring (including the object_merge path)
+  - set_hda_section attaches a warning to an unknown event section name
+  - set_hda_options changes the min/max input count even after baking
+  - failure messages say what to do next
 
-실행:
+Run:
     python -m pytest tests/hda -q
 """
 
@@ -39,10 +38,10 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다.
+    """Load scenario.py under a name reserved for this test.
 
-    팩마다 tests/<팩>/scenario.py 를 두므로 `from scenario import ...` 로 읽으면
-    먼저 읽힌 쪽이 sys.modules["scenario"] 를 차지한다(sop 테스트의 주석 참고).
+    Each pack has its own tests/<pack>/scenario.py, so if it were loaded with `from scenario import ...`,
+    whichever was loaded first would take over sys.modules["scenario"] (see the comment in the sop test).
     """
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_hda_scenario", path)
@@ -56,7 +55,7 @@ MARKER = _load_scenario().MARKER
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_hda")
-"""PYTHONPATH 에 올릴 패키지들. base 를 올리지 않는다 - 팩 독립을 이 목록 자체로 못 박는다."""
+"""Packages to put on PYTHONPATH. base is not put on - pack independence is pinned down by this list itself."""
 
 TIMEOUT = 600
 
@@ -66,7 +65,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -79,8 +78,8 @@ def _run_scenario() -> dict:
         env=env,
         capture_output=True,
         text=True,
-        # 시나리오가 한국어 에러 메시지를 찍는다. 로케일 기본 코덱(Windows 한국어
-        # 환경은 cp949)으로 읽으면 디코딩에서 깨진다.
+        # The scenario prints error messages. Reading them with the locale default codec (cp949 on a
+        # Korean Windows environment) breaks decoding.
         encoding="utf-8",
         errors="replace",
         timeout=TIMEOUT,
@@ -89,7 +88,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -124,8 +123,8 @@ class HdaToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/hda/scenario.py 에 호출을 추가하세요.",
+            "There are tools the scenario never called. "
+            "Add a call to tests/hda/scenario.py.",
         )
         self.assertEqual(
             sorted(self.result["called"]), sorted(self.result["registered"])
@@ -169,8 +168,8 @@ class HdaToolsTest(unittest.TestCase):
         )
 
     def test_save_hda_contents_does_not_overwrite_definition_comment(self) -> None:
-        # save_hda_contents 는 정의 코멘트(에셋 설명)가 아니라 note 만 결과에
-        # 담아야 한다 - note 가 정의 코멘트를 덮어쓰던 회귀를 잡는다.
+        # save_hda_contents must put only note in the result, not the definition comment (the asset description)
+        # - this catches the regression where note overwrote the definition comment.
         self.assertEqual(
             self.result["comment_before_save"], self.result["comment_after_save"]
         )
@@ -179,8 +178,8 @@ class HdaToolsTest(unittest.TestCase):
         )
 
     def test_save_hda_contents_bakes_inner_node_into_definition(self) -> None:
-        # 정의에 실제로 구워졌는지는 그 정의의 다른 인스턴스에도 extra_detail 이
-        # 나타나는지로 확인한다.
+        # Whether it was actually baked into the definition is confirmed by whether extra_detail also
+        # appears in another instance of that definition.
         self.assertIn("extra_detail", self.result["new_instance_children"])
 
     def test_set_hda_options_changes_are_reported(self) -> None:
@@ -192,8 +191,8 @@ class HdaToolsTest(unittest.TestCase):
                 "tab_submenu": ["Krafton", "Regression"],
             },
         )
-        # hidden=True 는 세션에도 hou.NodeType.setHidden(True) 를 걸어 바로
-        # 반영해야 한다(정의의 Tools.shelf 저장과 별개).
+        # hidden=True must also apply hou.NodeType.setHidden(True) to the session so it takes
+        # effect right away (separate from saving the definition's Tools.shelf).
         self.assertTrue(self.result["options_hidden_session_hidden"])
         self.assertEqual(
             self.result["options_inputs_changed"],

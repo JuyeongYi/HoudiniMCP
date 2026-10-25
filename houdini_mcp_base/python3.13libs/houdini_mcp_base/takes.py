@@ -1,17 +1,17 @@
 """Takes: create, switch, delete, and choose which parameters a take overrides.
 
-테이크는 파라미터 값의 변형을 갈라 두는 장치다. 같은 씬에서 "낮 버전"과 "밤
-버전"을 만들 때, 노드를 복제하는 대신 테이크를 나누면 달라지는 파라미터만
-따로 기억된다.
+A take is a device that keeps variations of parameter values apart. When making a "day version"
+and a "night version" of the same scene, splitting takes instead of duplicating nodes means only
+the parameters that differ are remembered separately.
 
-테이크에 **담긴** 파라미터만 그 테이크에서 따로 움직인다. 담기지 않은 것은
-모든 테이크가 같은 값을 공유한다. 그래서 테이크를 만들고 나서 무엇을 담을지
-정해 줘야 한다 - `take_include` 가 그 일을 한다.
+Only parameters **included** in a take move separately in that take. Those not included
+share the same value across all takes. So after creating a take, you must decide
+what to include - `take_include` does that.
 
-테이크를 바꾸면 씬의 여러 파라미터 값이 한꺼번에 달라지므로 `@undoable` 로
-감싼다.
+Switching takes changes many parameter values in the scene at once, so it is
+wrapped in `@undoable`.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Take.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Take.html
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def _require_take(name: str) -> hou.Take:
 
 
 def _all_takes(take: hou.Take) -> list[hou.Take]:
-    """테이크 트리를 평평하게 편다."""
+    """Flatten the take tree."""
     out = [take]
     for child in take.children():
         out.extend(_all_takes(child))
@@ -166,7 +166,7 @@ def delete_take(name: str, recurse: bool = False) -> dict[str, Any]:
         )
 
     if take.isCurrent():
-        # 켜져 있는 테이크는 지울 수 없다. 먼저 빠져나온다.
+        # The active take cannot be deleted. Step out of it first.
         hou.takes.setCurrentTake(root)
     removed = [t.name() for t in _all_takes(take)]
     take.destroy()
@@ -221,7 +221,7 @@ def take_include(
             for parm in node.parms()
             if not parm.isAtDefault() and parm.tuple() is not None
         ]
-        # 벡터는 성분마다 같은 튜플이 나오므로 중복을 없앤다.
+        # A vector yields the same tuple for each component, so remove duplicates.
         tuples = list({t.name(): t for t in tuples}.values())
 
     if not tuples:
@@ -247,7 +247,7 @@ def take_include(
 
 
 def _includes(name: str) -> dict[str, Any]:
-    """이 테이크가 담고 있는 파라미터."""
+    """Parameters this take holds."""
     take = _require_take(name)
     entries: list[dict[str, Any]] = []
     for parm_tuple in take.parmTuples():

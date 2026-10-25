@@ -1,7 +1,7 @@
 """Helpers shared inside the pack. No tools.
 
-머티리얼 노드를 찾고, 셰이더 그래프를 걷고, 경로를 펼치는 일을 여기 모은다.
-모듈마다 같은 것을 다시 쓰지 않기 위해서다.
+Finding material nodes, walking shader graphs and expanding paths are gathered here,
+so that each module does not rewrite the same things.
 """
 
 from __future__ import annotations
@@ -11,13 +11,13 @@ from typing import Any
 import hou
 
 MTLX_RENDER_MASK = "mtlx"
-"""MaterialX VOP 노드의 renderMask. 이 값이면 MaterialX 문서로 내보낼 수 있다."""
+"""renderMask of MaterialX VOP nodes. With this value it can be exported as a MaterialX document."""
 
 SURFACE = "surface"
 DISPLACEMENT = "displacement"
 
 SUBNET_PLUMBING = frozenset(("subinput", "suboutput", "subnetconnector", "parameter"))
-"""셰이더가 아니라 서브넷 배선용인 노드 타입들. 그래프를 셀 때 제외한다."""
+"""Node types that exist for subnet wiring, not shading. Excluded when counting the graph."""
 
 KIND_MATERIALX = "materialx"
 KIND_KARMA = "karma"
@@ -25,7 +25,7 @@ KIND_USD_PREVIEW = "usdpreview"
 KIND_PRINCIPLED = "principled"
 
 
-# ---- 노드 얻기 -------------------------------------------------------
+# ---- getting nodes -------------------------------------------------------
 
 
 def require_node(path: str) -> hou.Node:
@@ -36,7 +36,7 @@ def require_node(path: str) -> hou.Node:
 
 
 def require_vop(path: str) -> hou.VopNode:
-    """VOP 노드를 얻는다. 아니면 무엇을 줘야 하는지 알려 준다."""
+    """Get a VOP node. Otherwise tell what to pass."""
     node = require_node(path)
     if not isinstance(node, hou.VopNode):
         raise ValueError(
@@ -48,7 +48,7 @@ def require_vop(path: str) -> hou.VopNode:
 
 
 def require_material(path: str) -> hou.VopNode:
-    """머티리얼 노드를 얻는다. 셰이더 노드 하나를 줬으면 그렇다고 알려 준다."""
+    """Get a material node. If a single shader node was given, say so."""
     node = require_vop(path)
     if not node.isMaterialFlagSet():
         parent = node.parent()
@@ -62,7 +62,7 @@ def require_material(path: str) -> hou.VopNode:
 
 
 def vop_container(path: str) -> hou.Node:
-    """VOP 노드를 만들 수 있는 네트워크인지 확인하고 돌려준다."""
+    """Check that this is a network in which VOP nodes can be created, and return it."""
     node = require_node(path)
     if node.childTypeCategory() != hou.vopNodeTypeCategory():
         raise ValueError(
@@ -73,11 +73,11 @@ def vop_container(path: str) -> hou.Node:
     return node
 
 
-# ---- 머티리얼 판별 ---------------------------------------------------
+# ---- identifying materials ---------------------------------------------------
 
 
 def material_kind(node: hou.VopNode) -> str:
-    """머티리얼이 어느 계열인지. 내보내기와 렌더러 선택이 여기에 달렸다."""
+    """Which family a material belongs to. Export and renderer choice depend on it."""
     type_name = node.type().name()
     if type_name.startswith("principledshader"):
         return KIND_PRINCIPLED
@@ -93,7 +93,7 @@ def material_kind(node: hou.VopNode) -> str:
 
 
 def shader_children(material: hou.VopNode) -> list[hou.VopNode]:
-    """머티리얼 안의 실제 셰이더 노드들. 서브넷 배선 노드는 뺀다."""
+    """The actual shader nodes inside a material. Subnet wiring nodes are left out."""
     if not material.isSubNetwork():
         return []
     return [
@@ -104,10 +104,10 @@ def shader_children(material: hou.VopNode) -> list[hou.VopNode]:
 
 
 def terminal_shader(material: hou.VopNode, output: str = SURFACE) -> hou.VopNode | None:
-    """머티리얼의 출력(surface/displacement)에 실제로 물린 셰이더 노드.
+    """The shader node actually plugged into the material's output (surface/displacement).
 
-    MaterialX 빌더는 subnetconnector 로, Karma 빌더와 USD Preview 빌더는
-    suboutput 으로 출력을 낸다. 둘 다 같은 방식으로 다룬다.
+    The MaterialX builder emits outputs with subnetconnector, and the Karma builder and USD Preview builder with
+    suboutput. Both are handled the same way.
     """
     if not material.isSubNetwork():
         return material
@@ -127,11 +127,11 @@ def terminal_shader(material: hou.VopNode, output: str = SURFACE) -> hou.VopNode
     return connector.input(index)
 
 
-# ---- 그래프 ----------------------------------------------------------
+# ---- graph ----------------------------------------------------------
 
 
 def node_summary(node: hou.VopNode) -> dict[str, Any]:
-    """셰이더 노드 하나를 요약한다. 코멘트를 반드시 포함한다."""
+    """Summarize one shader node. Always includes the comment."""
     entry: dict[str, Any] = {
         "path": node.path(),
         "name": node.name(),
@@ -147,11 +147,11 @@ def node_summary(node: hou.VopNode) -> dict[str, Any]:
 
 
 def input_connections(node: hou.VopNode) -> list[dict[str, Any]]:
-    """이 노드로 들어오는 연결.
+    """Connections coming into this node.
 
-    HOM 의 이름이 헷갈리므로 실측해서 고정한 것을 쓴다.
-    connection.inputNode() 가 값을 내보내는 쪽이고, inputName() 은 그 쪽의
-    출력 커넥터 이름("out")이다. outputName() 이 이 노드의 입력 커넥터 이름이다.
+    The names in HOM are confusing, so this uses what was pinned down by measurement.
+    connection.inputNode() is the side that emits the value, and inputName() is the name of that side's
+    output connector ("out"). outputName() is the name of this node's input connector.
     """
     result = []
     for connection in node.inputConnections():
@@ -167,7 +167,7 @@ def input_connections(node: hou.VopNode) -> list[dict[str, Any]]:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Set a comment and show it in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
@@ -175,21 +175,21 @@ def set_comment(node: hou.Node, comment: str) -> None:
 def insert_after(
     target: hou.Node, type_name: str, name: str, comment: str
 ) -> tuple[hou.Node, list[str]]:
-    """`target` 바로 뒤에 노드를 끼워 넣는다(splice). 만든 노드와 다시 이은 하류.
+    """Splice a node in right after `target`. The created node and the downstream that was reconnected.
 
-    houdini_mcp_lop 의 `usdcommon.insert_lop` 를 복사해 SOP 에도 쓰게 한 것이다
-    (팩은 서로 import 하지 않는다). 분기만 만들면 target 뒤에 이미 있던 렌더
-    체인에는 편집이 닿지 않는다. 원래 target 의 첫 출력으로 가던 연결을 새 노드
-    뒤로 다시 잇고, 디스플레이·렌더 플래그도 넘겨받는다.
+    This is a copy of `usdcommon.insert_lop` from houdini_mcp_lop made usable for SOPs as well
+    (packs do not import each other). If only a branch were made, the edit would not reach the render
+    chain that was already behind target. The connections that went from the original target's first output are reconnected
+    behind the new node, and the display/render flags are taken over too.
 
     Args:
-        target: 편집의 입력이 될 SOP 또는 LOP 노드.
-        type_name: 만들 노드 타입.
-        name: 새 노드 이름. 역할이 드러나게 짓는다.
-        comment: 노드 코멘트. Houdini 에 남으므로 영어로.
+        target: SOP or LOP node that will be the input of the edit.
+        type_name: Node type to create.
+        name: New node name. Name it so that its role shows.
+        comment: Node comment. In English since it stays in Houdini.
     """
     parent = target.parent()
-    # 첫 출력(0)으로 나가는 연결만 옮긴다. 새 노드는 출력이 하나다.
+    # Move only the connections going out of the first output (0). The new node has one output.
     downstream = [
         connection
         for connection in target.outputConnections()
@@ -215,11 +215,11 @@ def insert_after(
 
 
 def effective_node(node: hou.Node) -> hou.Node:
-    """편집 결과를 확인할 노드. 네트워크가 실제로 보여 주는(디스플레이) 노드다.
+    """Node to check the edit result on. The node the network actually shows (the display node).
 
-    새 노드가 디스플레이 노드의 상류에 있으면 디스플레이 노드에서 확인해야 하류가
-    값을 덮어쓰거나 지우는 경우까지 잡힌다. 다른 분기에 있으면 새 노드 자신에서
-    확인한다.
+    If the new node is upstream of the display node, check on the display node so that cases where downstream
+    overwrites or deletes the value are also caught. If it is on another branch, check on the new node
+    itself.
     """
     parent = node.parent()
     display = parent.displayNode() if hasattr(parent, "displayNode") else None
@@ -239,14 +239,14 @@ def require_comment(comment: str, subject: str) -> str:
     return comment.strip()
 
 
-# ---- 머티리얼 조립 ---------------------------------------------------
+# ---- assembling materials ---------------------------------------------------
 
 
 def _voptoolutils():
-    """SideFX 자체 헬퍼. 셸프 툴이 쓰는 것과 같은 조립 로직을 그대로 쓴다."""
+    """SideFX's own helper. Uses the same assembly logic the shelf tools use, as is."""
     try:
         import voptoolutils
-    except Exception as exc:  # noqa: BLE001 - Houdini 설치가 이상한 경우
+    except Exception as exc:  # noqa: BLE001 - when the Houdini installation is odd
         raise RuntimeError(
             f"Could not import voptoolutils. Check that the Houdini installation is intact. ({exc})"
         ) from exc
@@ -254,10 +254,10 @@ def _voptoolutils():
 
 
 def build_material(container: hou.Node, name: str, kind: str) -> hou.VopNode:
-    """계열에 맞는 머티리얼 컨테이너를 조립한다.
+    """Assemble the material container that fits the family.
 
-    빈 서브넷을 주지 않는다. Houdini 셸프가 쓰는 조립 로직을 그대로 불러
-    셰이더와 출력 배선까지 갖춘 채로 돌려준다.
+    Does not hand back an empty subnet. Calls the assembly logic the Houdini shelf uses as is
+    and returns it complete with shaders and output wiring.
     """
     utils = _voptoolutils()
 
@@ -294,10 +294,10 @@ def build_material(container: hou.Node, name: str, kind: str) -> hou.VopNode:
 
 
 def lop_stage(path: str):
-    """LOP 노드의 컴포지션이 끝난 스테이지를 얻는다.
+    """Get the fully composed stage of a LOP node.
 
-    머티리얼 바인딩을 파라미터에서 추측하지 않고 스테이지에서 직접 읽기 위한
-    입구다. 스테이지 일반 조회는 houdini_mcp_lop 이 맡는다.
+    This is the entrance for reading material bindings directly from the stage instead of guessing them from
+    parameters. Stage queries in general are handled by houdini_mcp_lop.
     """
     node = require_node(path)
     if not isinstance(node, hou.LopNode):

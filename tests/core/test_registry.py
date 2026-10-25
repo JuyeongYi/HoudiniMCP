@@ -1,20 +1,20 @@
-"""레지스트리·docstring 파서 단위 테스트. Houdini 도 mcp SDK 도 없이 시스템 python 으로 돈다.
+"""Unit tests for the registry and docstring parser. Runs with the system python, without Houdini or the mcp SDK.
 
-여기서 못 박는 것:
+What is pinned here:
 
-  - docstrings.parse 가 요약(첫 문단), Args 를 뺀 본문, 인자별 설명을 나눈다.
-  - @tool 이 Args 를 뺀 docstring 전체를 description 으로, Args 를 arg_docs 로 담는다.
-  - @undoable 표식이 ToolSpec.undoable 로 이어진다.
-  - register_pack 은 엔트리(키·설명·정적 툴 목록)만 남기고 툴을 올리지 않는다.
-    load/unload 로 올리고 내리며, 상한(HOUDINI_MCP_MAX_PACKAGES)과 미리 올리기
-    (HOUDINI_MCP_PRELOAD - glob, apply_preload 가 이름 순), 상시 로드 팩을 지킨다. 깨진 모듈은
-    failed 에 남는다.
-  - 거부(HOUDINI_MCP_DISABLE_PACKAGES)가 미리 올리기보다 우선하고, 툴 차단(DISABLE_TOOLS)·읽기 전용
-    (READ_ONLY)은 올리기 전 목록에도 같게 적용된다. 코어 툴과 상시 로드 팩은 막지 않는다.
-  - 서버 instructions 가 실제 메인 스레드 한도·읽기 전용·추가 지침 파일을 싣는다.
-  - tool_schema 가 없는 이름에 KeyError 를, 있는 이름에 계약 키를 준다.
+  - docstrings.parse splits the summary (first paragraph), the body minus Args, and per-argument descriptions.
+  - @tool puts the whole docstring minus Args into description, and Args into arg_docs.
+  - The @undoable marker carries over to ToolSpec.undoable.
+  - register_pack leaves only the entry (key, description, static tool list) and does not load tools.
+    load/unload loads and unloads, and the limit (HOUDINI_MCP_MAX_PACKAGES), preloading
+    (HOUDINI_MCP_PRELOAD - glob, apply_preload in name order) and the always-loaded pack are kept. A broken module is recorded in
+    failed.
+  - Denial (HOUDINI_MCP_DISABLE_PACKAGES) takes priority over preloading, and tool blocking (DISABLE_TOOLS) and read-only
+    (READ_ONLY) apply the same way to the list before loading. Core tools and the always-loaded pack are not blocked.
+  - Server instructions carry the actual main thread limit, read-only, and the extra instructions file.
+  - tool_schema gives KeyError for an unknown name and the contract keys for a known name.
 
-실행:
+Run:
     python -m pytest tests/core -q
 """
 
@@ -36,46 +36,46 @@ from houdini_mcp import entries, envflag, pack, policy  # noqa: E402
 from houdini_mcp.pack import MAX_ENV, PRELOAD_ENV, register_pack  # noqa: E402
 from houdini_mcp.undo import undoable  # noqa: E402
 
-DOC = '''요약 한 줄.
-이어지는 요약.
+DOC = '''One-line summary.
+Continued summary.
 
-본문 문단. 언제 쓰는지.
+Body paragraph. When to use it.
 
 Args:
-    path: 노드 경로.
-    mode (str): 모드. 여러 줄로
-        이어진다.
+    path: Node path.
+    mode (str): Mode. Spans multiple
+        lines.
 
 Returns:
-    결과 dict.
+    Result dict.
 '''
 
 
 class DocstringsTest(unittest.TestCase):
     def test_parse_splits_summary_body_and_args(self) -> None:
         parsed = docstrings.parse(DOC)
-        self.assertEqual(parsed.summary, "요약 한 줄. 이어지는 요약.")
-        self.assertEqual(parsed.args, {"path": "노드 경로.", "mode": "모드. 여러 줄로 이어진다."})
+        self.assertEqual(parsed.summary, "One-line summary. Continued summary.")
+        self.assertEqual(parsed.args, {"path": "Node path.", "mode": "Mode. Spans multiple lines."})
         self.assertNotIn("Args:", parsed.description)
-        self.assertNotIn("노드 경로", parsed.description)
-        self.assertIn("본문 문단", parsed.description)
+        self.assertNotIn("Node path", parsed.description)
+        self.assertIn("Body paragraph", parsed.description)
         self.assertIn("Returns:", parsed.description)
         self.assertNotIn("\n\n\n", parsed.description)
 
     def test_inline_args_word_is_not_a_section(self) -> None:
-        doc = "요약.\n\n인자는 Args: 절에 적는다.\n"
+        doc = "Summary.\n\nArguments go in the Args: section.\n"
         self.assertEqual(docstrings.parse_args(doc), {})
-        self.assertIn("Args: 절", docstrings.strip_args(doc))
+        self.assertIn("Args: section", docstrings.strip_args(doc))
 
     def test_indented_raw_docstring_is_cleaned(self) -> None:
         def fn(path: str) -> None:
-            """요약.
+            """Summary.
 
             Args:
-                path: 경로.
+                path: Path.
             """
 
-        self.assertEqual(docstrings.parse(fn.__doc__).args, {"path": "경로."})
+        self.assertEqual(docstrings.parse(fn.__doc__).args, {"path": "Path."})
 
 
 class RegistryTest(unittest.TestCase):
@@ -97,8 +97,8 @@ class RegistryTest(unittest.TestCase):
         zz_core_probe.__doc__ = DOC
         self._tool(zz_core_probe, affinity="any")
         spec = registry.get_registry().get("zz_core_probe")
-        self.assertEqual(spec.summary, "요약 한 줄. 이어지는 요약.")
-        self.assertIn("본문 문단", spec.description)
+        self.assertEqual(spec.summary, "One-line summary. Continued summary.")
+        self.assertIn("Body paragraph", spec.description)
         self.assertEqual(set(spec.arg_docs), {"path", "mode"})
         self.assertFalse(spec.undoable)
 
@@ -107,15 +107,15 @@ class RegistryTest(unittest.TestCase):
             set(schema) >= {"name", "description", "input_schema", "pack"}, True
         )
         props = schema["input_schema"]["properties"]
-        self.assertEqual(props["path"]["description"], "노드 경로.")
+        self.assertEqual(props["path"]["description"], "Node path.")
         self.assertEqual(schema["input_schema"]["required"], ["path"])
 
     def test_undoable_marker_reaches_spec(self) -> None:
         def zz_core_undo(path: str) -> None:
-            """요약.
+            """Summary.
 
             Args:
-                path: 경로.
+                path: Path.
             """
 
         self._tool(undoable("Core probe")(zz_core_undo))
@@ -128,7 +128,7 @@ class RegistryTest(unittest.TestCase):
 
 
 class RegisterPackTest(unittest.TestCase):
-    """임시 패키지를 sys.path 에 올려 register_pack 의 기록을 본다."""
+    """Put a temporary package on sys.path and look at register_pack's records."""
 
     TOOLS = ("zz_core_good", "zz_core_write", "zz_core_edit", "zz_core_other")
     ENVS = (
@@ -141,7 +141,7 @@ class RegisterPackTest(unittest.TestCase):
         pkg = root / "zz_core_pack"
         pkg.mkdir()
         (pkg / "__init__.py").write_text(
-            '"""시험용 팩.\n\n둘째 문단."""\nTOOL_MODULES = ("good", "bad")\n', encoding="utf-8"
+            '"""Test pack.\n\nSecond paragraph."""\nTOOL_MODULES = ("good", "bad")\n', encoding="utf-8"
         )
         (pkg / "good.py").write_text(
             textwrap.dedent(
@@ -150,32 +150,32 @@ class RegisterPackTest(unittest.TestCase):
 
                 @tool(affinity="any")
                 def zz_core_good(x: int) -> int:
-                    """요약.
+                    """Summary.
 
                     Args:
-                        x: 값.
+                        x: Value.
                     """
                     return x
 
                 @tool(affinity="any", writes=True)
                 def zz_core_write(x: int) -> int:
-                    """파일을 쓴다."""
+                    """Writes a file."""
                     return x
 
                 @tool(affinity="any")
                 @undoable("Core edit")
                 def zz_core_edit(x: int) -> int:
-                    """씬을 바꾼다."""
+                    """Changes the scene."""
                     return x
                 '''
             ),
             encoding="utf-8",
         )
         (pkg / "bad.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
-        # 이름 순 미리 올리기·상한을 보려는 둘째 팩
+        # Second pack, to check name-order preloading and the limit
         other = root / "zz_core_pack2"
         other.mkdir()
-        (other / "__init__.py").write_text('"""둘째 시험용 팩."""\nTOOL_MODULES = ("tools",)\n', encoding="utf-8")
+        (other / "__init__.py").write_text('"""Second test pack."""\nTOOL_MODULES = ("tools",)\n', encoding="utf-8")
         (other / "tools.py").write_text(
             textwrap.dedent(
                 '''
@@ -183,7 +183,7 @@ class RegisterPackTest(unittest.TestCase):
 
                 @tool(affinity="any")
                 def zz_core_other(x: int) -> int:
-                    """다른 팩의 툴."""
+                    """A tool of another pack."""
                     return x
                 '''
             ),
@@ -197,7 +197,7 @@ class RegisterPackTest(unittest.TestCase):
             registry.get_registry().unregister(name)
             registry._BLOCKED.pop(name, None)
         for pack_name in ("zz_core_pack", "zz_core_pack2"):
-            registry._PACKS.pop(pack_name, None)  # 다음 테스트가 '올라가 있던 팩' 으로 이어받지 않게
+            registry._PACKS.pop(pack_name, None)  # so the next test does not inherit it as a 'pack that was loaded'
         for name in [m for m in sys.modules if m.startswith("zz_core_pack")]:
             del sys.modules[name]
         sys.path.remove(self.tmp.name)
@@ -211,7 +211,7 @@ class RegisterPackTest(unittest.TestCase):
     def _status(self, name: str = "zz_core_pack") -> dict:
         return {item["pack"]: item for item in registry.pack_status()}[name]
 
-    # ---- 엔트리·올리기·내리기 ---------------------------------------------------
+    # ---- entries, loading, unloading ---------------------------------------------------
 
     def test_register_only_records_an_entry(self) -> None:
         self.assertEqual(register_pack("zz_core_pack"), [])
@@ -219,9 +219,9 @@ class RegisterPackTest(unittest.TestCase):
         self.assertFalse(status["loaded"])
         self.assertEqual(status["key"], "zz_core_pack")
         self.assertEqual(status["modules"], ["good", "bad"])
-        # 올리기 전에도 소스에서 읽은 툴 목록이 보인다.
+        # Even before loading, the tool list read from source is visible.
         self.assertEqual(status["tools"], ["zz_core_edit", "zz_core_good", "zz_core_write"])
-        self.assertEqual(status["summary"], "시험용 팩.")
+        self.assertEqual(status["summary"], "Test pack.")
         self.assertIsNone(status["disabled"])
         self.assertNotIn("zz_core_good", registry.get_registry())
 
@@ -247,7 +247,7 @@ class RegisterPackTest(unittest.TestCase):
         unloaded = pack.unload("zz_core_pack")
         self.assertEqual(sorted(unloaded["unloaded"]), ["zz_core_edit", "zz_core_good", "zz_core_write"])
         self.assertNotIn("zz_core_good", registry.get_registry())
-        pack.load("zz_core_pack")  # 다시 올릴 때는 import 없이 되돌린다
+        pack.load("zz_core_pack")  # when loaded again, restored without import
         self.assertIn("zz_core_good", registry.get_registry())
         pack.unload("zz_core_pack")
 
@@ -259,11 +259,11 @@ class RegisterPackTest(unittest.TestCase):
         self.assertIn("unload_package", str(ctx.exception))
         self.assertNotIn("zz_core_good", registry.get_registry())
 
-    # ---- 미리 올리기(glob, 이름 순, 상한) ------------------------------------------
+    # ---- preloading (glob, name order, limit) ------------------------------------------
 
     def test_preload_waits_for_apply_preload(self) -> None:
         os.environ[PRELOAD_ENV] = "zz_core_pack"
-        self.assertEqual(register_pack("zz_core_pack"), [])  # pythonrc 단계에서는 표시만
+        self.assertEqual(register_pack("zz_core_pack"), [])  # at the pythonrc stage only marked
         self.assertEqual(self._status()["loaded"], False)
         self.assertEqual(pack.apply_preload(), ["zz_core_pack"])
         self.assertIn("zz_core_good", registry.get_registry())
@@ -272,11 +272,11 @@ class RegisterPackTest(unittest.TestCase):
     def test_preload_glob_loads_in_name_order_within_limit(self) -> None:
         os.environ[PRELOAD_ENV] = "zz_core_*"
         os.environ[MAX_ENV] = "1"
-        register_pack("zz_core_pack2")  # 등록 순서와 무관하게 이름 순으로 올린다
+        register_pack("zz_core_pack2")  # loaded in name order regardless of registration order
         register_pack("zz_core_pack")
         with self.assertLogs("houdini_mcp.pack", level="WARNING") as logs:
             self.assertEqual(pack.apply_preload(), ["zz_core_pack"])
-        self.assertIn("zz_core_pack2", "\n".join(logs.output))  # 상한에 밀린 팩을 남긴다
+        self.assertIn("zz_core_pack2", "\n".join(logs.output))  # leaves the pack pushed out by the limit
         self.assertNotIn("zz_core_other", registry.get_registry())
         pack.unload("zz_core_pack")
 
@@ -286,11 +286,11 @@ class RegisterPackTest(unittest.TestCase):
         self.assertEqual(pack.apply_preload(), ["zz_core_pack2"])
         pack.unload("zz_core_pack2")
 
-    # ---- 거부 --------------------------------------------------------------
+    # ---- denial --------------------------------------------------------------
 
     def test_disabled_package_cannot_be_loaded(self) -> None:
         os.environ[policy.DISABLE_PACKAGES_ENV] = "zz_core_pack"
-        os.environ[PRELOAD_ENV] = "zz_core_*"  # 거부가 미리 올리기보다 우선
+        os.environ[PRELOAD_ENV] = "zz_core_*"  # denial takes priority over preloading
         self.assertEqual(register_pack("zz_core_pack"), [])
         self.assertEqual(register_pack("zz_core_pack", load=True), [])
         self.assertEqual(pack.apply_preload(), [])
@@ -300,7 +300,7 @@ class RegisterPackTest(unittest.TestCase):
         self.assertIn("disabled", str(ctx.exception))
         entry = {e["package"]: e for e in entries.get_entries()["entries"]}["zz_core_pack"]
         self.assertIn("disabled", entry)
-        self.assertNotIn("tools", entry)  # 올릴 수 없는 팩은 툴 목록을 싣지 않는다
+        self.assertNotIn("tools", entry)  # a pack that cannot be loaded does not list its tools
 
     def test_always_loaded_ignores_the_deny_pattern(self) -> None:
         os.environ[policy.DISABLE_PACKAGES_ENV] = "zz_*"
@@ -319,10 +319,10 @@ class RegisterPackTest(unittest.TestCase):
         warnings = "\n".join(pack.warn_unmatched())
         self.assertIn("nosuchpack", warnings)
         self.assertIn("zz_core_nothing*", warnings)
-        self.assertIn("get_entries", warnings)  # 코어 툴은 막지 못한다고 알린다
+        self.assertIn("get_entries", warnings)  # warns that core tools cannot be blocked
         self.assertNotIn("'zz_core_pack'", warnings)
 
-    # ---- 툴 단위 차단과 읽기 전용 ----------------------------------------------------
+    # ---- per-tool blocking and read-only ----------------------------------------------------
 
     def test_disabled_tools_are_not_registered(self) -> None:
         os.environ[policy.DISABLE_TOOLS_ENV] = "zz_core_wr*"
@@ -340,13 +340,13 @@ class RegisterPackTest(unittest.TestCase):
     def test_read_only_hides_scene_and_file_changes(self) -> None:
         os.environ[policy.READ_ONLY_ENV] = "1"
         register_pack("zz_core_pack")
-        self.assertEqual(self._status()["tools"], ["zz_core_good"])  # 올리기 전 목록도 같은 정책
+        self.assertEqual(self._status()["tools"], ["zz_core_good"])  # the list before loading follows the same policy
         pack.load("zz_core_pack")
         self.assertIn("zz_core_good", registry.get_registry())
         self.assertNotIn("zz_core_write", registry.get_registry())
         self.assertNotIn("zz_core_edit", registry.get_registry())
         self.assertIn("read_only", entries.get_entries())
-        self.assertIn("get_entries", registry.get_registry())  # 코어 툴은 그대로
+        self.assertIn("get_entries", registry.get_registry())  # core tools stay
         pack.unload("zz_core_pack")
 
     def test_always_loaded_cannot_be_unloaded(self) -> None:
@@ -368,7 +368,7 @@ class RegisterPackTest(unittest.TestCase):
 
 
 class InstructionsTest(unittest.TestCase):
-    """서버 instructions 가 실제 한도·읽기 전용·추가 지침을 싣는다."""
+    """Server instructions carry the actual limit, read-only, and extra instructions."""
 
     def setUp(self) -> None:
         self.saved = {k: os.environ.pop(k, None) for k in (policy.READ_ONLY_ENV, "HOUDINI_MCP_EXTRA_INSTRUCTIONS")}
@@ -420,7 +420,7 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(policy.first_match(["dop"], "houdini_mcp_dop", "dop"), "dop")
         self.assertIsNone(policy.first_match(["dop"], "houdini_mcp_dop_rbd", "dop_rbd"))
         self.assertEqual(policy.first_match(["dop*"], "houdini_mcp_dop_rbd", "dop_rbd"), "dop*")
-        self.assertIsNone(policy.first_match(["SOP"], "houdini_mcp_sop", "sop"))  # 대소문자 구분
+        self.assertIsNone(policy.first_match(["SOP"], "houdini_mcp_sop", "sop"))  # case-sensitive
 
     def test_core_tools_are_never_blocked(self) -> None:
         saved = os.environ.get(policy.DISABLE_TOOLS_ENV)
@@ -436,7 +436,7 @@ class PolicyTest(unittest.TestCase):
 
 
 class EnvFlagTest(unittest.TestCase):
-    """켬/끔 환경변수는 0/1 만 쓴다. 없으면 기본값, 다른 값도 기본값이되 서버가 시작할 때 경고한다."""
+    """On/off environment variables use only 0/1. If unset, the default; other values also give the default, but the server warns at startup."""
 
     NAMES = ("AUTO_ENABLE_HOUDINI_MCP", "HOUDINI_MCP_READ_ONLY")
 
@@ -460,7 +460,7 @@ class EnvFlagTest(unittest.TestCase):
         self.assertFalse(server.auto_enable())
         os.environ["AUTO_ENABLE_HOUDINI_MCP"] = "1"
         self.assertTrue(server.auto_enable())
-        os.environ["AUTO_ENABLE_HOUDINI_MCP"] = "off"  # 0 만 끈다
+        os.environ["AUTO_ENABLE_HOUDINI_MCP"] = "off"  # only 0 turns it off
         self.assertTrue(server.auto_enable())
         self.assertEqual(envflag.INVALID, {"AUTO_ENABLE_HOUDINI_MCP": "off"})
 

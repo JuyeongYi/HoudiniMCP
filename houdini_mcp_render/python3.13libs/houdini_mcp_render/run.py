@@ -1,27 +1,27 @@
 """Start renders in the background with a USD Render ROP (start_render).
 
-**`start_render`** — 씬에 USD Render ROP(`usdrender_rop`, Karma)을 만들거나 다시 쓰고,
-범위·출력을 건 뒤 별도 hython 프로세스에서 그 ROP 을 렌더한다. Houdini 는 멈추지
-않는다. 파이썬으로 스테이지를 내보내 husk 를 직접 띄우지 않는다 - 디스크로 나가는
-결과물은 ROP 으로 만든다(CLAUDE.md). ROP 은 씬에 남으므로 사람이 같은 렌더를 버튼
-하나로 다시 돌릴 수 있고, 프레임마다 LOP 을 다시 쿡하므로 SOP Import 같은 애니메이션도
-프레임마다 맞게 렌더된다.
+**`start_render`** - creates or reuses a USD Render ROP (`usdrender_rop`, Karma) in the scene,
+sets the range and output, and renders that ROP in a separate hython process. Houdini does not
+stop. It does not export the stage with Python and launch husk directly - results going out to disk
+are made with a ROP (CLAUDE.md). The ROP stays in the scene, so a person can rerun the same render with one
+button, and since the LOP is recooked per frame, animation such as SOP Import
+also renders correctly per frame.
 
-시작 전에 `validate_render` 와 같은 점검을 돌려(pre-validation) 카메라·라이트·출력
-경로가 없는 채로 비싼 렌더를 거는 것을 막는다(`skip_validation=True` 로 끌 수 있다).
-확인 렌더는 `samples_percent` 로 Karma 샘플 수를 줄여 빨리 돌리고, `target` 에는 LOP
-뿐 아니라 이미 있는 `.usd`/`.usda`/`.usdc`/`.usdz` 파일 경로를 바로 줄 수도 있다(그
-파일을 ROP 의 Render Existing File 로 그대로 렌더한다 - LOP 으로 올리지 않는다).
+Before starting, it runs the same check as `validate_render` (pre-validation) to prevent launching an expensive render
+without camera, lights or output path (it can be turned off with `skip_validation=True`).
+A check render cuts the Karma sample count with `samples_percent` to run fast, and `target` can take not
+only a LOP but also the path of an existing `.usd`/`.usda`/`.usdc`/`.usdz` file directly (that
+file is rendered as is via the ROP's Render Existing File - it is not brought up as a LOP).
 
-진행 상황은 base 의 `job_status` 가 본다. 띄운 직후 잡 파일(`_common.md` 의
-백그라운드 잡 규약)을 pid·pack·kind 까지 채워 쓰고, husk 가 `alfprogress` 로 찍는
-`ALF_PROGRESS n%` 를 진행률로 읽게 한다. **중단은 base 의 `cancel_job(job)`** 이 한다 -
-render 자체 `cancel_render` 는 감사(D6) 이후 없앴다. render 는 잡 파일에 필요한 필드를
-남기는 것까지만 맡는다.
+Progress is watched by base's `job_status`. Right after launching, the job file (the background job
+convention of `_common.md`) is written filled in up to pid, pack and kind, and `ALF_PROGRESS n%`
+printed by husk via `alfprogress` is read as the progress. **Cancelling is done by base's `cancel_job(job)`** -
+render's own `cancel_render` was removed after the audit (D6). render only takes care of leaving the fields
+the job file needs.
 
-짧은 확인 렌더를 그 자리에서 끝까지 돌리고 싶으면(블로킹, 진행률을 볼 필요가 없을
-때) base 의 `run_rop` 을 쓴다. `start_render` 는 항상 백그라운드다. ROP 의
-`executebackground` 버튼은 쓰지 않는다(`_rop` 모듈의 실측 참고).
+If you want to run a short check render to the end on the spot (blocking, when progress does not
+need to be seen), use base's `run_rop`. `start_render` is always background. The ROP's
+`executebackground` button is not used (see the measurements in the `_rop` module).
 """
 
 from __future__ import annotations
@@ -41,31 +41,31 @@ from ._usdrender import expected_product_outputs, render_checks
 from .check import _resolve_lop
 
 RENDER_ROP_TYPES = ("usdrender_rop", "usdrender")
-"""LOP 네트워크 안의 USD Render ROP 과 /out 의 USD Render ROP."""
+"""USD Render ROPs inside a LOP network and USD Render ROPs in /out."""
 
 USD_SUFFIXES = (".usd", ".usda", ".usdc", ".usdz")
 
 
 def _safe_name(text: str) -> str:
-    """노드 이름으로 쓸 수 있게. Houdini 노드 이름은 영숫자·밑줄만 안전하다."""
+    """Make it usable as a node name. Only alphanumerics and underscores are safe for Houdini node names."""
     name = re.sub(r"[^A-Za-z0-9_]", "_", text).strip("_") or "usd"
     return name if not name[0].isdigit() else f"n_{name}"
 
 
 def _open_usd(usd_file: Path):
-    """점검용으로 .usd 파일을 읽기 전용으로 연다. 못 열면 None."""
+    """Open a .usd file read-only for checking. None if it cannot be opened."""
     from pxr import Usd
 
     try:
         return Usd.Stage.Open(usd_file.as_posix())
-    except Exception:  # noqa: BLE001 - 점검을 못 할 뿐 렌더는 husk 가 판단한다
+    except Exception:  # noqa: BLE001 - only the check cannot be done; husk judges the render
         return None
 
 
 def _plan_target(target: str) -> tuple[str, Any]:
-    """target 이 무엇인지 가린다. 씬은 아직 바꾸지 않는다(점검에 실패하면 흔적이 없게).
+    """Sort out what target is. Do not change the scene yet (so that no trace is left if the check fails).
 
-    ("usd_file", Path) / ("rop", RopNode) / ("lop", LopNode) 중 하나.
+    One of ("usd_file", Path) / ("rop", RopNode) / ("lop", LopNode).
     """
     node = hou.node(target)
     if node is None:
@@ -100,7 +100,7 @@ def _plan_target(target: str) -> tuple[str, Any]:
 
 
 def _validation_stage(kind: str, subject: Any):
-    """렌더 전에 점검할 스테이지. ROP 이 파일을 렌더하게 걸려 있으면 그 파일을 연다."""
+    """Stage to check before rendering. If the ROP is set to render a file, open that file."""
     if kind == "usd_file":
         return _open_usd(subject)
     if kind == "rop":
@@ -115,17 +115,17 @@ def _validation_stage(kind: str, subject: Any):
 
 
 def _make_rop(kind: str, subject: Any, comment: str, rop_name: str | None) -> hou.RopNode:
-    """점검을 통과한 뒤 ROP 을 만들거나 다시 쓰고 대상을 건다."""
+    """After passing the check, create or reuse the ROP and set the target."""
     if kind == "rop":
         subject.setComment(comment)
         subject.setGenericFlag(hou.nodeFlag.DisplayComment, True)
         return subject
     if kind == "usd_file":
-        # ROP 의 Render Existing File 로 파일을 그대로 husk 에 넘긴다. LOP 으로 올리지
-        # 않는 이유(실측): reference LOP 은 내용을 /<파일 이름> 아래로 옮겨 RenderSettings
-        # 경로와 기본 설정 메타데이터를 잃고, sublayer LOP 은 Houdini 가 쓴 파일의
-        # HoudiniLayerInfo(Placeholder) 때문에 ROP 이 저장할 때 내용을 빼 버려 husk 가
-        # "No cameras found" 로 실패한다. Render Existing File 은 둘 다 없다.
+        # Hand the file to husk as is via the ROP's Render Existing File. Why it is not brought up
+        # as a LOP (measured): the reference LOP moves the content under /<file name> and loses the RenderSettings
+        # path and the default settings metadata, and with the sublayer LOP the HoudiniLayerInfo(Placeholder)
+        # in the file written by Houdini makes the ROP drop the content when saving, so husk fails
+        # with "No cameras found". Render Existing File has neither problem.
         rop = rop_util.ensure_rop(
             hou.node("/stage"), "usdrender_rop",
             rop_name or f"render_usd_{_safe_name(subject.stem)}", comment,
@@ -139,7 +139,7 @@ def _make_rop(kind: str, subject: Any, comment: str, rop_name: str | None) -> ho
     rop.parm("loppath").set(subject.path())
     existing = rop.parm("dorenderexisting")
     if existing is not None:
-        existing.set(0)  # 전에 .usd 파일 렌더에 쓴 ROP 이면 LOP 쪽으로 되돌린다.
+        existing.set(0)  # if it is a ROP previously used for rendering a .usd file, return it to the LOP side.
     return rop
 
 
@@ -158,7 +158,7 @@ def _apply_overrides(
     settings_prim: str | None,
     samples_percent: float | None,
 ) -> dict[str, Any]:
-    """ROP 에 거는 override. 무엇을 걸었는지 돌려준다."""
+    """Overrides set on the ROP. Returns what was set."""
     applied: dict[str, Any] = {}
     if renderer:
         parm = rop.parm("renderer")
@@ -275,7 +275,7 @@ def start_render(
         validation = render_checks(stage, settings_prim)
         errors = list(validation["errors"])
         if output:
-            # override 한 출력이 있으면 RenderProduct 경로 문제는 렌더를 막지 않는다.
+            # If there is an overridden output, a RenderProduct path problem does not block the render.
             errors = [e for e in errors if "output path" not in e.lower() and "productName" not in e]
         if errors:
             raise ValueError(

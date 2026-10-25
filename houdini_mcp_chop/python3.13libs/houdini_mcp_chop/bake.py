@@ -1,14 +1,15 @@
 """Bake parameter expressions into keyframes and verify the baked values match the original.
 
-base 의 `set_expression` / `set_keyframes` 는 하나씩 건다. 여기는 이미 걸린
-식을 프레임마다 평가해 키로 굳히는 일괄 작업이고, 굽기 전후 값을 맞춰 보는
-것이 본질이다. 굽고 나서 애니메이션이 달라져 있으면 아무 의미가 없다.
+base's `set_expression` / `set_keyframes` set one at a time. This is a batch job that evaluates
+an already-set expression frame by frame and hardens it into keys, and the essence is checking
+that values match before and after baking. If the animation differs after baking, it is
+meaningless.
 
-식 평가에는 벌크 경로가 없다 — `hou.Parm` 은 프레임 범위를 한 번에 주는
-메서드를 갖고 있지 않다. 그래서 여기만은 프레임 루프를 돈다. 대신 키를 거는
-것은 `setKeyframes` 한 번이고, 검증도 numpy 로 한 번에 비교한다.
+There is no bulk path for expression evaluation - `hou.Parm` has no method that gives a frame
+range at once. So this is the one place that loops over frames. In exchange, setting the keys
+is a single `setKeyframes` call, and the verification is also one numpy comparison.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from houdini_mcp import tool, undoable
 from . import _common as c
 
 MAX_BAKE_FRAMES = 20000
-"""한 번에 구울 수 있는 프레임 수 상한. 넘으면 무엇을 해야 하는지 알려 준다."""
+"""Upper limit on the number of frames baked at once. If exceeded, the error says what to do."""
 
 
 @tool()
@@ -89,7 +90,7 @@ def bake_channels(
         except hou.OperationFailed:
             pass
 
-        # 식 평가에는 벌크 경로가 없다. 이 루프가 유일한 방법이다.
+        # There is no bulk path for expression evaluation. This loop is the only way.
         before = numpy.array(
             [parm.evalAtFrame(float(frame)) for frame in frames], dtype=numpy.float64
         )

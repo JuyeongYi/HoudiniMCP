@@ -1,25 +1,25 @@
-"""노드 타입 스키마를 실측해 JSONL 로 덤프한다.
+"""Measure node type schemas and dump them as JSONL.
 
-khouwledge(Houdini 문서 지식베이스)와 합의한 "채널 A" 를 만드는 도구다. 문서에
-없는 것 - 실제 파라미터 이름, 기본값, 조건부 활성 식, 배포 출처 - 을 살아 있는
-Houdini 에서 뽑아 넘긴다.
+A tool that builds the "channel A" agreed with khouwledge (the Houdini documentation knowledge base). It extracts what is not
+in the documentation - real parameter names, default values, conditional enable expressions, distribution source - from a live
+Houdini and hands it over.
 
-실행:
+Run:
     "$HFS/bin/hython" scripts/dump_node_schemas.py --category Sop --out dist
 
-    --category  뽑을 카테고리. 여러 번 줄 수 있다. 생략하면 Sop 하나.
-    --out       출력 디렉토리. <category>.jsonl.gz 와 manifest.json 이 생긴다.
-    --limit     앞에서 N 개만. 검증용.
-    --no-create 노드를 만들지 않는다. 빠르지만 성분 이름이 유도값이고 입출력
-                라벨이 빠진다.
+    --category  Category to extract. Can be given several times. If omitted, only Sop.
+    --out       Output directory. <category>.jsonl.gz and manifest.json are created.
+    --limit     Only the first N. For verification.
+    --no-create Do not create nodes. Fast, but component names are derived values and input/output
+                labels are missing.
 
-노드를 만드는 이유는 성분 이름 때문이다. 템플릿은 벡터를 튜플로만 주고(`rad`),
-실제 이름(`rad1`, `rad2`)은 namingScheme 으로 유도해야 하는데 그건 휴리스틱이다.
-틀리면 존재하지 않는 파라미터 이름을 자신 있게 알려주게 되므로, 실제로 만들어
-확인하고 유도값과 어긋난 것을 매니페스트에 남긴다.
+The reason for creating nodes is component names. A template gives a vector only as a tuple (`rad`), and
+the real names (`rad1`, `rad2`) must be derived with namingScheme, which is a heuristic.
+If wrong, it would confidently report parameter names that do not exist, so nodes are actually created,
+checked, and any mismatch with the derived values is left in the manifest.
 
-**GUI 세션에서 돌리지 마라.** 노드를 수천 개 만들었다 지우므로 사용자 장면과
-Undo 스택이 망가진다. hython 으로 빈 씬에서만 쓴다.
+**Do not run this in a GUI session.** It creates and deletes thousands of nodes, which ruins the user's scene and
+Undo stack. Use it only with hython in an empty scene.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ import hou
 
 SCHEMA = "houdini-observed/1"
 
-# 벡터 파라미터의 성분 접미사. namingScheme 이 이 중 하나를 돌려준다.
+# Component suffixes of vector parameters. namingScheme returns one of these.
 SUFFIX = {
     "Base1": lambda i: str(i + 1),
     "XYZW": lambda i: "xyzw"[i],
@@ -50,7 +50,7 @@ SUFFIX = {
     "BeginEnd": lambda i: ("begin", "end")[i],
 }
 
-# 카테고리별로 노드를 만들 수 있는 부모 네트워크. (부모 경로, 만들 컨테이너 타입)
+# Parent network where nodes of each category can be created. (parent path, container type to create)
 CONTAINERS = {
     "Sop": ("/obj", "geo"),
     "Object": ("/obj", None),
@@ -67,7 +67,7 @@ CONTAINERS = {
 
 
 def expand_components(template: Any) -> tuple[list[str], str | None]:
-    """템플릿에서 성분 이름을 유도한다. (이름들, 쓰인 스킴)."""
+    """Derive component names from a template. (names, scheme used)."""
     count = template.numComponents()
     if count <= 1:
         return [template.name()], None
@@ -82,11 +82,11 @@ def expand_components(template: Any) -> tuple[list[str], str | None]:
 
 
 def classify_origin(node_type: Any, hfs: str) -> dict[str, Any]:
-    """배포 출처를 가른다.
+    """Tell the distribution source apart.
 
-    definition() 이 None 이면 빌트인이라는 단순 분류로는 안 된다. SideFX 공식
-    노드 상당수가 $HFS 안의 HDA($HFS/houdini/otls/OPlib*.hda)로 배포되기 때문에,
-    외부 패키지와 구분하려면 라이브러리 경로를 봐야 한다.
+    A simple classification where definition() being None means built-in does not work. Many of SideFX's official
+    nodes are distributed as HDAs inside $HFS ($HFS/houdini/otls/OPlib*.hda), so to tell them
+    from external packages the library path must be examined.
     """
     definition = node_type.definition()
     if definition is None:
@@ -102,7 +102,7 @@ def classify_origin(node_type: Any, hfs: str) -> dict[str, Any]:
     return {"source": source, "library": path, "library_name": path.rsplit("/", 1)[-1]}
 
 
-# 값을 갖지 않는 UI 전용 템플릿. 실제 노드의 parms() 에 나타나지 않는다.
+# UI-only templates that hold no value. They do not appear in a real node's parms().
 UI_ONLY = ("Separator", "Label", "FolderSet")
 
 MULTIPARM_FOLDERS = (
@@ -113,7 +113,7 @@ MULTIPARM_FOLDERS = (
 
 
 def is_multiparm(entry) -> bool:
-    """멀티파라미터 블록인지. 그 안의 파라미터는 이름에 # 를 갖는다."""
+    """Whether it is a multiparm block. Parameters inside it have # in their names."""
     getter = getattr(entry, "folderType", None)
     if getter is None:
         return False
@@ -124,11 +124,11 @@ def is_multiparm(entry) -> bool:
 
 
 def walk_templates(entries, folder: tuple[str, ...] = (), inside_multiparm: bool = False):
-    """폴더 계층을 따라 내려가며 (폴더경로, 템플릿, 멀티파라미터여부) 를 낸다."""
+    """Walk down the folder hierarchy and yield (folder path, template, is multiparm)."""
     for entry in entries:
         if entry.type() == hou.parmTemplateType.Folder:
             if is_multiparm(entry):
-                # 멀티파라미터 폴더 자체가 인스턴스 개수를 담는 실제 파라미터다.
+                # The multiparm folder itself is the real parameter holding the instance count.
                 yield "/".join(folder), entry, False
             yield from walk_templates(
                 entry.parmTemplates(),
@@ -142,7 +142,7 @@ def walk_templates(entries, folder: tuple[str, ...] = (), inside_multiparm: bool
 def describe_template(
     template: Any, folder: str, order: int, multiparm: bool = False
 ) -> list[dict[str, Any]]:
-    """파라미터 템플릿 하나를 성분 단위 레코드로 편다."""
+    """Unfold one parameter template into per-component records."""
     default_getter = getattr(template, "defaultValue", None)
     default = default_getter() if default_getter else None
 
@@ -193,15 +193,15 @@ def describe_template(
         if conditionals:
             record["conditionals"] = conditionals
         if multiparm:
-            # 이름의 # 는 인스턴스 번호로 치환된다. 실제 노드에는 인스턴스 수만큼
-            # 생기므로, 블록이 비어 있으면 parms() 에 하나도 없다.
+            # The # in the name is replaced with the instance number. A real node gets as many of them
+            # as there are instances, so if the block is empty, parms() has none.
             record["multiparm"] = True
         records.append(record)
     return records
 
 
 def dump_type(node_type: Any, category: str, hfs: str, parent: Any | None) -> dict[str, Any]:
-    """노드 타입 하나의 스키마. parent 가 있으면 노드를 만들어 실측한다."""
+    """Schema of one node type. If parent is given, a node is created and measured."""
     entry: dict[str, Any] = {
         "schema": SCHEMA,
         "node_type": f"{category}/{node_type.name()}",
@@ -219,14 +219,14 @@ def dump_type(node_type: Any, category: str, hfs: str, parent: Any | None) -> di
         walk_templates(node_type.parmTemplateGroup().entries())
     ):
         if type(template).__name__.replace("ParmTemplate", "") in UI_ONLY:
-            continue  # 구분선/라벨은 값이 없어 실제 파라미터가 아니다
+            continue  # separators/labels have no value so they are not real parameters
         templates.extend(describe_template(template, folder, order, multiparm))
     entry["parms"] = templates
 
     if parent is None:
         return entry
 
-    # 실제로 만들어 성분 이름을 확인한다. 유도가 휴리스틱이기 때문이다.
+    # Actually create it and check component names. Because the derivation is a heuristic.
     node = None
     try:
         node = parent.createNode(node_type.name())
@@ -236,12 +236,12 @@ def dump_type(node_type: Any, category: str, hfs: str, parent: Any | None) -> di
 
     try:
         actual = {p.name() for p in node.parms()}
-        # 멀티파라미터는 인스턴스가 0개면 실제에 없는 게 정상이라 비교에서 뺀다.
+        # For a multiparm with 0 instances it is normal to be absent in reality, so it is left out of the comparison.
         derived = {p["name"] for p in templates if not p.get("multiparm")}
         missing = sorted(derived - actual)
-        # 실제에만 있는 것 중 폴더/스위처는 UI 구조물이라 잡음이다.
-        # 멀티파라미터 인스턴스는 `closed#` -> `closed0` 식으로 파생된 것이라
-        # 템플릿에 없는 게 정상이다. 접두사가 겹치면 잡음으로 보지 않는다.
+        # Among those only in reality, folders/switchers are UI structures and so noise.
+        # Multiparm instances are derived like `closed#` -> `closed0`,
+        # so it is normal for them to be absent from the template. If the prefix overlaps, it is not treated as noise.
         multi_stems = tuple(
             p["name"].split("#", 1)[0] for p in templates if p.get("multiparm") and "#" in p["name"]
         )
@@ -270,7 +270,7 @@ def dump_type(node_type: Any, category: str, hfs: str, parent: Any | None) -> di
 
 
 def make_parent(category: str) -> Any | None:
-    """카테고리에 맞는 부모 네트워크를 만든다. 모르면 None(= 노드 생성 생략)."""
+    """Create a parent network that fits the category. None if unknown (= skip node creation)."""
     spec = CONTAINERS.get(category)
     if spec is None:
         return None
@@ -295,7 +295,7 @@ def dump_category(category: str, out_dir: Path, limit: int | None, create: bool)
 
     parent = make_parent(category) if create else None
     if create and parent is None:
-        print(f"  [{category}] 부모 네트워크를 만들지 못해 노드 생성을 건너뜁니다")
+        print(f"  [{category}] Could not create a parent network, skipping node creation")
 
     path = out_dir / f"{category.lower()}.jsonl.gz"
     started = time.time()
@@ -345,11 +345,11 @@ def main() -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"Houdini {hou.applicationVersionString()} / 카테고리 {', '.join(categories)}")
+    print(f"Houdini {hou.applicationVersionString()} / categories {', '.join(categories)}")
     results = []
     for category in categories:
         if category not in hou.nodeTypeCategories():
-            print(f"  알 수 없는 카테고리: {category}")
+            print(f"  Unknown category: {category}")
             continue
         results.append(dump_category(category, out_dir, args.limit, not args.no_create))
 
@@ -365,9 +365,9 @@ def main() -> int:
 
     print()
     for r in results:
-        print(f"  {r['name']:10s} 타입 {r['node_types']:5d}  파라미터 {r['parms']:7d}  "
+        print(f"  {r['name']:10s} types {r['node_types']:5d}  parms {r['parms']:7d}  "
               f"{r['bytes']/1024:7.0f}KB  {r['seconds']:6.1f}s  "
-              f"실패 {len(r['failed']):3d}  불일치 {len(r['name_mismatches']):3d}")
+              f"failed {len(r['failed']):3d}  mismatched {len(r['name_mismatches']):3d}")
     print(f"\n  -> {out_dir / 'manifest.json'}")
     return 0
 

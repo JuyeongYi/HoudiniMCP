@@ -1,7 +1,7 @@
-"""분포 통계 헬퍼(툴 없음) - geostats(attrib_stats)와 measure(measure_geometry)가 함께 쓴다.
+"""Distribution statistics helper (no tools) - shared by geostats (attrib_stats) and measure (measure_geometry).
 
-값 배열을 받아 min/max/mean/std, 분위수, NaN/Inf 개수, 히스토그램으로 줄인다. 값 자체를 모델에게
-보내지 않기 위해서다.
+Takes an array of values and reduces it to min/max/mean/std, quantiles, NaN/Inf counts and a histogram, so that
+the values themselves are never sent to the model.
 """
 
 from __future__ import annotations

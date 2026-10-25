@@ -1,14 +1,14 @@
 """Tools that query geometry: nearest, ray, volume.
 
-프림 인트린식 조회(`prim_intrinsics`)는 base 의 geometry 모듈로 옮겼다 —
-컨텍스트를 가리지 않는 조회이기 때문이다.
+Prim intrinsics lookup (`prim_intrinsics`) moved to base's geometry module -
+it is a context-independent query.
 
-근접 질의를 파이썬 전탐색으로 하지 않는다. `scipy` 는 번들에 없지만
-`hou.Geometry` 가 `nearestPoint` / `nearestPoints` / `nearestPrim` / `intersect`
-를 이미 갖고 있다(실측 확인). 전부 C++ 쪽 가속 구조를 쓴다.
+Proximity queries are not done by full Python traversal. `scipy` is not in the bundle, but
+`hou.Geometry` already has `nearestPoint` / `nearestPoints` / `nearestPrim` / `intersect`
+(confirmed by measurement). All of them use the accelerated structures on the C++ side.
 
-볼륨도 복셀 값을 통째로 넘기지 않는다. 해상도·복셀 크기·값 범위만 돌려준다.
-복셀 10만 개를 JSON 으로 실어 보내면 모델 컨텍스트만 태운다.
+Volumes also do not hand over voxel values wholesale. Only the resolution, voxel size and value range are returned.
+Shipping 100k voxels as JSON would only burn the model's context.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from houdini_mcp import tool
 from ._common import bbox_dict, geometry_at, vec3
 
 MAX_NEAREST = 100
-"""한 번에 돌려줄 근접 포인트 수 상한."""
+"""Upper limit on the number of nearby points returned at once."""
 
 
 def _point_entry(point: hou.Point, origin: Sequence[float]) -> dict[str, Any]:

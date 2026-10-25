@@ -1,14 +1,14 @@
 """Apply filters after a CHOP, with before/after channel statistics.
 
-CHOP 네트워크(chopnet)나 CHOP 노드를 만드는 것은 `houdini_mcp_base` 의
-`create_node` 몫이다(`create_node(node_type="chopnet")`, CHOP 노드는
-`report=True` 로 채널 요약까지 받는다) — 이 팩은 그 위에 필터만 얹는다.
+Creating CHOP networks (chopnet) and CHOP nodes is the job of `create_node` in
+`houdini_mcp_base` (`create_node(node_type="chopnet")`; for CHOP nodes `report=True` also
+returns a channel summary) - this pack only layers filters on top of that.
 
-필터를 걸고 끝내지 않는다. 반드시 쿡해서 채널 요약을 돌려주고, **전후
-표준편차를 나란히** 준다. 모델이 "lag 가 실제로 먹었나"를 다시 묻지 않아도
-되게 하기 위해서다.
+It does not stop after applying a filter. It always cooks and returns a channel summary, and
+gives the **standard deviation before and after side by side**, so the model does not need to
+ask again whether the lag actually took effect.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from houdini_mcp import tool, undoable
 
 from . import _common as c
 
-# 필터 이름 -> (노드 타입, 강도 파라미터 이름들). 강도 하나로 조절할 수 있게
-# 묶어 두고, 세부는 parms 로 덮어쓴다. Houdini 22.0 에서 실측한 파라미터 이름이다.
+# Filter name -> (node type, intensity parameter names). Grouped so that one intensity value
+# controls it, with details overridden through parms. These are parameter names measured in Houdini 22.0.
 FILTERS: dict[str, dict[str, Any]] = {
     "lag": {
         "type": "lag",

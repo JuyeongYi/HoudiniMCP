@@ -1,11 +1,11 @@
 """Inspect and validate materials (list_materials, material_info, validate_material).
 
-`validate_material` 이 이 팩의 핵심이다. 기존 구현은 셰이더를 만들고 잇기만
-하고 그것이 유효한지 모른다. 여기서는 Houdini 에 번들된 MaterialX 1.39.5 로
-**실제로 문서를 만들어 라이브러리에게 검증시킨다.** 타입이 안 맞는 연결,
-빠진 정의, 잘못된 값은 MaterialX 가 잡아 준다.
+`validate_material` is the core of this pack. Existing implementations only create and wire shaders
+and do not know whether they are valid. Here, with the MaterialX 1.39.5 bundled with Houdini,
+**a document is actually built and the library validates it.** Type-mismatched connections,
+missing definitions and wrong values are caught by MaterialX.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -34,14 +34,14 @@ from .common import (
 )
 
 MAX_MATERIALS = 200
-"""한 번에 돌려줄 머티리얼 수 상한. 넘으면 잘라내고 몇 개인지 알려 준다."""
+"""Upper limit on the number of materials returned at once. If exceeded, cut off and tell how many there are."""
 
 
-# ---- 목록 ------------------------------------------------------------
+# ---- listing ------------------------------------------------------------
 
 
 def _vop_materials(root: hou.Node, limit: int) -> tuple[list[hou.VopNode], int]:
-    """root 아래의 머티리얼 노드를 모은다. 머티리얼 플래그로 판별한다."""
+    """Collect the material nodes under root. Identified by the material flag."""
     found: list[hou.VopNode] = []
     total = 0
     for node in root.allSubChildren(top_down=True, recurse_in_locked_nodes=False):
@@ -53,10 +53,10 @@ def _vop_materials(root: hou.Node, limit: int) -> tuple[list[hou.VopNode], int]:
 
 
 def _usd_materials(lop_path: str, limit: int) -> list[dict[str, Any]]:
-    """LOP 스테이지에서 UsdShade.Material 프림을 읽는다.
+    """Read UsdShade.Material prims from a LOP stage.
 
-    노드 파라미터가 아니라 컴포지션이 끝난 스테이지에서 읽으므로, 레퍼런스나
-    서브레이어로 들어온 머티리얼도 보인다.
+    Reads from the fully composed stage, not node parameters, so materials that came in by reference or
+    sublayer are visible too.
     """
     from pxr import UsdShade
 
@@ -134,11 +134,11 @@ def list_materials(
     return result
 
 
-# ---- 상세 ------------------------------------------------------------
+# ---- details ------------------------------------------------------------
 
 
 def _texture_parms(material: hou.VopNode) -> list[dict[str, Any]]:
-    """머티리얼 안의 이미지 파일 파라미터와 그 값. 존재 여부까지."""
+    """Image file parameters inside a material and their values. Including whether they exist."""
     entries: list[dict[str, Any]] = []
     nodes = [material, *material.allSubChildren(recurse_in_locked_nodes=False)]
     for node in nodes:
@@ -165,7 +165,7 @@ def _texture_parms(material: hou.VopNode) -> list[dict[str, Any]]:
 
 
 def _assignment_users(material_path: str) -> list[dict[str, Any]]:
-    """이 머티리얼을 거는 노드들. 파라미터 값으로 실제 참조를 찾는다."""
+    """Nodes that assign this material. Finds the actual references by parameter values."""
     users: list[dict[str, Any]] = []
     candidates = (
         (hou.sopNodeTypeCategory(), "material"),
@@ -241,11 +241,11 @@ def material_info(path: str) -> dict[str, Any]:
     }
 
 
-# ---- 검증 ------------------------------------------------------------
+# ---- validation ------------------------------------------------------------
 
 
 def _non_materialx_nodes(material: hou.VopNode) -> list[dict[str, str]]:
-    """MaterialX 로 내보낼 수 없게 만드는 노드들."""
+    """Nodes that make it impossible to export to MaterialX."""
     offenders = []
     for child in material.children():
         if child.type().name() in SUBNET_PLUMBING:
@@ -265,10 +265,10 @@ def _non_materialx_nodes(material: hou.VopNode) -> list[dict[str, str]]:
 
 
 def _materialx_check(material: hou.VopNode) -> dict[str, Any]:
-    """MaterialX 라이브러리에게 그래프를 검증시킨다.
+    """Have the MaterialX library validate the graph.
 
-    VOP 그래프를 MaterialX 문서로 내보낸 뒤 doc.validate() 를 부른다. 타입
-    불일치나 깨진 정의는 우리가 아니라 라이브러리가 잡는다.
+    Exports the VOP graph as a MaterialX document and calls doc.validate(). Type
+    mismatches and broken definitions are caught by the library, not by us.
     """
     import MaterialX as mx
     import vop2mtlx
@@ -286,7 +286,7 @@ def _materialx_check(material: hou.VopNode) -> dict[str, Any]:
             ),
         }
 
-    # 임시 파일에 내보내고 다시 읽어 검증한다. 스크래치에만 쓰고 지운다.
+    # Export to a temporary file and read it back to validate. Written only to scratch and deleted.
     with tempfile.TemporaryDirectory(prefix="houdini_mcp_mat_") as tmp:
         target = Path(tmp) / f"{material.name()}.mtlx"
         vop2mtlx.saveShaderNetwork(str(target), material)
@@ -335,8 +335,8 @@ def validate_material(path: str) -> dict[str, Any]:
     missing_textures = []
     for entry in _texture_parms(material):
         resolved = Path(entry["resolved"])
-        # 시퀀스·UDIM 토큰이 든 경로는 그 자체로는 존재하지 않는다. 글롭으로
-        # 타일이 한 장이라도 있는지만 본다(타일별 정보는 render 팩의 image_info).
+        # A path containing a sequence / UDIM token does not exist as such. Only check with a glob
+        # that at least one tile exists (per-tile info is image_info of the render pack).
         if paths.has_sequence_token(entry["raw"]):
             tiles, _ = paths.resolve_files(entry["raw"], limit=1)
             if not tiles:

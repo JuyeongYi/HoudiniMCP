@@ -1,9 +1,9 @@
 """Set the type info (meaning) of attributes that already exist, with one detail wrangle.
 
-원칙은 어트리뷰트를 만드는 쪽이 type info 도 정한다는 것이다 - create_attributes 는 데이터로, vex 팩의
-create_wrangle 은 자기 코드의 setattribtypeinfo 로(위치·방향류 새 어트리뷰트에 그것이 빠지면 거절한다).
-여기는 그 밖의 노드가 이미 만든 어트리뷰트의 뜻을 고친다 - VEX 로 만든 `rest` 는 type info 가 없어
-Transform 이 위치처럼 옮기지 않는다(실측). 공용 어휘와 판독은 _attribtypes 에 있다.
+The principle is that whoever creates an attribute also decides its type info - create_attributes does it by data, create_wrangle
+of the vex pack by the setattribtypeinfo in its own code (it refuses when that is missing on new position/direction-like attributes).
+This module fixes the meaning of attributes that other nodes already created - a `rest` made in VEX has no type info, so
+Transform does not move it like a position (measured). The shared vocabulary and readout are in _attribtypes.
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def set_attrib_typeinfo(
     source, geo = geometry_at(path)
     targets = _typeinfo_targets(path, geo, typeinfo)
     before = snapshot(geo)
-    # 새 노드를 만들기 전에 읽는다. 만든 뒤에는 새 노드도 path 의 출력을 받는다.
+    # Read before creating the new node. After it is created the new node also receives the output of path.
     downstream = _consumers(source)
     moved = downstream if insert else []
 
@@ -115,8 +115,8 @@ def set_attrib_typeinfo(
         result = report(node, before)
         entries = _read_back(node, targets)
     except Exception:
-        # 노드 삭제와 플래그 복구는 rollback_on_error 가 한다. 연결은 여기서 되돌린다 -
-        # 새 노드를 지우면 아래 노드들의 입력이 끊긴 채로 남는다.
+        # Node deletion and flag restoration are done by rollback_on_error. Connections are restored here -
+        # deleting the new node would leave the inputs of the nodes below disconnected.
         _connect(moved, source, quiet=True)
         raise
 
@@ -134,7 +134,7 @@ def set_attrib_typeinfo(
 def _typeinfo_targets(
     path: str, geo: hou.Geometry, typeinfo: dict[str, str]
 ) -> list[dict[str, str]]:
-    """키를 (class, name) 으로 풀고 값이 어트리뷰트에 맞는지 본다. 문제는 한꺼번에 알린다."""
+    """Resolve keys to (class, name) and check that the values fit the attributes. Problems are reported all at once."""
     problems: list[str] = []
     targets: list[dict[str, str]] = []
     seen: dict[tuple[str, str], str] = {}
@@ -173,7 +173,7 @@ def _typeinfo_targets(
 
 
 def _resolve_key(path: str, geo: hou.Geometry, key: str) -> tuple[str, hou.Attrib]:
-    """typeinfo 키 하나를 (class, 어트리뷰트) 로. "class:name" 이 아니면 클래스를 찾아본다."""
+    """One typeinfo key to (class, attribute). If it is not "class:name", look up the class."""
     if ":" in key:
         raw_class, attrib_name = (part.strip() for part in key.split(":", 1))
         klass = _CLASS_ALIASES.get(raw_class.lower())
@@ -207,7 +207,7 @@ def _resolve_key(path: str, geo: hou.Geometry, key: str) -> tuple[str, hou.Attri
 
 
 def _typeinfo_snippet(targets: list[dict[str, str]]) -> str:
-    """detail 로 한 번 도는 VEX. 이름은 지오메트리에서 읽은 것이라 따옴표가 섞이지 않는다."""
+    """VEX that runs once over the detail. The names were read from the geometry, so no quotes get mixed in."""
     lines = ["// Set attribute type info (how Transform and other nodes treat these values)."]
     lines += [
         f'setattribtypeinfo(0, "{t["class"]}", "{t["name"]}", "{t["value"]}");'
@@ -217,7 +217,7 @@ def _typeinfo_snippet(targets: list[dict[str, str]]) -> str:
 
 
 def _read_back(node: hou.SopNode, targets: list[dict[str, str]]) -> list[dict[str, str]]:
-    """쿡한 결과에서 타입 정보를 다시 읽는다. 요청과 다르면 실패시킨다(되돌리기는 호출자)."""
+    """Re-read the type info from the cooked result. Fail if it differs from the request (the caller rolls back)."""
     geo = node.geometry()
     entries: list[dict[str, str]] = []
     wrong: list[str] = []
@@ -244,11 +244,11 @@ def _read_back(node: hou.SopNode, targets: list[dict[str, str]]) -> list[dict[st
 
 
 def _consumers(source: hou.SopNode) -> list[tuple[Any, int]]:
-    """source 의 출력 0 을 받는 것들: (노드, 입력 번호) 또는 (네트워크 닷, 0).
+    """Whatever receives output 0 of source: (node, input number) or (network dot, 0).
 
-    새 노드를 만들기 **전에** 읽는다 - 만든 뒤에는 새 노드도 source 를 받는다.
-    `outputs()` 는 닷을 건너뛰어 그 뒤 노드를 준다(22.0 실측). 연결을 옮기려면 닷
-    자체를 다시 이어야 하므로 outputConnections 로 읽는다.
+    Read **before** creating the new node - after it is created the new node also receives source.
+    `outputs()` skips dots and gives the node behind them (measured in 22.0). To move connections the dot
+    itself must be reconnected, so read with outputConnections.
     """
     return [
         (connection.outputItem(), connection.inputIndex())
@@ -260,9 +260,9 @@ def _consumers(source: hou.SopNode) -> list[tuple[Any, int]]:
 def _connect(
     targets: list[tuple[Any, int]], upstream: hou.SopNode, quiet: bool = False
 ) -> None:
-    """targets 의 입력을 upstream 의 출력 0 으로 잇는다.
+    """Connect the inputs of targets to output 0 of upstream.
 
-    quiet=True 는 되돌릴 때 쓴다. 하나가 실패해도 나머지를 잇고, 원래 예외를 가리지 않는다.
+    quiet=True is for rollback. Even if one fails, connect the rest, and do not mask the original exception.
     """
     for item, index in targets:
         try:

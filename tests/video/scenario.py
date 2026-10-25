@@ -1,9 +1,9 @@
-"""houdini_mcp_base.video 시나리오. hython 안에서 돈다.
+"""houdini_mcp_base.video scenario. Runs inside hython.
 
-테스트가 이 파일을 hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어
-검사한다(tests/paths 와 같은 방식). 뷰포트 캡처는 GUI 가 필요해 여기서 다루지 않는다.
+The test launches this file as a hython subprocess and reads the single JSON line printed at the end
+to check it (same way as tests/paths). Viewport capture needs a GUI and is not covered here.
 
-외부 ffmpeg 이 필요하다. FFMPEG_BIN_PATH 가 없으면 테스트 쪽에서 건너뛴다.
+An external ffmpeg is required. If FFMPEG_BIN_PATH is missing, the test side skips.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 MARKER = "VIDEOTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it mixes with Houdini's own output."""
 
 
 def _write_sequence(directory: Path, name: str, frames: range, size: tuple[int, int], fmt: str, skip: set[int]) -> None:
@@ -41,7 +41,7 @@ def main() -> int:
     def check(name: str, fn) -> None:
         try:
             out[name] = fn()
-        except Exception as exc:  # 어느 검사가 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which check broke and why.
             errors[name] = f"{type(exc).__name__}: {exc}"
 
     root = Path(tempfile.mkdtemp(prefix="hmcp_video_"))

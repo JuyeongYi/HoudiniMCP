@@ -1,15 +1,15 @@
 """Verification light rig: 3-point lighting plus environment dome, placed relative to a target and camera.
 
-룩뎁·턴테이블·"일단 보이게" 확인용이다. 최종 조명 설계가 아니다. 방향은 고정
-각도가 아니라 **카메라가 대상을 보는 방위 기준**으로 정하고, 거리는 대상의 바운드
-크기에서 정한다. 그래서 씬 크기·카메라 위치가 달라도 같은 모양으로 비춘다.
+For look-dev, turntables and "just make it visible" checks. It is not a final lighting design. The directions are set not by fixed
+angles but **relative to the azimuth from which the camera looks at the target**, and the distance is set from the size of the target's
+bound. So it lights the same way regardless of scene size or camera position.
 
-    key   카메라 오른쪽 45도, 위 40도
-    fill  카메라 왼쪽 50도, 위 15도 (약하게)
-    rim   대상 뒤(카메라 반대편) 약간 오른쪽, 위 30도
+    key   45 degrees right of the camera, 40 degrees up
+    fill  50 degrees left of the camera, 15 degrees up (weak)
+    rim   behind the target (opposite the camera), slightly right, 30 degrees up
 
-키·필·림은 디스턴트 라이트라 비추는 방향만 의미가 있다. 그래도 위치를 대상 둘레에
-두어 뷰포트에서 어디서 오는 빛인지 보이게 한다.
+Key, fill and rim are distant lights, so only the direction they shine in matters. Still, the positions are
+placed around the target so that it is visible in the viewport where the light comes from.
 """
 
 from __future__ import annotations
@@ -38,14 +38,14 @@ from .usdcommon import (
 )
 
 RIG_PLAN = (
-    # 이름, 카메라 기준 방위(도, +는 카메라 오른쪽), 고도(도), 라벨
+    # Name, azimuth relative to the camera (degrees, + is to the camera's right), elevation (degrees), label
     ("key_light", 45.0, 40.0, "Key light"),
     ("fill_light", -50.0, 15.0, "Fill light"),
     ("rim_light", 160.0, 30.0, "Rim light"),
 )
 
 DISTANCE_SCALE = 3.0
-"""대상 반지름의 몇 배 거리에 라이트를 놓을지. 방향만 쓰는 디스턴트라 표시용이다."""
+"""How many times the target radius away to place the light. Distant lights use only direction, so this is for display."""
 
 
 def _normalize(v):
@@ -62,7 +62,7 @@ def _cross(a, b):
 
 
 def _view_frame(stage, camera: str | None, center, up):
-    """(카메라 쪽을 향하는 수평 벡터 back, 오른쪽 벡터 right, 쓴 카메라 위치)."""
+    """(horizontal vector back pointing toward the camera, right vector right, camera position used)."""
     from pxr import UsdGeom
 
     if camera:
@@ -77,12 +77,12 @@ def _view_frame(stage, camera: str | None, center, up):
             UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(0).ExtractTranslation()
         )
     else:
-        # 카메라가 없으면 정면(Y-up 이면 +Z, Z-up 이면 -Y)에서 본다고 둔다.
+        # With no camera, assume it is viewed from the front (+Z if Y-up, -Y if Z-up).
         front = [0.0, 0.0, 1.0] if up[1] == 1.0 else [0.0, -1.0, 0.0]
         eye = [c + f for c, f in zip(center, front)]
 
     to_eye = [e - c for e, c in zip(eye, center)]
-    # up 성분을 빼서 수평으로 만든다. 카메라가 바로 위에 있으면 정면으로 둔다.
+    # Remove the up component to make it horizontal. If the camera is directly above, use the front.
     dot = sum(a * b for a, b in zip(to_eye, up))
     back = [a - dot * b for a, b in zip(to_eye, up)]
     if math.sqrt(sum(c * c for c in back)) < 1e-6:
@@ -198,7 +198,7 @@ def create_light_rig(
         set_usd_parm(dome, "inputs:texture:file", dome_texture)
     created.append(dome.path())
 
-    # 리그 전체를 설명하는 코멘트는 마지막 노드에 단다. 여기가 리그의 출력이다.
+    # The comment describing the whole rig goes on the last node. This is the rig's output.
     dome.setComment(comment)
     dome.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 

@@ -1,27 +1,30 @@
 """Cook TOP networks (cook_top) and count work items by state (top_status).
 
-    cook_top    generate / cook / dirty / cancel. 앞창(블로킹), 세션 비동기, 백그라운드 hython
-    top_status  이 세션 그래프의 상태별 워크아이템 수, 진행률, 스케줄러, 노드 에러
+    cook_top    generate / cook / dirty / cancel. Foreground (blocking), session async, background hython
+    top_status  Work item counts per state in this session's graph, progress, scheduler, node errors
 
-쿡을 거는 방법이 셋인 이유:
+Why there are three ways to start a cook:
 
-- 앞창 블로킹(기본) - 끝나면 결과를 바로 돌려준다. 툴은 메인 스레드에서 돌고 120초를
-  넘기면 `MainThreadTimeout` 이 나므로 작은 네트워크·시험 쿡에만 쓴다.
-- `wait=False` - 이 세션에서 비동기로 걸고 바로 돌아온다. 사용자는 TOP 네트워크 뷰에서
-  진행을 보고, 모델은 top_status 로 폴링한다. 결과가 이 세션의 그래프에 남으므로
-  failed_work_items / work_item_info 로 바로 파고들 수 있다.
-- `background=True` - 지금 세션의 사본(saveAsBackup)을 잡 디렉토리에 떠 별도 hython 이
-  쿡한다. 사용자 .hip 은 저장하지도 덮어쓰지도 않는다. Houdini 를 닫아도 계속된다.
-  결과는 잡 요약 파일로만 돌아온다. 진행·요약은 base 의 job_status(job=...), 실패
-  원인은 failed_work_items(job=...), 취소는 base 의 cancel_job(job=...) 로 한다.
-  잡 파일 규약을 따르므로 상태·취소 진입점은 base 하나뿐이다(팩마다 따로 두지 않는다).
+- Foreground blocking (default) - returns the result right away when finished. Tools run on
+  the main thread and `MainThreadTimeout` is raised past 120 seconds, so use it only for small
+  networks and test cooks.
+- `wait=False` - starts asynchronously in this session and returns immediately. The user
+  watches progress in the TOP network view and the model polls with top_status. The results
+  remain in this session's graph, so failed_work_items / work_item_info can dig in right away.
+- `background=True` - take a copy of the current session (saveAsBackup) into the job
+  directory and a separate hython cooks it. The user's .hip is neither saved nor overwritten.
+  It continues even if Houdini is closed. Results come back only as a job summary file.
+  Progress and summary go through base's job_status(job=...), failure causes through
+  failed_work_items(job=...), and cancel through base's cancel_job(job=...).
+  Since it follows the job file convention, there is only one entry point for status and
+  cancel, in base (not duplicated per pack).
 
-실측 (Houdini 22.0.368, hython): `cookWorkItems(block=False)` 뒤 메인 스레드가 쉬는
-동안에도 in-process pythonscript 와 out-of-process genericgenerator 항목이 끝까지
-쿡됐다. GUI 세션의 비동기 쿡은 hython 으로 확인할 수 없어 GUI 확인이 남아 있다.
+Measured (Houdini 22.0.368, hython): after `cookWorkItems(block=False)`, even while the main
+thread was idle, in-process pythonscript and out-of-process genericgenerator items cooked to
+the end. An async cook in a GUI session cannot be checked with hython, so GUI verification remains.
 
-씬 파라미터를 바꾸지 않으므로 `@undoable` 로 감싸지 않는다. 워크아이템 생성·dirty 는
-Houdini Undo 에 들어가지 않는 PDG 그래프 상태다.
+Scene parameters are not changed, so it is not wrapped in `@undoable`. Work item generation
+and dirty are PDG graph state that does not go into Houdini Undo.
 """
 
 from __future__ import annotations

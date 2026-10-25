@@ -1,33 +1,33 @@
-"""레시피 표 — DOP 오브젝트 타입마다 어떤 솔버가 붙고, 소스를 어떻게 받고, 결과를
-어떻게 되읽는지. 툴은 없다(조회 툴은 setup 의 `dop_recipes`).
+"""Recipe tables - for each DOP object type, which solver attaches, how it takes sources, and how the
+result is read back. There are no tools (the lookup tool is `dop_recipes` in setup).
 
-두 층이다.
+There are two layers.
 
-1. **솔버 짝짓기** — SideFX 의 `doptoolutils.theDopObjectTypeDict` 에서 가져오고,
-   거기에 없거나 틀린 타입만 우리 표로 덮는다. doptoolutils 가 깨져도 우리 표만으로
-   동작한다.
-2. **소스·되읽기** — doptoolutils 에는 없는 정보다. 우리가 실측으로 채운다.
+1. **Solver pairing** - taken from SideFX's `doptoolutils.theDopObjectTypeDict`,
+   overriding with our table only the types that are missing there or wrong. It works
+   from our table alone even if doptoolutils breaks.
+2. **Sources and readback** - information doptoolutils does not have. We fill it in by measurement.
 
-실측(Houdini 22.0.368):
+Measured (Houdini 22.0.368):
 
-- doptoolutils 의 `flipfluidobject` 는 **이 설치본에 없는 DOP 타입**이다. FLIP 은
-  `flipobject` + `flipsolver::2.0` 이다. `clothsolver` 도 이름 그대로는 없고
-  `clothsolver::2.0` 으로 풀린다. 그래서 표에 `exists` 열을 두고 설치본에서 확인한다.
-- 스모크 컨테이너(`smokeobject`)는 `geometry()` 가 None 이다. DOP Import 의 fetch
-  로는 아무것도 못 읽는다. 필드는 `dopimportfield` 로 읽는다(defobj=오브젝트 이름).
-- FLIP 오브젝트는 파티클 지오메트리를 가진다 - fetch 로 읽힌다.
-- Vellum Object 는 `soppath` 가 없다. `displaysoppath`(Initial Geometry)와
-  `constraintsoppath`(Initial Constraints) 두 경로를 받는다. 이것만으로 천이 돈다.
-- 소스 노드와 솔버 입력:
-    Volume Source(`volumesource`) → pyrosolver::2.0 / smokesolver::2.0 의
-    "Sourcing (post-solve)"(4), pyrosolver_sparse 의 "Sourcing"(2),
-    flipsolver::2.0 의 "Sourcing (post-solve)"(3).
-    POP Source(`popsource::2.0`, 입력 없음) → popsolver::2.0 의 "Sources (post-solve)"(2).
-    Vellum Source(`vellumsource`, 입력 없음) → vellumsolver 의 "Post-Solve"(2).
-  입력 번호는 버전마다 바뀔 수 있어 **라벨로 찾는다**.
-- POP 힘은 솔버 입력에 문다: popsolver 는 소스 뒤에 체인으로, vellumsolver 는
-  "Particle Forces"(1), flipsolver 는 "Particle Velocity"(1). DOP 힘(gravity 등)은
-  솔버 뒤 출력 체인에 둔다.
+- doptoolutils' `flipfluidobject` is a **DOP type that does not exist in this install**. FLIP is
+  `flipobject` + `flipsolver::2.0`. `clothsolver` also does not exist under that exact name and
+  resolves to `clothsolver::2.0`. So the table has an `exists` column, checked against the install.
+- A smoke container (`smokeobject`) has `geometry()` None. DOP Import's fetch cannot read
+  anything from it. Fields are read with `dopimportfield` (defobj=object name).
+- A FLIP object has particle geometry - it is read by fetch.
+- A Vellum Object has no `soppath`. It takes two paths, `displaysoppath` (Initial Geometry) and
+  `constraintsoppath` (Initial Constraints). That alone is enough for cloth to run.
+- Source nodes and solver inputs:
+    Volume Source (`volumesource`) -> "Sourcing (post-solve)" (4) of pyrosolver::2.0 / smokesolver::2.0,
+    "Sourcing" (2) of pyrosolver_sparse,
+    "Sourcing (post-solve)" (3) of flipsolver::2.0.
+    POP Source (`popsource::2.0`, no inputs) -> "Sources (post-solve)" (2) of popsolver::2.0.
+    Vellum Source (`vellumsource`, no inputs) -> "Post-Solve" (2) of vellumsolver.
+  Input numbers can change between versions, so **find them by label**.
+- POP forces plug into a solver input: for popsolver, chained after the source; for vellumsolver,
+  "Particle Forces" (1); for flipsolver, "Particle Velocity" (1). DOP forces (gravity etc.) go
+  in the output chain after the solver.
 """
 
 from __future__ import annotations
@@ -36,12 +36,12 @@ from typing import Any
 
 import hou
 
-# 솔버·합침·역할만 덮는 표. (솔버 타입, 여러 오브젝트를 한 솔버로 합치는가, 역할).
+# Table that overrides only solver, merging and role. (solver type, whether several objects merge into one solver, role).
 _EXTRA_RECIPES: dict[str, tuple[str, bool, str]] = {
     "popobject": ("popsolver::2.0", True, "Particle system"),
     "vellumobject": ("vellumsolver", True, "Vellum cloth / hair / softbody"),
     "mpmobject": ("mpmsolver", True, "MPM continuum material"),
-    # 파이로는 스모크의 상위 집합이다. 스모크만 원하면 solver_type 으로 smokesolver 를 준다.
+    # Pyro is a superset of smoke. If only smoke is wanted, give smokesolver as solver_type.
     "smokeobject": ("pyrosolver::2.0", False, "Dense smoke / pyro container"),
     "smokeobject_sparse": ("pyrosolver_sparse", False, "Sparse pyro container (auto-resizes)"),
     "flipobject": ("flipsolver::2.0", False, "FLIP liquid"),
@@ -70,7 +70,7 @@ _ROLES: dict[str, str] = {
     "particlefluidobject": "SPH particle fluid",
 }
 
-# 같은 오브젝트에 붙어도 되는 다른 솔버. 솔버 짝 진단이 이것까지 허용한다.
+# Other solvers that may attach to the same object. The solver-pairing diagnosis allows these too.
 _ALT_SOLVERS: dict[str, tuple[str, ...]] = {
     "smokeobject": ("smokesolver", "pyrosolver"),
     "smokeobject_sparse": ("smokesolver_sparse", "pyrosolver_sparse"),
@@ -81,10 +81,10 @@ _ALT_SOLVERS: dict[str, tuple[str, ...]] = {
     "rbdpointobject": ("bulletrbdsolver", "rbdsolver"),
 }
 
-# 솔버 짝을 반드시 지켜야 하는 오브젝트 타입. 다른 솔버에 물리면 아무것도 안 풀린다.
+# Object types whose solver pairing must be respected. Attached to another solver, nothing solves.
 PAIR_CHECKED = ("smokeobject", "smokeobject_sparse", "flipobject", "vellumobject", "popobject")
 
-# 소스 SOP 경로를 받는 오브젝트 파라미터. 없으면 soppath 가 있을 때 soppath.
+# The object parameter that takes the source SOP path. If absent, soppath when there is one.
 _SOURCE_PARMS: dict[str, tuple[str, ...]] = {
     "vellumobject": ("displaysoppath",),
     "popobject": (),
@@ -93,7 +93,7 @@ _SOURCE_PARMS: dict[str, tuple[str, ...]] = {
     "fluidobject": (),
 }
 
-# 결과를 SOP 으로 되읽는 방식. fetch = DOP Import(fetch), fields = DOP Import Fields.
+# How the result is read back into a SOP. fetch = DOP Import (fetch), fields = DOP Import Fields.
 _READBACK: dict[str, str] = {
     "smokeobject": "fields",
     "smokeobject_sparse": "fields",
@@ -102,7 +102,7 @@ _READBACK: dict[str, str] = {
     "terrainobject": "none",
 }
 
-# 오브젝트 타입 -> add_sim_source 가 만드는 소스 종류.
+# Object type -> the kind of source add_sim_source makes.
 SOURCE_KINDS: dict[str, str] = {
     "smokeobject": "volume",
     "smokeobject_sparse": "volume",
@@ -111,7 +111,7 @@ SOURCE_KINDS: dict[str, str] = {
     "vellumobject": "vellum",
 }
 
-# 소스 종류 -> (DOP 노드 타입, 솔버 입력 라벨에 들어 있는 말).
+# Source kind -> (DOP node type, text found in the solver input label).
 SOURCE_NODES: dict[str, tuple[str, str]] = {
     "volume": ("volumesource", "Sourc"),
     "flip": ("volumesource", "Sourc"),
@@ -119,7 +119,7 @@ SOURCE_NODES: dict[str, tuple[str, str]] = {
     "vellum": ("vellumsource", "Post-Solve"),
 }
 
-# 솔버(버전 접미사 뺀 이름) -> POP/가스 힘을 무는 입력 라벨. 없는 솔버는 출력 체인만.
+# Solver (name without version suffix) -> input label that takes POP/gas forces. Solvers not listed use only the output chain.
 FORCE_INPUTS: dict[str, str] = {
     "popsolver": "Sources",
     "vellumsolver": "Particle Forces",
@@ -130,7 +130,7 @@ FORCE_INPUTS: dict[str, str] = {
     "smokesolver_sparse": "Forces",
 }
 
-# 볼륨 소스의 기본 매핑(SOP 볼륨 이름 -> DOP 필드)과 필드별 기본 연산.
+# Default mapping for a volume source (SOP volume name -> DOP field) and the default operation per field.
 VOLUME_FIELD_DEFAULTS: dict[str, str] = {
     "density": "density",
     "temperature": "temperature",
@@ -146,21 +146,21 @@ VOLUME_FIELD_DEFAULTS: dict[str, str] = {
 FLIP_FIELD_DEFAULTS: dict[str, str] = {"surface": "surface", "v": "vel", "vel": "vel"}
 VECTOR_FIELDS = frozenset({"vel", "Cd", "collisionvel"})
 DEFAULT_OPS: dict[str, dict[str, str]] = {
-    # Volume Source 의 Source Smoke 프리셋과 같다: 전부 add.
+    # Same as Volume Source's Source Smoke preset: all add.
     "volume": {},
-    # Source FLIP 프리셋: surface 는 min(SDF 합집합). 속도는 surface 안쪽만 copy.
+    # Source FLIP preset: surface is min (SDF union). Velocity is copied only inside the surface.
     "flip": {"surface": "min", "vel": "copy"},
 }
 VOLUME_OPS = ("copy", "add", "sub", "mul", "div", "max", "min", "average", "guide", "blend", "none")
 
 
 def base_name(type_name: str) -> str:
-    """버전 접미사(::2.0)를 뗀 타입 이름."""
+    """Type name with the version suffix (::2.0) removed."""
     return type_name.split("::", 1)[0]
 
 
 def dop_type_exists(type_name: str) -> bool:
-    """이 설치본에 그 DOP 타입이 있는가. 버전 없는 이름은 최신 버전으로 풀린다."""
+    """Whether that DOP type exists in this install. A name without a version resolves to the latest version."""
     types = hou.dopNodeTypeCategory().nodeTypes()
     if type_name in types:
         return True
@@ -190,7 +190,7 @@ def _row(name: str, solver: str, merge: bool, role: str, origin: str) -> dict[st
 
 
 def recipes() -> dict[str, dict[str, Any]]:
-    """오브젝트 타입 -> 레시피 행. doptoolutils 를 먼저 읽고 우리 표로 덮는다."""
+    """Object type -> recipe row. Reads doptoolutils first and overrides with our table."""
     table: dict[str, dict[str, Any]] = {}
     try:
         import doptoolutils
@@ -201,7 +201,7 @@ def recipes() -> dict[str, dict[str, Any]]:
                 _ROLES.get(name, "DOP object"), "doptoolutils",
             )
     except Exception:
-        # doptoolutils 없이도 팩은 동작해야 한다. 아래 표로 간다.
+        # The pack must work without doptoolutils. Go with the table below.
         pass
     for name, (solver, merge, role) in _EXTRA_RECIPES.items():
         table[name] = _row(name, solver, merge, role, "houdini_mcp_dop")
@@ -209,7 +209,7 @@ def recipes() -> dict[str, dict[str, Any]]:
 
 
 def compatible_solvers(object_type: str) -> set[str]:
-    """이 오브젝트 타입에 물려도 되는 솔버(버전 뺀 이름)."""
+    """Solvers (names without version) that may attach to this object type."""
     row = recipes().get(object_type)
     if row is None:
         return set()
@@ -217,7 +217,7 @@ def compatible_solvers(object_type: str) -> set[str]:
 
 
 def solver_order() -> list[str]:
-    """솔버 머지 순서. 정적 -> 강체 -> 천 -> 파티클 -> 유체 순이다."""
+    """Solver merge order. Static -> rigid -> cloth -> particles -> fluid."""
     try:
         import doptoolutils
 
@@ -231,7 +231,7 @@ def solver_order() -> list[str]:
 
 
 def solver_rank(type_name: str) -> int:
-    """솔버 타입의 머지 순위. 모르는 솔버는 맨 뒤로."""
+    """Merge rank of a solver type. Unknown solvers go last."""
     base = base_name(type_name)
     order = solver_order()
     for index, name in enumerate(order):
@@ -241,7 +241,7 @@ def solver_rank(type_name: str) -> int:
 
 
 def input_by_label(node: hou.Node, needle: str) -> int | None:
-    """입력 라벨에 needle 이 들어 있는 첫 입력 번호. 번호는 버전마다 바뀔 수 있다."""
+    """First input number whose label contains needle. Numbers can change between versions."""
     for index, label in enumerate(node.inputLabels()):
         if needle.lower() in label.lower():
             return index

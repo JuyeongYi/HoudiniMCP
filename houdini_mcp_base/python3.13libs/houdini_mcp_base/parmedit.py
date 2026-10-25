@@ -1,15 +1,15 @@
 """Modify parameters themselves rather than values: spare parms, links, locks, revert, buttons, ramps.
 
-`parms` 모듈은 읽기만 하고 `set_parms`(edit)는 값만 건다. 여기는 그 사이에
-없던 것들이다 - 없는 파라미터를 새로 붙이고, 두 파라미터를 묶고, 실수로
-바뀌지 않게 잠그고, 기본값으로 되돌리고, 버튼을 누르고, 램프를 건다.
+The `parms` module only reads and `set_parms` (edit) only sets values. This is what lies in
+between that did not exist - attach a new parameter that is missing, tie two parameters together,
+lock one against accidental change, revert to default, press a button, set a ramp.
 
-스페어 파라미터 목록은 `list_parms(spare_only=True)` 가 준다.
+The list of spare parameters is given by `list_parms(spare_only=True)`.
 
-파라미터 템플릿을 만드는 일은 `parmtemplate` 헬퍼에 있다. `houdini_mcp_hda`
-팩이 HDA 인터페이스를 짤 때 같은 헬퍼를 쓴다.
+Building parameter templates lives in the `parmtemplate` helper. The `houdini_mcp_hda`
+pack uses the same helper when it assembles an HDA interface.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Parm.html
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def _require(path: str) -> hou.Node:
 
 
 def _require_parm(path: str, name: str) -> hou.Parm:
-    """파라미터 하나를 찾는다. 벡터를 통째로 주려 한 경우를 짚어 준다."""
+    """Find one parameter. Points out the case where a whole vector was passed."""
     node = _require(path)
     parm = node.parm(name)
     if parm is not None:
@@ -216,7 +216,7 @@ def link_parms(
     else:
         node_path = src_node.path()
 
-    # 문자열은 ch() 로 못 읽는다. 템플릿 타입을 보고 고른다.
+    # A string cannot be read with ch(). Choose by the template type.
     is_string = src.parmTemplate().type() == hou.parmTemplateType.String
     function = "chs" if is_string else "ch"
     expression = f'{function}("{node_path}/{src.name()}")'

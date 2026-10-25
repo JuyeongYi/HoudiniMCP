@@ -1,20 +1,20 @@
 """Write Karma render settings and list the AOVs that can be enabled (set_render_settings, list_aov_sources).
 
-렌더 설정 쓰기는 이 팩이 맡는다(lop 팩과의 소유권 정리). Karma Render Settings LOP
-(`karmarendersettings`)을 만들거나 고치고, 쓴 결과를 **스테이지의 UsdRender 프림에서
-다시 읽어** 요청과 맞는지 확인한다. 파라미터에 값을 넣은 것과 렌더에 실제로 쓰이는
-것은 다를 수 있기 때문이다.
+Writing render settings is this pack's job (ownership sorted out with the lop pack). It creates or fixes the Karma Render Settings LOP
+(`karmarendersettings`), and **reads the result back from the UsdRender prim of the stage** to confirm
+it matches the request. Because putting a value in a parameter and what is actually used by the render
+can differ.
 
-실측(Houdini 22.0.368):
+Measured (Houdini 22.0.368):
 
-- `karmarendersettings` 의 해상도 세로(`resolutiony`)는 기본으로 식이 걸려 있고
-  **잠겨 있다**(`res_mode=autoheight`). `res_mode` 를 manual 로 바꾸는 콜백은
-  `Parm.set` 으로는 돌지 않으므로 직접 잠금을 풀고 식을 지운다.
-- AOV 는 두 갈래다. 자주 쓰는 것은 노드의 토글(`combineddiffuse`, `albedo`, `hitP`
-  ...)이고, 나머지는 Extra Render Vars 멀티파름(`name#` 메뉴)이다. 멀티파름의 메뉴와
-  그 항목별 sourceName/sourceType/dataType/format 은 설치본의
-  `loptoolutils.getAdditionalRenderVars()` 가 정의한다(노드의 `setAOV` 콜백이 같은
-  함수를 읽어 파라미터를 채운다). 이름을 여기 하드코딩하지 않는다.
+- The vertical resolution (`resolutiony`) of `karmarendersettings` has an expression by default and is
+    **locked** (`res_mode=autoheight`). The callback that switches `res_mode` to manual does not run
+    with `Parm.set`, so unlock it directly and clear the expression.
+- AOVs come in two ways. The commonly used ones are toggles on the node (`combineddiffuse`, `albedo`, `hitP`
+    ...), and the rest are the Extra Render Vars multiparm (`name#` menu). The menu of the multiparm and
+    the per-item sourceName/sourceType/dataType/format are defined by the installed
+    `loptoolutils.getAdditionalRenderVars()` (the node's `setAOV` callback reads the same
+    function to fill the parameters). Names are not hardcoded here.
 """
 
 from __future__ import annotations
@@ -33,18 +33,18 @@ SETTINGS_TYPE = "karmarendersettings"
 
 AOV_FOLDER = "AOVs (Render Vars)"
 AOV_GROUPS = ("Component Level Output", "Utility")
-"""토글형 AOV 가 들어 있는 폴더. 이 폴더 바로 아래의 토글은 AOV 가 아니라 옵션
-(`doomitlpes` 등)이라 한 단계 더 아래(Beauty, Diffuse ...) 또는 Utility 만 본다."""
+"""Folder holding the toggle-type AOVs. The toggles directly under this folder are options, not AOVs
+(`doomitlpes` etc.), so only one level further down (Beauty, Diffuse ...) or Utility is looked at."""
 
 TOGGLE_SUFFIX_EXCLUDED = ("perlpe", "farclip")
-"""AOV 가 아니라 AOV 옵션인 토글(LPE 태그 분할, 먼 클립 배경값)."""
+"""Toggles that are AOV options, not AOVs (LPE tag split, far clip background value)."""
 
 
-# ---- 설치본에서 AOV 목록 읽기 ---------------------------------------------
+# ---- reading the AOV list from the installation ---------------------------------------------
 
 
 def _aov_toggles() -> list[dict[str, str]]:
-    """karmarendersettings 의 AOV 토글. 노드 타입의 파라미터 템플릿에서 읽는다."""
+    """AOV toggles of karmarendersettings. Read from the parameter templates of the node type."""
     node_type = hou.nodeType(hou.lopNodeTypeCategory(), SETTINGS_TYPE)
     if node_type is None:
         raise RuntimeError(
@@ -63,7 +63,7 @@ def _aov_toggles() -> list[dict[str, str]]:
             if not below or below[0] not in AOV_GROUPS:
                 continue
             if below[0] == "Component Level Output" and len(below) < 2:
-                continue  # 옵션 토글
+                continue  # option toggle
             name = template.name()
             if name.endswith(TOGGLE_SUFFIX_EXCLUDED) or "#" in name:
                 continue
@@ -78,10 +78,10 @@ def _aov_toggles() -> list[dict[str, str]]:
 
 
 def _extra_render_vars() -> list[dict[str, Any]]:
-    """Extra Render Vars 메뉴가 쓰는 정의. 설치본의 loptoolutils 에서 읽는다."""
+    """Definitions the Extra Render Vars menu uses. Read from the installed loptoolutils."""
     try:
         import loptoolutils
-    except Exception as exc:  # noqa: BLE001 - 설치본이 깨졌으면 원인을 그대로 알린다
+    except Exception as exc:  # noqa: BLE001 - if the installation is broken, report the cause as is
         raise RuntimeError(f"Could not import loptoolutils: {exc}") from exc
     return [
         dict(entry)
@@ -144,7 +144,7 @@ def list_aov_sources(
     }
 
 
-# ---- 설정 쓰기 -----------------------------------------------------------
+# ---- writing settings -----------------------------------------------------------
 
 
 def _check_camera(stage, camera: str) -> None:
@@ -167,7 +167,7 @@ def _check_camera(stage, camera: str) -> None:
 
 
 def _plan_aovs(aovs: list[str]) -> tuple[list[str], dict[str, dict[str, Any]]]:
-    """요청한 AOV 를 토글과 Extra Render Var 로 나눈다. 모르는 이름이면 거절한다."""
+    """Split the requested AOVs into toggles and Extra Render Vars. Reject unknown names."""
     toggle_names = {t["name"] for t in _aov_toggles()}
     extras = {entry["name"]: entry for entry in _extra_render_vars()}
     toggles: list[str] = []
@@ -190,10 +190,10 @@ def _plan_aovs(aovs: list[str]) -> tuple[list[str], dict[str, dict[str, Any]]]:
 
 
 def _add_extra_var(node: hou.Node, entry: dict[str, Any]) -> str:
-    """Extra Render Vars 멀티파름에 하나를 더한다. 이미 있으면 그 번호를 쓴다.
+    """Add one to the Extra Render Vars multiparm. If it already exists, use that index.
 
-    노드의 `setAOV` 콜백이 하는 일을 그대로 한다: 정의의 name/label 을 뺀 키를
-    같은 이름의 `<key>#` 파라미터에 넣는다.
+    Does exactly what the node's `setAOV` callback does: puts the keys of the definition minus name/label
+    into the `<key>#` parameter of the same name.
     """
     count_parm = node.parm("extrarendervars")
     count = count_parm.evalAsInt()
@@ -221,14 +221,14 @@ def _set_resolution(node: hou.Node, resolution: list[int]) -> None:
     node.parm("res_mode").set("manual")
     node.parm("resolutionx").set(int(resolution[0]))
     height = node.parm("resolutiony")
-    # autoheight 모드가 걸어 둔 잠금과 식. manual 콜백이 Parm.set 으로는 돌지 않는다.
+    # The lock and expression that autoheight mode sets. The manual callback does not run with Parm.set.
     height.lock(False)
     height.deleteAllKeyframes()
     height.set(int(resolution[1]))
 
 
 def _verify(stage, requested: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """스테이지에서 다시 읽어 요청과 대조한다. (읽은 설정, 어긋난 것들)."""
+    """Read back from the stage and check against the request. (settings read, mismatches)."""
     settings_schema = resolve_settings(stage, None)
     settings = describe_settings(stage, settings_schema)
     problems: list[str] = []
@@ -246,7 +246,7 @@ def _verify(stage, requested: dict[str, Any]) -> tuple[dict[str, Any], list[str]
         if not any(name and paths.to_path(str(name)) == want for name in names):
             problems.append(f"RenderProduct path is {names} (requested {want.as_posix()}).")
     if "samples" in requested:
-        # renderer_settings 는 40개에서 잘리므로 프림에서 직접 찾는다.
+        # renderer_settings is cut off at 40, so look it up directly on the prim.
         found = [
             value_now(attr) for attr in settings_schema.GetPrim().GetAttributes()
             if attr.GetName().endswith(":samplesperpixel")
@@ -314,7 +314,7 @@ def set_render_settings(
         raise ValueError("comment is empty. State in English what these render settings are for.")
     source = require_lop(lop)
 
-    # 쓰기 전에 전부 검증한다. 중간에 실패해 반쯤 고친 노드를 남기지 않는다.
+    # Validate everything before writing. Do not leave a half-fixed node because of a failure midway.
     if resolution is not None and (len(resolution) != 2 or min(int(v) for v in resolution) <= 0):
         raise ValueError(f"resolution must be two positive numbers as [width, height]: {resolution}")
     if samples is not None and int(samples) <= 0:

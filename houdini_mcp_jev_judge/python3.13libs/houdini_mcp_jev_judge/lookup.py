@@ -1,14 +1,15 @@
 """Pick-from-candidates tool: Houdini node type names cannot be guessed.
 
-"부수기"가 `voronoifracture` 이고 "점 흩뿌리기"가 `scatter` 라는 것은 이름만
-보고는 알 수 없다. 이 툴은 **고르기만** 한다(문서의 re-ranking 패턴).
+That "break apart" is `voronoifracture` and "scatter points" is `scatter` cannot be known
+from the names alone. This tool **only picks** (the re-ranking pattern of the docs).
 
-후보를 모으는 일은 부르는 쪽이 한다. `candidates` 로 직접 주거나 `pattern` 으로
-좁힌다. 둘 다 없으면 거절한다 - 알파벳 순으로 앞에서 잘라 물어보면 답이 후보에
-없는 채로 아무거나 고르게 된다(실측: "표면에 점 뿌리기"에 `add` 가 나왔다).
+Gathering candidates is done by the caller. Give them directly with `candidates` or narrow
+with `pattern`. If neither is given it refuses - cutting from the front in alphabetical order
+and asking would pick anything with the answer absent from the candidates (measured: for the
+query "표면에 점 뿌리기" - "scatter points on the surface" - `add` came out).
 
-노드 타입 목록은 `hou` 에서 읽으므로 그 조각만 메인 스레드로 넘긴다. 판정
-자체는 네트워크 왕복이라 워커 스레드에서 한다.
+The node type list is read from `hou`, so only that piece is handed to the main thread. The
+judgement itself is a network round trip, so it is done on a worker thread.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from houdini_mcp import AFFINITY_ANY, run_in_main_thread, tool
 from . import ask
 
 MAX_CANDIDATES = 60
-"""Choice 에 담을 후보 수. API 는 255개까지 받지만, 늘릴수록 토큰이 든다."""
+"""Number of candidates to put in a Choice. The API accepts up to 255, but more costs more tokens."""
 
 CATEGORIES = {
     "Sop": "SOP - geometry",
@@ -38,7 +39,7 @@ CATEGORIES = {
 
 
 def _version_key(name: str) -> tuple[Any, ...]:
-    """`boolean::2.0` 의 버전 부분을 비교할 수 있는 값으로. 문자열 정렬은 10 을 2 앞에 둔다."""
+    """The version part of `boolean::2.0` as a comparable value. String sorting puts 10 before 2."""
     version = name.split("::")[-1] if "::" in name else ""
     parts = []
     for chunk in version.split("."):
@@ -47,10 +48,10 @@ def _version_key(name: str) -> tuple[Any, ...]:
 
 
 def _resolve(name: str, types: dict[str, Any]) -> str | None:
-    """이름을 이 설치본에 있는 타입 이름으로 푼다. 없으면 None.
+    """Resolve a name to a type name present in this installation. None if absent.
 
-    모델은 `boolean` 이라고 쓰지만 실제 타입은 `boolean::2.0` 이다. hou.nodeType
-    도 이것을 풀어 주지 않는다(실측). 같은 밑이름 중 가장 높은 버전을 고른다.
+    The model writes `boolean`, but the actual type is `boolean::2.0`. hou.nodeType does not
+    resolve this either (measured). Among the same base names, pick the highest version.
     """
     if name in types:
         return name
@@ -61,7 +62,7 @@ def _resolve(name: str, types: dict[str, Any]) -> str | None:
 
 
 def _lookup(category: str, pattern: str | None, names: list[str] | None, limit: int) -> dict[str, Any]:
-    """후보를 모은다. 숨김·폐기는 빼고, 잘렸는지도 함께 돌려준다."""
+    """Gather candidates. Hidden and deprecated ones are dropped, and whether it was truncated is returned too."""
     categories = hou.nodeTypeCategories()
     if category not in categories:
         raise ValueError(
@@ -71,7 +72,7 @@ def _lookup(category: str, pattern: str | None, names: list[str] | None, limit: 
     types = categories[category].nodeTypes()
     unknown: list[str] = []
     if names:
-        # 이름 하나가 틀렸다고 호출 전체를 죽이지 않는다. 버리고 무엇을 버렸는지 알려 준다.
+        # One wrong name does not kill the whole call. Drop it and say what was dropped.
         chosen = []
         for name in names:
             resolved = _resolve(name, types)
@@ -163,8 +164,8 @@ def suggest_node_type(
             f"pattern or candidates. Truncating the list could drop the right answer."
         )
 
-    # 후보 목록을 state 에도 넣는다. 질문끼리는 서로의 criteria 를 볼 수 없으므로
-    # (병렬·독립 평가), 두 질문이 같은 목록을 가리키려면 state 에 있어야 한다.
+    # Put the candidate list in state too. Questions cannot see each other's criteria
+    # (parallel, independent evaluation), so for two questions to point at the same list it must be in state.
     state = {
         "goal": description.strip(),
         "context": f"Houdini {hou.applicationVersionString()}, {CATEGORIES.get(category, category)}",
@@ -179,8 +180,8 @@ def suggest_node_type(
             criteria={entry["name"]: entry["label"] for entry in found},
         ),
         "covered": sdk.Noul(
-            # Noul 은 예/아니오 하나만 묻는다. "A 냐 B 냐" 로 묶으면 0.5 부근이
-            # 무슨 뜻인지 알 수 없다(실측: 답이 뻔한 경우에도 0.47 이 나왔다).
+            # A Noul asks only a single yes/no. If bundled as "A or B", it is unclear what a value
+            # near 0.5 means (measured: even when the answer was obvious, 0.47 came out).
             instructions=(
                 "Does at least one entry in `candidate_node_types` perform `goal` on its own, "
                 "without needing a different node or a combination of nodes?"
@@ -200,7 +201,7 @@ def suggest_node_type(
         "covered_probability": result["answers"].get("covered", {}).get("noul"),
         "candidates_considered": len(found),
         "candidates": [entry["name"] for entry in found],
-        # 이 설치본에 없어 후보에서 빠진 이름들. 모델이 지어낸 이름이 여기 모인다.
+        # Names absent from this installation that were dropped from the candidates. Names the model invented gather here.
         "unknown_candidates": unknown,
         "category": category,
         "model": result["model"],

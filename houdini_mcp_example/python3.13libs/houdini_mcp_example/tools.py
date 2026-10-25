@@ -1,33 +1,33 @@
 """Minimal example showing how to write a tool pack.
 
-새 팩을 만들 때 이 팩을 복사해서 시작하면 된다. 필요한 파일은 넷뿐이다.
+When making a new pack, start by copying this pack. Only four files are needed.
 
-    packages/houdini_mcp_<도메인>.json                     패키지 정의
-    houdini_mcp_<도메인>/python3.13libs/pythonrc.py        등록 진입점
-    houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/__init__.py
-    houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/<모듈>.py   <- 이 파일
+    packages/houdini_mcp_<domain>.json                     package definition
+    houdini_mcp_<domain>/python3.13libs/pythonrc.py        registration entry point
+    houdini_mcp_<domain>/python3.13libs/houdini_mcp_<domain>/__init__.py
+    houdini_mcp_<domain>/python3.13libs/houdini_mcp_<domain>/<module>.py   <- this file
 
-툴을 만드는 규칙:
+Rules for writing tools:
 
-1. `@tool()` 을 붙인다. 이름은 함수 이름이다. docstring 은 모델에게 그대로 간다.
-   첫 문단은 한 줄 요약(README 표에 쓰인다), 그 뒤 본문은 언제 쓰고 무엇을 주의할지,
-   `Args:` 절은 인자마다 설명 - 이것이 MCP 입력 스키마의 인자 description 이 된다.
-   Args 절은 툴 description 에서는 빠진다(같은 글이 두 번 가지 않게).
-2. 타입 힌트를 단다. MCP 입력 스키마가 시그니처에서 만들어진다. 값이 정해진 집합이면
-   `typing.Literal[...]` 로 적는다 - 스키마에 enum 으로 나가 모델이 고를 수 있다.
-3. 씬을 바꾸는 툴은 `@undoable("English label")` 을 `@tool()` 아래에 붙인다.
-   노드를 만드는 툴은 `comment` 를 기본값 없는 인자로 받는다.
-4. `hou` 를 건드리는 툴은 affinity 를 건드리지 않는다. 기본값 "main" 이면
-   서버가 알아서 Houdini 메인 스레드로 넘겨 준다.
-5. 다른 툴 팩을 import 하지 않는다. 필요한 헬퍼는 팩 안에 복사해 둔다.
-6. Houdini UI 를 띄우는 툴은 모달 창을 쓰지 않는다. `hou.ui.displayMessage` 처럼 사용자가 닫을
-   때까지 기다리는 창은 메인 스레드를 막아, 그동안 오는 툴 호출이 전부 시간 초과된다.
+1. Attach `@tool()`. The name is the function name. The docstring goes to the model as is.
+   The first paragraph is a one-line summary (used in the README table), the body after it says when to use it and what to watch out for,
+   and the `Args:` section describes each argument - this becomes the argument description in the MCP input schema.
+   The Args section is dropped from the tool description (so the same text does not go twice).
+2. Add type hints. The MCP input schema is built from the signature. If the values come from a fixed set,
+   write `typing.Literal[...]` - it goes out as an enum in the schema and the model can pick.
+3. A tool that changes the scene gets `@undoable("English label")` below `@tool()`.
+   A tool that creates nodes takes `comment` as an argument without a default.
+4. A tool that touches `hou` does not touch affinity. With the default "main",
+   the server hands it to the Houdini main thread on its own.
+5. Do not import other tool packs. Copy any helpers you need into the pack.
+6. A tool that opens Houdini UI does not use a modal window. A window that waits until the user closes it, like `hou.ui.displayMessage`,
+   blocks the main thread, and every tool call that arrives in the meantime times out.
 
-실패는 예외를 던지면 된다. 메시지는 모델에게 그대로 가므로 무엇을 고치면 되는지까지
-적는다. 어느 팩에서 났는지와 함께 자동으로 로그에 남는다.
+For failures, just raise an exception. The message goes to the model as is, so also say
+what to fix. It is logged automatically along with which pack it came from.
 
-팩과 툴 목록을 돌려주는 툴은 여기 두지 않는다 - 코어의 get_entries / describe_tool 이
-준다. 팩은 엔트리로 등록되고 load_package 때 툴이 올라간다(houdini_mcp.pack).
+Tools that return the pack and tool lists are not placed here - the core's get_entries / describe_tool
+provide them. A pack is registered as an entry and its tools are loaded at load_package (houdini_mcp.pack).
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from houdini_mcp import tool
 DialogKind = Literal["info", "warning"]
 
 DIALOG_TITLE = "Houdini MCP"
-"""Houdini 에 뜨는 문자열이라 영어로 둔다."""
+"""Kept in English because it is a string shown in Houdini."""
 
 
 @tool()
@@ -70,14 +70,14 @@ def hello_houdini(message: str = "Hello, Houdini!", kind: DialogKind = "info") -
         )
     try:
         from PySide6 import QtCore, QtWidgets
-    except ImportError:  # PySide6 이전 Houdini 는 PySide2 를 싣는다
+    except ImportError:  # Houdini before PySide6 ships PySide2
         from PySide2 import QtCore, QtWidgets
 
     icons = {
         "info": QtWidgets.QMessageBox.Icon.Information,
         "warning": QtWidgets.QMessageBox.Icon.Warning,
     }
-    # 메인 창을 부모로 둔다 - 파이썬 쪽 참조가 사라져도 Qt 가 창을 쥐고 있고, 닫으면 지워진다.
+    # Parent it to the main window - even if the Python-side reference disappears, Qt holds the window, and it is deleted when closed.
     dialog = QtWidgets.QMessageBox(hou.qt.mainWindow())
     dialog.setWindowTitle(DIALOG_TITLE)
     dialog.setIcon(icons[kind])

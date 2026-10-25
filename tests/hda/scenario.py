@@ -1,15 +1,15 @@
-"""houdini_mcp_hda 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_hda regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/sop, tests/package_order 가 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test launches this
+file as a hython subprocess and reads and checks the one JSON line printed at the end.
+Same approach as tests/sop and tests/package_order.
 
-hda 팩은 base 를 import 하지 않는다(팩 독립). PYTHONPATH 에도 houdini_mcp 와
-houdini_mcp_hda 만 올린다 - base 를 더 이상 참조하지 않는다는 것 자체가 회귀
-검사다(import 하면 여기서 ImportError 로 바로 드러난다).
+The hda pack does not import base (pack independence). Only houdini_mcp and
+houdini_mcp_hda are put on PYTHONPATH too - the fact that base is no longer referenced is itself a regression
+check (if it were imported, it would show up right here as an ImportError).
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** Tools not called are reported as `uncalled`
+and the test fails.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import traceback
 from pathlib import Path
 
 MARKER = "HDATEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the one line with this prefix is read by the test. Because it is mixed with the output of Houdini itself."""
 
 
 def main() -> int:
@@ -37,10 +37,10 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다."""
+        """Call one tool and record that it was called."""
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test must know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -49,7 +49,7 @@ def main() -> int:
     out: dict[str, object] = {"registered": sorted(registered)}
     tmp = Path(tempfile.mkdtemp())
 
-    # --- 굽기 전 준비: 서브넷으로 묶을 SOP 두 개 --------------------------
+    # --- preparation before baking: two SOPs to wrap into a subnet --------
     geo = hou.node("/obj").createNode("geo", node_name="hda_regression")
     box = geo.createNode("box", node_name="wall_box")
     box.setDisplayFlag(True)
@@ -64,7 +64,7 @@ def main() -> int:
     )
     out["collapsed_children"] = collapsed["children"]
 
-    # 이미 있는 이름으로 묶으면 조용히 wall_builder1 로 바꾸지 말고 거절해야 한다.
+    # Wrapping under a name that already exists must be rejected, not quietly changed to wall_builder1.
     stray = geo.createNode("null", node_name="stray_null")
     try:
         call["collapse_to_subnet"](
@@ -74,7 +74,7 @@ def main() -> int:
     except Exception as exc:
         out["collapse_clash_message"] = str(exc)
 
-    # --- 굽기 -------------------------------------------------------------
+    # --- baking -----------------------------------------------------------
     baked = run(
         "create_hda",
         path=collapsed["path"],
@@ -92,7 +92,7 @@ def main() -> int:
     out["baked_type"] = baked["definition"]["type_name"]
     out["baked_inputs"] = baked["inputs"]
 
-    # --- 인터페이스: 추가 -> 수정 -> 승격 -> 재배치 -> 삭제 -----------------
+    # --- interface: add -> modify -> promote -> reorder -> delete ----------
     added = run(
         "add_hda_parm",
         target=asset_path,
@@ -131,7 +131,7 @@ def main() -> int:
     )
     out["promoted_component_names"] = promoted["component_names"]
     out["promoted_links"] = len(promoted["links"])
-    # 잠겨 있던 인스턴스는 승격 뒤 다시 잠겨야 정의 갱신을 계속 따라간다.
+    # An instance that was locked must be locked again after promotion so it keeps following definition updates.
     out["promote_relocked"] = promoted["relocked"]
     out["promote_instance_editable"] = hou.node(asset_path).isEditable()
     out["promote_instance_matches"] = hou.node(asset_path).matchesCurrentDefinition()
@@ -144,14 +144,14 @@ def main() -> int:
     removed_parm = run("remove_hda_parm", target=asset_path, name="wall_height")
     out["removed_parm"] = removed_parm["removed"]["name"]
 
-    # int 범위에 float 를 줘도 SWIG TypeError 로 죽지 않고 정수로 맞춘다.
+    # Even if a float is given for an int range, it does not die with a SWIG TypeError and is fitted to an integer.
     run("add_hda_parm", target=asset_path, kind="int", name="brick_count",
         label="Brick Count", default=4, min_value=0, max_value=10)
     int_edit = run("edit_hda_parm", target=asset_path, name="brick_count",
                    min_value=1.5, max_value=20.5)
     out["int_range_after_edit"] = [int_edit["edited"]["min"], int_edit["edited"]["max"]]
 
-    # menu 기본값은 토큰 문자열과 인덱스를 모두 받는다.
+    # A menu default accepts both a token string and an index.
     menu_added = run("add_hda_parm", target=asset_path, kind="menu", name="wall_style",
                      label="Wall Style", menu_items=["plain", "brick", "stone"],
                      default="brick")
@@ -166,7 +166,7 @@ def main() -> int:
     except Exception as exc:
         out["menu_bad_token_message"] = str(exc)
 
-    # 램프는 폴더가 아니라 잎 하나다(H22 RampParmTemplate 에 parmTemplates 가 있다).
+    # A ramp is a single leaf, not a folder (H22 RampParmTemplate has parmTemplates).
     run("add_hda_parm", target=asset_path, kind="ramp_float", name="profile",
         label="Profile")
     ramp_edit = run("edit_hda_parm", target=asset_path, name="profile",
@@ -177,7 +177,7 @@ def main() -> int:
     interface = run("hda_interface", target=asset_path)
     out["top_level_after_edits"] = interface["top_level"]
 
-    # --- 편집 루프: 잠금 해제 -> 내부 수정 -> 정의에 굽기 -------------------
+    # --- edit loop: unlock -> fix inside -> bake into the definition -------
     editable = run("set_hda_editable", path=asset_path, editable=True)
     out["editable"] = editable["editable"]
 
@@ -196,23 +196,23 @@ def main() -> int:
     out["contents_saved_to"] = bool(saved_contents["saved_to"])
     out["contents_save_note"] = saved_contents["note"]
 
-    # save_hda_contents 가 정의 코멘트(에셋 설명)를 건드리지 않는지 - note 를
-    # 정의 코멘트 자리에 덮어쓰던 회귀를 잡는다.
+    # Check that save_hda_contents does not touch the definition comment (the asset description) - this catches
+    # the regression where note was overwritten into the definition comment slot.
     comment_after_save = run("hda_info", target=asset_path)["definition"]["comment"]
     out["comment_before_save"] = comment_before_save
     out["comment_after_save"] = comment_after_save
 
-    # save_hda_contents 가 실제로 내부 노드를 정의에 굽는지 - 새 인스턴스를
-    # 하나 더 놓아 그 안에 extra_detail 이 있는지로 확인한다(updateFromNode 가
-    # 그 인스턴스만이 아니라 정의 자체를 바꿨는지 보는 것).
+    # Check that save_hda_contents actually bakes the internal nodes into the definition - place one more
+    # new instance and confirm by whether extra_detail is inside it (to see that updateFromNode
+    # changed the definition itself and not only that instance).
     other_instance = geo.createNode(instance_node.type().name(), node_name="wall_builder_check")
-    # 갓 만든 잠긴 인스턴스는 matchCurrentDefinition 을 부르기 전까지 내용물이
-    # 비어 보인다(실측) - 이건 검증 도구의 사정일 뿐, save_hda_contents 가
-    # 굽는 대상은 이 인스턴스가 아니라 정의라서 상관없다.
+    # A freshly made locked instance looks empty in its contents until matchCurrentDefinition is called
+    # (measured) - that is only a circumstance of the verification tool; what save_hda_contents
+    # bakes is the definition, not this instance, so it does not matter.
     other_instance.matchCurrentDefinition()
     out["new_instance_children"] = sorted(child.name() for child in other_instance.children())
 
-    # --- Tab 메뉴/입력 개수 옵션 --------------------------------------------
+    # --- Tab menu / input count options -------------------------------------
     options_hidden = run(
         "set_hda_options",
         target=asset_path,
@@ -234,7 +234,7 @@ def main() -> int:
     )
     out["options_inputs_changed"] = options_inputs["changed"]
 
-    # --- 검증: 입력 없음(note) / test_input / inputs(object_merge) --------
+    # --- validation: no input (note) / test_input / inputs (object_merge) --
     validate_no_input = run("validate_hda", target=asset_path)
     out["validate_no_input_note"] = validate_no_input.get("input_note", "")
 
@@ -259,7 +259,7 @@ def main() -> int:
     out["hda_info_preferred"] = info["preferred"]
     out["hda_info_icon"] = info["icon"]
 
-    # --- 섹션 ---------------------------------------------------------------
+    # --- sections -----------------------------------------------------------
     run(
         "set_hda_section",
         target=asset_path,
@@ -279,7 +279,7 @@ def main() -> int:
     )
     out["typo_section_warning"] = typo_section.get("warning", "")
 
-    # language 를 생략한 Help 는 text 다 - IsPython 플래그를 찍지 않는다.
+    # A Help with language omitted is text - the IsPython flag is not written.
     help_section = run("set_hda_section", target=asset_path, name="Help",
                        contents="= Wall Builder =" + chr(10) + "Builds a wall." + chr(10))
     out["help_language"] = help_section["language"]
@@ -293,7 +293,7 @@ def main() -> int:
     listed_sections = run("hda_sections", target=asset_path)
     out["known_event_sections"] = sorted(listed_sections["known_event_sections"])
 
-    # --- 관리: 버전 복사 -> 해제 -> 재설치 -> 리로드 -> 목록 ----------------
+    # --- management: copy version -> uninstall -> reinstall -> reload -> list -
     copied = run(
         "save_as_hda",
         target=asset_path,
@@ -317,7 +317,7 @@ def main() -> int:
     listed = run("list_installed_hdas", pattern="*wall_builder*")
     out["listed_matched_files"] = listed["matched_files"]
 
-    # --- Git 친화 디렉토리 왕복 ---------------------------------------------
+    # --- round trip through a Git-friendly directory -----------------------
     expanded = run(
         "expand_hda",
         file_path=str(tmp / "wall_builder.hda"),
@@ -336,7 +336,7 @@ def main() -> int:
         d["type_name"] for d in collapsed_back["definitions"]
     ]
 
-    # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ----------------------
+    # --- whether failure messages say what to do next ----------------------
     try:
         call["edit_hda_parm"](target=asset_path, name="no_such_parm")
         out["edit_missing_message"] = ""

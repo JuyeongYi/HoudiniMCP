@@ -1,12 +1,12 @@
 """Actually run the simulation and report what happened, frame by frame.
 
-이것이 이 팩의 핵심이다. 기존 구현 다섯 중 어느 것도 시뮬을 돌려 보지 않는다.
-만들고 끝내면 터지는지, 몇 초 걸리는지, 메모리를 얼마나 먹는지 모른다.
-시뮬은 터지는 게 정상이고, **터졌는지 아는 것이 전부다.**
+This is the core of this pack. None of the five existing implementations runs the sim.
+If you stop after building, you do not know whether it blows up, how many seconds it takes, or how much memory it eats.
+A sim blowing up is normal, and **knowing that it blew up is everything.**
 
-프레임 진행은 `hou.setFrame` + `dopnet.cook()` 으로 한다.
-`hou.DopSimulation.setTime` 은 dopnet 이 소유한 시뮬에서 `hou.PermissionError`
-를 낸다(실측). 시뮬은 앞 프레임에 의존하므로 프레임을 건너뛰지 않는다.
+Frames are advanced with `hou.setFrame` + `dopnet.cook()`.
+`hou.DopSimulation.setTime` raises `hou.PermissionError` on a sim owned by a dopnet
+(measured). A sim depends on the previous frame, so frames are not skipped.
 """
 
 from __future__ import annotations
@@ -27,12 +27,12 @@ from ._state import (
     run_frames,
 )
 
-# 저해상도 시험 주행에서 건드리는 파라미터. 있는 노드에만 건다.
+# Parameters touched by the low-resolution trial run. Set only on nodes that have them.
 _RESOLUTION_PARMS = ("divsize", "particlesep", "voxelsize")
 
 
 def _scale_parm(parm: hou.Parm, factor: float, changed: list[dict[str, Any]]) -> None:
-    """파라미터 하나를 factor 배로. 잠겼거나(잠긴 HDA 안) 0 이면 건너뛴다."""
+    """Scale one parameter by factor. Skipped if it is locked (inside a locked HDA) or 0."""
     if parm.isLocked():
         return
     original = parm.eval()
@@ -48,12 +48,12 @@ def _scale_parm(parm: hou.Parm, factor: float, changed: list[dict[str, Any]]) ->
 def _lower_resolution(
     dopnet: hou.Node, factor: float, extra_parms: list[str] | None
 ) -> list[dict[str, Any]]:
-    """볼륨·파티클 해상도를 낮춘다. 되돌릴 수 있게 원래 값을 함께 돌려준다.
+    """Lower volume and particle resolution. Also returns the original values so it can be undone.
 
-    divsize 는 복셀 한 변의 길이라 **키우면** 해상도가 낮아진다. 복셀 수는
-    세제곱으로 줄어드니 factor 2 면 대략 8분의 1이다. dopnet 안 서브넷까지 본다.
-    SOP 쪽 소스(flipsource 의 particlesep 등)는 extra_parms 로 받는다 - FLIP 은
-    오브젝트와 소스의 particlesep 이 맞아야 한다.
+    divsize is the length of one voxel edge, so **raising** it lowers the resolution. The voxel count
+    drops by the cube, so factor 2 is roughly one eighth. It also looks into subnets inside the dopnet.
+    SOP-side sources (flipsource's particlesep etc.) come in through extra_parms - for FLIP,
+    the particlesep of the object and of the source must match.
     """
     changed: list[dict[str, Any]] = []
     for node in dopnet.allSubChildren():
@@ -76,7 +76,7 @@ def _restore(changed: list[dict[str, Any]]) -> None:
 
 
 def _reset(dopnet: hou.Node) -> int:
-    """시뮬 캐시를 버리고 처음으로 돌린다. 버린 바이트를 돌려준다."""
+    """Throw away the sim cache and go back to the start. Returns the bytes discarded."""
     before = int(dopnet.simulation().memoryUsage())
     dopnet.parm("resimulate").pressButton()
     return before - int(dopnet.simulation().memoryUsage())
@@ -196,7 +196,7 @@ def test_simulation(
     substep_parm = net.parm("substep")
     original_substeps = substep_parm.eval()
 
-    # 시험 주행의 파라미터 변경과 복원은 사용자가 한 일이 아니다. Undo 에 쌓지 않는다.
+    # The parameter changes and restore of the trial run are not something the user did. Do not stack them in Undo.
     with hou.undos.disabler():
         try:
             if resolution_factor != 1.0:
@@ -209,8 +209,8 @@ def test_simulation(
             _restore(changed)
             if substeps is not None:
                 substep_parm.set(original_substeps)
-            # 저해상도 결과를 캐시에 남기지 않는다. 사용자가 다음에 쿡하면
-            # 원래 해상도로 다시 푼다.
+            # Do not leave the low-resolution result in the cache. When the user cooks next,
+            # it is solved again at the original resolution.
             freed = _reset(net)
 
     summary = report["summary"]
@@ -238,7 +238,7 @@ def test_simulation(
 
 
 def _verdict(report: dict[str, Any]) -> str:
-    """리포트 한 줄 요약. 모델이 가장 먼저 읽는 곳이다."""
+    """One-line summary of the report. The place the model reads first."""
     if report["first_error_frame"] is not None:
         return f"Error at frame {report['first_error_frame']}."
     diverged = report["summary"].get("first_divergence_frame")
@@ -261,14 +261,14 @@ def _next_steps(net: hou.Node, report: dict[str, Any], summary: dict[str, Any]) 
             "Diverged. Raise the dopnet's substep, reduce source strength, "
             "or check the solver's CFL parameters"
         )
-    # 아무것도 일어나지 않은 오브젝트를 찾는다. 움직이지도, 요소 수가 변하지도,
-    # 필드가 채워지지도 않았으면 소스나 힘이 안 붙은 것이다.
+    # Find objects where nothing happened. If it neither moved, nor changed element count,
+    # nor had fields filled, no source or force is attached.
     trend = summary.get("element_trend", {})
     fields = summary.get("field_trend", {})
     idle = []
     for name, slot in trend.items():
         if slot.get("passive") or slot.get("moved"):
-            # 정적 충돌체는 가만히 있는 것이 정상이다.
+            # It is normal for a static collider to stay still.
             continue
         points = slot.get("points")
         if points and points["start"] != points["end"]:

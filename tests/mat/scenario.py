@@ -1,14 +1,14 @@
-"""houdini_mcp_mat 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_mat regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/package_order 가 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test launches this file as
+a hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/package_order.
 
-**PYTHONPATH 에 houdini_mcp_base 를 올리지 않는다.** 팩이 base 없이 도는지(팩
-독립)를 이 시나리오가 함께 확인한다.
+**houdini_mcp_base is not put on PYTHONPATH.** This scenario also checks that the pack runs without base
+(pack independence).
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, without exception.** Tools that were not called are reported as
+`uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -20,11 +20,11 @@ import traceback
 from pathlib import Path
 
 MARKER = "MATTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the one line with this prefix is read by the test. Because it is mixed with Houdini's own output."""
 
 
 def _write_textures(folder: Path) -> dict[str, str]:
-    """테스트용 텍스처를 OIIO 로 만든다. 색(8비트 3채널), 노멀(float 3채널), 높이(1채널)."""
+    """Make test textures with OIIO. Color (8-bit 3-channel), normal (float 3-channel), height (1-channel)."""
     import OpenImageIO as oiio
 
     files = {}
@@ -55,17 +55,17 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다."""
+        """Call one tool and record that it was called."""
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test must know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
         return result
 
     def fails(tool_name: str, **kwargs) -> str:
-        """실패해야 하는 호출. 메시지를 돌려준다."""
+        """A call that must fail. Returns the message."""
         try:
             call[tool_name](**kwargs)
         except Exception as exc:
@@ -76,7 +76,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="houdini_mcp_mat_test_"))
     textures = _write_textures(tmp)
 
-    # --- 만들기 -------------------------------------------------------------
+    # --- creating -------------------------------------------------------------
     wall = run("create_material", parent="/mat", name="wall_stone",
                comment="Stone material for regression", kind="materialx")
     karma = run("create_material", parent="/mat", name="karma_metal",
@@ -85,7 +85,7 @@ def main() -> int:
                      "karma_exportable": karma["materialx_exportable"]}
     surface = wall["surface_shader"]
 
-    # --- 텍스처 ------------------------------------------------------------
+    # --- textures ------------------------------------------------------------
     color = run("assign_texture", material=wall["path"], to_input="base_color",
                 file=textures["color"], comment="Sandstone base color", usage="color",
                 name="base_color_tex")
@@ -117,7 +117,7 @@ def main() -> int:
         "assign_texture", material=wall["path"], to_input="displacement",
         file=textures["normal"], comment="bad", usage="normal", output="displacement")
 
-    # displacement 셰이더를 지우면 assign_texture 가 새로 세워 잇는다.
+    # If the displacement shader is deleted, assign_texture stands up a new one and connects it.
     bare = run("create_material", parent="/mat", name="bare_disp",
                comment="Material whose displacement shader was removed")
     for child in hou.node(bare["path"]).children():
@@ -128,7 +128,7 @@ def main() -> int:
                   usage="scalar", output="displacement")
     out["rebuilt_displacement_type"] = hou.node(rebuilt["shader"]).type().name()
 
-    # --- 컬러스페이스 -------------------------------------------------------
+    # --- colorspaces -------------------------------------------------------
     mat_children_before = len(hou.node("/mat").children())
     spaces = run("list_color_spaces")
     out["colorspace_default_menu"] = {
@@ -143,7 +143,7 @@ def main() -> int:
     out["bad_colorspace_message"] = fails(
         "set_color_space", path=height["texture_node"], colorspace="not_a_space")
 
-    # --- 조회·검증 -----------------------------------------------------------
+    # --- lookup and validation -----------------------------------------------------------
     listed = run("list_materials", root="/mat")
     out["listed"] = sorted(entry["name"] for entry in listed["materials"])
     info = run("material_info", path=wall["path"])
@@ -153,7 +153,7 @@ def main() -> int:
                        "exportable": validated["materialx"].get("exportable")}
     run("reload_textures")
 
-    # --- 프리셋 --------------------------------------------------------------
+    # --- presets --------------------------------------------------------------
     preset_dir = tmp / "presets"
     saved = run("save_material", material=wall["path"], file=(preset_dir / "wall_stone").as_posix())
     out["saved"] = {"valid": saved["materialx_valid"], "suffix": Path(saved["file"]).suffix}
@@ -163,7 +163,7 @@ def main() -> int:
                  comment="Wall stone reloaded from MaterialX")
     out["loaded_nodes"] = loaded["nodes_created"]
 
-    # --- 할당: SOP (splice) --------------------------------------------------
+    # --- assignment: SOP (splice) --------------------------------------------------
     geo = hou.node("/obj").createNode("geo", node_name="castle")
     box = geo.createNode("box", node_name="wall_body")
     output = geo.createNode("null", node_name="OUT")
@@ -182,7 +182,7 @@ def main() -> int:
     listed_sop = run("list_assignments", path=output.path())
     out["list_sop"] = listed_sop["by_material"]
 
-    # 하류가 어트리뷰트를 지우면 verified=false 이고 hint 가 이유를 말한다.
+    # If downstream deletes the attribute, verified=false and hint says why.
     eraser = geo.createNode("attribdelete", node_name="drop_material")
     eraser.parm("primdel").set("shop_materialpath")
     eraser.setInput(0, hou.node(sop["node"]))
@@ -196,7 +196,7 @@ def main() -> int:
                                   comment="Object-level assignment")
     out["assign_obj"] = obj["verified"]
 
-    # --- 할당: LOP (splice + 스테이지 바인딩) -------------------------------
+    # --- assignment: LOP (splice + stage binding) -------------------------------
     stage = hou.node("/stage")
     cube = stage.createNode("cube", node_name="wall_cube")
     library = stage.createNode("materiallibrary", node_name="wall_materials")

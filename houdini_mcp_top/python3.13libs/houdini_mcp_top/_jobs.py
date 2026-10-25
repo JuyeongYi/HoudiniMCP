@@ -1,27 +1,28 @@
 """Background TOP cook helpers: spawn a hython process and record its state in the shared job-file format (no tools).
 
-잡 파일 규약(모든 팩 공통, base `jobs` 모듈이 읽는 형식): 띄운 직후
-`<tempdir>/houdini_mcp_jobs/<job_id>.json` 에 job/pack/kind/node/pid/log/
-expected_outputs/frame_range/started/progress_regex 를 쓴다. base 의 `job_status`
-가 이 디렉토리를 읽어 모든 팩의 잡을 한 곳에서 보여 준다. 팩끼리 import 하지 않고
-상태를 나누는 방법이다.
+Job file convention (shared by all packs, the format read by base's `jobs` module): right
+after launch, write job/pack/kind/node/pid/log/expected_outputs/frame_range/started/
+progress_regex to `<tempdir>/houdini_mcp_jobs/<job_id>.json`. Base's `job_status` reads this
+directory and shows the jobs of all packs in one place. It is a way to share state without
+packs importing each other.
 
-TOP 잡은 규약에 `summary`(JSON 파일 경로)를 더한다. 백그라운드 프로세스가 끝날 때
-`_pdg.status` / `_pdg.failures` 결과를 그 파일에 쓴다. 쿡은 다른 프로세스에서
-일어나므로 이 세션의 PDG 그래프에는 결과가 없다. base 의 `job_status` 가 레코드의
-`summary` 경로를 읽어 그대로 실어 주고, 이 팩의 failed_work_items(job=...) 는 그 안의
-`failures` 를 limit / tail_lines 로 다듬어 준다. 취소는 base 의 `cancel_job` 이
-pid 트리를 끝내고 레코드에 `cancelled` 를 적는다 - 이 팩에는 취소 코드가 없다.
+TOP jobs add `summary` (a JSON file path) to the convention. When the background process
+finishes, it writes the results of `_pdg.status` / `_pdg.failures` to that file. The cook
+happens in another process, so this session's PDG graph has no results. Base's `job_status`
+reads the record's `summary` path and attaches it as is, and this pack's
+failed_work_items(job=...) trims the `failures` inside it with limit / tail_lines.
+Cancellation is done by base's `cancel_job`, which ends the pid tree and writes `cancelled`
+in the record - this pack has no cancel code.
 
-실측 (Houdini 22.0.368, hython)
-- `cookWorkItems(block=True)` 는 GIL 을 놓지 않는다. 다른 파이썬 스레드에서 진행률을
-  찍을 수 없었다. 그래서 백그라운드 스크립트는 `block=False` 로 걸고 메인 루프에서
-  pdg 워크아이템 상태를 세어 진행률 줄을 찍는다(이 방식으로 in-process 항목도 끝까지
-  쿡되는 것을 확인했다).
-- 백그라운드는 디스크의 씬을 읽지만 사용자의 .hip 은 덮어쓰지 않는다.
-  `hou.hipFile.saveAsBackup()` 으로 사본을 떠 잡 디렉토리로 옮기고, 백그라운드 쪽에서
-  `hou.hipFile.setName(원래 경로)` 로 `$HIP`/`$HIPNAME` 을 되돌린다(saveAsBackup 은
-  세션 이름과 "저장 안 됨" 상태를 건드리지 않는다 - base/render 팩과 같은 방법).
+Measured (Houdini 22.0.368, hython)
+- `cookWorkItems(block=True)` does not release the GIL. Progress could not be printed from
+  another Python thread. So the background script starts with `block=False` and counts the
+  pdg work item states in the main loop to print progress lines (confirmed that in-process
+  items also cook to the end this way).
+- The background reads the scene on disk but does not overwrite the user's .hip. Take a copy
+  with `hou.hipFile.saveAsBackup()`, move it to the job directory, and on the background side
+  restore `$HIP`/`$HIPNAME` with `hou.hipFile.setName(original path)` (saveAsBackup does not
+  touch the session name or the "unsaved" state - same method as the base/render packs).
 """
 
 from __future__ import annotations
@@ -46,10 +47,10 @@ JOB_DIR = (
     if os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
     else Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
 )
-"""잡 파일 디렉토리. HOUDINI_MCP_JOB_DIR 이 있으면 그곳(모든 팩이 같은 규칙)."""
+"""Job file directory. If HOUDINI_MCP_JOB_DIR is set, there (all packs follow the same rule)."""
 PROGRESS_REGEX = r"TOP_PROGRESS (\d+(?:\.\d+)?)%"
 LIBDIR = Path(__file__).resolve().parents[1]
-"""이 팩의 python3.13libs. 백그라운드 프로세스가 `_pdg` 를 import 하도록 sys.path 에 넣는다."""
+"""This pack's python3.13libs. Put on sys.path so the background process can import `_pdg`."""
 
 SPAWN_SCRIPT = r'''import json
 import sys
@@ -66,13 +67,14 @@ def write(payload):
 
 
 try:
-    # import 도 try 안에 둔다. 여기서 깨져도 요약에 에러가 남아야 폴링이 끝난다.
+    # The import is also kept inside the try. Even if it breaks here, the error must remain
+    # in the summary so polling can end.
     import hou
 
     from houdini_mcp_top import _pdg
 
     hou.hipFile.load(snapshot, suppress_save_prompt=True, ignore_load_warnings=True)
-    # 사본을 읽었으니 $HIP/$HIPNAME 을 원래 씬 기준으로 되돌린다.
+    # The copy was read, so restore $HIP/$HIPNAME relative to the original scene.
     hou.hipFile.setName(original)
     node = hou.node(node_path)
     if node is None:
@@ -81,7 +83,7 @@ try:
     if mode == "generate":
         node.cookWorkItems(block=True, generate_only=True)
     else:
-        # block=True 는 GIL 을 쥐어 진행률을 찍을 수 없다. 비동기로 걸고 여기서 센다.
+        # block=True holds the GIL so progress cannot be printed. Start it asynchronously and count here.
         node.cookWorkItems(block=False)
         context = node.getPDGGraphContext()
         last = None
@@ -113,11 +115,11 @@ except BaseException as exc:
     write({"finished": True, "error": "%s: %s" % (type(exc).__name__, exc)})
     raise
 '''
-"""백그라운드 hython 이 도는 스크립트. `-c` 대신 파일로 넘겨 따옴표 문제를 피한다."""
+"""Script the background hython runs. Passed as a file instead of `-c` to avoid quoting problems."""
 
 
 def hython() -> Path:
-    """`$HFS/bin/hython`. 확장자는 shutil.which 가 PATHEXT 로 찾는다."""
+    """`$HFS/bin/hython`. The extension is found by shutil.which via PATHEXT."""
     hfs = hou.text.expandString("$HFS")
     found = shutil.which("hython", path=str(Path(hfs) / "bin")) if hfs else None
     if not found:
@@ -129,7 +131,7 @@ def hython() -> Path:
 
 
 def require_saved_scene() -> str:
-    """한 번도 저장하지 않은 씬은 막는다. $HIP 이 정해지지 않고 사본 저장이 대화상자를 띄울 수 있다."""
+    """Block a scene that was never saved. $HIP is not set and saving a copy may open a dialog."""
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
@@ -140,12 +142,12 @@ def require_saved_scene() -> str:
 
 
 def _snapshot_scene(work: Path) -> Path:
-    """현재 세션을 사용자 .hip 을 건드리지 않고 사본으로 내린다.
+    """Write the current session out as a copy without touching the user's .hip.
 
-    `hou.hipFile.saveAsBackup()` 은 현재 세션 이름과 "저장 안 됨" 상태를 그대로 두고
-    `$HIP/backup/<이름>_bakN.hip` 에 사본만 쓴다(실측, render/base 팩과 같은 방법).
-    사용자 폴더를 어지럽히지 않도록 잡 디렉토리로 옮기고, 방금 만든 backup
-    디렉토리가 비면 지운다.
+    `hou.hipFile.saveAsBackup()` leaves the current session name and the "unsaved" state as
+    they are and writes only a copy to `$HIP/backup/<name>_bakN.hip` (measured, same method as
+    the render/base packs). To avoid cluttering the user's folder, move it to the job
+    directory, and delete the backup directory just created if it becomes empty.
     """
     backup_dir = Path(hou.text.expandString("$HIP")) / "backup"
     existed = backup_dir.exists()
@@ -156,20 +158,20 @@ def _snapshot_scene(work: Path) -> Path:
         try:
             written.parent.rmdir()
         except OSError:
-            pass  # 비어 있지 않으면 남긴다.
+            pass  # Leave it if it is not empty.
     return target
 
 
 def launch(node: hou.TopNode, mode: str) -> dict[str, Any]:
-    """현재 씬의 사본을 떠서 hython 으로 쿡을 띄우고 잡 파일을 쓴다. 완료를 기다리지 않는다.
+    """Take a copy of the current scene, launch the cook in hython and write the job file. Does not wait for completion.
 
-    사용자의 .hip 은 덮어쓰지 않는다.
+    Does not overwrite the user's .hip.
     """
     scene = require_saved_scene()
     exe = hython()
     job_id = f"{PACK}-{uuid.uuid4().hex[:8]}"
     work = Path(tempfile.mkdtemp(prefix="hmcp_top_"))
-    # 방금 만든 노드가 백그라운드에서 빠지지 않도록 현재 세션의 사본을 뜬다.
+    # Take a copy of the current session so that nodes just created are not missing from the background.
     snapshot = _snapshot_scene(work)
     script = work / "cook_top.py"
     script.write_text(SPAWN_SCRIPT, encoding="utf-8")
@@ -181,10 +183,10 @@ def launch(node: hou.TopNode, mode: str) -> dict[str, Any]:
     handle = log.open("w", encoding="utf-8")
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
-        # 콘솔 창이 뜨지 않게 하고, 취소할 때 taskkill /T 로 자식까지 끝낼 수 있게 한다.
+        # Suppress the console window, and let a cancel end the children too with taskkill /T.
         kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
-        # 새 세션으로 띄워 취소할 때 프로세스 그룹(워크아이템 자식 포함)째 끝낸다.
+        # Launch in a new session so that on cancel the whole process group (including work item children) ends.
         kwargs["start_new_session"] = True
     try:
         process = subprocess.Popen(
@@ -230,7 +232,8 @@ def read_job(job_id: str) -> dict[str, Any]:
 
 
 PID_REUSE_SLACK = 5.0
-"""잡을 띄운 시각보다 이만큼(초) 늦게 생긴 프로세스는 같은 pid 를 다시 받은 남이다."""
+"""A process that appeared this many seconds (or more) after the job was launched is someone
+else who got the same pid again."""
 
 
 def _started_epoch(record: dict[str, Any]) -> float | None:
@@ -241,7 +244,7 @@ def _started_epoch(record: dict[str, Any]) -> float | None:
 
 
 def _win_process_alive(pid: int, started: float | None) -> bool:
-    """OpenProcess + GetExitCodeProcess. 생성 시각이 잡보다 늦으면 pid 재사용으로 본다."""
+    """OpenProcess + GetExitCodeProcess. If the creation time is later than the job, treat it as pid reuse."""
     import ctypes
     from ctypes import wintypes
 
@@ -255,7 +258,7 @@ def _win_process_alive(pid: int, started: float | None) -> bool:
     still_active = 259
     handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
     if not handle:
-        # 접근 거부(5)면 프로세스는 있지만 남의 것이다. 우리가 띄운 것이면 열린다.
+        # On access denied (5) the process exists but is someone else's. One we launched can be opened.
         return False
     try:
         code = wintypes.DWORD()
@@ -268,7 +271,7 @@ def _win_process_alive(pid: int, started: float | None) -> bool:
             handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
         ):
             return True
-        # FILETIME 은 1601-01-01 부터 100ns 단위다.
+        # FILETIME is in 100ns units since 1601-01-01.
         ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
         created_epoch = ticks / 1e7 - 11644473600.0
         return created_epoch <= started + PID_REUSE_SLACK
@@ -277,19 +280,19 @@ def _win_process_alive(pid: int, started: float | None) -> bool:
 
 
 def process_alive(record: dict[str, Any]) -> bool:
-    """잡의 hython 이 아직 살아 있는가. pid 가 다른 프로세스에 재사용됐으면 False."""
+    """Is the job's hython still alive. False if the pid was reused by another process."""
     pid = int(record["pid"])
     if sys.platform == "win32":
-        # Windows 에는 os.kill(pid, 0) 이 없다(0 이 CTRL_C_EVENT 로 해석된다).
+        # Windows has no os.kill(pid, 0) (0 is interpreted as CTRL_C_EVENT).
         return _win_process_alive(pid, _started_epoch(record))
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        # 있지만 남의 프로세스다 - 우리가 띄운 hython 은 같은 사용자라 이렇게 되지 않는다.
+        # It exists but is someone else's process - the hython we launched is the same user, so this does not happen.
         return False
-    # 띄운 프로세스가 좀비로 남아 있으면 kill(0) 이 성공한다. 이 세션이 부모면 거둔다.
+    # If the launched process remains as a zombie, kill(0) succeeds. If this session is the parent, reap it.
     try:
         done, _ = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
@@ -307,7 +310,8 @@ def _read_summary(path: Path) -> dict[str, Any] | None:
 
 
 def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
-    """요약이 있으면 끝난 것. 없는데 프로세스도 죽었으면 에러로 끝난 것. 그 밖엔 도는 중."""
+    """If there is a summary, it finished. If there is none and the process is dead too, it ended
+    in error. Otherwise it is running."""
     summary_path = Path(record["summary"])
     log_path = Path(record["log"])
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
@@ -325,7 +329,7 @@ def job_state(record: dict[str, Any], tail_lines: int = 15) -> dict[str, Any]:
     }
     summary = _read_summary(summary_path)
     if summary is None and not state["cancelled"] and not process_alive(record):
-        # 요약을 쓰고 막 끝났을 수 있으니 한 번 더 읽는다.
+        # It may have just finished after writing the summary, so read once more.
         summary = _read_summary(summary_path)
         if summary is None:
             state["error"] = (

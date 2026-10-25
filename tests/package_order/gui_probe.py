@@ -1,8 +1,8 @@
-"""uiready.py 의 다중 실행 여부와 순서를 실제 GUI 세션으로 실측한다.
+"""Measure with a real GUI session whether uiready.py runs multiple times and in what order.
 
-uiready.py 는 인터랙티브 세션에서만 실행되므로 hython 으로는 검증할 수 없다.
-이 스크립트는 Houdini 창을 실제로 띄웠다가 자동으로 닫는다 (watchdog 패키지가
-hou.exit 을 예약한다). 한 번 실행에 1~2분 걸린다.
+uiready.py runs only in interactive sessions, so it cannot be verified with hython.
+This script really opens a Houdini window and then closes it automatically (the watchdog package
+schedules hou.exit). One run takes 1~2 minutes.
 
     python gui_probe.py
 """
@@ -23,7 +23,7 @@ def main() -> int:
         make_gui_watchdog(),
     ]
 
-    print("Houdini GUI 를 띄웁니다. 창이 자동으로 닫힐 때까지 기다리세요...")
+    print("Launching the Houdini GUI. Wait until the window closes by itself...")
     with PackageLab(packages) as lab:
         result = lab.run_gui()
 
@@ -32,30 +32,30 @@ def main() -> int:
     ]
 
     print(f"\nreturncode: {result.returncode}")
-    print(f"HOUDINI_PATH 상의 테스트 패키지: {on_path}")
+    print(f"Test packages on HOUDINI_PATH: {on_path}")
 
-    print("\n훅별 실행 순서:")
+    print("\nExecution order per hook:")
     for hook in ("pythonrc", "ready", "uiready", "123", "456"):
         order = result.order_of(hook)
-        print(f"  {hook:9s} -> {order if order else '(실행 안 됨)'}")
+        print(f"  {hook:9s} -> {order if order else '(did not run)'}")
 
     uiready = [pkg for pkg in result.order_of("uiready") if pkg != "WATCHDOG"]
-    print("\n판정:")
+    print("\nVerdict:")
     if len(uiready) == 3:
-        print(f"  uiready.py 는 모든 패키지에서 실행됨. 순서: {uiready}")
+        print(f"  uiready.py ran in every package. Order: {uiready}")
         if uiready == result.order_of("pythonrc"):
-            print("  순서가 pythonrc 와 동일 = HOUDINI_PATH 순서를 따름.")
+            print("  The order is the same as pythonrc = it follows the HOUDINI_PATH order.")
         else:
-            print(f"  주의: pythonrc 순서({result.order_of('pythonrc')})와 다름.")
+            print(f"  Note: differs from the pythonrc order ({result.order_of('pythonrc')}).")
     elif len(uiready) == 1:
-        print(f"  uiready.py 는 하나만 실행됨 ({uiready}). 123.py 와 같은 방식.")
+        print(f"  uiready.py ran in only one ({uiready}). Same way as 123.py.")
     elif not uiready:
-        print("  uiready.py 가 전혀 실행되지 않음. GUI 기동 실패 가능성.")
+        print("  uiready.py did not run at all. The GUI may have failed to start.")
         if result.stderr:
             print(f"\nstderr:\n{result.stderr[:2000]}")
         return 1
     else:
-        print(f"  예상 밖의 결과: {uiready}")
+        print(f"  Unexpected result: {uiready}")
 
     return 0
 

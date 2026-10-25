@@ -1,17 +1,17 @@
 """Mesh validity computation. No tools; not listed in TOOL_MODULES.
 
-`mesh_report` 툴이 쓴다.
+Used by the `mesh_report` tool.
 
-씬에 노드를 만들지 않는다. 지오메트리를 복사해서 SOP verb(blast,
-attribpromote, measure, fuse)를 독립 지오메트리에 돌리고, 결과는 벌크 접근자로
-받아 numpy 로 센다. 점·프림을 도는 파이썬 루프가 없다.
+Creates no nodes in the scene. Copies the geometry, runs SOP verbs (blast,
+attribpromote, measure, fuse) on the standalone geometry, receives the results through bulk accessors
+and counts them with numpy. There are no Python loops over points or prims.
 
-attribwrangle 은 verb 가 없다(22.0 실측 - nodeVerb("attribwrangle") 이 None).
-그래서 에지 위상은 VEX 하프에지 함수 대신 정점->점 배열로 계산한다.
+attribwrangle has no verb (measured in 22.0 - nodeVerb("attribwrangle") is None).
+So edge topology is computed from a vertex->point array instead of the VEX half-edge functions.
 
-에지 검사는 **닫힌 폴리곤**만 본다. 열린 폴리라인의 에지는 원래 공유되지 않으니
-열린 에지로 세면 거짓 경보다. 그 밖의 프림(볼륨, 패킹, NURBS 등)도 뺀다 —
-`skipped_prims` 에 개수를 준다.
+The edge check looks only at **closed polygons**. Edges of open polylines are not shared by nature, so
+counting them as open edges would be a false alarm. Other prims (volume, packed, NURBS, etc.) are also excluded -
+their count is given in `skipped_prims`.
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ import hou
 import numpy
 
 MAX_SAMPLES = 8
-"""문제 에지를 몇 개까지 예로 보여 줄지. 에지 그룹 패턴(groupcreate, polybevel 의 group)에
-바로 넣을 수 있는 모양으로."""
+"""How many problem edges to show as examples. In a shape that can be passed directly to an edge group pattern
+(the group of groupcreate, polybevel)."""
 
 _OPEN_OR_OTHER = "@intrinsic:typename!=Poly @intrinsic:closed==0"
-"""blast 로 지울 것 — 폴리곤이 아니거나 닫히지 않은 프림(공백은 합집합).
-그룹 문법의 `@intrinsic:` 는 verb 에서도 먹는다(실측)."""
+"""What blast deletes - prims that are not polygons or not closed (blank = union).
+The group syntax `@intrinsic:` also works in verbs (measured)."""
 
 
 def _verb(name: str, parms: dict[str, Any], *inputs: hou.Geometry) -> hou.Geometry:
@@ -46,15 +46,15 @@ def _ints(data: bytes) -> numpy.ndarray:
 def _topology(
     geo: hou.Geometry,
 ) -> tuple[numpy.ndarray, numpy.ndarray, int, hou.Geometry]:
-    """닫힌 폴리곤의 정점별 (점 번호, 프림 번호) 배열, 뺀 프림 수, 닫힌 폴리곤만 남긴 지오메트리.
+    """Per-vertex (point number, prim number) arrays of closed polygons, the number of excluded prims, and the geometry with only closed polygons kept.
 
-    원래 점·프림 번호를 어트리뷰트로 심어 두고 blast 로 대상 밖 프림을 지운 뒤,
-    점 번호를 vertex 로 내렸다가 prim 배열로 다시 올린다.
+    Plants the original point/prim numbers as attributes, deletes out-of-scope prims with blast,
+    demotes the point number to vertex, and promotes it back to a prim array.
 
-    vertex 어트리뷰트를 벌크로 읽으면 **감김 순서가 아니라 vertex 오프셋 순서**로
-    나온다(22.0 실측: Reverse 한 면도 원래 순서로 읽힌다). 그러면 뒤집힌 면을 못
-    잡는다. attribpromote 의 array 방식(vertex -> prim)은 프림의 감김 순서대로
-    담는다(실측).
+    Reading a vertex attribute in bulk comes out in **vertex offset order, not winding order**
+    (measured in 22.0: a Reversed face is also read in its original order). Then flipped faces cannot be
+    detected. The array mode of attribpromote (vertex -> prim) stores
+    them in the prim's winding order (measured).
     """
     work = hou.Geometry()
     work.merge(geo)
@@ -67,7 +67,7 @@ def _topology(
         "__mr_prim", numpy.arange(work.primCount(), dtype=numpy.int32).tobytes()
     )
 
-    # 폴리곤이 아니거나 열린 프림을 지운다. 점은 남긴다(removegrp=0).
+    # Delete prims that are not polygons or are open. Keep the points (removegrp=0).
     # blast grouptype 4 = prims.
     polys = _verb("blast", {"group": _OPEN_OR_OTHER, "grouptype": 4, "removegrp": 0}, work)
     skipped = work.primCount() - polys.primCount()
@@ -95,10 +95,10 @@ def _topology(
 
 
 def _edges(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -> dict[str, Any]:
-    """정점 배열에서 방향 에지를 만들어 공유 개수·감김 방향을 센다."""
+    """Build directed edges from the vertex array and count shared edges and winding directions."""
     count = vertex_points.size
     index = numpy.arange(count)
-    # 각 프림의 첫 정점 위치. 다음 정점이 다른 프림이면 그 프림의 첫 정점으로 감는다.
+    # First vertex position of each prim. If the next vertex belongs to another prim, wrap to that prim's first vertex.
     starts = numpy.flatnonzero(numpy.r_[True, vertex_prims[1:] != vertex_prims[:-1]])
     first_of = numpy.repeat(starts, numpy.diff(numpy.r_[starts, count]))
     last = numpy.r_[vertex_prims[1:] != vertex_prims[:-1], True]
@@ -119,8 +119,8 @@ def _edges(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -> dict[st
         sorted_keys, return_index=True, return_counts=True
     )
 
-    # 두 프림이 공유하는 에지는 서로 반대 방향이어야 한다. 같은 방향이면 한쪽
-    # 면이 뒤집힌 것이다.
+    # An edge shared by two prims must run in opposite directions. If the directions are the same, one
+    # of the faces is flipped.
     pair_starts = first_index[counts == 2]
     forward_sorted = forward_v[order]
     inconsistent = int(
@@ -139,7 +139,7 @@ def _edges(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -> dict[st
 
 
 def _edge_samples(keys: numpy.ndarray, span: int) -> list[str]:
-    """에지 키를 에지 그룹 패턴에 넣는 `p3-7` 모양으로."""
+    """Edge key in the `p3-7` shape for an edge group pattern."""
     return [f"p{int(k // span)}-{int(k % span)}" for k in keys[:MAX_SAMPLES]]
 
 
@@ -148,9 +148,9 @@ def _prim_samples(numbers: numpy.ndarray) -> list[int]:
 
 
 def _small_area_prims(polys: hou.Geometry, threshold: float) -> numpy.ndarray:
-    """면적이 threshold 이하인 닫힌 폴리곤의 원래 번호. measure verb 로 잰다.
+    """Original numbers of closed polygons whose area is at most threshold. Measured with the measure verb.
 
-    polys 는 `_topology` 가 닫힌 폴리곤만 남긴 것이다. 원래 번호는 `__mr_prim` 에 있다.
+    polys is what `_topology` left with only closed polygons. The original numbers are in `__mr_prim`.
     """
     if polys.primCount() == 0:
         return numpy.zeros(0, dtype=numpy.int64)
@@ -167,7 +167,7 @@ def _small_area_prims(polys: hou.Geometry, threshold: float) -> numpy.ndarray:
 
 
 def _signed_volume(polys: hou.Geometry) -> float:
-    """닫힌 메시의 부호 있는 부피. 음수면 노멀이 안쪽을 본다(실측: Reverse 한 상자 -1)."""
+    """Signed volume of a closed mesh. If negative, the normals point inward (measured: a Reversed box gives -1)."""
     measured = _verb(
         "measure::2.0",
         {
@@ -184,7 +184,7 @@ def _signed_volume(polys: hou.Geometry) -> float:
 
 
 def _duplicate_points(geo: hou.Geometry, tolerance: float) -> int:
-    """tolerance 안에 겹친 점 수. Fuse verb 로 합쳐 보고 줄어든 만큼이다."""
+    """Number of points overlapping within tolerance. It is the amount reduced after merging with the Fuse verb."""
     if geo.pointCount() < 2:
         return 0
     fused = _verb(
@@ -203,7 +203,7 @@ def _duplicate_points(geo: hou.Geometry, tolerance: float) -> int:
 
 
 def mesh_metrics(geo: hou.Geometry, tolerance: float) -> dict[str, Any]:
-    """메시 유효성 지표 전부. 결과 dict 는 JSON 으로 그대로 낼 수 있다."""
+    """All mesh validity metrics. The result dict can be emitted as JSON as is."""
     vertex_points, vertex_prims, skipped, polys = _topology(geo)
     result: dict[str, Any] = {
         "points": geo.pointCount(),
@@ -263,7 +263,7 @@ def mesh_metrics(geo: hou.Geometry, tolerance: float) -> dict[str, Any]:
 
 
 def _too_few_points(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -> numpy.ndarray:
-    """서로 다른 점이 3개 미만인 폴리곤 번호. 정점이 둘뿐인 폴리곤도 여기 걸린다."""
+    """Numbers of polygons with fewer than 3 distinct points. A polygon with only two vertices is also caught here."""
     pairs = numpy.unique(
         vertex_prims.astype(numpy.int64) * (int(vertex_points.max()) + 1) + vertex_points
     )
@@ -273,7 +273,7 @@ def _too_few_points(vertex_points: numpy.ndarray, vertex_prims: numpy.ndarray) -
 
 
 def mesh_notes(metrics: dict[str, Any]) -> list[str]:
-    """지표마다 다음에 무엇을 할지. 툴 이름과 노드 타입을 구체적으로 적는다."""
+    """What to do next for each metric. Gives concrete tool names and node types."""
     notes: list[str] = []
     if metrics["open_edges"]["count"]:
         notes.append(

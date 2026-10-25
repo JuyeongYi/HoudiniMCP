@@ -1,29 +1,31 @@
 """Scene file dependencies: list (with portability check), collect into one directory, remap paths.
 
-**파라미터 문자열을 훑지 않는다.** `hou.fileReferences()` 를 쓴다. Houdini 는
-자기가 참조하는 파일을 이미 알고 있고, 식이 걸린 참조도 거기 들어 있다. 기존
-구현 다섯은 전부 파라미터를 순회하며 `.exr` 로 끝나는 값을 찾는 식이라, 표현식·
-변수·UDIM 이 섞이면 놓친다.
+**It does not scan parameter strings.** It uses `hou.fileReferences()`. Houdini
+already knows which files it references, and references carrying expressions are in there
+too. The five earlier implementations all iterated over parameters looking for values
+ending in `.exr`, so they missed anything mixed with expressions, variables or UDIM.
 
-실측(22.0.368)으로 확인한 반환 구조는 `(hou.Parm, 미전개 문자열)` 쌍이다.
-`parm.eval()` 이 전개된 경로를 준다. 다만 `$F4` 는 **현재 프레임으로** 전개되고
-`<UDIM>` 은 전개되지 않는다. 그래서 "실제로 몇 장 있나"는 토큰을 글롭으로 바꿔
-세야 한다(`_common.resolve_files`).
+The structure measured in 22.0.368 is a `(hou.Parm, unexpanded string)` pair.
+`parm.eval()` gives the expanded path. But `$F4` is expanded **with the current frame**
+and `<UDIM>` is not expanded. So "how many actually exist" requires turning the tokens
+into a glob and counting (`_common.resolve_files`).
 
-한 가지 빠지는 것이 있다. `hou.fileReferences()` 는 **Houdini 설치($HFS) 안의
-파일을 아예 빼고 준다** — `$HFS/...` 로 쓰든 절대 경로로 쓰든 마찬가지다(실측
-확인). 설치본에 딸린 샘플 에셋을 참조하면 의존성 목록에 나오지 않는다. 이는
-Houdini 의 의도된 동작이고(어차피 설치본과 함께 온다), 대신 그런 참조는 씬을
-납품할 때 따라가지 않는다는 뜻이므로 알고 있어야 한다.
+One thing is missing. `hou.fileReferences()` **leaves out files inside the Houdini
+install ($HFS) entirely** - whether written as `$HFS/...` or as an absolute path
+(confirmed by measurement). References to sample assets that ship with the install do
+not show up in the dependency list. This is intended Houdini behavior (they come with
+the install anyway); it also means such references are not followed when the scene is
+delivered, which is worth knowing.
 
-컨텍스트를 가리지 않으므로 base 에 있다. 처음에는 houdini_mcp_io 에 있었고,
-mat 의 list_textures 가 같은 순회를 이미지만 따로 하고 있었다. 합쳤다 - 텍스처
-목록은 `list_dependencies(kinds=["Image"])` 다. 이미지 **내용**(해상도·채널·
-컬러스페이스)은 houdini_mcp_render 의 `image_info` 가 읽는다.
+It lives in base because it is context-independent. It was originally in houdini_mcp_io,
+and mat's list_textures was doing the same traversal for images only. They were merged -
+the texture list is `list_dependencies(kinds=["Image"])`. Image **contents** (resolution,
+channels, colorspace) are read by `image_info` in houdini_mcp_render.
 
-씬을 다른 기계로 옮길 수 있는지의 **판정**(없는 파일, 박힌 절대 경로, $HIP 밖
-참조, 빈 시퀀스)은 `list_dependencies(check="portability")` 다. 예전 validate_scene
-툴을 흡수했다 - 같은 순회를 두 툴이 따로 하고 있었다.
+The **verdict** on whether a scene can be moved to another machine (missing files,
+baked-in absolute paths, references outside $HIP, empty sequences) is
+`list_dependencies(check="portability")`. It absorbed the former validate_scene
+tool - two tools were doing the same traversal separately.
 """
 
 from __future__ import annotations
@@ -39,30 +41,31 @@ from houdini_mcp import tool, undoable
 from . import paths, rop
 
 def truncate(items: Iterable[Any], limit: int) -> tuple[list[Any], int]:
-    """목록을 잘라 (보여줄 것, 전체 수) 로. 모델 컨텍스트를 태우지 않기 위해서."""
+    """Cut the list to (items to show, total count). To avoid burning model context."""
     collected = list(items)
     return collected[:limit], len(collected)
 
 
 OUTPUT_PARMS = frozenset(rop.OUTPUT_PARMS) | {"rendergallerysource"}
-"""씬이 **쓰는** 곳이지 **읽는** 곳이 아닌 파라미터. 목록은 rop 모듈 하나에 둔다.
+"""Parameters where the scene **writes**, not **reads**. The list lives in the rop module only.
 
-`hou.fileReferences()` 는 이것도 함께 준다. 아직 렌더하지 않은 출력 경로를
-"없는 파일"이라고 보고하면 거짓 경보가 되므로 role 로 갈라 둔다.
+`hou.fileReferences()` returns these too. Reporting an output path that has not been
+rendered yet as a "missing file" would be a false alarm, so they are separated by role.
 """
 
 ROP_ONLY_OUTPUT_PARMS = frozenset({"filename"})
-"""이름만으로는 출력이라고 못 하는 파라미터. ROP 노드에 달렸을 때만 출력이다.
+"""Parameters that cannot be called outputs by name alone. They are outputs only when attached to a ROP node.
 
-22.0.368 실측: `filename` 은 Driver/alembic, Sop/rop_alembic, Top/ropalembic 에서는
-출력이지만 Cop/file, Cop2/file, Sop/heightfield_file, Sop/gltf, Sop/lidarimport,
-Sop/attribfrommap, Vop/agent* 등 60여 타입에서는 **읽는** 파일이다. 이름만 보고
-출력으로 치면 이 노드들의 없는 입력 파일이 감사에서 조용히 빠진다.
+Measured in 22.0.368: `filename` is an output in Driver/alembic, Sop/rop_alembic and
+Top/ropalembic, but in some 60 types including Cop/file, Cop2/file, Sop/heightfield_file,
+Sop/gltf, Sop/lidarimport, Sop/attribfrommap and Vop/agent* it is a file that is **read**.
+Treating it as an output by name alone would quietly drop these nodes' missing
+input files from the audit.
 """
 
 
 def is_output_parm(parm: hou.Parm | None) -> bool:
-    """씬이 쓰는 경로 파라미터인가. 애매한 이름은 노드가 ROP 일 때만 출력으로 본다."""
+    """Is it a path parameter the scene writes. An ambiguous name counts as output only when the node is a ROP."""
     if parm is None or parm.name() not in OUTPUT_PARMS:
         return False
     if parm.name() not in ROP_ONLY_OUTPUT_PARMS:
@@ -71,26 +74,26 @@ def is_output_parm(parm: hou.Parm | None) -> bool:
 
 
 def is_rop_node(node: hou.Node) -> bool:
-    """Driver 네트워크의 ROP, 또는 다른 컨텍스트에 놓인 ROP 노드(rop_alembic, ropalembic)."""
+    """A ROP in a Driver network, or a ROP node placed in another context (rop_alembic, ropalembic)."""
     if isinstance(node, hou.RopNode) or node.type().category().name() == "Driver":
         return True
-    # 네임스페이스와 버전을 떼고 본다: labs::rop_zibravdb_compress::1.0 -> rop_zibravdb_compress
+    # Strip the namespace and version: labs::rop_zibravdb_compress::1.0 -> rop_zibravdb_compress
     base = node.type().nameComponents()[2]
     return base.startswith("rop")
 
 MAX_LISTED = 200
-"""응답에 담을 참조 수 상한. 씬이 크면 목록만으로 컨텍스트가 탄다."""
+"""Upper limit on references in the response. For a large scene the list alone eats the context."""
 
 
 # --------------------------------------------------------------------------
-# 참조 수집
+# Collecting references
 # --------------------------------------------------------------------------
 
 
 def parm_file_kind(parm: hou.Parm | None) -> str:
-    """파라미터 템플릿이 선언한 파일 종류. Image / Geometry / Otl / Usd ...
+    """File kind declared by the parameter template. Image / Geometry / Otl / Usd ...
 
-    kinds 인자로 거르는 기준이다. 이미지만 보려면 kinds=["Image"].
+    It is the criterion for filtering with the kinds argument. To see only images, kinds=["Image"].
     """
     if parm is None:
         return "Unknown"
@@ -104,12 +107,12 @@ def parm_file_kind(parm: hou.Parm | None) -> str:
 
 
 def reference_entry(parm: hou.Parm | None, raw: str) -> dict[str, Any]:
-    """참조 하나를 JSON 으로 낼 수 있는 모양으로. 존재 여부까지 판정한다."""
+    """Turn one reference into a JSON-serializable shape. Also decides whether it exists."""
     node = parm.node() if parm is not None else None
     try:
         resolved = parm.eval() if parm is not None else paths.expand(raw)
     except hou.Error:
-        # 식이 깨진 참조. 값을 못 구한다는 사실 자체가 보고할 내용이다.
+        # A reference with a broken expression. The fact that the value cannot be obtained is itself what to report.
         resolved = None
 
     files, is_sequence = paths.resolve_files(raw)
@@ -141,10 +144,10 @@ def reference_entry(parm: hou.Parm | None, raw: str) -> dict[str, Any]:
 
 
 FILECACHE_FRAGMENT_PARMS = frozenset({"basedir", "descriptivelabel", "cachedir", "cachename"})
-"""filecache 가 출력 경로를 조립하는 조각 파라미터. 디렉토리나 파일 이름 조각이지
-읽는 파일이 아니다. `hou.fileReferences()` 가 basedir·descriptivelabel 을 주므로
-(22.0.368 실측) 굽지 않은 File Cache 마다 '없는 입력 파일' 거짓 경보가 난다.
-실제 출력인 sopoutput 은 식이라 fileReferences 에 나오지 않는다."""
+"""Fragment parameters filecache uses to assemble the output path. They are directory or
+file-name pieces, not files that are read. `hou.fileReferences()` returns basedir and
+descriptivelabel (measured in 22.0.368), so every File Cache that has not been baked would
+raise a "missing input file" false alarm. The real output, sopoutput, is an expression and does not appear in fileReferences."""
 
 
 def _is_cache_fragment(parm: hou.Parm | None) -> bool:
@@ -154,7 +157,7 @@ def _is_cache_fragment(parm: hou.Parm | None) -> bool:
 
 
 def iter_references(kinds: Sequence[str] | None = None) -> Iterator[dict[str, Any]]:
-    """씬의 모든 파일 참조. kinds 로 hou.fileType 이름을 걸러낼 수 있다."""
+    """All file references of the scene. Use kinds to filter by hou.fileType name."""
     wanted = {k.lower() for k in kinds} if kinds else None
     for parm, raw in hou.fileReferences():
         if not raw or _is_cache_fragment(parm):
@@ -166,7 +169,7 @@ def iter_references(kinds: Sequence[str] | None = None) -> Iterator[dict[str, An
 
 
 def resolved_files(entry: dict[str, Any]) -> list[Path]:
-    """참조 하나가 실제로 가리키는 파일들."""
+    """The files one reference actually points to."""
     files, _ = paths.resolve_files(entry["raw"])
     return files
 
@@ -206,11 +209,11 @@ SEVERITY = {
     "outside_hip": 3,
     "inside_houdini_install": 4,
 }
-"""가장 아픈 것이 위로 오게. 없는 파일 > 빈 시퀀스 > 절대 경로 > 밖 참조."""
+"""Most painful on top. Missing file > empty sequence > absolute path > outside reference."""
 
 
 def _portability(entries: list[dict[str, Any]], limit: int) -> dict[str, Any]:
-    """이식성 판정. 문제마다 무엇을 하면 되는지(fixes)를 함께 준다."""
+    """Portability verdict. Each problem comes with what to do about it (fixes)."""
     hip_path = Path(hou.hipFile.path())
     saved = hip_path.exists()
     issues: list[dict[str, Any]] = []
@@ -426,13 +429,14 @@ def collect_dependencies(
 
 
 def _relink(entries: Sequence[dict[str, Any]], destination: str) -> list[dict[str, Any]]:
-    """파라미터를 모아 둔 디렉토리로 돌린다. 시퀀스 토큰은 보존한다.
+    """Redirect parameters to a directory where they were collected. Sequence tokens are preserved.
 
-    전개된 경로가 아니라 **원문의 파일 이름**을 쓴다. 그래야 `$F4` 나 `<UDIM>` 이
-    살아남아 시퀀스가 계속 시퀀스로 읽힌다.
+    Use the **file name of the raw text**, not the expanded path. That way `$F4` or
+    `<UDIM>` survives and a sequence is still read as a sequence.
 
-    디렉토리도 원문이다(paths.portable). 전개된 절대 경로를 걸면 `$HIP` 을 잃어
-    모아 놓은 씬을 다른 기계로 옮기는 순간 다시 깨진다 - 모으는 목적이 사라진다.
+    The directory is raw text too (paths.portable). If an expanded absolute path were set,
+    `$HIP` would be lost and the collected scene would break again the moment it is moved
+    to another machine - defeating the purpose of collecting.
     """
     changes: list[dict[str, Any]] = []
     for entry in entries:
@@ -444,16 +448,16 @@ def _relink(entries: Sequence[dict[str, Any]], destination: str) -> list[dict[st
         parm = node.parm(entry["parm"])
         if parm is None:
             continue
-        # Houdini 파일 파라미터는 플랫폼을 가리지 않고 슬래시로 쓴다. 씬 파일이
-        # 다른 OS 에서 열려도 그대로 풀리게 하기 위해서다(패키지 JSON 의 hpath 와
-        # 같은 이유). 경로 조립 자체는 pathlib 이 한다.
+        # Houdini file parameters are written with slashes regardless of platform, so that
+        # a scene file opened on another OS resolves unchanged (same reason as hpath in
+        # the package JSON). Path assembly itself is done by pathlib.
         new_raw = str(PurePosixPath(destination) / PurePosixPath(paths.to_parm(entry["raw"])).name)
         if new_raw == entry["raw"]:
             continue
         try:
             parm.set(new_raw)
         except hou.Error:
-            # 잠긴 파라미터나 식이 걸린 파라미터는 건너뛴다. 무엇을 못 고쳤는지 알린다.
+            # Skip locked parameters and parameters carrying expressions. Report what could not be fixed.
             changes.append({"node": entry["node"], "parm": entry["parm"], "failed": True})
             continue
         changes.append(
@@ -468,12 +472,12 @@ def _relink(entries: Sequence[dict[str, Any]], destination: str) -> list[dict[st
 
 
 def _matching_form(find: str, raw: str) -> str | None:
-    """raw 안에서 find 가 실제로 나타나는 형태. 구분자 방향이 달라도 찾는다.
+    """The form in which find actually appears in raw. Found even if the separator direction differs.
 
-    Windows 에서는 같은 경로가 `C:\\proj\\tex` 로도 `C:/proj/tex` 로도 쓰인다.
-    사용자가 준 한쪽만 문자열 비교하면 나머지를 통째로 놓친다. 그래서 두 형태를
-    모두 시도하고, **실제로 맞은 형태**를 돌려준다 — 그래야 치환이 원문의 나머지
-    부분을 건드리지 않는다.
+    On Windows the same path is written as `C:\\proj\\tex` and also as `C:/proj/tex`.
+    Comparing only the user-supplied form as a string misses the other entirely. So both
+    forms are tried, and the **form that actually matched** is returned - that way the
+    substitution does not touch the rest of the raw text.
     """
     for candidate in (find, find.replace("\\", "/"), find.replace("/", "\\")):
         if candidate and candidate in raw:
@@ -563,12 +567,12 @@ def remap_paths(
 
 
 # --------------------------------------------------------------------------
-# 이식성 판정에 쓰는 공통 판단 (list_dependencies(check="portability") 가 쓴다)
+# Common judgments used by the portability verdict (used by list_dependencies(check="portability"))
 # --------------------------------------------------------------------------
 
 
 def portability_flags(entry: dict[str, Any]) -> list[str]:
-    """참조 하나의 이식성 문제. 빈 목록이면 괜찮다."""
+    """Portability problems of one reference. An empty list means fine."""
     flags: list[str] = []
     raw = entry["raw"]
     resolved = entry.get("resolved")

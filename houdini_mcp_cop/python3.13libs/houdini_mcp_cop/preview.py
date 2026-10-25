@@ -1,25 +1,26 @@
 """View COP node results as images (cop_preview) and read layer statistics (cop_layer_info).
 
-    cop_preview     노드 출력 여러 개를 한 장의 그림으로 (composite view 대신)
-    cop_layer_info  출력마다 해상도, 채널, 저장형, 데이터 성격, 채널별 값 범위
+    cop_preview     Several outputs of a node as one picture (instead of the composite view)
+    cop_layer_info  Per output: resolution, channels, storage type, data kind, per-channel value range
 
-파일로 내보내지 않고 쿡된 레이어를 메모리에서 읽는다. 내보내기 설정(색 변환,
-해상도 덮어쓰기)에 영향받지 않고 노드가 실제로 낸 값을 본다.
+Reads the cooked layer from memory without exporting to files. Sees the values the node
+actually produced, unaffected by export settings (color conversion, resolution override).
 
-실측 메모 (Houdini 22.0.368)
-- CopNode.layer(출력) 이 hou.ImageLayer 를 준다. allBufferElements() 는 bytes 이고
-  1024² Float32 한 장을 읽는 데 0.01초 안팎이다.
-- 출력마다 채널 수와 데이터 성격이 다르다. worleynoise 하나가 Mono(dist1),
-  UV 2채널(center, typeInfo Position, 값 -1..1), ID(Int32, 해시 값)를 함께 낸다.
-  그대로 0..1 로 자르면 UV 는 반이 검고 ID 는 전부 흰색이라 성격별로 표시한다.
-- heighttonormal 의 offset 노멀은 typeInfo OffsetNormal, 값 0..1 이다.
-- 버퍼는 (y, x) 순서로 쌓이고(bufferIndex(x, y) 와 일치), 버퍼 y=0 이 이미지
-  아래쪽이다(bufferToImage(0,0) 의 y 가 -1). 그림으로 만들 때 행을 뒤집는다.
-- file COP 은 filename 을 걸고 쿡해도 outputLabels() 가 비어 있다. 출력은 `aovs`
-  멀티파라미터(aov#/type#/...)로 정해지고, `addaovs` 버튼을 누르면 파일의 레이어
-  (PNG 면 C, RGB)로 채워진다. 출력이 없으면 이 절차를 알린다.
+Measurement notes (Houdini 22.0.368)
+- CopNode.layer(output) gives a hou.ImageLayer. allBufferElements() is bytes and reading one
+  1024² Float32 takes about 0.01 seconds.
+- Each output has a different channel count and data kind. A single worleynoise outputs Mono
+  (dist1), UV 2 channels (center, typeInfo Position, values -1..1), and ID (Int32, hash
+  values) together. Clipping to 0..1 as is leaves half of the UV black and the ID all white,
+  so they are displayed by kind.
+- heighttonormal's offset normal is typeInfo OffsetNormal, values 0..1.
+- The buffer is stacked in (y, x) order (consistent with bufferIndex(x, y)), and buffer y=0 is
+  the bottom of the image (the y of bufferToImage(0,0) is -1). Rows are flipped when making a picture.
+- A file COP has empty outputLabels() even when cooked with filename set. The outputs are
+  decided by the `aovs` multiparm (aov#/type#/...), and pressing the `addaovs` button fills
+  it with the file's layers (C, RGB for a PNG). If there are no outputs, this procedure is reported.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ImageLayer.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/ImageLayer.html
 """
 
 from __future__ import annotations
@@ -48,16 +49,16 @@ _DTYPES = {
 _FIXED_SCALE = {"Fixed16": 65535.0, "Fixed8": 255.0}
 
 _DATA_KINDS = {"Position", "Vector", "Normal", "TextureCoord", "SDF"}
-"""값이 0..1 밖에 흩어지는 데이터. 그림으로 볼 때 채널별 범위로 늘린다."""
+"""Data whose values scatter outside 0..1. When viewed as a picture they are stretched by per-channel range."""
 
 
 # --------------------------------------------------------------------------
-# 읽기
+# Reading
 # --------------------------------------------------------------------------
 
 
 def _resolve(spec: str) -> tuple[hou.CopNode, int]:
-    """"/img/net/node" 또는 "/img/net/node:출력이름|번호" 를 노드와 출력 번호로."""
+    """"/img/net/node" or "/img/net/node:output_name|index" to a node and an output index."""
     path, _, output = spec.partition(":")
     node = hou.node(path)
     if node is None:
@@ -70,8 +71,8 @@ def _resolve(spec: str) -> tuple[hou.CopNode, int]:
         elif category == "Cop2":
             hint = " Legacy COP2 (cop2net) is not supported. Pass a Copernicus (copnet) node."
         raise ValueError(f"{path} is not a Copernicus COP node ({category}).{hint}")
-    # file COP 처럼 읽은 파일의 레이어로 출력이 정해지는 노드는 쿡 전에는 출력이
-    # 비어 있다(실측). 출력 목록을 보기 전에 쿡한다.
+    # A node whose outputs are decided by the layers of the file it reads, like a file COP, has no
+    # outputs before the cook (measured). Cook before looking at the output list.
     try:
         node.cook()
     except hou.OperationFailed:
@@ -118,13 +119,13 @@ def _enum_name(value: Any) -> str:
 
 
 def _rect(rect: hou.BoundingRect) -> list[float]:
-    """[xmin, ymin, xmax, ymax]. dataWindow 은 리스트가 아니라 BoundingRect 다(실측)."""
+    """[xmin, ymin, xmax, ymax]. dataWindow is a BoundingRect, not a list (measured)."""
     low, high = rect.min(), rect.max()
     return [low[0], low[1], high[0], high[1]]
 
 
 def _pixels(layer: hou.ImageLayer) -> numpy.ndarray:
-    """(높이, 너비, 채널) 배열. 첫 행이 이미지 위쪽이 되게 뒤집는다."""
+    """A (height, width, channels) array. Flipped so the first row is the top of the image."""
     width, height = layer.bufferResolution()
     channels = layer.channelCount()
     storage = _enum_name(layer.storageType())
@@ -150,12 +151,12 @@ def _channel_stats(pixels: numpy.ndarray) -> list[dict[str, float]]:
 
 
 # --------------------------------------------------------------------------
-# 표시
+# Display
 # --------------------------------------------------------------------------
 
 
 def _display(pixels: numpy.ndarray, kind: str, normalize: str) -> tuple[numpy.ndarray, str]:
-    """그림으로 볼 0..1 RGB 와, 어떻게 바꿨는지 한 줄 설명."""
+    """0..1 RGB to view as a picture, and a one-line description of how it was changed."""
     channels = pixels.shape[2]
     if kind == "ID":
         ids = pixels[..., 0].astype(numpy.int64) & 0xFFFFFFFF
@@ -172,7 +173,7 @@ def _display(pixels: numpy.ndarray, kind: str, normalize: str) -> tuple[numpy.nd
         mins = data.reshape(-1, data.shape[2]).min(axis=0)
         spans = numpy.maximum(data.reshape(-1, data.shape[2]).max(axis=0) - mins, 1e-9)
         data = (data - mins) / spans
-        # 그림 안에 적는 글이라 ASCII 로 쓴다. OIIO 기본 글꼴에 한글이 없어 네모로 깨졌다.
+        # Text drawn inside the picture, so write it in ASCII. OIIO's default font has no Hangul glyphs and it broke into boxes.
         note = "stretched per channel"
     else:
         data = numpy.clip(data, 0.0, 1.0)

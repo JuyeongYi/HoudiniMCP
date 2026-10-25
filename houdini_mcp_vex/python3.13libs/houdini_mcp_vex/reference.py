@@ -1,13 +1,13 @@
 """VEX/HScript language reference: contexts, globals, function signatures and docs.
 
-시그니처는 전부 `vcc` 에서 받아온다. 문서를 긁거나 헤더를 파싱하지 않는다.
-vcc 의 `--list-context-json` 이 컨텍스트별로 전역 변수와 함수 시그니처를
-통째로 준다(실측: sop 컨텍스트에 함수 1,036개). 다만 vcc 는 인자 **이름**도
-한 줄 **요약**도 주지 않는다 - `args` 는 `"const float"` 처럼 타입뿐이다.
-그래서 목적으로 찾는 검색과 사람이 읽을 요약은 설치본 도움말 zip 에서
-가져온다(`helpdocs` 모듈).
+All signatures are taken from `vcc`. Documentation is not scraped and headers are not parsed.
+vcc's `--list-context-json` gives the global variables and function signatures of each
+context in one go (measured: 1,036 functions in the sop context). However, vcc gives neither
+argument **names** nor a one-line **summary** - `args` is only types like `"const float"`.
+So searching by purpose and the human-readable summaries come from the installed help zips
+(the `helpdocs` module).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from houdini_mcp import tool
 from . import compiler, helpdocs
 
 CONTEXT_ALIASES = {"displacement": "displace"}
-"""hou 쪽 이름과 vcc 쪽 이름이 다른 것. 나머지는 소문자로 맞추면 같다(실측)."""
+"""Names that differ between the hou side and the vcc side. The rest match once lowercased (measured)."""
 
 MAX_MATCHES = 40
 MAX_SIGNATURES = 24
@@ -34,7 +34,7 @@ def _vcc_name(context: hou.VexContext) -> str:
 
 
 def _signature(function: str, entry: dict[str, Any]) -> str:
-    """`float noise(const float, const float)` 형태로 한 줄."""
+    """One line in the form `float noise(const float, const float)`."""
     args = ", ".join(entry.get("args") or [])
     text = f"{entry.get('return', 'void')} {function}({args})"
     if entry.get("variadic"):

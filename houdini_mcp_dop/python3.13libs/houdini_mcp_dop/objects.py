@@ -1,12 +1,12 @@
 """Inspect inside the simulation: objects, relationships, solver setup.
 
-`hou.DopObject` 는 노드가 아니라 **쿡된 시뮬의 상태**다. 그래서 네트워크를 읽는
-base 의 `list_children` 으로는 보이지 않는다. 여기 툴은 전부 시뮬을 쿡한 뒤의
-결과를 읽는다 — 아직 쿡이 안 됐으면 오브젝트가 0개로 나오는 것이 정상이고,
-`step_simulation` 으로 한 프레임 진행시키면 나타난다.
+A `hou.DopObject` is not a node but **the state of a cooked sim**. So it cannot be seen with
+base's `list_children`, which reads the network. Every tool here reads the result after the sim
+is cooked - if it has not been cooked yet, 0 objects is normal, and they appear
+once `step_simulation` advances one frame.
 
-기존 구현의 `get_dop_object` / `list_dop_objects` 는 이름과 경로만 돌려준다.
-여기서는 월드 위치, 요소 수, 메모리, 영향 관계, 가진 필드까지 함께 준다.
+The existing implementations' `get_dop_object` / `list_dop_objects` return only names and paths.
+Here we also give world position, element count, memory, relationships and the fields it has.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def list_dop_objects(dopnet: str, pattern: str = "*") -> dict[str, Any]:
 
 
 def _bucket(key: str, data: hou.DopData) -> str:
-    """서브데이터 종류. 파이로 오브젝트는 서브데이터가 30개 가까이 되어 갈라 봐야 읽힌다."""
+    """Kinds of subdata. A pyro object has nearly 30 subdata, so it is only readable when split."""
     if is_field(data):
         return "temp_fields" if key.startswith("__tempfield") else "fields"
     if "Container" in data.dataType() or "Solver" in data.dataType():

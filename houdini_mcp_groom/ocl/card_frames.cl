@@ -1,20 +1,22 @@
-// 이긴 루트 노멀로 카드 프레임을 확정한다 (논문 4.2 의 두 번째 단계).
+// Fix the card frames with the winning root normal (the second step of paper 4.2).
 //
-// 작업 항목 = 평균 스트랜드의 점 (k*ns + j). 자기 스트랜드의 Bishop 프레임을
-// 다시 세우고(32 스텝, 무시할 만하다) 자기 행 j 의 폭만 소속 스트랜드에서 모아
-// nrm / bnorm / halfwidth / tng 점 어트리뷰트에 쓴다. 이 어트리뷰트가 있어야
-// 하므로 앞 노드가 0 으로 만들어 둔다 - OpenCL 은 어트리뷰트를 새로 만들지 못한다.
+// Work item = a point of the mean strand (k*ns + j). Rebuild its own strand's Bishop frame
+// (32 steps, negligible), gather only the width of its own row j from the member strands and
+// write it to the nrm / bnorm / halfwidth / tng point attributes. These attributes must
+// exist, so the preceding node zeroes them beforehand - OpenCL cannot create attributes.
 //
-// width_mode: 0 = 논문처럼 행마다 폭 (Eq. 1, 기본), 1 = 카드 전체에서 하나의 폭 ->
-// 직사각형 카드. 텍스처 u 는 어느 모드든 미터 기준(card_strips 참고)이라 곧다.
+// width_mode: 0 = per-row width like the paper (Eq. 1, default), 1 = a single width for the
+// whole card -> rectangular card. The texture u is metric in either mode (see card_strips),
+// so it is straight.
 //
-// ext: 첫 행과 끝 행의 접선 방향 연장량. 평균 스트랜드는 소속 뿌리들의 중심에서
-// 시작하므로 그보다 뒤에 있는 뿌리(가르마 쪽)의 첫 구간이 카드 밖에 남는다.
-// 가장 뒤쪽 뿌리까지(음수), 가장 긴 끝까지(양수) 카드를 늘린다. 논문은 이것을
-// 최적화에 맡기지만 우리는 초기화에서 덮는다.
+// ext: extension of the first and last rows along the tangent. The mean strand starts at the
+// center of its member roots, so the first segment of roots lying behind it (toward the part)
+// is left outside the card. The card is stretched to the rearmost root (negative) and to
+// the longest tip (positive). The paper leaves this to the optimization, but we cover it
+// at initialization.
 //
-// 입력 0 = 평균 스트랜드(best_cand 점 어트리뷰트 포함), 입력 1 = 정렬된 스트랜드.
-// 프레임 함수는 card_fit_error.cl 과 같다. 툴이 두 파일에 같은 헤더를 넣는다.
+// Input 0 = mean strands (including the best_cand point attribute), input 1 = sorted strands.
+// The frame function is the same as card_fit_error.cl. The tool puts the same header in both files.
 
 #bind point P float3
 #bind point cluster int
@@ -69,7 +71,7 @@ float3 hc_rotate_to(float3 v, float3 from, float3 to)
     float3 a0 = hc_perp(t[0]);
     float3 n  = cos(theta) * a0 + sin(theta) * cross(t[0], a0);
 
-    // 행 jj 까지 프레임을 평행 이동
+    // Parallel-transport the frame up to row jj
     for (int j = 0; j <= jj; j++) {
         if (j > 0) n = hc_rotate_to(n, t[j - 1], t[j]);
         n = normalize(n - t[j] * dot(n, t[j]));
@@ -79,19 +81,19 @@ float3 hc_rotate_to(float3 v, float3 from, float3 to)
     int start = @cluster_start.compAt(0, k);
     int cnt   = @cluster_count.compAt(0, k);
 
-    // 행 jj 의 폭 (Eq. 1) 과 양 끝 행의 접선 방향 연장량
+    // Width of row jj (Eq. 1) and the tangent-direction extension of the two end rows
     float W = 0.0f;
     float ext = 0.0f;
     for (int i = 0; i < cnt; i++) {
         float3 s = @Ps.getAt((start + i) * ns + jj);
         float3 d = s - m[jj];
         W = max(W, fabs(dot(d, b)));
-        if (jj == 0)      ext = min(ext, dot(d, t[jj]));   // 뒤쪽 뿌리: 음수
-        if (jj == ns - 1) ext = max(ext, dot(d, t[jj]));   // 긴 끝: 양수
+        if (jj == 0)      ext = min(ext, dot(d, t[jj]));   // Rear root: negative
+        if (jj == ns - 1) ext = max(ext, dot(d, t[jj]));   // Long tip: positive
     }
 
-    // 직사각형 카드: 모든 행의 폭을 다시 재서 최대를 쓴다. 행마다 프레임을 다시
-    // 세워야 하므로 프레임 루프를 한 번 더 돈다 (32 × 소속 스트랜드, 무시할 만하다).
+    // Rectangular card: re-measure the width of every row and use the maximum. The frame has to be
+    // rebuilt per row, so the frame loop runs once more (32 x member strands, negligible).
     if (@width_mode == 1) {
         float3 n2 = cos(theta) * a0 + sin(theta) * cross(t[0], a0);
         for (int j = 0; j < ns; j++) {

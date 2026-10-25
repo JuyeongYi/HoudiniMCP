@@ -1,19 +1,19 @@
-"""houdini_mcp_mat 회귀 테스트.
+"""houdini_mcp_mat regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 결과가 기대한 값인지
-검사한다. tests/package_order 와 같은 방식이다 — 시스템 python 으로도 돌아간다.
+Launches hython as a subprocess to run scenario.py and checks that the result is the expected
+value. Same approach as tests/package_order - it also runs with the system python.
 
-여기서 못 박는 것:
+What is pinned here:
 
-  - 팩이 houdini_mcp_base 없이 등록·동작한다 (팩 독립)
-  - assign_material 이 분기가 아니라 끼워 넣기(splice)를 하고, 디스플레이
-    노드에서 확인한다. 하류가 할당을 지우면 verified=false
-  - assign_texture 가 노멀맵에 mtlxnormalmap 을 끼우고, 높이맵을
-    mtlxdisplacement 에 잇는다
-  - list_color_spaces 가 기본 메뉴를 읽으려고 씬에 노드를 만들지 않는다
-  - MaterialX 저장·재독·복원 왕복
+    - the pack registers and works without houdini_mcp_base (pack independence)
+    - assign_material splices in instead of branching, and checks on the display
+        node. If downstream deletes the assignment, verified=false
+    - assign_texture inserts mtlxnormalmap for a normal map, and connects a height map
+        to mtlxdisplacement
+    - list_color_spaces does not create a node in the scene to read the default menu
+    - MaterialX save / re-read / restore round trip
 
-실행:
+Run:
     python -m pytest tests/mat -q
 """
 
@@ -33,7 +33,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다(다른 팩의 scenario 와 충돌 방지)."""
+    """Load scenario.py under a name dedicated to this test (to avoid conflicts with the scenarios of other packs)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_mat_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -46,7 +46,7 @@ MARKER = _load_scenario().MARKER
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_mat")
-"""PYTHONPATH 에 올릴 패키지들. base 를 일부러 빼 팩 독립을 함께 확인한다."""
+"""Packages to put on PYTHONPATH. base is left out on purpose so that pack independence is also checked."""
 
 TIMEOUT = 600
 
@@ -56,7 +56,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -69,7 +69,7 @@ def _run_scenario() -> dict:
         env=env,
         capture_output=True,
         text=True,
-        # 시나리오가 한국어 에러 메시지를 찍는다. 로케일 기본 코덱으로 읽으면 깨진다.
+        # The scenario prints error messages. Reading with the locale default codec breaks decoding.
         encoding="utf-8",
         errors="replace",
         timeout=TIMEOUT,
@@ -78,7 +78,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -100,17 +100,17 @@ class MatToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/mat/scenario.py 에 호출을 추가하세요.",
+            "Some tools were never called in the scenario. "
+            "Add calls to tests/mat/scenario.py.",
         )
         self.assertEqual(sorted(self.result["called"]), sorted(self.result["registered"]))
 
     def test_removed_tools_stay_removed(self) -> None:
-        """다른 팩으로 흡수된 툴이 다시 생기지 않는다(툴 중복 불허)."""
+        """Tools absorbed into other packs do not reappear (no tool duplication)."""
         names = set(self.result["registered"])
-        # 셰이더 잇기·포트·그래프는 base 의 connect_nodes / disconnect_input /
-        # node_info(ports) / network_graph 가 맡는다. list_presets 는
-        # list_material_presets 로 개명됐다(base list_node_presets 와 혼동).
+        # Wiring shaders, ports and graph are handled by base's connect_nodes / disconnect_input /
+        # node_info(ports) / network_graph. list_presets was renamed to
+        # list_material_presets (to avoid confusion with base list_node_presets).
         for gone in ("texture_info", "set_material_parms", "texture_parm_colorspaces",
                      "shader_graph", "connect_shader", "disconnect_shader",
                      "shader_inputs", "list_presets"):

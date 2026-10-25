@@ -1,9 +1,8 @@
 """USD schema lookup: prim types and API schemas, and the properties they define.
 
-스테이지를 보지 않는다. 설치본의 `Usd.SchemaRegistry` 를 본다. 그래서 스테이지에
-아직 없는 타입(만들려는 라이트, 적용하려는 API)의 속성 이름·타입·기본값을 미리
-알 수 있다. set_usd_attribute 에 넣을 type_name 과, LOP 파라미터 이름(punycode
-인코딩)도 여기서 얻는다.
+Does not look at the stage. It looks at the installed `Usd.SchemaRegistry`. So the attribute names, types and defaults of types
+not yet on the stage (the light to be made, the API to be applied) can be known in advance. The type_name to pass to set_usd_attribute and the LOP parameter name (punycode
+encoding) are also obtained here.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from ._schemas import all_schemas, close_schema_names, find_schema, first_senten
 from .usdcommon import jsonify
 
 SchemaKind = Literal["all", "typed", "api"]
-"""목록을 거르는 기준. typed 는 프림 타입(구체·추상), api 는 API 스키마."""
+"""The criterion for filtering the list. typed is prim types (concrete and abstract), api is API schemas."""
 
 MAX_SCHEMAS = 200
 MAX_PROPERTIES = 200
@@ -34,7 +33,7 @@ def _matches(entry: dict[str, Any], kind: SchemaKind) -> bool:
 
 
 def _property(definition, name: str) -> dict[str, Any]:
-    """속성 하나 - 이름, 타입, 기본값, 문서 첫 문장, LOP 파라미터 이름."""
+    """One attribute - name, type, default, first sentence of the doc, LOP parameter name."""
     attr = definition.GetAttributeDefinition(name)
     if attr:
         return {
@@ -120,8 +119,8 @@ def usd_schema_info(
 
     definition = prim_definition(entry)
     if definition is None:
-        # 추상 타입(Gprim, BoundableLightBase)이나 비적용 API. 속성 정의가 없으니
-        # 그것을 상속하는 구체 타입을 알려 준다.
+        # An abstract type (Gprim, BoundableLightBase) or a non-applied API. It has no attribute definitions,
+        # so tell which concrete types inherit from it.
         from pxr import Tf
 
         derived = sorted(

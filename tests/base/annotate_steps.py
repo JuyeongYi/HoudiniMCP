@@ -1,7 +1,7 @@
-"""base 시나리오의 annotate 단계: 네트워크 박스, 스티키 노트, 읽기 툴의 박스·노트, layout_children 재맞춤.
+"""annotate steps of the base scenario: network boxes, sticky notes, boxes/notes in read tools, layout_children realignment.
 
-scenario.py 가 800 줄을 넘어(전역 규칙) 새 단계는 여기 둔다. hython 안에서 scenario.main() 이
-자기 run / expect_error 를 넘겨 부른다 - 호출 기록과 에러 수집은 시나리오 쪽에 쌓인다.
+scenario.py went over 800 lines (global rule), so new steps go here. Inside hython, scenario.main() calls
+this with its own run / expect_error - call records and error collection accumulate on the scenario side.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ def annotate_steps(hou: Any, run: Callable[..., Any], expect_error: Callable[...
     tail.setInput(0, bevel)
     geo.layoutChildren()
 
-    # --- 만들기 -------------------------------------------------------------
+    # --- create -------------------------------------------------------------
     box = run("set_network_box", parent=parent, title="Wall body", items=["wall_body", bevel.path()],
               color=[0.3, 0.4, 0.6])
     note = run("set_sticky_note", parent=parent, near="OUT_wall",
@@ -45,7 +45,7 @@ def annotate_steps(hou: Any, run: Callable[..., Any], expect_error: Callable[...
         out["annotate_note_overlaps"] = [o.name() for o in others if _overlaps(_rect(placed), _rect(o))]
         out["annotate_note_right_of_anchor"] = _rect(placed)[0] >= _rect(tail)[2]
 
-    # --- 읽기: network_graph / network_overview 가 박스와 노트를 싣는다 ---------------
+    # --- read: network_graph / network_overview carry boxes and notes ---------------
     graph = run("network_graph", path=parent)
     overview = run("network_overview", path=parent)
     out["annotate_graph"] = {
@@ -57,7 +57,7 @@ def annotate_steps(hou: Any, run: Callable[..., Any], expect_error: Callable[...
         "notes": len((overview or {}).get("sticky_notes", [])),
     }
 
-    # --- 고치기 -------------------------------------------------------------
+    # --- fix ----------------------------------------------------------------
     if box and note:
         changed = run("set_network_box", parent=parent, name=box["name"], title="Wall body, beveled",
                       items=[note["name"]], minimized=True)
@@ -69,7 +69,7 @@ def annotate_steps(hou: Any, run: Callable[..., Any], expect_error: Callable[...
         laid = run("layout_children", path=parent)
         out["annotate_layout_refit"] = (laid or {}).get("network_boxes_refit")
 
-    # --- 실패는 다음에 무엇을 할지 알려 준다 ----------------------------------------
+    # --- failures say what to do next ----------------------------------------------
     expect_error("annotate_box_no_title", "set_network_box", parent=parent, items=["wall_body"])
     expect_error("annotate_box_bad_item", "set_network_box", parent=parent, title="Nope", items=["nope"])
     expect_error("annotate_box_bad_name", "set_network_box", parent=parent, name="__netbox99", title="x")
@@ -79,7 +79,7 @@ def annotate_steps(hou: Any, run: Callable[..., Any], expect_error: Callable[...
     expect_error("annotate_box_other_network", "set_network_box", parent=parent, title="Mixed",
                  items=[stranger.path()])
 
-    # --- 지우기: 박스를 지워도 안의 노드는 남는다 --------------------------------------
+    # --- delete: deleting a box leaves the nodes inside --------------------------------
     if box and note:
         run("set_sticky_note", parent=parent, name=note["name"], remove=True)
         run("set_network_box", parent=parent, name=box["name"], remove=True)

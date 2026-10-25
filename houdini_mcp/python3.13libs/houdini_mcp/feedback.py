@@ -1,16 +1,16 @@
 """Core tool: let the model report a problem with the MCP tools themselves.
 
-툴이 예외로 끝나면 어댑터가 로그에 남긴다(event=failed). 그러나 예외 없이 지나가는 문제 - 결과가
-이상했다, 툴 설명이 틀려서 헤맸다, 툴이 없어 run_python 이나 다른 툴로 돌아갔다 - 는 아무 데도
-남지 않는다(툴 로그 점검, 2026-10-06: add_spare_parm 11회 + press_button 5회가 우회였는지 로그만으로는
-알 수 없었다). 모델이 그것을 스스로 알리게 한다.
+When a tool ends with an exception, the adapter logs it (event=failed). But problems that pass without an exception - the result
+looked odd, the tool description was wrong and caused confusion, the tool did not exist so run_python or another tool was
+used instead - are recorded nowhere (tool log audit, 2026-10-06: from the logs alone it was impossible to tell whether
+11 add_spare_parm calls + 5 press_button calls were workarounds). The model is made to report these itself.
 
-같은 로그 파일(houdini_mcp.jsonl)에 category "feedback", event "feedback" 로 남고 scripts/tool_stats.py
-가 모아 보여 준다. 씬을 건드리지 않으므로 메인 스레드를 기다리지 않는다(AFFINITY_ANY). 코어에 두는
-까닭은 entries 와 같다 - Houdini 기능이 아니라 MCP 자체에 대한 것이고, 팩이 하나도 안 올라가 있어도
-부를 수 있어야 한다.
+They are logged in the same log file (houdini_mcp.jsonl) with category "feedback", event "feedback", and scripts/tool_stats.py
+collects and shows them. They do not touch the scene, so they do not wait for the main thread (AFFINITY_ANY). The reason for putting
+them in the core is the same as entries - they concern the MCP itself, not a Houdini feature, and must be callable
+even when no pack is loaded.
 
-툴 설명과 메시지는 모델에게 가므로 영어로 쓴다.
+Tool descriptions and messages go to the model, so they are written in English.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ IssueKind = Literal["bug", "wrong_result", "unclear_doc", "missing_tool", "worka
 MAX_SUMMARY = 300
 MAX_DETAILS = 2000
 MAX_REPORTS = 100
-"""세션 하나에서 받는 보고 상한. 모델이 같은 일로 폭주해도 로그가 넘치지 않게."""
+"""Upper limit on reports accepted per session. So the log does not overflow even if the model runs away on the same issue."""
 
 _lock = threading.Lock()
 _seen: set[tuple[str, str, str]] = set()
@@ -34,7 +34,7 @@ _count = 0
 
 
 def _known_tool(name: str) -> bool:
-    """등록된 툴이거나, 올라가지 않은 팩의 엔트리에 있는 툴인지."""
+    """Whether it is a registered tool, or a tool in the entry of a pack that is not loaded."""
     if get_registry().get(name) is not None:
         return True
     return any(name in entry.get("tools", ()) for entry in pack_status())

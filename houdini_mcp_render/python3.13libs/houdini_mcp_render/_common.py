@@ -1,8 +1,8 @@
 """Houdini helpers shared by the render pack. No tools here.
 
-경로 전개와 `$HFS/bin` 조회는 `_paths` 에 있다(base 에서 복사 - 팩은 서로 import 하지 않는다).
+Path expansion and the `$HFS/bin` lookup are in `_paths` (copied from base - packs do not import each other).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 import hou
 
 MAX_TEXT = 1200
-"""로그 한 줄이 응답을 잡아먹지 않도록 자르는 길이."""
+"""Length at which a log line is cut so that it does not swallow the response."""
 
 
 def require_node(path: str) -> hou.Node:
@@ -23,7 +23,7 @@ def require_node(path: str) -> hou.Node:
 
 
 def require_lop(path: str) -> hou.LopNode:
-    """LOP 노드를 얻는다. 아니면 어디를 봐야 하는지 알려 준다."""
+    """Get a LOP node. Otherwise tell where to look."""
     node = require_node(path)
     if not isinstance(node, hou.LopNode):
         raise ValueError(
@@ -34,10 +34,10 @@ def require_lop(path: str) -> hou.LopNode:
 
 
 def lop_stage(node: hou.LopNode):
-    """LOP 노드가 만들어 내는 USD 스테이지.
+    """The USD stage a LOP node produces.
 
-    쿡을 강제한다. 쿡하지 않은 LOP 는 스테이지가 비어 있어서, 라이트가 없다는
-    잘못된 진단을 내게 된다.
+    Forces a cook. A LOP that has not been cooked has an empty stage, which would lead to a
+    wrong diagnosis that there are no lights.
     """
     try:
         node.cook(force=False)
@@ -56,13 +56,13 @@ def lop_stage(node: hou.LopNode):
 
 
 def writable_dir(path: Path) -> tuple[bool, str]:
-    """출력 경로의 디렉토리에 쓸 수 있는지. (가능한가, 이유) 를 돌려준다."""
+    """Whether the directory of the output path is writable. Returns (possible, reason)."""
     parent = path.parent
     if parent.exists():
         if not parent.is_dir():
             return False, f"{parent} is not a directory."
         return True, "It already exists."
-    # USD Render ROP 의 mkpath(husk --make-output-path)가 만들어 준다. 만들 수 있는 자리인지만 본다.
+    # The USD Render ROP's mkpath (husk --make-output-path) creates it. We only check that it is a place that can be created.
     for ancestor in parent.parents:
         if ancestor.exists():
             return True, f"It will be created under {ancestor}."

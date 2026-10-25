@@ -1,24 +1,24 @@
-"""houdini_mcp_rig 회귀 테스트.
+"""houdini_mcp_rig regression tests.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 쿡한 결과가 기대한 값인지
-검사한다. tests/sop 과 같은 방식이다 — 시스템 python 으로도 돌아간다.
+Launches hython in a subprocess to run scenario.py and checks that the cooked results
+are the expected values. Same approach as tests/sop - it also runs under the system python.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - 스켈레톤을 코드로 만들 수 있다는 것 (Skeleton SOP 은 뷰포트 전용이다)
-  - 계층을 parent_idx 로도, 폴리라인으로도 같은 값으로 읽는다는 것
-  - boneCapture 의 인터리브 레이아웃 해석 (index, weight, index, weight, ...)
-  - 조인트를 돌리면 자손과 스킨이 실제로 따라온다는 것
-  - APEX 그래프가 지오메트리이고, 코드로 디컴파일되고, 스크립트로 다시 컴파일된다는 것
-  - **일부러 망가뜨린 리그를 validate_rig 가 실제로 잡는다는 것** — 이게 핵심이다.
-    검증 툴이 아무것도 못 잡으면 없느니만 못하다. 그리고 fix_weights 로 고친 뒤엔
-    같은 검증을 통과한다는 것
-  - MotionClip 과 리타깃이 실제로 모션을 옮긴다는 것 (같은 리그 리타깃은 오차 ~0)
-  - SideFX 샘플 FBX(electra, biped_kicks)가 있으면 임포트 -> 리타깃 -> 내보내기
-    흐름 전체. 내보내기는 Apprentice 라이선스에서 막히므로 그 에러 문구를 확인한다
-  - base 없이(PYTHONPATH 에 houdini_mcp 와 이 팩만) 등록·동작한다는 것 — 팩 독립
+  - that a skeleton can be built from code (the Skeleton SOP is viewport-only)
+  - that the hierarchy reads as the same values via parent_idx and via polylines
+  - the interpretation of boneCapture's interleaved layout (index, weight, index, weight, ...)
+  - that rotating a joint really brings the descendants and the skin along
+  - that an APEX graph is geometry, decompiles to code, and compiles back from script
+  - **that validate_rig really catches a deliberately broken rig** - this is the core.
+    A validation tool that catches nothing is worse than none. And that after fixing
+    with fix_weights, it passes the same validation
+  - that MotionClip and retargeting really carry the motion (retargeting the same rig gives error ~0)
+  - with the SideFX sample FBX (electra, biped_kicks) present, the whole import -> retarget
+    -> export flow. Export is blocked on an Apprentice license, so that error message is checked
+  - that it registers and works without base (only houdini_mcp and this pack on PYTHONPATH) - pack independence
 
-실행:
+Run:
     python -m pytest tests/rig -q
 """
 
@@ -38,11 +38,11 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """시나리오 모듈을 팩 전용 이름으로 읽는다.
+    """Load the scenario module under a pack-specific name.
 
-    팩마다 tests/<팩>/scenario.py 를 두므로 `from scenario import ...` 로 읽으면
-    먼저 읽힌 팩의 것이 sys.modules["scenario"] 를 차지하고, 나중에 읽는 팩이
-    남의 MARKER 를 쓰게 된다. 실제로 밟았다 — sop 테스트 17개가 통째로 깨졌다.
+    Each pack has its own tests/<pack>/scenario.py, so loading with `from scenario import ...`
+    lets the first-loaded pack's module occupy sys.modules["scenario"], and a pack loaded
+    later ends up using someone else's MARKER. This actually happened - 17 sop tests broke at once.
     """
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_rig_scenario", path)
@@ -56,8 +56,8 @@ MARKER = _load_scenario().MARKER
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_rig")
-"""PYTHONPATH 에 올릴 패키지들. 팩은 서버 레지스트리만 있으면 등록된다 — base 를
-일부러 빼서 다른 팩 없이 동작하는지(팩 독립)를 함께 확인한다."""
+"""Packages to put on PYTHONPATH. A pack registers with only the server registry - base is
+left out on purpose, which also checks that it works without other packs (pack independence)."""
 
 TIMEOUT = 900
 
@@ -67,7 +67,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -80,8 +80,8 @@ def _run_scenario() -> dict:
         env=env,
         capture_output=True,
         text=True,
-        # 시나리오가 한국어 에러 메시지를 찍는다. 로케일 기본 코덱(Windows 한국어
-        # 환경은 cp949)으로 읽으면 디코딩에서 깨진다.
+        # The scenario prints error messages. Reading with the locale default codec (cp949
+        # on Korean Windows) breaks decoding.
         encoding="utf-8",
         errors="replace",
         timeout=TIMEOUT,
@@ -90,7 +90,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -106,15 +106,15 @@ class RigToolsTest(unittest.TestCase):
             raise unittest.SkipTest(str(exc)) from exc
         cls.result = _run_scenario()
 
-    # ---- 등록과 호출 -----------------------------------------------------
+    # ---- Registration and calls -------------------------------------------
 
     def test_no_step_failed(self) -> None:
         self.assertEqual(self.result["errors"], {})
 
     def test_every_module_registers(self) -> None:
         names = set(self.result["registered"])
-        # 모듈 하나가 깨지면 register_pack 이 그 모듈만 건너뛰므로, 모듈별로
-        # 대표 툴이 하나씩 들어 있는지 본다.
+        # When one module breaks, register_pack skips only that module, so check
+        # that each module has a representative tool.
         for expected in (
             "create_skeleton",       # skeleton
             "capture_skin",          # skin
@@ -133,17 +133,17 @@ class RigToolsTest(unittest.TestCase):
         self.assertNotIn("apex_graph_nodes", names)
 
     def test_every_registered_tool_was_called(self) -> None:
-        """등록만 되고 한 번도 불리지 않은 툴이 없어야 한다."""
+        """No tool may be registered yet never called."""
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/rig/scenario.py 에 호출을 추가하세요.",
+            "Some tools were never called in the scenario. "
+            "Add the call to tests/rig/scenario.py.",
         )
         self.assertEqual(
             sorted(self.result["called"]), sorted(self.result["registered"])
         )
 
-    # ---- 스켈레톤 --------------------------------------------------------
+    # ---- Skeleton ---------------------------------------------------------
 
     def test_skeleton_is_built_as_points_and_polylines(self) -> None:
         info = self.result["skeleton_info"]
@@ -156,7 +156,7 @@ class RigToolsTest(unittest.TestCase):
         self.assertAlmostEqual(info["bone_length"]["total"], 2.0, places=5)
 
     def test_hierarchy_reads_from_parent_idx(self) -> None:
-        """rigdoctor 를 거친 스켈레톤은 parent_idx 로 읽는다."""
+        """A skeleton that went through rigdoctor is read via parent_idx."""
         self.assertEqual(self.result["skeleton_info"]["hierarchy_source"], "parent_idx")
         joints = {j["name"]: j for j in self.result["list_joints"]["joints"]}
         self.assertIsNone(joints["hips"]["parent"])
@@ -164,10 +164,10 @@ class RigToolsTest(unittest.TestCase):
         self.assertEqual(joints["chest"]["parent"], "spine")
 
     def test_hierarchy_falls_back_to_polylines(self) -> None:
-        """parent_idx 가 없는 날 스켈레톤도 같은 계층으로 읽힌다.
+        """A raw skeleton without parent_idx is read with the same hierarchy.
 
-        폴리라인 유도 경로가 rigdoctor 와 다른 답을 내면 리그 검증이 통째로
-        틀어진다. validate_rig 가 루트를 하나로 읽는지로 확인한다.
+        If the polyline derivation path gives a different answer from rigdoctor, rig validation
+        goes wrong across the board. Check by whether validate_rig reads a single root.
         """
         raw = self.result["validate_raw"]
         self.assertEqual(raw["hierarchy_source"], "polyline prims")
@@ -188,7 +188,7 @@ class RigToolsTest(unittest.TestCase):
             self.assertIn(expected, names)
         self.assertIsNotNone(self.result["joint_attributes"]["roles"]["transform"])
 
-    # ---- 스킨 ------------------------------------------------------------
+    # ---- Skin -------------------------------------------------------------
 
     def test_capture_normalizes_weights_to_one(self) -> None:
         weights = self.result["capture_skin"]["weights"]
@@ -199,13 +199,13 @@ class RigToolsTest(unittest.TestCase):
         self.assertEqual(self.result["capture_skin"]["captured_joints"], 3)
 
     def test_max_influences_is_respected(self) -> None:
-        """max_influences=2 로 캡처했으니 어느 점도 3개 이상 붙지 않는다."""
+        """Captured with max_influences=2, so no point has 3 or more attached."""
         influences = self.result["weight_stats"]["weights"]["influences_per_point"]
         self.assertEqual(influences["max"], 2)
         self.assertEqual(self.result["capture_skin"]["max_influences"], 2)
 
     def test_per_joint_totals_add_up_to_point_count(self) -> None:
-        """조인트별 웨이트 합계를 모두 더하면 점 수와 같다 (합이 전부 1이므로)."""
+        """Summing the per-joint weight totals equals the point count (since every sum is 1)."""
         stats = self.result["weight_stats"]
         total = sum(j["total_weight"] for j in stats["top_joints"])
         self.assertAlmostEqual(total, stats["points"], places=2)
@@ -215,19 +215,19 @@ class RigToolsTest(unittest.TestCase):
         self.assertGreater(influence["points"], 0)
         self.assertLessEqual(influence["weight"]["max"], 1.0)
 
-    # ---- 포즈와 디폼 -----------------------------------------------------
+    # ---- Pose and deform --------------------------------------------------
 
     def test_posing_a_joint_moves_its_descendants_only(self) -> None:
         posed = self.result["pose_joints"]
-        self.assertEqual(posed["type"], "kinefx::rigpose")  # 조인트마다 wrangle 이 아니다
+        self.assertEqual(posed["type"], "kinefx::rigpose")  # not a wrangle per joint
         self.assertEqual(posed["applied"][0]["affected_joints"], 2)  # spine + chest
-        self.assertEqual(posed["moved_joints"], 1)  # spine 은 피벗이라 제자리
+        self.assertEqual(posed["moved_joints"], 1)  # spine is the pivot, so it stays in place
         self.assertEqual(posed["rotated_joints"], 2)
         self.assertEqual(posed["joints_moved_most"][0]["name"], "chest")
         self.assertGreater(posed["max_joint_move"], 0.5)
 
     def test_world_space_pose_rotates_then_translates_in_world(self) -> None:
-        """spine 을 월드 Z 45도, chest 를 월드 +X 0.5 -> chest = (cos45-... , ...)."""
+        """spine 45 degrees about world Z, chest +0.5 along world X -> chest = (cos45-... , ...)."""
         chest = self.result["pose_world"]["chest"]
         self.assertAlmostEqual(chest[0], -0.70710678 + 0.5, places=4)
         self.assertAlmostEqual(chest[1], 1.70710678, places=4)
@@ -239,12 +239,12 @@ class RigToolsTest(unittest.TestCase):
         self.assertAlmostEqual(diff["max_rotation_degrees"], 45.0, places=3)
 
     def test_deform_actually_moves_the_skin(self) -> None:
-        """조인트를 돌렸으면 스킨이 따라와야 한다. 이것이 리그가 사는 곳이다."""
+        """If the joint was rotated, the skin must follow. This is where a rig lives."""
         deformed = self.result["deform_skin"]
         self.assertEqual(deformed["points"], 240)
         self.assertEqual(deformed["moved_points"], 240)
         self.assertGreater(deformed["movement"]["max"], 0.5)
-        # 굽혔으니 X 로 퍼지고 Y 로 낮아진다.
+        # Bending spreads it out in X and lowers it in Y.
         self.assertLess(
             deformed["bbox_after"]["min"][0], deformed["bbox_before"]["min"][0]
         )
@@ -264,7 +264,7 @@ class RigToolsTest(unittest.TestCase):
         )
 
     def test_rig_script_decompiles_to_readable_code(self) -> None:
-        """APEX 그래프를 코드로 되돌리는 것이 이 팩의 차별점이다."""
+        """Turning an APEX graph back into code is what sets this pack apart."""
         script = self.result["apex_rig_script"]["script"]
         self.assertIn("TransformObject(", script)
         self.assertIn("__name='hips'", script)
@@ -275,11 +275,11 @@ class RigToolsTest(unittest.TestCase):
         self.assertGreater(callbacks["total_registered"], 2000)
         self.assertGreater(callbacks["subgraphs"], 100)
         self.assertIn("fbik::SolveFABRIK", callbacks["names"])
-        # kind=callback 은 서브그래프를 섞지 않는다.
+        # kind=callback does not mix in subgraphs.
         self.assertFalse(any(n.startswith("component::") for n in callbacks["names"]))
 
     def test_subgraphs_are_listed_by_name(self) -> None:
-        """리그 컴포넌트 이름을 기억에 기대지 않고 찾을 수 있어야 한다."""
+        """Rig component names must be findable without relying on memory."""
         subgraphs = self.result["apex_subgraphs"]
         self.assertIn("component::FKIK", subgraphs["names"])
         self.assertIn("component::FBIK", subgraphs["names"])
@@ -288,14 +288,14 @@ class RigToolsTest(unittest.TestCase):
         self.assertGreater(info["inputs"], 0)
 
     def test_apex_script_reports_errors_then_compiles(self) -> None:
-        """쓰기 -> 에러 -> 고치기 -> 컴파일 루프가 닫힌다."""
+        """The write -> error -> fix -> compile loop closes."""
         broken = self.result["apex_script_broken"]
         self.assertFalse(broken["ok"])
         self.assertTrue(broken["created"])
-        self.assertEqual(broken["error_lines"], [2])  # 헤더 줄을 뺀 code 기준
+        self.assertEqual(broken["error_lines"], [2])  # relative to code, header lines excluded
         fixed = self.result["apex_script_fixed"]
         self.assertTrue(fixed["ok"])
-        self.assertFalse(fixed["created"])  # 같은 노드를 고쳤다
+        self.assertFalse(fixed["created"])  # the same node was fixed
         self.assertEqual(fixed["graph"]["nodes"], 3)
         self.assertIn("Add<Float>", fixed["graph"]["callbacks"])
 
@@ -306,29 +306,29 @@ class RigToolsTest(unittest.TestCase):
         self.assertEqual(outputs["success"], "Bool")
         self.assertTrue(info["inputs"][0]["in_place"])
 
-    # ---- 검증이 실제로 문제를 잡는가 -------------------------------------
+    # ---- Does validation really catch problems -----------------------------
 
     def test_a_correct_rig_passes_clean(self) -> None:
-        """멀쩡한 리그에 지적이 뜨면 검증이 신뢰를 잃는다."""
+        """If a healthy rig gets findings, validation loses trust."""
         good = self.result["validate_good"]
         self.assertTrue(good["ok"])
         self.assertEqual(good["issues"], [])
 
     def test_detached_joint_is_caught(self) -> None:
-        """일부러 계층을 끊으면 잡아야 한다."""
+        """It must catch a deliberately broken hierarchy."""
         broken = self.result["validate_broken_hierarchy"]
         self.assertIn("multiple_roots", broken["checks"])
         issue = next(i for i in broken["issues"] if i["check"] == "multiple_roots")
         self.assertEqual(sorted(issue["joints"]), ["chest", "hips"])
 
     def test_missing_transform_is_an_error(self) -> None:
-        """transform 없이는 포즈도 캡처도 방향을 알 수 없다."""
+        """Without transform, neither pose nor capture can know orientation."""
         raw = self.result["validate_raw"]
         self.assertFalse(raw["ok"])
         self.assertIn("missing_transform", raw["checks"])
 
     def test_broken_weights_are_caught(self) -> None:
-        """일부러 웨이트 합을 1이 아니게 만들면 잡아야 한다."""
+        """It must catch a weight sum deliberately made not 1."""
         broken = self.result["validate_broken_weights"]
         self.assertFalse(broken["ok"])
         self.assertIn("weight_sum_not_one", broken["checks"])
@@ -343,14 +343,14 @@ class RigToolsTest(unittest.TestCase):
         self.assertEqual(unweighted["count"], 10)
 
     def test_weight_stats_agrees_with_validate(self) -> None:
-        """같은 데이터를 두 툴이 다르게 세면 둘 중 하나가 틀린 것이다."""
+        """If two tools count the same data differently, one of them is wrong."""
         stats = self.result["broken_weight_stats"]
         self.assertEqual(stats["unweighted_points"], 10)
-        self.assertEqual(stats["sum"]["not_one"], 30)  # 반토막 20 + 0 짜리 10
+        self.assertEqual(stats["sum"]["not_one"], 30)  # 20 halved + 10 zeroed
         self.assertEqual(stats["influences_per_point"]["histogram"]["0"], 10)
 
     def test_fix_weights_repairs_what_validate_caught(self) -> None:
-        """망가뜨린 웨이트를 스무딩·정규화하면 같은 검증을 통과한다."""
+        """Smoothing and normalizing the broken weights passes the same validation."""
         fixed = self.result["fix_weights"]
         self.assertEqual(fixed["before"]["unweighted_points"], 10)
         self.assertEqual(fixed["before"]["sum"]["not_one"], 30)
@@ -362,17 +362,17 @@ class RigToolsTest(unittest.TestCase):
         self.assertEqual(self.result["validate_repaired"]["counts"]["error"], 0)
 
     def test_bind_pose_drift_is_caught(self) -> None:
-        """포즈가 걸린 스켈레톤을 바인드 포즈로 쓰면 알려 줘야 한다."""
+        """Using a posed skeleton as the bind pose must be reported."""
         drifted = self.result["validate_bind_drift"]
         self.assertIn("bind_pose_drift", drifted["checks"])
 
-    # ---- MotionClip 과 리타깃 --------------------------------------------
+    # ---- MotionClip and retarget ------------------------------------------
 
     def test_motionclip_samples_the_requested_range(self) -> None:
         clip = self.result["skeleton_to_motionclip"]
         self.assertEqual(clip["frame_range"], [1.0, 10.0])
         self.assertGreaterEqual(clip["samples"], 10)
-        self.assertEqual(clip["moving_joints"], 2)  # spine 회전, chest 이동+회전
+        self.assertEqual(clip["moving_joints"], 2)  # spine rotates, chest translates + rotates
         self.assertEqual(clip["most_moving"][0]["name"], "chest")
         info = self.result["motionclip_info"]
         self.assertEqual(info["joints"], 3)
@@ -384,26 +384,26 @@ class RigToolsTest(unittest.TestCase):
         self.assertIn("clipinfo", message)
 
     def test_self_retarget_reproduces_motion(self) -> None:
-        """같은 리그로 리타깃하면 회전 오차가 거의 0 이어야 한다."""
+        """Retargeting with the same rig must give a rotation error of almost 0."""
         chain = self.result["retarget_skeleton"]
         self.assertEqual(chain["mapped_joints"], 3)
         self.assertEqual(len(chain["chain"]), 4)
         report = self.result["retarget_report"]
-        self.assertEqual(report["mapping_source"], "mapping_attrib")  # mappoints 결과를 읽었다
+        self.assertEqual(report["mapping_source"], "mapping_attrib")  # read the mappoints result
         self.assertLess(report["rotation_error"]["max"], 1.0)
         self.assertLess(report["root"]["drift_max_fraction_of_height"], 0.01)
 
     def test_fbx_character_import_retarget_export(self) -> None:
         if not self.result["fbx_samples"]:
             self.assertIn("file not found", self.result["import_missing_message"])
-            self.skipTest("SideFX 샘플 FBX 가 설치돼 있지 않습니다.")
+            self.skipTest("The SideFX sample FBX is not installed.")
         electra = self.result["import_electra"]
         self.assertEqual(electra["missing"], [])
         self.assertTrue(electra["rest_skinned"])
         self.assertEqual(electra["captured_joints"], electra["capture_joints"])
 
         kicks = self.result["import_kicks"]
-        # 애니메이션만 든 FBX: 스킨과 캡처 포즈가 비고 animated_pose 만 나온다.
+        # Animation-only FBX: skin and capture pose are empty and only animated_pose comes out.
         self.assertEqual(sorted(kicks["missing"]), ["capture_pose", "rest_geometry"])
         self.assertEqual(kicks["clip"]["frame_range"], [1.0, 137.0])
         self.assertGreater(kicks["animated_joints"], 10)
@@ -416,12 +416,12 @@ class RigToolsTest(unittest.TestCase):
 
         self.assertIn("frame_range", self.result["export_needs_range"])
         message = self.result["export_message"]
-        if message:  # Apprentice 는 FBX 내보내기를 막는다
+        if message:  # Apprentice blocks FBX export
             self.assertIn("Apprentice", message)
         else:
             self.assertTrue(self.result["export_file_exists"])
 
-    # ---- 실패 메시지가 다음에 무엇을 할지 알려 주는가 --------------------
+    # ---- Do failure messages say what to do next ---------------------------
 
     def test_missing_joint_message_lists_real_names(self) -> None:
         message = self.result["missing_joint_message"]

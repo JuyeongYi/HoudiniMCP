@@ -1,16 +1,16 @@
 """Shared helpers for the groom pack (no tools here).
 
-세 가지를 모아 뒀다.
+Three groups of helpers are collected here.
 
-1. **노드 해석** — SOP 경로를 받아 쿡하고 지오메트리를 꺼낸다.
-2. **VEX 실행** — `attribvop` SOP 동사(verb)를 스니펫 모드로 돌린다. 씬에 노드를
-   만들지 않고 지오메트리 사본 위에서 VEX 를 돌리므로 읽기 툴이 씬을 더럽히지
-   않는다. 무거운 계산(곡선 길이, 최근접 거리)은 전부 여기서 VEX 가 한다.
-3. **벌크 읽기와 요약** — `*AsString` 접근자로 바이트를 받아 numpy 로 꽂고,
-   분포를 몇 개의 수치로 줄인다. 파이썬 점 루프를 돌지 않는다.
+1. **Node resolution** - take a SOP path, cook it and fetch the geometry.
+2. **VEX execution** - run the `attribvop` SOP verb in snippet mode. It runs VEX on a copy of
+   the geometry without creating nodes in the scene, so read tools do not dirty the scene.
+   The heavy computation (curve length, nearest distance) is all done by VEX here.
+3. **Bulk reads and summaries** - receive bytes through the `*AsString` accessors, load them
+   into numpy and reduce distributions to a few numbers. No Python point loops.
 
-팩은 독립이다 — 다른 툴 팩(`houdini_mcp_base` 포함)을 import 하지 않는다.
-여기 헬퍼가 다른 팩의 것과 겹쳐도 그대로 둔다(코드 중복 허용).
+Packs are independent - this does not import other tool packs (including `houdini_mcp_base`).
+Even if the helpers here overlap with another pack's, they are left as they are (code duplication allowed).
 """
 
 from __future__ import annotations
@@ -22,26 +22,26 @@ import hou
 import numpy
 
 ATTRIB_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-"""VEX 스니펫에 끼워 넣을 어트리뷰트 이름. 식별자만 받는다(코드 주입 방지)."""
+"""Attribute names to insert into a VEX snippet. Only identifiers are accepted (prevents code injection)."""
 
 MAX_SAMPLES = 10
-"""이상치 목록에 실어 보낼 프림 번호 수 상한. 나머지는 개수로만 준다."""
+"""Upper limit on the number of prim numbers sent in an outlier list. The rest is given only as a count."""
 
-# attribvop 의 bindclass 메뉴 순서 (Houdini 22 실측:
+# Order of the attribvop bindclass menu (measured in Houdini 22:
 # detail, primitive, point, vertex, number)
 _RUN_OVER = {"detail": 0, "prim": 1, "point": 2}
 
 _VEX_SNIPPET_SOURCE = 3
-"""attribvop 의 vexsrc 메뉴에서 'snippet' 의 인덱스 (myself, shop, script, snippet)."""
+"""Index of 'snippet' in the attribvop vexsrc menu (myself, shop, script, snippet)."""
 
 
 # --------------------------------------------------------------------------
-# 노드 해석
+# Node resolution
 # --------------------------------------------------------------------------
 
 
 def require_sop(path: str) -> hou.SopNode:
-    """SOP 노드를 얻는다. 아니면 무엇을 주면 되는지 알려 주고 실패한다."""
+    """Get a SOP node. Otherwise fail and say what to pass instead."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -57,10 +57,10 @@ def require_sop(path: str) -> hou.SopNode:
 
 
 def geometry_at(path: str, output: int = 0) -> tuple[hou.SopNode, hou.Geometry]:
-    """SOP 을 쿡해 출력 `output` 의 지오메트리 사본을 꺼낸다.
+    """Cook a SOP and fetch a copy of the geometry of output `output`.
 
-    그룸 노드는 출력이 셋(Guides/Skin/Skin VDB)이라 몇 번째 출력인지 받는다.
-    사본(freeze)을 돌려주므로 동사(verb)의 입력으로 그대로 넘길 수 있다.
+    Groom nodes have three outputs (Guides/Skin/Skin VDB), so which output is taken as an argument.
+    It returns a copy (freeze), so it can be passed straight to a verb as input.
     """
     node = require_sop(path)
     outputs = max(node.type().maxNumOutputs(), 1)
@@ -83,7 +83,7 @@ def geometry_at(path: str, output: int = 0) -> tuple[hou.SopNode, hou.Geometry]:
 
 
 def node_entry(node: hou.Node) -> dict[str, Any]:
-    """노드를 돌려줄 때 쓰는 공통 모양. 코멘트를 반드시 싣는다."""
+    """The common shape used when returning a node. The comment is always included."""
     return {
         "path": node.path(),
         "type": node.type().name(),
@@ -92,7 +92,7 @@ def node_entry(node: hou.Node) -> dict[str, Any]:
 
 
 def check_attrib_name(name: str, what: str) -> str:
-    """VEX 에 넣을 어트리뷰트 이름을 검사한다."""
+    """Check an attribute name to be put into VEX."""
     if not ATTRIB_NAME.match(name):
         raise ValueError(
             f"{what} '{name}' is not a valid attribute name. "
@@ -102,7 +102,7 @@ def check_attrib_name(name: str, what: str) -> str:
 
 
 # --------------------------------------------------------------------------
-# VEX 실행
+# VEX execution
 # --------------------------------------------------------------------------
 
 
@@ -112,16 +112,16 @@ def run_vex(
     run_over: str,
     group: str | None = None,
 ) -> hou.Geometry:
-    """VEX 스니펫을 attribvop 동사로 돌려 결과 지오메트리를 돌려준다.
+    """Run a VEX snippet with the attribvop verb and return the resulting geometry.
 
-    씬에 노드를 만들지 않는다. 입력 0 이 결과의 바탕이 되고, 입력 1·2 는
-    `xyzdist(1, ...)` 처럼 번호로 읽는다.
+    Does not create nodes in the scene. Input 0 is the basis of the result, and inputs 1 and 2
+    are read by number, as in `xyzdist(1, ...)`.
 
     Args:
-        snippet: Attribute Wrangle 과 같은 문법의 VEX 코드.
-        inputs: 입력 지오메트리들. 첫 번째가 결과의 바탕이다.
+        snippet: VEX code with the same syntax as an Attribute Wrangle.
+        inputs: Input geometries. The first is the basis of the result.
         run_over: "detail" | "prim" | "point".
-        group: 이 그룹 원소에서만 돈다. 그룹 종류는 run_over 를 따른다.
+        group: Runs only over elements of this group. The group type follows run_over.
     """
     verb = hou.sopNodeTypeCategory().nodeVerb("attribvop")
     parms: dict[str, Any] = {
@@ -143,12 +143,12 @@ def run_vex(
 
 
 # --------------------------------------------------------------------------
-# 벌크 읽기와 요약
+# Bulk reads and summaries
 # --------------------------------------------------------------------------
 
 
 def prim_floats(geo: hou.Geometry, name: str, size: int = 1) -> numpy.ndarray:
-    """프림 float 어트리뷰트를 numpy 로. 벡터면 (n, size) 로 편다."""
+    """A prim float attribute as numpy. If it is a vector, flatten to (n, size)."""
     data = numpy.frombuffer(geo.primFloatAttribValuesAsString(name), dtype=numpy.float32)
     return data.reshape(-1, size) if size > 1 else data
 
@@ -167,7 +167,7 @@ def point_ints(geo: hou.Geometry, name: str) -> numpy.ndarray:
 
 
 def distribution(values: numpy.ndarray) -> dict[str, float] | None:
-    """분포를 몇 개의 수치로. 유한값만 본다. 비었으면 None."""
+    """A distribution as a few numbers. Only finite values are considered. None if empty."""
     finite = values[numpy.isfinite(values)]
     if finite.size == 0:
         return None
@@ -183,7 +183,7 @@ def distribution(values: numpy.ndarray) -> dict[str, float] | None:
 
 
 def histogram(values: numpy.ndarray, bins: int = 10) -> dict[str, list] | None:
-    """길이 분포처럼 모양을 봐야 하는 값의 히스토그램."""
+    """A histogram for values whose shape matters, like the length distribution."""
     finite = values[numpy.isfinite(values)]
     if finite.size == 0:
         return None
@@ -195,7 +195,7 @@ def histogram(values: numpy.ndarray, bins: int = 10) -> dict[str, list] | None:
 
 
 def sample_indices(mask: numpy.ndarray, index: numpy.ndarray | None = None) -> dict[str, Any]:
-    """조건에 걸린 원소의 개수와 앞쪽 몇 개의 번호."""
+    """The count of elements that hit the condition and the numbers of the first few."""
     hits = numpy.nonzero(mask)[0]
     numbers = hits if index is None else index[hits]
     return {
@@ -205,7 +205,7 @@ def sample_indices(mask: numpy.ndarray, index: numpy.ndarray | None = None) -> d
 
 
 def bbox_of(points: numpy.ndarray) -> dict[str, list[float]] | None:
-    """(n, 3) 좌표의 바운딩 박스. 유한값만 본다."""
+    """Bounding box of (n, 3) coordinates. Only finite values are considered."""
     finite = points[numpy.isfinite(points).all(axis=1)]
     if finite.shape[0] == 0:
         return None

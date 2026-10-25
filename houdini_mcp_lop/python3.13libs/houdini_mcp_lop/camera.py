@@ -1,16 +1,16 @@
 """USD cameras: create a camera LOP and frame target prims.
 
-카메라는 `UsdGeom.Camera` 프림이라 스테이지의 일부다(lop 소유). 렌더 설정의
-camera 관계를 거는 것은 렌더 설정 쓰기이므로 houdini_mcp_render 의 일이다.
+A camera is a `UsdGeom.Camera` prim, so it is part of the stage (owned by lop). Setting the render settings'
+camera relationship is a render settings write, so that is the job of houdini_mcp_render.
 
-프레이밍은 `UsdGeom.BBoxCache` 로 대상의 월드 바운드를 재고, 바운드를 담는 구가
-화각(가로·세로 중 좁은 쪽)에 들어오는 거리에 카메라를 둔다. 바라보는 회전은
-`hou.hmath.buildRotateLookAt` 으로 만든다(카메라는 로컬 -Z 로 본다).
+Framing measures the target's world bound with `UsdGeom.BBoxCache` and puts the camera at the distance where the
+sphere containing the bound fits in the field of view (the narrower of horizontal/vertical). The look-at rotation is built with
+`hou.hmath.buildRotateLookAt` (a camera looks along local -Z).
 
-camera LOP 파라미터(22.0.368 실측): focalLength, horizontalAperture,
-verticalAperture 는 인코딩이 필요 없는 이름이다. 세로 조리개의 짝 메뉴 이름은
-`aperture` 이고 `setratio` 면 aspectratiox / aspectratioy 로 세로를 정한다.
-clippingRange 는 clippingRange1 / clippingRange2 로 나뉜다.
+camera LOP parameters (measured on 22.0.368): focalLength, horizontalAperture,
+verticalAperture are names that need no encoding. The paired menu name of the vertical aperture is
+`aperture`, and with `setratio` the vertical is set by aspectratiox / aspectratioy.
+clippingRange is split into clippingRange1 / clippingRange2.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from .usdcommon import (
 )
 
 DEFAULT_DIRECTION_Y_UP = (0.7, 0.45, 1.0)
-"""프레이밍 방향 기본값(대상에서 카메라 쪽). 정면에서 약간 오른쪽 위 - 3/4 뷰."""
+"""Default framing direction (from the target toward the camera). Slightly up and to the right of front - a 3/4 view."""
 
 DEFAULT_DIRECTION_Z_UP = (0.7, -1.0, 0.45)
 
@@ -129,7 +129,7 @@ def create_camera(
     if focal is not None:
         applied.append(set_usd_parm(created, "focalLength", float(focal)))
     if resolution is not None:
-        # 세로 조리개를 가로 조리개와 해상도 비율로 정한다(aperture=setratio).
+        # Set the vertical aperture from the horizontal aperture and the resolution ratio (aperture=setratio).
         created.parm("aperture").set("setratio")
         created.parm("aspectratiox").set(float(resolution[0]))
         created.parm("aspectratioy").set(float(resolution[1]))
@@ -156,7 +156,7 @@ def create_camera(
         eye = [c + t * distance for c, t in zip(center, towards)]
         translate = eye
         rotate = look_at_rotation(eye, center, up)
-        # 작은 대상이면 기본 near(1.0)가 대상을 자른다. 거리에 맞춰 잡는다.
+        # For a small target the default near (1.0) would clip the target. Set it to fit the distance.
         created.parm("clippingRange1").set(max(1e-3, (distance - radius) * 0.1))
         created.parm("clippingRange2").set(max(1e4, (distance + radius) * 10.0))
         set_usd_parm(created, "focusDistance", distance)
@@ -183,8 +183,8 @@ def create_camera(
             "camera": primpath,
             "world_translate": list(world.ExtractTranslation()),
             "rotate": list(rotate) if rotate is not None else None,
-            # 파라미터는 mm, 스테이지 값은 Houdini 가 장면 단위로 바꾼 것이다
-            # (35mm -> 0.35). 화각은 둘의 비율이라 같다.
+            # The parameter is in mm; the stage value is what Houdini converted to scene units
+            # (35mm -> 0.35). The field of view is the ratio of the two, so it is the same.
             "focal_length_mm": focal_mm,
             "horizontal_aperture_mm": h_aperture,
             "usd_focal_length": camera.GetFocalLengthAttr().Get(),

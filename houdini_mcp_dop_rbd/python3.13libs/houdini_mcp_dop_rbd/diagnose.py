@@ -1,53 +1,53 @@
 """Diagnose RBD pieces before a sim and read the simulation frame by frame to see why it collapses.
 
-대상은 **dopnet 안의 RBD Bullet Solver DOP 뿐이다**(확정 결정). SOP 레벨
-"RBD Bullet Solver" SOP(rbdbulletsolver)은 안에 DOP 을 통째로 감춰 사용자가
-dopnet 을 직접 못 보고 houdini_mcp_dop 의 test_simulation 으로도 못 잡으므로
-지원하지 않는다 - `_common._require_sop` 가 그 타입을 거절한다. dopnet 을 만들고
-안에 Bullet RBD Solver DOP 을 놓은 뒤, dopnet 의 출력 SOP 이나 dopimport SOP 을
-여기 툴에 주면 된다. 조각을 내는 SOP 이면 모양은 가리지 않는다 - packed 프림,
-name 으로 묶인 폴리곤, name 붙은 점(_common._pieces 참고).
+The target is **only the RBD Bullet Solver DOP inside a dopnet** (a settled decision). The SOP-level
+"RBD Bullet Solver" SOP (rbdbulletsolver) hides a whole DOP inside it, so the user
+cannot see the dopnet directly and houdini_mcp_dop's test_simulation cannot catch it either, so it is
+not supported - `_common._require_sop` rejects that type. Create a dopnet, put a
+Bullet RBD Solver DOP inside it, then give the tools here the dopnet's output SOP or a dopimport SOP.
+Any SOP that outputs pieces works regardless of shape - packed prims,
+polygons grouped by name, points with a name (see _common._pieces).
 
-    rbd_piece_stats      시뮬 전에 조각을 본다 - 실제 부피와 질량, 얇은 파편,
-                         제약이 안 걸린 조각, 이웃 조각 사이 거리
-    rbd_sim_report       시뮬을 프레임별로 읽는다 - 움직인 조각, 끊긴 제약,
-                         부딪히기 전에 움직인 것. 컨텍스트 무관 범용 프레임별
-                         어트리뷰트 통계는 base 의 geometry_over_time 이 한다 -
-                         이쪽은 RBD 특화 리더다. quiet_until 로 충돌 전 조기
-                         붕괴를 잡고, 첫 스텝 제약 붕괴를 따로 경고하고, 조각
-                         표현 셋(packed/polygons/points)과 점 출력의 pivot 기준
-                         자세 보정을 직접 안다. 이 팩은 완전 독립이라 base 를
-                         import 하지 않는다.
-    (제약 종류·강도는 constraints.rbd_constraint_stats 참고)
+    rbd_piece_stats      look at the pieces before the sim - real volume and mass, thin fragments,
+                         pieces with no constraint, distance between neighboring pieces
+    rbd_sim_report       read the sim frame by frame - pieces that moved, broken constraints,
+                         things that moved before being hit. The context-independent general-purpose per-frame
+                         attribute statistics are done by base's geometry_over_time -
+                         this is an RBD-specific reader. It catches early collapse before
+                         impact with quiet_until, warns separately about first-step constraint collapse,
+                         and knows the three piece representations (packed/polygons/points) and the
+                         pivot-based pose correction of the point output directly. This pack is fully independent, so it does not
+                         import base.
+    (for constraint kind and strength, see constraints.rbd_constraint_stats)
 
-만든 계기(2026-09-13, 성 파괴 씬): 성이 투사체에 맞기 전부터 무너졌다. 원인을
-겹침, 바닥 접촉, 오목 조각 순으로 세 번 잘못 짚었고, 실제로는 부피가 거의 0인
-얇은 파편과 glue 가 걸리지 않은 조각이었다. 조각 부피 분포와 제약 수를 처음에
-봤다면 한 번에 끝났다. bbox 크기는 얇은 판을 크게 보이게 하므로 판단에 쓰지
-않는다.
+Why it was made (2026-09-13, castle destruction scene): the castle collapsed before it was hit by the
+projectile. The cause was misdiagnosed three times - overlap, floor contact, concave pieces - and was actually
+thin fragments with almost 0 volume and pieces with no glue attached. Looking at the piece volume distribution and
+the constraint count first would have finished it in one go. The bbox size makes a thin plate look big, so it is not
+used for judgement.
 
-실측 메모 (Houdini 22.0.368)
-- PackedFragment 의 intrinsic measuredvolume 은 0 이고 getEmbeddedGeometry 도
-  없다. unpack verb 로 풀어(조각 1,062개에 0.02초) 폴리곤의 measuredvolume 을
-  이름별로 합하면 정확하다(사면체 합과 소수점 넷째 자리까지 같다).
-- 조각 이름은 assemble 출력에서 점 어트리뷰트, 솔버 출력에서 프림 어트리뷰트다.
-- geometryAtFrame(frame, output) 은 사용자의 현재 프레임을 바꾸지 않는다.
-- 조각마다 점 하나를 내는 출력(DOP Import 의 Import Style = Create Points to
-  Represent Objects, 곧 Bullet 솔버의 Simulation Points 와 같은 것)의 P(=pivot)는
-  시작 프레임에 bbox 중심이고 첫 스텝에 질량 중심으로 옮겨진다. 가만히 있는 조각이 2m 튄 것처럼 보였다(v 는
-  0.005). 그래서 점 출력은 다음 프레임을 기준 자세로 삼는다.
-- dopnet SOP 과 dopimport/dopimportrecords SOP 은 출력이 하나뿐이다(실측,
-  outputLabels == ('Output 1',)). 그래서 제약 수는 조각과 같은 노드의 다른 포트가
-  아니라 **제약을 따로 가져오는 SOP**(rbd_sim_report 의 constraints)에서 읽는다.
-  SOP 레벨 솔버는 안에서 DOP Import(Import Style=Fetch, Geometry Data Path=
-  ConstraintGeometry)로 Constraint Network 지오메트리를 가져온다 - 같은 셋업을
-  dopnet 옆에 직접 두면 된다.
-- 조각이 거의 안 움직여도 glue 는 첫 스텝에 대량으로 끊길 수 있다(성 씬: 강도
-  200000 에서 이동 0.01m 인데 62% 끊김). 끊김 수와 이동을 따로 봐야 한다.
-- 폴리곤 조각을 받을 때 솔버는 투사체의 density 어트리뷰트(점·프림)를 무시했다.
-  솔버의 Density 파라미터는 먹는다.
+Measurement notes (Houdini 22.0.368)
+- The intrinsic measuredvolume of a PackedFragment is 0 and there is no getEmbeddedGeometry
+  either. Unpacking with the unpack verb (0.02 s for 1,062 pieces) and summing the polygons' measuredvolume
+  by name is accurate (equal to the tetrahedron sum to the fourth decimal place).
+- The piece name is a point attribute on the assemble output, and a prim attribute on the solver output.
+- geometryAtFrame(frame, output) does not change the user's current frame.
+- For an output that makes one point per piece (DOP Import's Import Style = Create Points to
+  Represent Objects, i.e. the same as the Bullet solver's Simulation Points), P (= pivot) is the
+  bbox center at the start frame and moves to the center of mass on the first step. A piece standing still looked like it jumped 2 m (v was
+  0.005). So the point output takes the next frame as the reference pose.
+- The dopnet SOP and the dopimport/dopimportrecords SOP have only one output (measured,
+  outputLabels == ('Output 1',)). So the constraint count is read not from another port of the same node
+  as the pieces but from a **SOP that fetches the constraints separately** (the constraints of rbd_sim_report).
+  A SOP-level solver fetches the Constraint Network geometry inside with DOP Import (Import Style=Fetch,
+  Geometry Data Path=ConstraintGeometry) - placing the same setup
+  next to the dopnet is enough.
+- Even if the pieces barely move, glue can break in bulk on the first step (castle scene: at strength
+  200000 the movement was 0.01 m yet 62% broke). The break count and the movement must be looked at separately.
+- When taking polygon pieces, the solver ignored the projectile's density attribute (point and prim).
+  The solver's Density parameter is respected.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -77,13 +77,13 @@ from ._common import (
 )
 
 NEIGHBOUR_CHUNK = 512
-"""이웃 거리를 셀 때 한 번에 비교할 조각 수. 조각이 많아도 메모리가 터지지 않게."""
+"""Number of pieces compared at once when counting neighbor distances. So memory does not blow up even with many pieces."""
 
 THIN_RATIO = 0.1
-"""가장 짧은 변 / 가장 긴 변이 이보다 작으면 얇은 판으로 본다."""
+"""If shortest side / longest side is smaller than this, it is treated as a thin plate."""
 
 START_BREAK_WARN = 0.2
-"""첫 두 표본 사이에 제약이 이만큼 넘게 끊기면 시작하자마자 깨지는 것으로 본다."""
+"""If more than this many constraints break between the first two samples, it is treated as breaking right at the start."""
 
 
 # --------------------------------------------------------------------------
@@ -92,11 +92,11 @@ START_BREAK_WARN = 0.2
 
 
 def _instanced_volumes(geo: hou.Geometry, names: list[str]) -> dict[str, float] | None:
-    """PackedGeometry(copytopoints 인스턴스 등)는 내장 지오메트리 부피 × 변환 행렬식.
+    """PackedGeometry (copytopoints instances etc.) is embedded geometry volume x transform determinant.
 
-    블록 6,141개를 unpack 하면 폴리곤이 16만 개가 되지만, 인스턴스는 모양이
-    몇 개뿐이라 geometryid 로 한 번씩만 잰다. PackedFragment 는 내장 지오메트리를
-    주지 않으므로(실측) None 을 돌려 unpack 으로 넘긴다.
+    Unpacking 6,141 blocks gives 160,000 polygons, but instances have only a few
+    shapes, so each is measured just once by geometryid. A PackedFragment does not give
+    embedded geometry (measured), so None is returned and it is handed over to unpack.
     """
     cache: dict[Any, float] = {}
     volumes: dict[str, float] = {}
@@ -126,8 +126,8 @@ def _volumes(geo: hou.Geometry, kind: str) -> dict[str, float]:
             return instanced
         unpacked = hou.Geometry()
         verb = hou.sopNodeTypeCategory().nodeVerb("unpack")
-        # 기본값은 어트리뷰트를 넘기지 않는다(transfer_attributes ""). 그러면 조각
-        # 이름이 사라져 모든 부피가 0 으로 보인다(실측).
+        # By default no attributes are passed (transfer_attributes ""). Then the piece
+        # names vanish and every volume looks like 0 (measured).
         verb.setParms({"transfer_attributes": "name"})
         verb.execute(unpacked, [geo])
     if unpacked.findPrimAttrib("name") is None:
@@ -238,8 +238,8 @@ def rbd_piece_stats(
     if constraints:
         cnode = _require_sop(constraints)
         cgeo = _geometry(cnode, constraints_output)
-        # 제약 종류를 실제로 읽는다 - 전부 'glue' 로 가정하지 않는다(2026-09-28
-        # 감사 RBD-01). 종류별 세부 분포는 rbd_constraint_stats 몫이다.
+        # Actually read the constraint kind - do not assume everything is 'glue' (2026-09-28
+        # audit RBD-01). The per-kind detailed distribution is rbd_constraint_stats' job.
         type_found = constraint_type_values(cgeo)
         type_label = "constraints"
         types: list[str] | None = None
@@ -307,12 +307,12 @@ def _sample_frames(frames: Sequence[float] | None, start: float, end: float) -> 
 def _constraint_source(
     node: hou.SopNode, constraints: str | None, requested: int | None, output: int
 ) -> tuple[hou.SopNode, int] | None:
-    """제약 수를 읽을 (노드, 포트). 없으면 None.
+    """(node, port) to read the constraint count from. None if absent.
 
-    constraints 가 주어지면 그 SOP 의 requested 포트(생략 시 0)다 - dopnet 기반
-    워크플로에서 쓰는 길이다(dopnet·dopimport 는 출력이 하나뿐이라 조각과 같은
-    노드에서 제약을 못 꺼낸다). 없으면 path 노드 자신의 다른 출력에서 찾는다 -
-    출력이 여럿인 SOP(예: subnet)용이다.
+    If constraints is given, it is that SOP's requested port (0 if omitted) - the route used in
+    dopnet-based workflows (dopnet and dopimport have only one output, so the constraints cannot
+    be taken from the same node as the pieces). If absent, look among path node's own other outputs -
+    for SOPs with several outputs (e.g. subnet).
     """
     if constraints:
         cnode = _require_sop(constraints)
@@ -329,7 +329,7 @@ def _constraint_source(
 
 
 def _groups(geo: hou.Geometry, attrib: str) -> dict[str, str]:
-    """조각 이름 → 그룹 값(문자열 어트리뷰트). 프림에 있으면 프림, 없으면 점에서 읽는다."""
+    """Piece name -> group value (string attribute). Read from the prim if it has one, otherwise from the point."""
     try:
         if geo.findPrimAttrib(attrib) is not None and geo.findPrimAttrib("name") is not None:
             return dict(zip(geo.primStringAttribValues("name"), geo.primStringAttribValues(attrib)))
@@ -346,7 +346,7 @@ def _groups(geo: hou.Geometry, attrib: str) -> dict[str, str]:
 
 
 def _lowest(pieces: Pieces) -> float | None:
-    """조각 바닥의 가장 낮은 y. 점 출력이면 중심으로 본다."""
+    """Lowest y of a piece's floor. For a point output, the center is used."""
     if not len(pieces.centers):
         return None
     ys = pieces.centers[:, 1]
@@ -447,9 +447,9 @@ def rbd_sim_report(
             rest_pos = pos
             rest_frame_used = frame
             if pieces.kind == "points":
-                # 조각별 점 출력(DOP Import Points 스타일)의 P 는 pivot 이다. 시작 프레임에는 bbox 중심이고 첫
-                # 스텝부터 질량 중심으로 옮겨져, 가만히 있는 조각도 수 m 튄 것처럼 보인다
-                # (실측: v 가 0.005 인데 P 가 2m 이동). 다음 프레임을 기준 자세로 삼는다.
+                # The P of a per-piece point output (DOP Import Points style) is the pivot. It is the bbox center at the start frame and
+                # moves to the center of mass from the first step, so even a piece standing still looks like it jumped several m
+                # (measured: v is 0.005 yet P moved 2 m). Take the next frame as the reference pose.
                 rest_frame_used = frame + 1
                 rest_pieces = _pieces(_geometry(node, output, rest_frame_used), path)
                 rest_index = {name: i for i, name in enumerate(rest_pieces.names)}
@@ -490,8 +490,8 @@ def rbd_sim_report(
                 entry["max_disp_m"] = max(entry["max_disp_m"], round(float(disp[k]), 3))
                 sums[key] = sums.get(key, numpy.zeros(3)) + disp_vec[k]
             for key, entry in by_group.items():
-                # 평균 이동이 크고 고르면 부서진 게 아니라 통째로 밀린 것이다(벽돌 성 실측:
-                # 본관 전체가 +x 로 1.2m 밀렸는데 moved_1m 만 보면 붕괴처럼 보였다).
+                # If the mean movement is large and even, it was pushed as a whole rather than broken (brick castle measured:
+                # the whole main building was pushed 1.2 m along +x, and looking only at moved_1m made it look like a collapse).
                 entry["mean_disp"] = [round(float(v), 2) for v in sums[key] / entry["count"]]
             row["by_group"] = by_group
         if csource is not None:
@@ -539,8 +539,8 @@ def rbd_sim_report(
                     f"start impact; check slivers and unconstrained pieces with rbd_piece_stats."
                 )
             else:
-                # 성 씬 실측: 강도 3e6 에서 32% 가 끊겼지만 이동은 0.036m 였다. 조각을
-                # 지워도 끊김은 남으므로 파편 탓으로 안내하면 틀린 곳을 고치게 된다.
+                # Castle scene measured: at strength 3e6, 32% broke yet the movement was 0.036 m. The break stays even if
+                # the pieces are deleted, so blaming fragments would fix the wrong place.
                 warnings.append(
                     span + f"However, no piece moved more than {moved_threshold}m, so the shape is intact. "
                     f"This looks like first-step contact impact between touching pieces. If destruction "

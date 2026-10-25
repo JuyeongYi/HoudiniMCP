@@ -1,28 +1,28 @@
 """Expand an HDA into a Git-friendly directory and collapse it back.
 
-바이너리 `.hda` 한 덩어리는 diff 가 안 되고, 두 사람이 같은 에셋을 고치면 머지가
-불가능하다. `hou.hda.expandToDirectory` 는 정의마다 디렉토리를, 섹션마다 파일을
-만든다. 여기까지는 기존 구현에 없는 개념이다.
+A single binary `.hda` blob cannot be diffed, and if two people fix the same asset a merge is
+impossible. `hou.hda.expandToDirectory` makes a directory per definition and a file per section.
+Up to here is a concept the existing implementations lack.
 
-**그런데 펼치기만 해서는 부족하다.** 실측으로 확인한 것:
+**But expanding alone is not enough.** Confirmed by measurement:
 
-- 기본 저장은 내용물을 압축해 `Contents.gz` 로 넣는다. 펼쳐도 이 파일은 gzip
-  덩어리라 아무것도 읽히지 않는다 — 정작 노드 그래프가 들어 있는 파일이 그것이다.
-- `HDAOptions.setCompressContents(False)` 로 저장하면 섹션이 `Contents` 가 되어
-  **내용이 아스키로 읽힌다**. 그래서 `expand_hda` 는 기본으로 이것을 먼저 한다.
-  다만 이 파일에는 블록 구분용 NUL 바이트가 섞여 있어 Git 은 여전히 바이너리로
-  분류한다(`git diff --text` 나 `.gitattributes` 로 텍스트 취급하면 읽힌다).
-- 정작 리뷰에서 봐야 하는 것 — 파라미터 인터페이스(`DialogScript`), 콜백
-  스크립트(`PythonModule` 등), 생성 스크립트 — 는 펼치면 **완전한 텍스트**다.
-  거기서 대부분의 변경이 보인다.
-- `$HFS/bin/hotl -t` 와 `-X` 는 `Contents` 를 더 쪼개 주지만 비상업용
-  라이선스에서 "Cannot convert non-commercial HDAs" / "ERROR?? 0 blocks" 로
-  **빈 파일을 만든다**. 조용히 데이터를 잃으므로 외부 프로세스를 부르지 않고
-  HOM 안에서만 처리한다.
-- 설치되지 않은 정의에 `save()` 를 하면 CreateScript 같은 섹션이 사라진다.
-  그래서 압축 해제는 **설치된 정의에만** 한다.
+- The default save compresses the contents and puts them in `Contents.gz`. Even when expanded this file is a gzip
+  blob and nothing can be read — and that is exactly the file that holds the node graph.
+- If saved with `HDAOptions.setCompressContents(False)`, the section becomes `Contents` and
+  **the content can be read as ASCII**. So `expand_hda` does this first by default.
+  However, this file has NUL bytes mixed in as block separators, so Git still classifies it as binary
+  (it can be read if treated as text with `git diff --text` or `.gitattributes`).
+- What actually needs to be seen in review — the parameter interface (`DialogScript`), the callback
+  scripts (`PythonModule` etc.), the creation script — is **fully text** once expanded.
+  Most changes are visible there.
+- `$HFS/bin/hotl -t` and `-X` split `Contents` further, but under a non-commercial
+  license they **create empty files** with "Cannot convert non-commercial HDAs" / "ERROR?? 0 blocks".
+  Since they quietly lose data, no external process is called and everything is handled
+  inside HOM.
+- Calling `save()` on a definition that is not installed removes sections like CreateScript.
+  So decompression is done **only for installed definitions**.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/hda.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/hda.html
 """
 
 from __future__ import annotations
@@ -38,16 +38,16 @@ from . import paths
 from ._common import require_directory, require_hda_file
 
 BINARY_SUFFIXES = (".gz", ".bgeo", ".pic", ".bhclassic")
-"""이름만으로 바이너리인 줄 아는 것들. 나머지는 내용을 읽어 판단한다."""
+"""Names known to be binary by name alone. For the rest, the content is read and judged."""
 
 
 def _classify(path: Path) -> str:
-    """파일이 버전 관리에서 어떻게 보이는지.
+    """How a file looks in version control.
 
-    - `text`   Git 이 그냥 diff 한다.
-    - `framed` 아스키가 보이지만 NUL 로 블록을 나눈다. Git 은 바이너리로 보므로
-               `git diff --text` 나 .gitattributes 가 필요하다.
-    - `binary` 읽히지 않는다.
+    - `text`   Git simply diffs it.
+    - `framed` ASCII is visible but blocks are split by NUL. Git sees it as binary, so
+               `git diff --text` or .gitattributes is needed.
+    - `binary` cannot be read.
     """
     if path.suffix in BINARY_SUFFIXES:
         return "binary"
@@ -63,7 +63,7 @@ def _classify(path: Path) -> str:
 
 
 def _tree(root: Path) -> dict[str, Any]:
-    """펼쳐진 디렉토리를 훑어 무엇이 읽히는지 센다."""
+    """Sweep the expanded directory and count what can be read."""
     files: list[dict[str, Any]] = []
     sizes = {"text": 0, "framed": 0, "binary": 0}
     for path in sorted(root.rglob("*")):
@@ -134,7 +134,7 @@ def expand_hda(
     if uncompress_contents:
         for definition in hou.hda.definitionsInFile(str(source)):
             if not definition.isInstalled():
-                # 설치되지 않은 정의를 저장하면 섹션이 사라진다(실측).
+                # Saving a definition that is not installed makes sections disappear (measured).
                 skipped.append(
                     {
                         "type_name": definition.nodeTypeName(),

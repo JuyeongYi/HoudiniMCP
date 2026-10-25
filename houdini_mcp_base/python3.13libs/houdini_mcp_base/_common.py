@@ -1,10 +1,10 @@
 """Helpers shared by the base modules. Has no tools, so it is not listed in TOOL_MODULES.
 
-모듈마다 `_require` / `_walk` / `_messages` 를 따로 두던 것을 여기로 모았다
-(같은 로직이 세 곳 이상에 있던 스멜). 다른 팩은 이 모듈을 import 하지 않는다 -
-팩은 서로 독립이고, 필요하면 자기 팩으로 복사한다.
+The `_require` / `_walk` / `_messages` that each module kept separately were gathered here
+(a smell: the same logic in three or more places). Other packs do not import this module -
+packs are independent of each other and copy it into their own pack if needed.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -15,16 +15,16 @@ from typing import Any, Iterable, Iterator
 import hou
 
 MAX_TEXT = 1200
-"""에러·경고 한 줄을 몇 자까지 실을지."""
+"""How many characters of an error or warning line to include."""
 
 
 # --------------------------------------------------------------------------
-# 노드 찾기
+# Finding nodes
 # --------------------------------------------------------------------------
 
 
 def require(path: str, hint: str = "Check the path with list_children or find_nodes first.") -> hou.Node:
-    """경로로 노드를 찾는다. 없으면 무엇을 하면 되는지까지 알려 주고 실패한다."""
+    """Find a node by path. If absent, fail while saying what to do."""
     node = hou.node(path) if path else None
     if node is None:
         raise ValueError(f"No such node: {path}. {hint}")
@@ -32,7 +32,7 @@ def require(path: str, hint: str = "Check the path with list_children or find_no
 
 
 def walk(root: hou.Node, depth: int, limit: int) -> Iterator[tuple[hou.Node, int]]:
-    """root 아래 노드를 너비 우선으로, 깊이와 개수 제한을 두고 훑는다."""
+    """Scan nodes under root breadth-first with depth and count limits."""
     stack: list[tuple[hou.Node, int]] = [(child, 1) for child in root.children()]
     seen = 0
     while stack:
@@ -46,7 +46,7 @@ def walk(root: hou.Node, depth: int, limit: int) -> Iterator[tuple[hou.Node, int
 
 
 def suggest(word: str, candidates: Iterable[str], count: int = 5) -> list[str]:
-    """비슷한 이름 후보. 철자가 가까운 것과 부분 일치를 함께 본다."""
+    """Similar-name candidates. Looks at close spellings and partial matches together."""
     pool = sorted(set(candidates))
     lowered = word.lower()
     close = difflib.get_close_matches(word, pool, n=count, cutoff=0.6)
@@ -59,7 +59,7 @@ def suggest(word: str, candidates: Iterable[str], count: int = 5) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# 코멘트
+# Comments
 # --------------------------------------------------------------------------
 
 
@@ -72,13 +72,13 @@ def require_comment(comment: str | None, what: str = "this node") -> str:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Attach a comment and make it show in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 # --------------------------------------------------------------------------
-# 플래그·메시지
+# Flags and messages
 # --------------------------------------------------------------------------
 
 FLAG_GETTERS = (
@@ -92,7 +92,7 @@ FLAG_GETTERS = (
 
 
 def node_flags(node: hou.Node) -> dict[str, bool]:
-    """노드에 있는 플래그와 그 값. 컨텍스트마다 있는 것이 달라 없는 것은 뺀다."""
+    """Flags on the node and their values. Differs per context, so absent ones are left out."""
     flags: dict[str, bool] = {}
     for name, getter in FLAG_GETTERS:
         method = getattr(node, getter, None)
@@ -106,7 +106,7 @@ def node_flags(node: hou.Node) -> dict[str, bool]:
 
 
 def messages(node: hou.Node) -> dict[str, Any]:
-    """노드에 붙은 에러·경고. 쿡하지 않은 노드는 비어 있을 수 있다."""
+    """Errors and warnings attached to the node. May be empty for a node that has not cooked."""
     out: dict[str, Any] = {}
     for kind in ("errors", "warnings"):
         method = getattr(node, kind, None)
@@ -122,24 +122,24 @@ def messages(node: hou.Node) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 지오메트리
+# Geometry
 # --------------------------------------------------------------------------
 
 
 def resolve_geometry(
     path: str, output: int = 0, frame: float | None = None
 ) -> tuple[hou.Node, hou.Geometry]:
-    """경로에서 읽을 지오메트리를 얻는다. (지오메트리를 준 노드, 지오메트리).
+    """Get the geometry to read from a path. (node that supplied the geometry, geometry).
 
-    SOP 노드(SOP 레벨 솔버·DOP Import 포함)를 받는다. OBJ 노드를 주면 그 안의
-    표시(display) SOP 을 읽는다 - `/obj/geo1` 을 주는 일이 가장 흔하다.
-    DOP 오브젝트의 지오메트리는 여기서 읽지 않는다(houdini_mcp_dop 의 조회 툴).
+    Accepts SOP nodes (including SOP-level solvers and DOP Import). Given an OBJ node, it reads
+    the display SOP inside it - passing `/obj/geo1` is the most common case.
+    Geometry of DOP objects is not read here (use the query tools of houdini_mcp_dop).
 
-    frame 을 주면 `geometryAtFrame` 으로 그 프레임을 쿡해서 읽는다. 사용자의 현재
-    프레임은 바꾸지 않는다.
+    With frame given, that frame is cooked with `geometryAtFrame` and read. The user's
+    current frame is not changed.
 
-    출력이 여럿인 노드가 있다 - RBD Bullet Solver 는 1번이 제약, Voronoi
-    Fracture 는 1번이 제약 지오메트리다. output 으로 고른다.
+    Some nodes have several outputs - for the RBD Bullet Solver, output 1 is the constraints; for Voronoi
+    Fracture, output 1 is the constraint geometry. Choose with output.
     """
     node = require(path)
     source = node
@@ -184,7 +184,7 @@ def resolve_geometry(
 
 
 def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
-    """바운딩 박스를 JSON 으로 낼 수 있는 모양으로. 빈 지오메트리면 빈 목록."""
+    """Bounding box in a JSON-serializable shape. An empty list for empty geometry."""
     if not bbox.isValid():
         return {"min": [], "max": [], "size": [], "center": []}
     minvec, maxvec = bbox.minvec(), bbox.maxvec()
@@ -198,7 +198,7 @@ def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
 
 
 def geo_summary(geo: hou.Geometry) -> dict[str, Any]:
-    """요소 수와 바운딩 박스. 개수는 C++ 카운터로 얻어 점 루프를 피한다."""
+    """Element counts and bounding box. Counts come from C++ counters to avoid a point loop."""
     return {
         "points": geo.pointCount(),
         "prims": geo.primCount(),
@@ -208,7 +208,7 @@ def geo_summary(geo: hou.Geometry) -> dict[str, Any]:
 
 
 def jsonable(value: Any) -> Any:
-    """hou 값(Vector, Matrix, Ramp 등)을 JSON 으로 낼 수 있는 모양으로."""
+    """hou values (Vector, Matrix, Ramp, etc.) in a JSON-serializable shape."""
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     if isinstance(value, hou.Ramp):
@@ -224,7 +224,7 @@ def jsonable(value: Any) -> Any:
 
 
 def ramp_keys(ramp: hou.Ramp) -> dict[str, Any]:
-    """램프 값을 키 목록으로. set_ramp 에 그대로 되돌려 줄 수 있는 모양이다."""
+    """Ramp value as a key list. In a shape that can be passed straight back to set_ramp."""
     bases = [str(b).rsplit(".", 1)[-1].lower() for b in ramp.basis()]
     keys = []
     for pos, value, interp in zip(ramp.keys(), ramp.values(), bases):
@@ -237,21 +237,21 @@ def ramp_keys(ramp: hou.Ramp) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 네트워크 박스와 스티키 노트 - 사람이 그래프에 남긴 설명
+# Network boxes and sticky notes - explanations people leave on the graph
 # --------------------------------------------------------------------------
 
 NOTE_PREVIEW = 400
-"""읽기 툴이 노트 텍스트를 몇 자까지 싣는지."""
+"""How many characters of note text the read tools include."""
 
 
 def item_rect(item: Any) -> tuple[float, float, float, float]:
-    """네트워크 항목(노드·노트·박스)의 (x0, y0, x1, y1). position() 은 왼쪽 아래다(22.0 실측)."""
+    """(x0, y0, x1, y1) of a network item (node, note, box). position() is the lower left (measured in 22.0)."""
     position, size = item.position(), item.size()
     return position[0], position[1], position[0] + size[0], position[1] + size[1]
 
 
 def _nearest_node(network: hou.Node, item: Any) -> str | None:
-    """item 에 가장 가까운 노드 이름. 노트가 무엇을 두고 하는 말인지 짐작하게 한다."""
+    """Name of the node nearest to item. Lets one guess what the note is talking about."""
     x0, y0, x1, y1 = item_rect(item)
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     best: tuple[float, str] | None = None
@@ -264,7 +264,7 @@ def _nearest_node(network: hou.Node, item: Any) -> str | None:
 
 
 def network_annotations(network: hou.Node) -> dict[str, list[dict[str, Any]]]:
-    """네트워크 하나의 박스와 노트. 없으면 빈 dict - 결과에 빈 목록을 싣지 않게."""
+    """Boxes and notes of one network. An empty dict if none - so empty lists are not put in the result."""
     out: dict[str, list[dict[str, Any]]] = {}
     try:
         boxes, notes = network.networkBoxes(), network.stickyNotes()
@@ -300,18 +300,18 @@ def network_annotations(network: hou.Node) -> dict[str, list[dict[str, Any]]]:
 
 
 # --------------------------------------------------------------------------
-# 어트리뷰트 type info
+# Attribute type info
 # --------------------------------------------------------------------------
 
 _TYPEINFO_FROM_HOM = {"nonarithmetic_integer": "integer", "arithmetic_integer": "integer-blend"}
-"""HOM 이 돌려주는 토큰 중 VEX 이름과 다른 것. 나머지(point, vector, normal ...)는 같다(실측)."""
+"""Tokens HOM returns that differ from VEX names. The rest (point, vector, normal ...) are the same (measured)."""
 
 
 def typeinfo(attrib: hou.Attrib) -> str:
-    """어트리뷰트의 type info 를 VEX 어휘(none, point, vector, normal, color ...)로 돌려준다.
+    """Return the type info of an attribute in VEX vocabulary (none, point, vector, normal, color ...).
 
-    메타데이터를 읽는 것이라 HOM 으로 한다. 설정은 노드(attribcreate, wrangle 의
-    setattribtypeinfo)로 한다. 비어 있으면(아무것도 정하지 않았거나 none) "none".
+    This reads metadata, so it is done with HOM. Setting is done with nodes (attribcreate, wrangle's
+    setattribtypeinfo). If empty (nothing set, or none), "none".
     """
     try:
         raw = attrib.options().get("type", "")

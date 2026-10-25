@@ -1,23 +1,22 @@
 """Validate a Copernicus network: cook errors, type mismatches and unconnected inputs.
 
-    validate_cop_network  이미 지은 copnet 을 훑어 에러·경고·연결 안 된 입력·타입 불일치를 모은다
+    validate_cop_network  Sweep an already built copnet and collect errors, warnings, unconnected inputs and type mismatches
 
-계기(감사 COP-1, 2026-09-28): COP 은 커넥터가 Mono/RGB/RGBA/UV/ID 등으로 타입이
-갈리므로, 만들기 전에 포트 이름·데이터 타입을 보는 전용 툴(`cop_node_ports`)이
-이 팩에 있었다. 감사 D3(2026-09-29, 툴 하나에 개념 하나)에서 base
-`node_type_info` 가 임시 노드를 놓아 포트를 읽는 경로를 COP 을 포함한 모든
-컨텍스트로 넓혀 `ports`(이름·데이터 타입)를 함께 내도록 고쳤으므로 여기서는
-지운다 - `node_type_info(category="Cop", type_name=...)` 를 쓴다. `rop_image`
-처럼 `hou.CopNode` 가 아닌 타입(copnet 안에 두는 ROP)은 이미지 포트 데이터
-타입이 없어 `ports` 가 비거나 없을 수 있다 - `validate_cop_network` 의 안내를
-본다.
+Background (audit COP-1, 2026-09-28): COP connectors differ in type as Mono/RGB/RGBA/UV/ID
+and so on, so this pack used to have a dedicated tool (`cop_node_ports`) that looked at port
+names and data types before building. In audit D3 (2026-09-29, one concept per tool), base
+`node_type_info` was fixed to extend the path that reads ports by placing a temporary node to
+all contexts including COP and to also output `ports` (name, data type), so it was removed
+here - use `node_type_info(category="Cop", type_name=...)`. For types that are not
+`hou.CopNode`, such as `rop_image` (a ROP placed inside a copnet), there is no image port data
+type, so `ports` may be empty or missing - see the guidance of `validate_cop_network`.
 
-`hou.CopNode.isInputCompatible(idx, other_node, other_idx)` 가 Houdini 자체의
-호환 판정(Mono -> RGB 확장 등)을 그대로 준다. 문자열로 타입 이름을 직접 비교하지
-않는 이유다 - 그러면 정상 연결도 불일치로 잘못 잡는다(실측, houdini 22.0.368).
+`hou.CopNode.isInputCompatible(idx, other_node, other_idx)` gives Houdini's own compatibility
+verdict (Mono -> RGB expansion etc.) as it is. This is why type names are not compared
+directly as strings - doing so wrongly flags even normal connections as mismatches (measured, houdini 22.0.368).
 
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
+Modules are not imported here. register_pack reads TOOL_MODULES and loads them one by one
+in isolation, so even if one module is broken the remaining tools are still registered.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ import hou
 from houdini_mcp import tool
 
 _UNTYPED_PROXIES = ("input", "output")
-"""isInputCompatible 이 같은 타입에도 False 를 주는 노드 타입(validate_cop_network 참고)."""
+"""Node types for which isInputCompatible gives False even for the same type (see validate_cop_network)."""
 
 
 def _require_cop_network(path: str) -> hou.Node:
@@ -72,19 +71,19 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
             only the last cooked (cached) state is read: faster but may be stale.
     """
     net = _require_cop_network(path)
-    # 직속 자식만이 아니라 subnet/block 처럼 사용자가 실제로 만든 중첩 네트워크
-    # 안의 COP 노드도 본다(감사 지적: 조용히 건너뛰면 ok=True 가 거짓 안전을 준다).
-    # recurse_in_locked_nodes=False 가 중요하다 - worleynoise 같은 원자적 COP
-    # 노드도 내부적으로 opencl/input/output 서브네트워크를 갖지만(잠겨 있다,
-    # isEditable()==False), 그건 구현 디테일이지 사용자가 이은 노드가 아니다.
-    # 실측(Houdini 22.0.368): recurse_in_locked_nodes=True 로 두면 worleynoise
-    # 하나가 3개 노드로 부풀어 node_count 가 틀어진다.
-    # 타입 이름 "input"/"output" 인 노드(subnet 인터페이스 프록시 "inputs"/"outputs",
-    # 그리고 사용자가 놓는 Cop/output·Cop/input)는 **타입 대조만** 건너뛴다.
-    # 실측(Houdini 22.0.368): 이 노드들은 inputNames() 가 비어 있는데도 연결을
-    # 물고 있고, 같은 타입(RGBA -> RGBA, RGB -> Output)조차 isInputCompatible 이
-    # False 를 돌려준다 - 대조하면 거짓 type_mismatch 가 난다. 에러·경고는 그대로
-    # 모은다(노드를 통째로 빼면 최상위 Output 노드의 쿡 에러가 사라진다 - 감사 지적).
+    # Look not only at direct children but also at COP nodes inside nested networks the user
+    # actually made, such as subnet/block (audit finding: silently skipping them makes ok=True give false safety).
+    # recurse_in_locked_nodes=False matters - atomic COP nodes such as worleynoise also
+    # internally have opencl/input/output subnetworks (locked,
+    # isEditable()==False), but that is an implementation detail, not nodes the user connected.
+    # Measured (Houdini 22.0.368): with recurse_in_locked_nodes=True, a single worleynoise
+    # swells into 3 nodes and node_count goes wrong.
+    # Nodes whose type name is "input"/"output" (the subnet interface proxies "inputs"/"outputs",
+    # and Cop/output and Cop/input that the user places) skip **only the type comparison**.
+    # Measured (Houdini 22.0.368): these nodes hold connections even though inputNames() is empty,
+    # and isInputCompatible returns False even for the same type (RGBA -> RGBA, RGB -> Output) -
+    # comparing gives a false type_mismatch. Errors and warnings are still collected
+    # (dropping the node entirely would make the cook error of the top-level Output node vanish - audit finding).
     nodes = [
         child for child in net.allSubChildren(recurse_in_locked_nodes=False)
         if child.type().category().name() == "Cop"
@@ -96,9 +95,9 @@ def validate_cop_network(path: str, cook: bool = True) -> dict[str, Any]:
     disconnected: list[dict[str, Any]] = []
 
     for node in nodes:
-        # Cop 카테고리의 `rop_image` 는 hou.RopNode 다 - inputDataTypes()/
-        # isInputCompatible 이 없다(실측 AttributeError). 쿡(=렌더 위험)과 타입
-        # 대조는 하지 않고 에러·경고와 빈 입력만 본다.
+        # A Cop-category `rop_image` is a hou.RopNode - it has no inputDataTypes()/
+        # isInputCompatible (measured AttributeError). It does not cook (= render risk) or compare
+        # types, and only looks at errors, warnings and empty inputs.
         is_cop = isinstance(node, hou.CopNode)
         if cook and is_cop:
             try:

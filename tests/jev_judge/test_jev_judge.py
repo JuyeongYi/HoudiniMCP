@@ -1,9 +1,9 @@
-"""houdini_mcp_jev_judge 게이트 회귀 테스트.
+"""houdini_mcp_jev_judge gate regression test.
 
-hython 서브프로세스로 scenario.py 를 돌린다. 네트워크와 키가 없어도 돈다 -
-막히는지만 본다.
+Runs scenario.py in a hython subprocess. It runs even without network and key -
+it only checks that it is blocked.
 
-실행:
+Run:
     python -m pytest tests/jev_judge -q
 """
 
@@ -23,7 +23,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다(tests/paths 의 주석 참고)."""
+    """Load scenario.py under a name dedicated to this test (see the comment in tests/paths)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_judge_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -67,7 +67,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -89,7 +89,7 @@ class JudgeGateTest(unittest.TestCase):
         self.assertEqual(self.errors, {})
 
     def test_tools_register_without_settings(self) -> None:
-        """설정이 없어도 툴은 등록된다. 부를 때 막고, 없는 툴로 보이지 않는다."""
+        """Tools are registered even without settings. It blocks when called, and does not look like a missing tool."""
         self.assertEqual(
             self.result["registered"],
             ["ask_choice", "ask_noul", "ask_score", "suggest_node_type"],
@@ -113,7 +113,7 @@ class JudgeGateTest(unittest.TestCase):
         self.assertIn("pattern", self.result["unnarrowed_candidates_rejected"])
 
     def test_question_shape_validated(self) -> None:
-        """틀린 질문 모양은 네트워크로 나가기 전에 걸리고, 어느 툴을 쓸지 알려 준다."""
+        """A wrong question shape is caught before going out to the network, and says which tool to use."""
         self.assertIn("question", self.result["empty_question_rejected"])
         self.assertIn("16", self.result["too_many_questions_rejected"])
         self.assertIn("ask_noul", self.result["single_option_rejected"])

@@ -1,16 +1,16 @@
 """Save materials to MaterialX (.mtlx) documents and load them back (save_material, list_material_presets, load_material).
 
-자체 JSON 포맷을 쓰지 않는다. 자체 포맷으로 저장한 프리셋은 이 MCP 서버
-밖에서는 아무도 읽지 못한다. MaterialX 로 저장하면 Blender, Maya, USD,
-그리고 MaterialX 를 읽는 모든 렌더러가 그대로 읽는다.
+Does not use its own JSON format. A preset saved in a custom format can be read by nobody
+outside this MCP server. Saved as MaterialX, it is read as is by Blender, Maya, USD,
+and every renderer that reads MaterialX.
 
-내보내기는 Houdini 가 가진 vop2mtlx 를 쓴다(셸프의 "Save MaterialX" 와 같은
-경로). 읽어 들이기는 Houdini 에 없어서 여기서 만들었다 — MaterialX 문서의
-노드를 대응하는 mtlx VOP 노드로 세우고, 값과 연결을 복원한다.
+Export uses the vop2mtlx that Houdini has (the same path as the shelf's "Save MaterialX").
+Import does not exist in Houdini, so it was built here - the nodes of the MaterialX document
+are stood up as the corresponding mtlx VOP nodes, and values and connections are restored.
 
-파일을 지우는 툴은 만들지 않는다. 되돌릴 수 없고, MCP 툴로 노출할 이유가 없다.
+No tool that deletes files is made. It cannot be undone, and there is no reason to expose it as an MCP tool.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ OUTPUT_FOR_TYPE = {
     "surfaceshader": "surface",
     "displacementshader": "displacement",
 }
-"""MaterialX 출력 타입을 머티리얼 빌더의 출력 커넥터 이름으로."""
+"""MaterialX output type to the output connector name of the material builder."""
 
 SIGNATURE_FOR_MTLX_TYPE = {
     "float": "default",
@@ -49,17 +49,17 @@ SIGNATURE_FOR_MTLX_TYPE = {
     "filename": "default",
     "string": "default",
 }
-"""MaterialX 타입을 VOP 노드의 signature 파라미터 값으로.
+"""MaterialX type to the signature parameter value of a VOP node.
 
-mtlx VOP 노드의 signature 메뉴는 float 를 "default" 라고 부른다. 그리고 새로
-만든 mtlximage 의 기본 signature 는 color3 다(실측 확인) — 그대로 두면 float
-입력에 color 를 물리게 되므로 문서의 타입대로 반드시 되돌려야 한다."""
+The signature menu of mtlx VOP nodes calls float "default". And the default signature of a newly
+created mtlximage is color3 (confirmed by measurement) - left as is it would plug a color into a float
+input, so it must be set back to the type in the document."""
 
 
 def _materialx():
     try:
         import MaterialX as mx
-    except Exception as exc:  # noqa: BLE001 - 번들이 깨진 경우
+    except Exception as exc:  # noqa: BLE001 - when the bundle is broken
         raise RuntimeError(
             f"Could not import MaterialX. Check that the Houdini installation is intact. ({exc})"
         ) from exc
@@ -194,18 +194,18 @@ def list_material_presets(directory: str = "$HIP/materials") -> dict[str, Any]:
                     "node_count": sum(len(graph.getNodes()) for graph in graphs),
                 }
             )
-        except Exception as exc:  # noqa: BLE001 - 깨진 문서 하나가 목록을 막으면 안 된다
+        except Exception as exc:  # noqa: BLE001 - one broken document must not block the list
             entry["error"] = str(exc)
         presets.append(entry)
 
     return {"directory": root.as_posix(), "count": len(presets), "presets": presets}
 
 
-# ---- 읽어 들이기 -----------------------------------------------------
+# ---- importing -----------------------------------------------------
 
 
 def _vop_type_for(category: str) -> str | None:
-    """MaterialX 카테고리에 대응하는 VOP 노드 타입 이름."""
+    """VOP node type name corresponding to a MaterialX category."""
     for candidate in (f"mtlx{category}", category):
         if hou.nodeType(hou.vopNodeTypeCategory(), candidate) is not None:
             return candidate
@@ -213,7 +213,7 @@ def _vop_type_for(category: str) -> str | None:
 
 
 def _python_value(value: Any) -> Any:
-    """MaterialX 값을 Houdini 파라미터에 넣을 수 있는 형태로."""
+    """MaterialX value in a form that can be put into a Houdini parameter."""
     if isinstance(value, (str, bool, int, float)):
         return value
     try:
@@ -223,9 +223,9 @@ def _python_value(value: Any) -> Any:
 
 
 def _parm_names(node: hou.VopNode, name: str) -> list[str]:
-    """입력 이름에 대응할 수 있는 파라미터 이름들.
+    """Parameter names that an input name can correspond to.
 
-    signature 가 붙는 노드는 파라미터 이름이 default_color3 처럼 확장된다.
+    Nodes with a signature get parameter names expanded like default_color3.
     """
     candidates = [name]
     signature = node.parm("signature")
@@ -237,7 +237,7 @@ def _parm_names(node: hou.VopNode, name: str) -> list[str]:
 
 
 def _set_input_value(node: hou.VopNode, name: str, value: Any) -> str | None:
-    """입력 값을 파라미터에 건다. 못 걸면 이유를 돌려준다."""
+    """Set an input value on a parameter. If it cannot be set, return the reason."""
     converted = _python_value(value)
     for candidate in _parm_names(node, name):
         if isinstance(converted, tuple):
@@ -269,11 +269,11 @@ def _connector_for(material: hou.VopNode, output_name: str) -> hou.VopNode | Non
 
 
 def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
-    """MaterialX 노드그래프를 VOP 노드로 세운다."""
+    """Stand up a MaterialX node graph as VOP nodes."""
     warnings: list[str] = []
     created: dict[str, hou.VopNode] = {}
 
-    # 1) 노드를 먼저 전부 만든다. 연결은 그 다음이다.
+    # 1) Create all nodes first. Connections come after.
     for mx_node in graph.getNodes():
         category = mx_node.getCategory()
         vop_type = _vop_type_for(category)
@@ -286,8 +286,8 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
         node = material.createNode(vop_type, node_name=mx_node.getName())
         created[mx_node.getName()] = node
 
-        # signature 를 먼저 정한다. 파라미터 이름이 signature 에 딸려 있어서
-        # (default_color3r 처럼) 값보다 앞서야 한다.
+        # Decide the signature first. The parameter names hang off the signature
+        # (like default_color3r), so it must come before the values.
         signature = node.parm("signature")
         if signature is not None:
             mtlx_type = mx_node.getType()
@@ -295,7 +295,7 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
             if wanted in signature.menuItems():
                 signature.set(wanted)
 
-    # 2) 값과 연결.
+    # 2) Values and connections.
     for mx_node in graph.getNodes():
         node = created.get(mx_node.getName())
         if node is None:
@@ -324,7 +324,7 @@ def _rebuild(material: hou.VopNode, graph) -> dict[str, Any]:
             if problem:
                 warnings.append(problem)
 
-    # 3) 그래프 출력을 머티리얼의 출력 커넥터에 잇는다.
+    # 3) Connect the graph outputs to the material's output connectors.
     outputs = []
     for mx_output in graph.getOutputs():
         source = created.get(mx_output.getNodeName())
@@ -398,7 +398,7 @@ def load_material(
     else:
         graph = graphs[0]
 
-    # MaterialX 빌더를 세우고 기본 셰이더를 치운 뒤 문서 내용으로 채운다.
+    # Stand up the MaterialX builder, clear the default shader, then fill it with the document content.
     container = vop_container(parent)
     material = build_material(container, name, KIND_MATERIALX)
     set_comment(material, comment)

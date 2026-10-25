@@ -1,11 +1,11 @@
 """Find what is missing in the simulation setup before running it.
 
-시뮬은 한 번 돌리는 데 몇 분에서 몇 시간이 걸린다. 소스가 안 붙어 있거나
-충돌체가 빠진 것을 20분 뒤에 아는 것이 이 팩이 막으려는 일이다.
+A sim takes minutes to hours to run once. Finding out 20 minutes later that a source
+is not attached or a collider is missing is what this pack tries to prevent.
 
-여기서 보는 것은 **쿡 없이 알 수 있는 것**뿐이다. 네트워크 연결, 파라미터가
-가리키는 경로, 프레임 범위, 노드 에러. 실제로 터지는지는 `test_simulation`
-이 저해상도로 돌려 본다. 둘을 이 순서로 쓰는 것이 이 팩이 권하는 흐름이다.
+What is looked at here is **only what can be known without cooking**: network connections, the paths
+parameters point to, the frame range, node errors. Whether it really blows up is tried by `test_simulation`
+at low resolution. Using the two in this order is the flow this pack recommends.
 """
 
 from __future__ import annotations
@@ -33,17 +33,17 @@ from ._recipes import (
     recipes,
 )
 
-# 소스 지오메트리를 가리키는 파라미터 이름들. 오브젝트 타입마다 다르다.
+# Parameter names that point to the source geometry. They differ per object type.
 _SOURCE_PARMS = (
     "soppath", "geopath", "source_path", "objpath", "displaysoppath", "constraintsoppath",
     "constraintpath",
 )
-# 비어 있으면 경고할 것. objpath 처럼 선택인 것은 뺀다.
+# Things to warn about if empty. Optional ones like objpath are excluded.
 _REQUIRED_SOURCE_PARMS = ("soppath", "geopath", "displaysoppath")
 
-# 충돌체 없이 돌아가도 이상하지 않은 솔버. 경고를 내지 않는다.
-# 가스 계열(스모크·파이로·유체 컨테이너)은 컨테이너 자체가 경계라 바닥이 없어도
-# 된다. 강체·천·모래는 부딪힐 것이 없으면 계속 떨어지므로 경고를 낸다.
+# Solvers that are not odd to run without a collider. No warning is given.
+# Gas families (smoke, pyro, fluid containers) have the container itself as the boundary, so
+# they are fine without a floor. Rigid, cloth and sand keep falling if there is nothing to hit, so a warning is given.
 _NO_COLLIDER_NEEDED = (
     "staticsolver",
     "popsolver",
@@ -65,7 +65,7 @@ def _issue(level: str, message: str, fix: str, where: str | None = None) -> dict
 
 
 def _check_chain(net: hou.Node, chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """출력까지 이어져 있는가. 안 이어진 노드는 시뮬에 참여하지 않는다."""
+    """Whether it is connected through to the output. A node that is not connected does not take part in the sim."""
     issues: list[dict[str, Any]] = []
     if net.displayNode() is None:
         issues.append(
@@ -131,7 +131,7 @@ def _check_solvers(net: hou.Node, chain: list[hou.DopNode]) -> tuple[list[dict[s
 
 
 def _check_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """소스 경로 파라미터가 실제 노드를 가리키고 그 노드가 비어 있지 않은가."""
+    """Whether the source path parameter points at a real node and that node is not empty."""
     issues: list[dict[str, Any]] = []
     for node in chain:
         for parm_name in _SOURCE_PARMS:
@@ -167,7 +167,7 @@ def _check_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
 
 
 def _check_source_geometry(node: hou.DopNode, parm_name: str, target: hou.Node) -> list[dict[str, Any]]:
-    """소스 SOP 을 쿡해서 실제로 지오메트리가 나오는지 본다."""
+    """Cook the source SOP and check that geometry really comes out."""
     if not isinstance(target, hou.SopNode):
         return []
     try:
@@ -196,7 +196,7 @@ def _check_source_geometry(node: hou.DopNode, parm_name: str, target: hou.Node) 
 
 
 def _check_colliders(net: hou.Node, solvers: list[hou.DopNode], chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """충돌체가 필요해 보이는데 없는가. 강체가 바닥 없이 떨어지는 일이 흔하다."""
+    """Whether a collider looks needed but is missing. Rigid bodies falling with no floor are common."""
     needs = [
         solver
         for solver in solvers
@@ -221,7 +221,7 @@ def _check_colliders(net: hou.Node, solvers: list[hou.DopNode], chain: list[hou.
 
 
 def _fed_by_source(object_node: hou.Node) -> bool:
-    """오브젝트의 솔버에 소스 노드(Volume/POP/Vellum Source)가 물려 있는가."""
+    """Whether a source node (Volume/POP/Vellum Source) is attached to the object's solver."""
     kind = SOURCE_KINDS.get(object_node.type().name())
     if kind is None:
         return False
@@ -250,7 +250,7 @@ def _object_nodes(chain: list[hou.DopNode]) -> list[hou.DopNode]:
 
 
 def _check_pairs(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """오브젝트와 솔버의 짝. 스모크는 파이로/스모크 솔버, FLIP 은 FLIP 솔버 ..."""
+    """Pairing of object and solver. Smoke needs a pyro/smoke solver, FLIP a FLIP solver ..."""
     issues: list[dict[str, Any]] = []
     for node in _object_nodes(chain):
         object_type = node.type().name()
@@ -282,7 +282,7 @@ def _check_pairs(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
 
 
 def _check_sim_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """소스가 있어야 무언가 생기는 오브젝트(스모크·POP)에 소스가 물려 있는가."""
+    """Whether objects that need a source to produce anything (smoke, POP) have a source attached."""
     issues: list[dict[str, Any]] = []
     for node in _object_nodes(chain):
         object_type = node.type().name()
@@ -306,7 +306,7 @@ def _check_sim_sources(chain: list[hou.DopNode]) -> list[dict[str, Any]]:
 
 
 def _readback_nodes(net: hou.Node) -> list[hou.SopNode]:
-    """이 dopnet 을 읽는 DOP Import 계열 SOP 들."""
+    """DOP Import family SOPs that read this dopnet."""
     found = []
     for type_name in ("dopimport", "dopimport::2.0", "dopimportfield", "dopimportfield::2.0", "dopio"):
         node_type = hou.nodeType(hou.sopNodeTypeCategory(), type_name)
@@ -319,7 +319,7 @@ def _readback_nodes(net: hou.Node) -> list[hou.SopNode]:
 
 
 def _check_readback(net: hou.Node, chain: list[hou.DopNode]) -> list[dict[str, Any]]:
-    """되읽기 노드가 오브젝트 종류에 맞는가. 컨테이너를 fetch 로 읽으면 빈 결과다."""
+    """Whether the readback node suits the object kind. Reading a container with fetch gives an empty result."""
     table = recipes()
     containers = {
         node.path(): node for node in _object_nodes(chain)

@@ -1,17 +1,17 @@
 """Bake skeleton animation into a MotionClip and summarize it.
 
-KineFX 애니메이션은 SOP 스켈레톤이 시간에 따라 바뀌는 것이다. 그것을 한 번에
-들고 다니는 형식이 MotionClip 이다. 소유권은 이 팩이다(데이터가 SOP 스켈레톤이라서).
-CHOP 채널 분석은 `houdini_mcp_chop` 이 맡는다.
+KineFX animation is a SOP skeleton changing over time. The format that carries it
+around in one piece is the MotionClip. This pack owns it (because the data is a SOP skeleton).
+CHOP channel analysis belongs to `houdini_mcp_chop`.
 
-실측(Houdini 22.0.368):
+Measured (Houdini 22.0.368):
 
-- `kinefx::motionclip` 의 출력은 **샘플마다 packed 프림 하나**다. 프림 어트리뷰트
-  `time`(초)을 갖고, 안에 그 시점의 스켈레톤(P·name·transform)이 들어 있다.
-  detail 에는 `clipinfo` 딕셔너리(range 초 단위, rate)가 붙는다.
-- `framerange` 에는 `$FSTART`/`$FEND` 식이 걸려 있어 값만 넣으면 무시된다.
-  식을 지우고 넣는다(`_output.set_values`).
-- 범위를 주지 않으면 재생 범위 전체(기본 1~240)를 샘플링한다.
+- The output of `kinefx::motionclip` is **one packed prim per sample**. It has a prim
+  attribute `time` (seconds), and inside is the skeleton at that moment (P, name, transform).
+  The detail carries a `clipinfo` dictionary (range in seconds, rate).
+- `framerange` carries `$FSTART`/`$FEND` expressions, so setting only a value is ignored.
+  Clear the expression and then set it (`_output.set_values`).
+- Without a range, it samples the whole playback range (default 1-240).
 """
 
 from __future__ import annotations
@@ -42,13 +42,13 @@ from ._common import (
 )
 
 MAX_SAMPLES = 240
-"""motionclip_info 가 읽는 샘플 수 상한. 넘으면 고르게 솎아 읽는다."""
+"""Upper limit on samples read by motionclip_info. Above it, samples are thinned out evenly."""
 
 MOVE_EPSILON = 1e-4
 
 
 def _clip_samples(geo: hou.Geometry, path: str) -> tuple[list[hou.Prim], numpy.ndarray]:
-    """MotionClip 의 packed 프림과 시간 배열. MotionClip 이 아니면 알려 주고 실패한다."""
+    """The MotionClip's packed prims and time array. If it is not a MotionClip, say so and fail."""
     if geo.findPrimAttrib("time") is None or geo.findGlobalAttrib(CLIPINFO_ATTRIB) is None:
         hint = (
             "If this is a skeleton, create a MotionClip first with skeleton_to_motionclip."
@@ -68,7 +68,7 @@ def _clip_samples(geo: hou.Geometry, path: str) -> tuple[list[hou.Prim], numpy.n
 
 
 def summarize_clip(path: str, limit: int = 10) -> dict[str, Any]:
-    """MotionClip 을 읽어 샘플·범위·조인트별 움직임을 요약한다."""
+    """Read a MotionClip and summarize samples, range and per-joint motion."""
     node, geo = geometry_at(path)
     prims, times = _clip_samples(geo, path)
     picks = numpy.unique(numpy.linspace(0, len(prims) - 1, min(len(prims), MAX_SAMPLES)).round().astype(int))

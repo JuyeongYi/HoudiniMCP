@@ -1,15 +1,14 @@
 """Attribute type info vocabulary and read-back helpers shared by attribs and typeinfo (no tools).
 
-타입 정보는 값의 **뜻**이다. Transform SOP 같은 노드는 이것을 보고 어트리뷰트를 돌리고 늘인다
-(22.0 실측: ry=90, tx=10, sx=2 의 Transform 에서 point 는 전부, vector 는 회전·스케일만, normal 은
-회전만 먹고, 타입 정보가 없는 rest 는 그대로. Copy to Points 도 orient 로 vector 는 돌리고 none·color
-는 그대로 둔다). USD 로 내보낼 때 primvar 역할(normal3f, color3f, point3f, texCoord2f)도 이것으로
-정해진다.
+Type info is the **meaning** of a value. Nodes such as the Transform SOP use it to rotate and scale attributes
+(measured in 22.0: with ry=90, tx=10, sx=2 on a Transform, point takes everything, vector only rotation and scale, normal
+only rotation, and rest without type info stays as is. Copy to Points also rotates vector by orient and leaves none/color
+alone). The primvar role (normal3f, color3f, point3f, texCoord2f) on USD export is also decided by it.
 
-모델에게 보이는 이름은 VEX `setattribtypeinfo` 의 어휘 하나로 통일한다. HOM 은 같은 것을 다른
-이름으로 읽는다(`attrib.options()["type"]`: integer -> nonarithmetic_integer, integer-blend ->
-arithmetic_integer, none -> 키 없음). 읽을 때 VEX 어휘로 바꾼다. 설정은 노드(wrangle 의
-addattrib + setattribtypeinfo)로 하고, 읽기만 HOM 으로 한다.
+The names shown to the model are unified to the vocabulary of VEX `setattribtypeinfo`. HOM reads the same thing under other
+names (`attrib.options()["type"]`: integer -> nonarithmetic_integer, integer-blend ->
+arithmetic_integer, none -> no key). They are converted to the VEX vocabulary when read. Setting is done by a node (the wrangle's
+addattrib + setattribtypeinfo), and only reading is done via HOM.
 """
 
 from __future__ import annotations
@@ -23,21 +22,21 @@ TypeInfo = Literal[
     "none", "point", "hpoint", "vector", "normal", "color", "matrix",
     "quaternion", "indexpair", "integer", "integer-blend", "texturecoord",
 ]
-"""VEX setattribtypeinfo 의 타입 정보 어휘 12개. 모델이 보는 이름은 전부 이것이다."""
+"""VEX setattribtypeinfo type info vocabulary (12 names). Every name the model sees is one of these."""
 
 
 TYPE_INFOS: tuple[str, ...] = get_args(TypeInfo)
-"""검증과 안내 문구에 쓰는 12개 값(TypeInfo 와 같은 순서)."""
+"""The 12 values used in validation and hint text (same order as TypeInfo)."""
 
 
 _HOM_TO_VEX = {"nonarithmetic_integer": "integer", "arithmetic_integer": "integer-blend"}
-"""HOM 이 읽는 이름 -> VEX 어휘. 나머지(point, hpoint, vector, ...)는 이름이 같다."""
+"""Name HOM reads -> VEX vocabulary. The rest (point, hpoint, vector, ...) have the same name."""
 
 
-# 값 -> (받는 데이터 종류, 받는 성분 수). 종류 None 은 무엇이든, 성분 수 () 는 아무 크기.
-# VEX setattribtypeinfo 는 맞지 않는 어트리뷰트(문자열에 vector 등)에도 조용히 걸어
-# 버리고, 없는 어트리뷰트나 틀린 값에도 에러를 내지 않는다(22.0 실측). 그래서 노드를
-# 만들기 전에 여기서 거른다.
+# value -> (data kind accepted, number of components accepted). Kind None means anything, components () means any size.
+# VEX setattribtypeinfo silently applies and discards it on mismatching attributes (e.g. vector on a string),
+# and raises no error for a missing attribute or a wrong value either (22.0 measured). So we
+# filter here before creating the node.
 _FITS: dict[str, tuple[str | None, tuple[int, ...]]] = {
     "none": (None, ()),
     "point": ("float", (3,)),
@@ -66,23 +65,23 @@ _CLASS_ALIASES = {
     "detail": "detail",
     "global": "detail",
 }
-"""typeinfo 키 "class:name" 의 class 로 받는 이름. VEX 도 prim/primitive, detail/global 을
-둘 다 받는다(실측). 스니펫에는 정규형(point/prim/vertex/detail)을 쓴다."""
+"""Names accepted as the class of the typeinfo key "class:name". VEX also accepts both prim/primitive and detail/global
+(measured). Snippets use the canonical form (point/prim/vertex/detail)."""
 
 
 def type_info_of(attrib: hou.Attrib) -> str:
-    """어트리뷰트의 타입 정보를 VEX 어휘로. 걸려 있지 않으면 none."""
+    """The attribute's type info in the VEX vocabulary. none if none is set."""
     raw = attrib.options().get("type") or "none"
     return _HOM_TO_VEX.get(raw, raw)
 
 
 def _kind(attrib: hou.Attrib) -> str:
-    """데이터 종류 이름(float/int/string/dict) - attribData 이름을 소문자로."""
+    """Data kind name (float/int/string/dict) - the attribData name in lowercase."""
     return str(attrib.dataType()).rsplit(".", 1)[-1].lower()
 
 
 def _shape(attrib: hou.Attrib) -> str:
-    """안내 문구에 쓰는 모양. 'float x3', 'int x1', 'string', 'float x3 array'."""
+    """Shape used in hint text. 'float x3', 'int x1', 'string', 'float x3 array'."""
     kind = _kind(attrib)
     text = f"{kind} x{attrib.size()}" if kind in ("float", "int") else kind
     return f"{text} array" if attrib.isArrayType() else text

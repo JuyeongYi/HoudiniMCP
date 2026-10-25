@@ -1,9 +1,9 @@
 """Find out what went wrong: node errors, cook state, unused nodes.
 
-노드를 만들고 연결했는데 결과가 안 나올 때, 지금까지는 뷰포트를 보고 짐작하는
-수밖에 없었다. 에러는 노드에 붙어 있으므로 읽으면 된다.
+When a node was created and wired but produces no result, the only option so far was to guess by looking at
+the viewport. Errors are attached to the nodes, so they can simply be read.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from .context import collect_referenced
 MAX_NODES = 500
 
 _messages = messages
-"""analyze·explain 이 예전 이름으로 쓴다."""
+"""analyze and explain use this under its former name."""
 
 
 @tool()
@@ -92,7 +92,7 @@ def _cook_state(node: hou.Node) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, attr in (
         ("cook_count", "cookCount"),
-        # 걸린 시간은 lastCookTime() 이다(밀리초). cookTime 은 이 HOM 에 없다(실측 확인).
+        # The elapsed time is lastCookTime() (milliseconds). cookTime does not exist in this HOM (measured).
         ("last_cook_ms", "lastCookTime"),
         ("needs_cook", "needsToCook"),
         ("time_dependent", "isTimeDependent"),
@@ -205,7 +205,7 @@ def delete_unused(parent: str, keep: list[str] | None = None, dry_run: bool = Tr
             f"determined, so nothing is deleted. Set the result node first with set_flags."
         )
 
-    # 씬 전체에서 이 네트워크의 노드를 가리키는 참조(objpath, ch(), 노드 경로 파라미터).
+    # References to this network's nodes from the whole scene (objpath, ch(), node path parameters).
     referenced, scan_truncated = collect_referenced(network)
     if scan_truncated and not dry_run:
         raise ValueError(

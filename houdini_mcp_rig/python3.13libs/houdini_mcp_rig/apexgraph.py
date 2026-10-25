@@ -1,26 +1,26 @@
 """Read APEX rig graphs, write them as APEX script, and get compile errors back.
 
-Houdini 20 부터 리깅의 중심은 APEX 그래프다. 조사한 기존 MCP 구현 다섯 중
-**어느 것도 apex 를 건드리지 않는다** — 전부 KineFX SOP 노드를 놓는 수준에
-머문다. 이 모듈이 이 팩의 차별점이다.
+Since Houdini 20, the center of rigging is the APEX graph. **None of the five
+existing MCP implementations surveyed touches apex** - they all stop at placing
+KineFX SOP nodes. This module is what sets this pack apart.
 
-실측으로 확인한 것 두 가지가 여기의 전제다.
+Two things confirmed by measurement are the premises here.
 
-1. **APEX 그래프는 지오메트리다.** 점 하나가 그래프 노드 하나고, `callback`,
-   `name`, `parms`, `tags`, `properties` 점 어트리뷰트에 내용이 들어 있다.
-   `apex.Graph().loadFromGeometry(geo)` 가 그것을 객체로 읽는다.
-2. **그래프를 코드로 되돌릴 수 있다.** `apex.graphscript.GraphDecompiler` 가
-   그래프를 APEX 스크립트 텍스트로 디컴파일한다. 노드·와이어를 하나씩 나열하는
-   것보다 모델이 훨씬 잘 읽는다 — `apex_rig_script` 가 그것이다.
+1. **An APEX graph is geometry.** One point is one graph node, and the content is in the
+   `callback`, `name`, `parms`, `tags` and `properties` point attributes.
+   `apex.Graph().loadFromGeometry(geo)` reads it into an object.
+2. **A graph can be turned back into code.** `apex.graphscript.GraphDecompiler`
+   decompiles a graph into APEX script text. A model reads this much better than a
+   node-by-node, wire-by-wire listing - this is `apex_rig_script`.
 
-3. **APEX Script SOP(`apex::script`) 이 코드를 그래프로 컴파일한다.** 출력 1
-   ("Apex Script Graph")이 컴파일된 그래프고, 문법 에러는 노드 에러로 나온다.
-   `apex_script_apply` 가 쓰기 -> 쿡 -> 에러 회수 루프를 닫는다.
+3. **The APEX Script SOP (`apex::script`) compiles code into a graph.** Output 1
+   ("Apex Script Graph") is the compiled graph, and syntax errors come out as node
+   errors. `apex_script_apply` closes the write -> cook -> collect-errors loop.
 
-`apex.callbackRegistry()` 로 콜백과 서브그래프(리그 컴포넌트)를 시그니처와 파라미터
-기본값까지 질의할 수 있다. 개수는 버전마다 바뀌므로 여기 적지 않는다 —
-apex_callbacks 의 total_registered 를 본다. `findMatchingNames` 는 서브그래프 이름도
-함께 돌려주므로(실측) kind 로 가른다.
+`apex.callbackRegistry()` can query callbacks and subgraphs (rig components) down to
+signatures and parameter defaults. The count changes between versions, so it is not
+written here - see total_registered of apex_callbacks. `findMatchingNames` also
+returns subgraph names (measured), so split them by kind.
 """
 
 from __future__ import annotations
@@ -45,30 +45,30 @@ from ._common import (
 )
 
 GRAPH_ATTRIBS = ("callback", "name", "parms")
-"""APEX 그래프 지오메트리임을 알아보는 점 어트리뷰트. 셋 다 있어야 한다."""
+"""Point attributes that identify an APEX graph geometry. All three must be present."""
 
 MAX_NODES = 200
-"""한 번에 돌려줄 그래프 노드 수 상한."""
+"""Upper limit on graph nodes returned at once."""
 
 MAX_CALLBACKS = 200
-"""한 번에 돌려줄 콜백 수 상한. 전체는 수천 개라 그대로 보낼 수 없다."""
+"""Upper limit on callbacks returned at once. The full set is thousands, so it cannot be sent as is."""
 
 SCRIPT_SOP = "apex::script"
-"""APEX Script SOP. 출력 0 이 실행 결과, 출력 1 이 컴파일된 그래프다(실측)."""
+"""APEX Script SOP. Output 0 is the execution result, output 1 is the compiled graph (measured)."""
 
 MAX_ERROR_CHARS = 4000
 
 MAX_SCRIPT_CHARS = 60000
-"""디컴파일 결과의 길이 상한. 큰 리그는 노드 패턴으로 좁혀서 본다."""
+"""Upper limit on the decompile result length. For a big rig, narrow it down with a node pattern."""
 
 
 # --------------------------------------------------------------------------
-# 그래프 읽기
+# Reading the graph
 # --------------------------------------------------------------------------
 
 
 def _load_graph(path: str) -> tuple[hou.SopNode, hou.Geometry, apex.Graph]:
-    """SOP 이 내는 지오메트리를 APEX 그래프로 읽는다."""
+    """Read the geometry a SOP outputs as an APEX graph."""
     node, geo = geometry_at(path)
     missing = [name for name in GRAPH_ATTRIBS if geo.findPointAttrib(name) is None]
     if missing:
@@ -90,9 +90,9 @@ def _load_graph(path: str) -> tuple[hou.SopNode, hou.Geometry, apex.Graph]:
 
 
 def _jsonify(value: Any) -> Any:
-    """APEX/HOM 값을 JSON 으로 나갈 수 있게 바꾼다.
+    """Convert an APEX/HOM value so it can go out as JSON.
 
-    파라미터에는 `hou.Matrix4`, `hou.Vector3`, `apex.Dict` 가 섞여 들어온다.
+    Parameters arrive as a mix of `hou.Matrix4`, `hou.Vector3` and `apex.Dict`.
     """
     if isinstance(value, (hou.Matrix4, hou.Matrix3, hou.Matrix2)):
         return [[float(v) for v in row] for row in value.asTupleOfTuples()]
@@ -209,7 +209,7 @@ def apex_rig_script(path: str) -> dict[str, Any]:
     try:
         decompiler = apex.graphscript.GraphDecompiler(geo=geo)
         code = decompiler.generateCode()
-    except Exception as exc:  # 디컴파일러는 별별 예외를 낸다
+    except Exception as exc:  # the decompiler raises all sorts of exceptions
         raise ValueError(
             f"Could not decompile the graph of {path}: {type(exc).__name__}: {exc} "
             f"List the nodes directly with apex_graph_info(nodes=True) instead."
@@ -230,7 +230,7 @@ def apex_rig_script(path: str) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 콜백 레지스트리
+# Callback registry
 # --------------------------------------------------------------------------
 
 
@@ -259,7 +259,7 @@ def apex_callbacks(
     limit = max(1, min(int(limit), MAX_CALLBACKS))
     subgraphs = {str(n) for n in registry.subGraphNames()}
 
-    # findMatchingNames 는 서브그래프 이름도 함께 돌려준다(실측). kind 로 가른다.
+    # findMatchingNames also returns subgraph names (measured). Split them by kind.
     names = [str(n) for n in registry.findMatchingNames(pattern)]
     if kind == "subgraph":
         names = [n for n in names if n in subgraphs]
@@ -324,16 +324,16 @@ def apex_callback_info(name: str) -> dict[str, Any]:
     ):
         try:
             result[key] = call()
-        except Exception:  # 서브그래프는 일부 질의를 받지 않을 수 있다
+        except Exception:  # subgraphs may not accept some queries
             result[key] = None
     return result
 
 
 def _parm_entry(parm: apex.Parm) -> dict[str, Any]:
-    """`apex.Parm` 을 이름·타입으로 푼다.
+    """Unpack an `apex.Parm` into name and type.
 
-    이름 앞의 `*` 는 제자리(in place) 인자라는 표시다 — 같은 값이 입력이자
-    출력이다. 리그 그래프를 이을 때 그 포트는 따로 만들지 않는다.
+    A leading `*` on the name marks an in-place argument - the same value is both
+    input and output. When wiring a rig graph, no separate port is made for it.
     """
     entry: dict[str, Any] = {
         "name": str(parm.name),
@@ -341,13 +341,13 @@ def _parm_entry(parm: apex.Parm) -> dict[str, Any]:
     }
     try:
         entry["in_place"] = bool(parm.isInplace())
-    except Exception:  # 구버전 시그니처에는 없을 수 있다
+    except Exception:  # older-version signatures may not have it
         pass
     return entry
 
 
 # --------------------------------------------------------------------------
-# 그래프 만들기
+# Building the graph
 # --------------------------------------------------------------------------
 
 
@@ -416,7 +416,7 @@ def build_fk_rig(skeleton: str, comment: str, name: str | None = None,
 
 
 # --------------------------------------------------------------------------
-# APEX 스크립트 쓰기
+# Writing APEX script
 # --------------------------------------------------------------------------
 
 
@@ -482,7 +482,7 @@ def apex_script_apply(
     try:
         node.cook(force=True)
     except hou.Error:
-        pass  # 에러는 아래에서 노드와 그래프에서 읽는다.
+        pass  # Errors are read from the node and graph below.
 
     errors = [_clip(e) for e in node.errors()]
     result: dict[str, Any] = {
@@ -523,7 +523,7 @@ _ERROR_LINE = re.compile(r'File "<unknown>", line (\d+)')
 
 
 def _header_lines(node: hou.Node) -> int:
-    """스니펫 앞에 붙는 헤더 줄 수. 헤더가 켜져 있으면 에러 줄 번호가 그만큼 밀린다(실측)."""
+    """Number of header lines prepended to the snippet. With the header on, error line numbers shift by that much (measured)."""
     use = node.parm("useheader")
     header = node.parm("header")
     if use is None or header is None or not use.eval():
@@ -532,9 +532,9 @@ def _header_lines(node: hou.Node) -> int:
 
 
 def _error_lines(errors: list[str], offset: int) -> list[int]:
-    """에러 문구에서 스크립트 줄 번호를 뽑아 code 기준(1부터)으로 돌려준다.
+    """Extract the script line number from an error message and return it relative to code (1-based).
 
-    파이썬 트레이스백의 File "<unknown>", line N 이 헤더를 포함해 센 번호라 뺀다.
+    The number in the Python traceback's File "<unknown>", line N counts the header too, so subtract it.
     """
     lines: list[int] = []
     for text in errors:

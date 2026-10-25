@@ -1,11 +1,11 @@
 """Dig into work items: why they failed, what they received and produced.
 
-    failed_work_items  실패 항목을 같은 원인끼리 묶어 커맨드·종료 코드·로그 꼬리와 함께
-    work_item_info     워크아이템 하나의 어트리뷰트, 출력 파일, 커맨드, 로그
+    failed_work_items  Failed items grouped by the same cause, with command, exit code and log tail
+    work_item_info     Attributes, output files, command and log of one work item
 
-PDG 를 쓰는 이유의 절반은 배치 작업 디버깅이다. 상태 개수("실패 3개")에서 멈추지
-않고 어느 커맨드가 무엇을 찍고 죽었는지까지 준다. 같은 에러로 여럿이 죽었으면 한
-번만 보여 모델 컨텍스트를 아낀다.
+Half the reason to use PDG is debugging batch jobs. It does not stop at state counts
+("3 failed") but goes on to what each command printed before dying. If several died from the
+same error, it is shown only once to save model context.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def failed_work_items(
 
 
 def _trim(failures: dict[str, Any], limit: int, tail_lines: int) -> dict[str, Any]:
-    """백그라운드 요약(그룹 20개, 꼬리 20줄로 저장됨)을 요청한 limit / tail_lines 로 줄인다."""
+    """Trim the background summary (stored with 20 groups and 20 tail lines) to the requested limit / tail_lines."""
     groups = failures.get("groups") or []
     kept = groups[: max(limit, 0)]
     trimmed = []
@@ -115,7 +115,7 @@ def _find_item(path: str, index: int | None, item_id: int | None) -> tuple[Any, 
 def work_item_info(
     path: str,
     index: int | None = None,
-    id: int | None = None,  # noqa: A002 - PDG 가 쓰는 이름 그대로 둔다
+    id: int | None = None,  # noqa: A002 - keep the name as PDG uses it
     tail_lines: int = 30,
 ) -> dict[str, Any]:
     """Return one work item's attributes, output files, command, dependencies and log.

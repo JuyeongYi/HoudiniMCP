@@ -1,12 +1,12 @@
 """Read-only tools for scene and node-graph information.
 
-읽기 전용이다. 씬을 바꾸는 것은 edit 모듈이 담당한다. 노드 하나를 종합해서 볼
-때는 explain_node, 네트워크 전체를 한눈에 볼 때는 network_overview 를 쓴다.
+Read-only. Changing the scene is the job of the edit module. To look at one node in full,
+use explain_node; to see a whole network at a glance, use network_overview.
 
-network_graph 는 직접 연결(wire)과, 원하면 간접 참조(Object Merge·파라미터 식)까지
-한 스키마(edges)로 낸다. 간접 참조를 찾는 규칙은 context 모듈의 `_references` 다.
+network_graph reports direct connections (wires) and, on request, indirect references (Object Merge, parameter
+expressions) in one schema (edges). The rules for finding indirect references are `_references` in the context module.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from ._common import network_annotations, node_flags, require
 from ._common import walk as _walk
 from .context import MAX_NODES, _references
 
-# Apprentice 는 .hipnc, Indie 는 .hiplc 만 저장할 수 있다. 확장자를 강제하지 않고 안내만 한다.
+# Apprentice can save only .hipnc and Indie only .hiplc. The extension is not forced; it is only advised.
 LICENSE_EXT = {
     "Apprentice": ".hipnc",
     "ApprenticeHD": ".hipnc",
@@ -34,16 +34,16 @@ LICENSE_EXT = {
 
 
 def license_hint() -> tuple[str, str | None]:
-    """(라이선스 이름, 강제되는 확장자 또는 None)."""
+    """(license name, enforced extension or None)."""
     name = str(hou.licenseCategory()).rsplit(".", 1)[-1]
     return name, LICENSE_EXT.get(name)
 
 
 def _brief(node: hou.Node) -> dict[str, Any]:
-    """노드 하나를 짧게 요약한다. 목록에 쓴다.
+    """Summarize one node briefly. Used in lists.
 
-    코멘트는 항상 함께 준다. 노드가 왜 있는지가 이름과 타입만으로는 드러나지
-    않기 때문이다.
+    The comment is always included, because the name and type alone do not reveal why
+    the node exists.
     """
     return {
         "name": node.name(),
@@ -54,7 +54,7 @@ def _brief(node: hou.Node) -> dict[str, Any]:
 
 
 def _video_capability() -> dict[str, Any]:
-    """make_video/compare_videos 를 쓸 수 있는지. 호출해 보기 전에 알 수 있게 한다."""
+    """Whether make_video/compare_videos can be used. Lets the caller know before trying."""
     raw = os.environ.get("FFMPEG_BIN_PATH")
     if not raw:
         return {"available": False, "reason": "FFMPEG_BIN_PATH is not set (point it at the bin directory containing ffmpeg and ffprobe)."}
@@ -133,7 +133,7 @@ def node_info(path: str, include_parameters: bool = False) -> dict[str, Any]:
         "child_count": len(node.children()),
         "inputs": [n.path() if n else None for n in node.inputs()],
         "outputs": [n.path() for n in node.outputs()],
-        # 포트가 여럿인 노드는 번호만으로는 어디에 무엇을 이어야 할지 모른다.
+        # For a node with several ports, the number alone does not say what to connect where.
         "ports": _ports.ports(node),
     }
 
@@ -167,12 +167,12 @@ def find_nodes(pattern: str, root: str = "/obj", node_type: str | None = None) -
 
 
 def _wire(connection: hou.NodeConnection, child: hou.Node) -> dict[str, Any]:
-    """직접 연결 하나. 번호와 포트 이름을 함께 준다."""
+    """One direct connection. Gives both the index and the port name."""
     source = connection.inputNode()
     from_name = None
     if source is not None:
         try:
-            # 이름이 헷갈린다: inputName() 이 source 쪽 출력, outputName() 이 이 노드의 입력이다.
+            # The names are confusing: inputName() is the output on the source side, outputName() is this node's input.
             from_name = connection.inputName()
         except hou.Error:
             from_name = None
@@ -182,7 +182,7 @@ def _wire(connection: hou.NodeConnection, child: hou.Node) -> dict[str, Any]:
         to_name = None
     return {
         "kind": "input",
-        # 서브넷의 간접 입력에 이어진 연결은 노드가 아니다.
+        # A connection attached to a subnet's indirect input is not a node.
         "from": source.path() if source is not None else "(subnet input)",
         "from_output": connection.outputIndex(),
         "from_output_name": from_name,
@@ -224,7 +224,7 @@ def network_graph(path: str = "/obj", depth: int = 1, include_references: bool =
 
     nodes: list[dict[str, Any]] = []
     edges: list[dict[str, Any]] = []
-    # 자식을 나열한 네트워크마다(root 와 depth 안의 서브 네트워크) 박스·노트를 모은다.
+    # Collect boxes and notes for each network whose children were listed (root and subnetworks within depth).
     annotated = [root]
 
     for child, level in _walk(root, depth, MAX_NODES):
@@ -235,7 +235,7 @@ def network_graph(path: str = "/obj", depth: int = 1, include_references: bool =
         entry["parent"] = parent.path() if parent is not None else None
         entry["depth"] = level
         entry["children"] = len(child.children())
-        # 어느 것이 결과인지 알 수 있게 표시·렌더 플래그를 함께 준다.
+        # Give the display and render flags too, so it is clear which is the result.
         flags = node_flags(child)
         for flag in ("display", "render", "bypass"):
             if flags.get(flag):

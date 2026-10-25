@@ -1,7 +1,7 @@
-"""base 의 편집 툴들이 함께 쓰는 노드 조작 헬퍼(툴 없음).
+"""Node manipulation helpers shared by the edit tools of base (no tools).
 
-edit.py(create_node 등)와 build.py(create_network)가 같은 규칙으로 노드를 만들고·잇고·보고한다.
-툴 모듈끼리 import 하면 한쪽이 깨질 때 다른 쪽도 등록되지 않으므로 여기에 모았다.
+edit.py (create_node etc.) and build.py (create_network) create, connect and report nodes with the same rules.
+They are gathered here because if tool modules import each other, one breaking keeps the other from registering.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from ._common import geo_summary, messages, require, suggest
 
 
 def type_failure(parent: hou.Node, node_type: str, exc: Exception) -> ValueError:
-    """타입을 못 만들었을 때 비슷한 타입과 다음 호출을 알려 준다."""
+    """When a type could not be created, suggest similar types and the next call."""
     category = parent.childTypeCategory()
     if category is None:
         return ValueError(f"{parent.path()} is not a network that can contain nodes. ({exc})")
@@ -46,14 +46,14 @@ def first_geometry(node: hou.Node) -> dict[str, Any] | None:
 
 
 MAX_REPORT_CHANNELS = 32
-"""CHOP 리포트에 실을 채널 수 상한. 나머지는 houdini_mcp_chop 의 list_channels 로 본다."""
+"""Upper limit on channels in a CHOP report. See the rest with list_channels in houdini_mcp_chop."""
 
 
 def chop_report(node: hou.Node) -> dict[str, Any]:
-    """CHOP 을 쿡해서 채널 요약(이름·샘플 수·처음/끝·최소/최대·표준편차)을 낸다.
+    """Cook a CHOP and produce a channel summary (name, sample count, first/last, min/max, standard deviation).
 
-    CHOP 에는 지오메트리가 없어 점 수 비교가 비어 버린다. houdini_mcp_chop 의
-    list_channels 와 같은 모양으로 채널 한 줄씩을 준다(팩 독립 - 코드를 복사했다).
+    A CHOP has no geometry, so the point-count comparison would be empty. This gives one line per channel in the
+    same shape as list_channels of houdini_mcp_chop (pack independence - the code was copied).
     """
     import numpy
 
@@ -100,7 +100,8 @@ def chop_report(node: hou.Node) -> dict[str, Any]:
 
 
 def node_report(node: hou.Node) -> dict[str, Any]:
-    """쿡한 뒤 입력(전)과 결과(후)를 비교한 요약. 에러도 함께. CHOP 이면 채널 요약."""
+    """Summary comparing the inputs (before) and the result (after) after cooking, with errors.
+    For a CHOP, a channel summary."""
     if isinstance(node, hou.ChopNode):
         return chop_report(node)
     inputs = [n for n in node.inputs() if n is not None]
@@ -157,10 +158,12 @@ def move_display(node: hou.Node) -> dict[str, bool]:
 def connect_one(
     source_node: hou.Node, target_node: hou.Node, input_index: int | str, output_index: int | str
 ) -> dict[str, Any]:
-    """source 의 출력을 target 의 입력에 잇고 결과를 돌려준다. 못 이으면 ValueError.
+    """Connect the output of source to the input of target and return the result.
+    Raises ValueError if it cannot connect.
 
-    포트는 번호나 이름. VOP/COP 처럼 타입이 있는 포트는 Houdini 의 호환성 검사
-    (isInputCompatible)를 먼저 해서, 변환할 수 없는 조합은 잇지 않고 무엇을 끼울지 알려 준다.
+    The port is a number or a name. For typed ports such as VOP/COP, Houdini's compatibility check
+    (isInputCompatible) is run first, and for combinations that cannot be converted it does not
+    connect and says what to insert.
     """
     to_index = _ports.resolve_input(target_node, input_index)
     from_index = _ports.resolve_output(source_node, output_index)
@@ -174,7 +177,7 @@ def connect_one(
         ))
     try:
         target_node.setInput(to_index, source_node, from_index)
-    except hou.Error as exc:  # OperationFailed, InvalidInput(번호가 범위 밖) 등
+    except hou.Error as exc:  # OperationFailed, InvalidInput (index out of range), etc.
         raise ValueError(
             f"Could not connect {source_node.path()} to input {input_index!r} of {target_node.path()} "
             f"({str(exc).strip() or type(exc).__name__}). Check input names and count with `ports` "
@@ -189,7 +192,7 @@ def connect_one(
         "output_name": from_name,
     }
     if check is not None:
-        # 시그니처가 따라 바뀌는 노드(mtlxadd)는 이은 뒤의 타입이 실제 타입이다.
+        # For nodes whose signature changes along (mtlxadd), the type after connecting is the actual type.
         after = _ports.port_list(target_node, "inputDataTypes")
         if to_index < len(after):
             check["to_type"] = after[to_index]
@@ -206,7 +209,7 @@ def connect_one(
 
 
 def current_input(node: hou.Node, index: int) -> tuple[hou.Node | None, int]:
-    """입력 하나에 지금 무엇이(어느 출력이) 물려 있는지. 되돌리기용."""
+    """What (and which output) is currently attached to one input. For restoring."""
     for connection in node.inputConnections():
         if connection.inputIndex() == index:
             return connection.inputNode(), connection.outputIndex()

@@ -1,30 +1,30 @@
 """Helpers that create render ROPs and run them in a background hython. No tools.
 
-houdini_mcp_base 의 rop 모듈(`ensure_rop` / `set_range` / `launch`)에서 필요한 부분을
-복사해 렌더용으로 고쳤다(팩 독립 원칙). 디스크로 나가는 렌더는 ROP 으로 만든다 -
-씬에 남은 ROP 으로 사람이 같은 렌더를 버튼 하나로 다시 돌릴 수 있다.
+Took the needed parts from the rop module of houdini_mcp_base (`ensure_rop` / `set_range` / `launch`) and
+adapted them for rendering (pack independence principle). A render going out to disk is made with a ROP -
+with the ROP left in the scene a person can rerun the same render with one button.
 
-실측(Houdini 22.0.368, hython):
+Measured (Houdini 22.0.368, hython):
 
-- `usdrender_rop` 의 `f1`/`f2` 에는 `$FSTART`/`$FEND` 식이 걸려 있다. 식을 지우지
-  않고 값을 넣으면 무시된다 - `set_range` 가 지운다.
-- `executebackground` 버튼은 hython 에서 누르면 husk 를 띄워 **그 자리에서 렌더하고**
-  끝난 뒤에 돌아온다(64x48 한 장 3.5초, 별도 hbatch 프로세스 없음). 이전 문서의
-  "hip 을 저장해 hbatch 를 띄운다" 는 hython 에서 재현되지 않았고, base 의
-  "GUI 에서 누르면 아무 일도 안 한다" 는 hython 으로는 확인할 수 없다. 어느 쪽이든
-  핸들을 돌려주지 않으므로 쓰지 않는다.
-- 그래서 백그라운드는 `$HFS/bin/hython` 을 직접 띄워 `RopNode.render()` 를 부른다.
-  `alfprogress` 를 켜면 husk 가 `ALF_PROGRESS n%` 를 stdout 으로 찍고, hython 의
-  stdout 을 로그 파일로 돌리면 그 줄이 그대로 로그에 남는다.
-- `soho_foreground` 가 꺼져 있으면 ROP 이 husk 를 띄우고 기다리지 않는다. 그러면
-  hython 이 먼저 끝나 잡의 pid 가 렌더 수명과 어긋난다. 백그라운드 스크립트 안에서만
-  켠다(씬에는 남기지 않는다).
-- **씬을 덮어쓰지 않는다.** 백그라운드 프로세스는 디스크의 씬을 읽으므로 현재 상태를
-  디스크에 내려야 하지만, 사용자의 .hip 에 저장하면 사용자가 원하지 않은 저장이 된다.
-  `hou.hipFile.saveAsBackup()` 은 현재 세션 이름과 "저장 안 됨" 상태를 그대로 두고
-  사본만 쓴다(실측). 사본을 잡 디렉토리로 옮기고, 백그라운드에서 읽은 뒤
-  `hou.hipFile.setName(원래 경로)` 로 `$HIP`/`$HIPNAME` 을 원래 씬 기준으로 돌린다
-  (실측: 출력 경로의 `$HIP` 이 원래 디렉토리로 풀린다).
+- `f1`/`f2` of `usdrender_rop` have `$FSTART`/`$FEND` expressions on them. Putting in a value without clearing
+    the expression is ignored - `set_range` clears it.
+- Pressing the `executebackground` button in hython launches husk and **renders on the spot**,
+    returning after it finishes (a 64x48 frame takes 3.5 seconds, no separate hbatch process). The earlier document's
+    "save the hip and launch hbatch" did not reproduce in hython, and base's
+    "pressing it in the GUI does nothing" cannot be confirmed with hython. Either way
+    it hands back no handle, so it is not used.
+- So the background launches `$HFS/bin/hython` directly and calls `RopNode.render()`.
+    With `alfprogress` on, husk prints `ALF_PROGRESS n%` to stdout, and if hython's
+    stdout is redirected to a log file, that line stays in the log as is.
+- If `soho_foreground` is off, the ROP launches husk and does not wait. Then
+    hython finishes first and the job's pid goes out of step with the render lifetime. Turn it on only inside the background script
+    (it is not left in the scene).
+- **Do not overwrite the scene.** The background process reads the scene on disk, so the current state must be
+    written to disk, but saving to the user's .hip would be a save the user did not want.
+    `hou.hipFile.saveAsBackup()` writes only a copy and leaves the current session name and the "not saved" state as is
+    (measured). Move the copy into the job directory, and after the background reads it,
+    `hou.hipFile.setName(original path)` returns `$HIP`/`$HIPNAME` to the original scene
+    (measured: `$HIP` in the output path resolves to the original directory).
 """
 
 from __future__ import annotations
@@ -54,11 +54,11 @@ JOBS_DIR = (
     if os.environ.get("HOUDINI_MCP_JOB_DIR", "").strip()
     else Path(tempfile.gettempdir()) / "houdini_mcp_jobs"
 )
-"""백그라운드 잡 파일 규약의 디렉토리. base 의 `job_status`/`cancel_job` 이 여기를 읽고 쓴다.
-HOUDINI_MCP_JOB_DIR 이 있으면 그곳(모든 팩이 같은 규칙). import 시점에 한 번 정한다."""
+"""Directory of the background job file convention. base's `job_status`/`cancel_job` read and write here.
+If HOUDINI_MCP_JOB_DIR is set, that location (the same rule for all packs). Decided once at import time."""
 
 PROGRESS_REGEX = r"ALF_PROGRESS (\d+)%"
-"""husk 가 `alfprogress` 로 찍는 진행률 줄. 프레임마다 0 에서 100 으로 다시 돈다."""
+"""Progress line husk prints via `alfprogress`. Goes from 0 to 100 again for every frame."""
 
 OUTPUT_PARMS = (
     "outputimage",
@@ -72,21 +72,21 @@ OUTPUT_PARMS = (
     "filename",
     "file",
 )
-"""ROP 이 출력 경로를 담는 파라미터 이름들. HOM 에 공통 규약이 없어 실측으로
-모았다. 값이 있는 첫 번째 것만 쓴다 - usdrender_rop 의 `lopoutput` 은 husk 에
-넘기는 임시 USD 라 결과가 아니므로 `outputimage` 가 비었을 때도 뒤로 둔다."""
+"""Names of the parameters in which a ROP holds its output path. There is no common convention in HOM, so they were
+collected by measurement. Only the first one with a value is used - `lopoutput` of usdrender_rop is a temporary USD
+handed to husk and not the result, so it is placed last even when `outputimage` is empty."""
 
 MAX_LISTED_OUTPUTS = 20
 
 
-# ---- ROP 만들기와 범위 ----------------------------------------------------
+# ---- creating the ROP and the range ----------------------------------------------------
 
 
 def ensure_rop(parent: hou.Node, node_type: str, name: str, comment: str) -> hou.RopNode:
-    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다.
+    """Reuse the ROP of the same name if it exists, otherwise create it.
 
-    같은 대상을 두 번 렌더할 때마다 `usdrender_rop1`, `usdrender_rop2` 가 쌓이지 않게
-    한다. 코멘트는 새로 받은 것으로 갈아 끼운다.
+    So that `usdrender_rop1`, `usdrender_rop2` do not pile up each time the same target
+    is rendered. The comment is swapped for the newly received one.
     """
     existing = parent.node(name)
     if existing is not None:
@@ -105,11 +105,11 @@ def ensure_rop(parent: hou.Node, node_type: str, name: str, comment: str) -> hou
 
 
 def set_range(rop: hou.RopNode, frame_range: list[float] | None) -> tuple[float, float, float]:
-    """프레임 범위를 건다. 생략하면 현재 프레임 하나. (start, end, step) 을 돌려준다.
+    """Set the frame range. If omitted, the current frame only. Returns (start, end, step).
 
-    `f1`/`f2`/`f3` 의 기본 식(`$FSTART`/`$FEND`)을 먼저 지운다. 지우지 않으면 값을
-    넣어도 식이 이긴다. 범위를 받지 않았을 때 ROP 에 걸린 전체 범위로 돌리지 않는다 -
-    모르는 사이에 긴 시퀀스를 걸게 되기 때문이다.
+    First clears the default expressions (`$FSTART`/`$FEND`) of `f1`/`f2`/`f3`. If not cleared, the expression wins even when a value is
+    put in. When no range was given, do not render with the full range set on the ROP -
+    that would launch a long sequence without anyone knowing.
     """
     trange = rop.parm("trange")
     if not frame_range:
@@ -134,7 +134,7 @@ def set_range(rop: hou.RopNode, frame_range: list[float] | None) -> tuple[float,
         parm = rop.parm(parm_name)
         if parm is None:
             continue
-        parm.deleteAllKeyframes()  # 기본 식($FSTART 등)을 지운다.
+        parm.deleteAllKeyframes()  # clear the default expression ($FSTART etc.).
         parm.set(value)
     return start, end, step
 
@@ -149,7 +149,7 @@ def frames_of(start: float, end: float, step: float, limit: int = MAX_LISTED_OUT
 
 
 def rop_outputs(rop: hou.RopNode, frames: list[float]) -> list[str]:
-    """ROP 이 프레임마다 쓸 파일(전개판). 값이 있는 첫 출력 파라미터만 본다."""
+    """Files the ROP will write per frame (expanded form). Looks only at the first output parameter with a value."""
     seen: list[str] = []
     for frame in frames:
         for name in OUTPUT_PARMS:
@@ -163,7 +163,7 @@ def rop_outputs(rop: hou.RopNode, frames: list[float]) -> list[str]:
             if not value:
                 continue
             if name == "lopoutput" and rop.type().name() in ("usdrender_rop", "usdrender"):
-                break  # husk 에 넘기는 임시 USD. 결과 이미지가 아니다.
+                break  # temporary USD handed to husk. Not the result image.
             resolved = paths.to_path(value, frame).as_posix()
             if resolved not in seen:
                 seen.append(resolved)
@@ -171,11 +171,11 @@ def rop_outputs(rop: hou.RopNode, frames: list[float]) -> list[str]:
     return seen
 
 
-# ---- 백그라운드 실행 ------------------------------------------------------
+# ---- background execution ------------------------------------------------------
 
 
 def require_saved_scene() -> str:
-    """한 번도 저장하지 않은 씬은 막는다. 사본 저장이 대화상자를 띄울 수 있다."""
+    """Block a scene that has never been saved. Saving a copy can pop up a dialog."""
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
         raise ValueError(
@@ -188,10 +188,10 @@ def require_saved_scene() -> str:
 
 
 def _snapshot_scene(work: Path) -> Path:
-    """현재 세션을 사용자 .hip 을 건드리지 않고 사본으로 내린다.
+    """Write the current session out as a copy without touching the user's .hip.
 
-    saveAsBackup 은 `$HIP/backup/<이름>_bakN.hip` 에 쓴다. 사용자 폴더를 어지럽히지
-    않도록 잡 디렉토리로 옮기고, 방금 만든 backup 디렉토리가 비면 지운다.
+    saveAsBackup writes to `$HIP/backup/<name>_bakN.hip`. So as not to clutter the user's folder,
+    move it into the job directory, and delete the backup directory just created if it becomes empty.
     """
     backup_dir = Path(paths.expand("$HIP")) / "backup"
     existed = backup_dir.exists()
@@ -202,7 +202,7 @@ def _snapshot_scene(work: Path) -> Path:
         try:
             written.parent.rmdir()
         except OSError:
-            pass  # 비어 있지 않으면 남긴다.
+            pass  # leave it if it is not empty.
     return target
 
 
@@ -214,13 +214,13 @@ import hou
 snapshot, original, rop_path = sys.argv[1], sys.argv[2], sys.argv[3]
 start, end, step = (float(value) for value in sys.argv[4:7])
 hou.hipFile.load(snapshot, suppress_save_prompt=True, ignore_load_warnings=True)
-# 사본을 읽었으니 $HIP/$HIPNAME 을 원래 씬 기준으로 되돌린다.
+# Having read the copy, return $HIP/$HIPNAME to the original scene.
 hou.hipFile.setName(original)
 node = hou.node(rop_path)
 if node is None:
     raise SystemExit("no such ROP: " + rop_path)
-# 이 프로세스 안에서만 켠다. husk 를 기다리고(pid 수명 = 렌더 수명),
-# ALF_PROGRESS 를 로그로 내보낸다.
+# Turn it on only inside this process. Waits for husk (pid lifetime = render lifetime),
+# and emits ALF_PROGRESS to the log.
 for name in ("soho_foreground", "alfprogress"):
     parm = node.parm(name)
     if parm is not None:
@@ -237,8 +237,8 @@ if errors:
     sys.exit(2)
 print("HMCP_DONE", rop_path, flush=True)
 """
-"""백그라운드 hython 이 도는 스크립트. `-c` 대신 파일을 받는 편이 따옴표 문제에서
-자유롭다."""
+"""Script run by the background hython. Taking a file instead of `-c` is
+free of quoting problems."""
 
 
 def _write_job(path: Path, record: dict[str, Any]) -> None:
@@ -265,7 +265,7 @@ def read_job(job_id: str) -> dict[str, Any]:
 
 
 def _reap(job_id: str, process: subprocess.Popen) -> None:
-    """끝난 프로세스를 거두고 종료 코드를 잡 파일에 남긴다(데몬 스레드)."""
+    """Reap the finished process and record the exit code in the job file (daemon thread)."""
     code = process.wait()
     path = job_file(job_id)
     try:
@@ -287,10 +287,10 @@ def launch(
     step: float,
     expected_outputs: list[str],
 ) -> dict[str, Any]:
-    """씬 사본을 내리고 hython 으로 ROP 을 렌더하는 프로세스를 띄운다. 기다리지 않는다.
+    """Write out a scene copy and launch a process that renders the ROP with hython. Does not wait.
 
-    띄운 직후 잡 파일(`_common.md` 의 규약)을 쓴다. 진행·로그·출력 확인은 base 의
-    `job_status` 가 그 파일로 한다.
+    Writes the job file (the convention of `_common.md`) right after launching. Progress, log and output checks are done by base's
+    `job_status` through that file.
     """
     scene = require_saved_scene()
     hython = paths.require_hfs_bin("hython")
@@ -307,10 +307,10 @@ def launch(
     ]
     options: dict[str, Any] = {}
     if sys.platform == "win32":
-        # 콘솔 창을 띄우지 않는다. 다른 플랫폼에는 없는 플래그다.
+        # Do not pop up a console window. A flag that does not exist on other platforms.
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
     else:
-        # 프로세스 그룹을 따로 둬야 base 의 cancel_job 이 hython 과 husk 를 함께 끊을 수 있다.
+        # A separate process group is needed so that base's cancel_job can kill hython and husk together.
         options["start_new_session"] = True
     handle = log.open("w", encoding="utf-8")
     try:
@@ -320,7 +320,7 @@ def launch(
     except OSError as exc:
         handle.close()
         raise ValueError(f"Could not launch {hython}: {exc}") from exc
-    handle.close()  # 자식이 핸들을 물려받았다. 부모 쪽은 닫는다.
+    handle.close()  # the child inherited the handle. Close it on the parent side.
 
     record = {
         "job": job_id,

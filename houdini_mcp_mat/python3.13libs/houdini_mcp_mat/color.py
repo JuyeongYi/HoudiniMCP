@@ -1,14 +1,14 @@
 """Colour management: list OCIO colour spaces and set them on texture nodes, read live from the OCIO config.
 
-Houdini 22.0.368 은 PyOpenColorIO 2.5.0 을 번들하고 있다(실측 확인). 기본
-설정은 ACES CG Config 다. 컬러스페이스 이름을 문자열로 넘겨받아 그대로 거는
-대신, 설정에 실제로 있는 이름인지 확인한다.
+Houdini 22.0.368 bundles PyOpenColorIO 2.5.0 (confirmed by measurement). The default
+config is the ACES CG Config. Instead of taking a colorspace name as a string and setting it as is,
+it checks that the name actually exists in the config.
 
-주의할 점이 하나 있다. 셰이더의 filecolorspace 파라미터 메뉴는 설정의
-표시 이름("sRGB Encoded Rec.709 (sRGB)")이 아니라 **별칭**("srgb_texture")을
-쓴다. 그래서 둘 다 돌려주고, 둘 다 받는다.
+One thing to watch out for. The menu of the shader's filecolorspace parameter uses the **alias** ("srgb_texture")
+instead of the config's display name ("sRGB Encoded Rec.709 (sRGB)").
+So both are returned, and both are accepted.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from houdini_mcp import tool, undoable
 from .common import require_vop
 
 COLORSPACE_PARMS = ("filecolorspace", "colorspace", "ocio_colorspace")
-"""텍스처 노드가 컬러스페이스에 쓰는 파라미터 이름들."""
+"""Parameter names that texture nodes use for colorspace."""
 
 
 def _ocio():
     try:
         import PyOpenColorIO as ocio
-    except Exception as exc:  # noqa: BLE001 - 번들이 깨진 경우
+    except Exception as exc:  # noqa: BLE001 - when the bundle is broken
         raise RuntimeError(
             f"Could not import PyOpenColorIO. Check that the Houdini "
             f"installation is intact. ({exc})"
@@ -51,7 +51,7 @@ def _colorspace_entries(config) -> list[dict[str, Any]]:
 
 
 def _find_colorspace_parm(node: hou.VopNode, parm: str) -> hou.Parm:
-    """노드의 컬러스페이스 파라미터. parm 을 비우면 흔한 이름을 차례로 찾는다."""
+    """Colorspace parameter of a node. If parm is empty, look for common names in turn."""
     target = node.parm(parm) if parm else None
     if target is None and not parm:
         for candidate in COLORSPACE_PARMS:
@@ -68,11 +68,11 @@ def _find_colorspace_parm(node: hou.VopNode, parm: str) -> hou.Parm:
 
 
 def _parm_menu(path: str, parm: str) -> dict[str, Any]:
-    """파라미터 메뉴가 실제로 받는 값. path 가 비면 mtlximage 의 기본 메뉴.
+    """Values the parameter menu actually accepts. If path is empty, the default menu of mtlximage.
 
-    기본 메뉴는 노드 타입의 파라미터 템플릿에서 읽는다. 조회 툴이 임시 노드를
-    만들었다 지우면 Undo 히스토리가 더러워지고 /mat 이 없을 때 실패한다.
-    mtlximage 의 filecolorspace 는 정적 메뉴라 템플릿에 값이 들어 있다(실측).
+    The default menu is read from the parameter templates of the node type. If a lookup tool created and
+    deleted a temporary node, the Undo history would get dirty and it would fail when /mat does not exist.
+    The filecolorspace of mtlximage is a static menu, so the template holds the values (measured).
     """
     if path:
         node = require_vop(path)

@@ -1,36 +1,35 @@
 """Export Copernicus layers to disk through image ROPs and verify the written files.
 
-    export_cop_layers  COP 노드의 출력 하나 이상을 `image` ROP 으로 파일에 쓰고, 다시 읽어 검증한다
+    export_cop_layers  Write one or more outputs of a COP node to files with an `image` ROP, then read them back to verify
 
-저장소 규칙("디스크로 나가는 결과물은 ROP 으로 만든다")을 따른다 - 레이어 버퍼를
-직접 파일에 쓰지 않는다. `hou.ImageLayer.setAllBufferElements` / `hou.saveImageDataToFile`
-로 직접 쓰면 Apprentice/Education 라이선스의 워터마크를 피할 수 있지만, 그것은
-라이선스 제한을 우회하는 일이라 하지 않는다(cop.md 참고). `preview` 모듈이 레이어
-버퍼를 읽는 것은 미리보기·수치 확인(툴 응답)에만 쓰고 파일로는 내보내지 않는다.
+Follows the repository rule ("outputs that go to disk are made with a ROP") - layer buffers
+are not written to files directly. Writing directly with `hou.ImageLayer.setAllBufferElements` /
+`hou.saveImageDataToFile` could avoid the watermark of Apprentice/Education licenses, but that
+would circumvent the license restriction, so it is not done (see cop.md). The `preview` module
+reads layer buffers only for previews and numeric checks (tool responses) and never exports them to files.
 
-실측(Houdini 22.0.368): COP 을 /out 에서 파일로 굽는 드라이버 ROP 의 노드 타입
-이름은 **`image`**(Driver 카테고리)다. `rop_image` 는 그것과 다른 노드로, copnet
-**안에** 두는 ROP COP(Cop 카테고리, hou.RopNode)이다. 이 툴은 /out 의 `image` 를
-쓴다. 멀티-AOV 멀티파라미터
-(`outputaovs`/`aov{N}`/`port{N}`/`raw{N}`/`useport{N}`)가 있지만 `$AOV` 같은
-파일명 토큰은 지원하지 않는다 - 한 ROP 에 여러 AOV 를 걸면 채널이 여럿인 파일 하나가
-나온다(실측). 그래서 이 툴은 출력마다 별도의 `image` ROP 을 하나씩 둬서 출력마다
-별도 파일이 나오게 한다.
+Measured (Houdini 22.0.368): the node type name of the driver ROP that bakes COP to files in
+/out is **`image`** (Driver category). `rop_image` is a different node from it, a ROP COP
+placed **inside** a copnet (Cop category, hou.RopNode). This tool uses `image` in /out. There is a
+multi-AOV multiparm (`outputaovs`/`aov{N}`/`port{N}`/`raw{N}`/`useport{N}`) but filename tokens
+such as `$AOV` are not supported - hooking several AOVs on one ROP gives a single file with
+several channels (measured). So this tool places a separate `image` ROP for each output so
+that each output gets its own file.
 
-색 변환(color="auto"): typeInfo 만으로는 판단할 수 없다 - 실측으로 constant(RGB),
-ramp 처럼 절차적으로 만든 색 레이어도 typeInfo 가 `Color` 가 아니라 `Raw` 다.
-그래서 다음 규칙을 쓴다.
-- typeInfo `Color` -> 변환(OCIO)
-- 데이터 타입 RGB/RGBA 이고 typeInfo `Raw` 이며, 파일이 표시용 8비트 포맷
-  (png/jpg/jpeg/tga/bmp) -> 색으로 보고 변환. 안 그러면 0.5 선형값이 PNG 에 0.5 로
-  들어가 sRGB 로 읽는 쪽에서 어둡게 보인다(실측: raw 평균 0.503, 변환 0.737).
-- 그 밖(Mono/UV/ID, typeInfo Normal/OffsetNormal/Position/SDF/Height 등, 또는
-  EXR 같은 선형 포맷) -> raw. RGB/RGBA+Raw 인데 raw 를 고른 경우엔 `color_warning`
-  을 붙여 색 맵이면 color="converted" 를 쓰라고 알린다.
-heighttonormal 의 노멀은 데이터 타입 RGB 지만 typeInfo 가 OffsetNormal 이라 raw 다.
+Color conversion (color="auto"): it cannot be decided from typeInfo alone - measured: even
+procedurally made color layers such as constant (RGB) and ramp have typeInfo `Raw`, not `Color`.
+So the following rules are used.
+- typeInfo `Color` -> convert (OCIO)
+- Data type RGB/RGBA with typeInfo `Raw`, and the file is a display 8-bit format
+  (png/jpg/jpeg/tga/bmp) -> treat as color and convert. Otherwise a linear 0.5 goes into the
+  PNG as 0.5 and looks dark to a reader that reads it as sRGB (measured: raw mean 0.503, converted 0.737).
+- Anything else (Mono/UV/ID, typeInfo Normal/OffsetNormal/Position/SDF/Height etc., or a
+  linear format such as EXR) -> raw. When RGB/RGBA+Raw was chosen as raw, `color_warning`
+  is attached to tell it to use color="converted" if it is a color map.
+The normal of heighttonormal has data type RGB but typeInfo OffsetNormal, so it is raw.
 
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
+Modules are not imported here. register_pack reads TOOL_MODULES and loads them one by one
+in isolation, so even if one module is broken the remaining tools are still registered.
 """
 
 from __future__ import annotations
@@ -46,21 +45,21 @@ from houdini_mcp import tool, undoable
 from ._common import ensure_rop, frame_list, has_frame_token, sanitize_name, set_range
 
 MAX_VERIFY_FRAMES = 20
-"""읽어서 검증해 줄 프레임 수 상한. 그보다 긴 시퀀스는 앞에서부터 이만큼만 본다."""
+"""Upper limit on the number of frames read back to verify. For a longer sequence only this many from the start are looked at."""
 
 _COLOR_ENUM = "Color"
 _RAW_ENUM = "Raw"
 _COLOR_DATA_TYPES = ("RGB", "RGBA")
 _DISPLAY_EXTS = (".png", ".jpg", ".jpeg", ".tga", ".bmp")
-"""표시용(display-referred) 8비트 포맷. 색 맵을 여기에 raw 로 쓰면 어둡게 보인다."""
+"""Display-referred 8-bit formats. Writing a color map here as raw makes it look dark."""
 
 MAX_RESOLUTION = 16384
 
 
 def _to_parm(text: str) -> str:
-    """노드 파라미터에 넣을 원문. 변수는 그대로, 구분자는 슬래시로 정규화한다.
+    """The original to put into node parameters. Variables kept, separators normalized to slashes.
 
-    역슬래시가 든 경로를 ROP 파라미터에 넣으면 쓰기가 실패한다(base/paths.py 실측과 같다).
+    Putting a path containing backslashes into a ROP parameter makes the write fail (same as measured in base/paths.py).
     """
     normalized = str(text).strip()
     if os.sep != "/":
@@ -124,7 +123,7 @@ def _type_info(node: hou.CopNode, index: int) -> str | None:
 def _raw_flag(
     color: str, type_info: str | None, data_type: str, extension: str
 ) -> tuple[bool, str, str | None]:
-    """(raw 여부, 이유, 경고). 규칙은 모듈 docstring "색 변환" 절. 이유·경고 문자열은 모델에게 간다."""
+    """(whether raw, reason, warning). The rules are in the module docstring section "Color conversion". The reason and warning strings go to the model."""
     if color == "raw":
         return True, 'override: color="raw"', None
     if color == "converted":
@@ -186,7 +185,7 @@ def _verify_file(rop: hou.RopNode, frame: float) -> dict[str, Any]:
             "format": str(spec.format),
             "stats": {"min": list(stats.min), "max": list(stats.max), "avg": list(stats.avg)},
         })
-    except Exception as exc:  # noqa: BLE001 - 파일은 있으니 존재는 알리고 읽기 오류만 담는다
+    except Exception as exc:  # noqa: BLE001 - the file exists, so report its existence and put in only the read error
         entry["read_error"] = f"{type(exc).__name__}: {exc}"
     return entry
 
@@ -279,8 +278,8 @@ def export_cop_layers(
         rop.parm("port1").set(index)
         rop.parm("aov1").set(out_name)
 
-        # "{output}" 하나만 노려 바꾼다 - str.format 은 file_pattern 안의 다른
-        # 중괄호(예: "${F4}")에도 반응해 알 수 없는 KeyError 를 낸다.
+        # Aim at only "{output}" for replacement - str.format also reacts to other braces
+        # inside file_pattern (e.g. "${F4}") and raises an obscure KeyError.
         target = file_pattern.replace("{output}", out_name) if per_output else file_pattern
         type_info = _type_info(node, index)
         data_type = data_types[index] if index < len(data_types) else "?"
@@ -288,8 +287,8 @@ def export_cop_layers(
             color, type_info, data_type, Path(target).suffix.lower()
         )
         rop.parm("raw1").set(1 if raw else 0)
-        # ROP 을 재사용할 때마다 매번 명시적으로 건다 - 이전 호출에서 켠 값이
-        # 이번 호출(예: resolution 생략)에 남아 있으면 안 된다(감사 지적).
+        # Set explicitly every time the ROP is reused - a value turned on in a previous call
+        # must not remain in this call (e.g. with resolution omitted) (audit finding).
         rop.parm("colorconversion").set("raw" if raw else "ocio")
         rop.parm("setres").set(1 if resolution else 0)
         if resolution:

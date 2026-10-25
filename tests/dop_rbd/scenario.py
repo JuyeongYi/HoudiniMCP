@@ -1,20 +1,20 @@
-"""houdini_mcp_dop_rbd 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_dop_rbd regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/sop 이 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test
+launches this file in a hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/sop.
 
-여기서 확인하는 것.
+What is checked here.
 
-  - 조각(부피·질량·얇기·이웃 거리)과 제약(종류·강도·조각별 연결 수)을 실제
-    지오메트리에서 읽는다는 것.
-  - rbd_piece_stats 가 제약 종류를 'glue' 로 뭉개지 않고 실제 constraint_name
-    값을 쓴다는 것(2026-09-28 감사 RBD-01).
-  - SOP 레벨 "RBD Bullet Solver"(rbdbulletsolver)는 확정 결정대로 거절된다는 것.
-  - rbd_sim_report 가 프레임별로 이동·제약 변화를 읽는다는 것.
+  - that pieces (volume, mass, thinness, neighbor distance) and constraints (kind, strength,
+    connection count per piece) are read from real geometry.
+  - that rbd_piece_stats uses the real constraint_name value instead of lumping the constraint
+    kind into 'glue' (2026-09-28 audit RBD-01).
+  - that the SOP-level "RBD Bullet Solver" (rbdbulletsolver) is rejected, as decided.
+  - that rbd_sim_report reads movement and constraint changes frame by frame.
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** A tool that is not called is
+reported as `uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import sys
 import traceback
 
 MARKER = "DOPRBDTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""The test reads only the one line with this prefix, because Houdini's own output is mixed in."""
 
 
 def main() -> int:
@@ -42,7 +42,7 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -68,8 +68,8 @@ def main() -> int:
     assemble.setDisplayFlag(True)
     assemble.cook(force=True)
 
-    # 프레임에 따라 조각이 서서히 아래로 떨어지는 '가짜 시뮬' — 실제 dopnet 없이
-    # rbd_sim_report 의 프레임별 이동 감지를 검증한다.
+    # A 'fake sim' where pieces slowly fall as frames pass - verifies rbd_sim_report's per-frame
+    # movement detection without a real dopnet.
     fall = geo.createNode("attribwrangle", node_name="fake_fall_sim")
     fall.setInput(0, assemble)
     fall.parm("class").set(2)  # Run Over: Points
@@ -79,26 +79,26 @@ def main() -> int:
     connect = geo.createNode("connectadjacentpieces", node_name="piece_constraints")
     connect.setInput(0, assemble)
 
-    # RBD Constraint Properties 를 실제로 쓴다 - 조각을 입력 0, 제약 지오메트리
-    # (connectadjacentpieces 출력)를 입력 1 에 물리고 **출력 1**("Constraint
-    # Geometry")을 읽는다. 기본 파라미터만으로도(UI 페인트 없이) constraint_name
-    # ="Glue" 와 strength 가 그 출력에 실제로 실린다(실측, Houdini 22.0.368) -
-    # 이전 버전의 "파라미터만으로는 안 채워진다"·"point name 이 지워진다" 주장은
-    # 입력 1 을 비워 둔 채 측정한 오류였다(리뷰로 정정, 2026-09-29).
+    # Really use RBD Constraint Properties - pieces go into input 0, the constraint geometry
+    # (connectadjacentpieces output) goes into input 1, and **output 1** ("Constraint
+    # Geometry") is read. Even with default parameters alone (no UI painting), constraint_name
+    # ="Glue" and strength are really carried on that output (measured, Houdini 22.0.368) -
+    # the earlier version's claims "it is not filled by parameters alone" and "point name is erased" were
+    # an error measured with input 1 left empty (corrected in review, 2026-09-29).
     props = geo.createNode("rbdconstraintproperties", node_name="glue_constraint_properties")
     props.setInput(0, assemble)
     props.setInput(1, connect)
     props.cook(force=True)
     CONSTRAINT_OUTPUT = 1  # Constraint Geometry
 
-    # 조각 연결(point name)이 없는 단계 — constraint_name 은 있어도 point name 이
-    # 없는 경우를 rbd_constraint_stats 가 죽지 않고 넘기는지 검증한다.
+    # A stage with no piece connection (point name) - verifies that rbd_constraint_stats gets past
+    # the case where constraint_name exists but point name does not, without dying.
     props_no_names = geo.createNode("attribdelete", node_name="strip_piece_names")
     props_no_names.setInput(0, props, CONSTRAINT_OUTPUT)
     props_no_names.parm("ptdel").set("name")
     props_no_names.cook(force=True)
 
-    # 프레임이 지날수록 제약이 끊기는 '가짜 시뮬' — broken 카운트 경로를 검증한다.
+    # A 'fake sim' where constraints break as frames pass - verifies the broken-count path.
     breaking = geo.createNode("attribwrangle", node_name="fake_breaking_constraints")
     breaking.setInput(0, props, CONSTRAINT_OUTPUT)
     breaking.parm("class").set(1)  # Run Over: Primitives
@@ -108,10 +108,10 @@ def main() -> int:
     )
     breaking.cook(force=True)
 
-    # 이름을 바꾼 hard 제약("wall_hard")과 glue 를 합친 지오메트리 -
-    # rbdconstraintproperties 는 hard_constraintname 으로 이름을 바꿀 수 있다(실측).
-    # 이름이 glue/hard/soft 가 아니어도 cfm/erp 로 hard 로 추정해야 하고, 최상위
-    # strength 는 hard 프림에 생기는 기본값 0 없이 glue 프림만으로 재야 한다.
+    # Geometry merging a renamed hard constraint ("wall_hard") with glue -
+    # rbdconstraintproperties can rename with hard_constraintname (measured).
+    # Even if the name is not glue/hard/soft, it must be inferred as hard from cfm/erp, and the top-level
+    # strength must be measured from glue prims alone, without the default 0 that appears on hard prims.
     props_hard = geo.createNode("rbdconstraintproperties", node_name="renamed_hard_properties")
     props_hard.setInput(0, assemble)
     props_hard.setInput(1, connect)
@@ -123,10 +123,10 @@ def main() -> int:
     merged_constraints.cook(force=True)
 
     # --- rbd_piece_stats ----------------------------------------------------
-    # connectadjacentpieces 의 출력은 point name(조각 연결)은 있지만
-    # constraint_name(제약 종류)은 없다 - rbd_piece_stats 의 constraints 인자가
-    # 원래 겨냥하는 단계다. 종류까지 실측하려면 아래 rbd_constraint_stats 처럼
-    # RBD Constraint Properties 이후 단계를 준다.
+    # The output of connectadjacentpieces has point name (piece connection) but
+    # no constraint_name (constraint kind) - this is the stage the constraints argument of
+    # rbd_piece_stats originally targets. To measure down to the kind, give a stage after
+    # RBD Constraint Properties, as rbd_constraint_stats does below.
     piece_stats = run(
         "rbd_piece_stats",
         path=assemble.path(),
@@ -161,8 +161,8 @@ def main() -> int:
         "per_piece_is_none": constraint_stats["per_piece"] is None,
     }
 
-    # point name 이 없는 제약 지오메트리에서도 죽지 않고 나머지(종류)는 돌려줘야
-    # 한다 - per_piece 만 None 이 된다.
+    # Even on constraint geometry with no point name it must not die and must return the rest (kind)
+    # - only per_piece becomes None.
     constraint_stats_no_names = run(
         "rbd_constraint_stats", path=props_no_names.path(), output=0, limit=5,
     )
@@ -189,10 +189,10 @@ def main() -> int:
         "warnings": sim_report["warnings"],
     }
 
-    # 조각과 제약을 서로 다른 SOP 에서 읽는다 - dopnet·dopimport 는 출력이 하나뿐
-    # 이라 실제 워크플로에서는 제약을 DOP Import(Geometry Data Path=
-    # ConstraintGeometry)로 따로 가져온다. 여기서는 그 자리를 끊기는 가짜 제약이
-    # 대신한다.
+    # Read pieces and constraints from different SOPs - dopnet and dopimport have only one output,
+    # so in a real workflow the constraints are fetched separately with DOP Import (Geometry Data Path=
+    # ConstraintGeometry). Here the breaking fake constraints stand in for
+    # that place.
     sim_report_break = run(
         "rbd_sim_report",
         path=fall.path(),
@@ -200,7 +200,7 @@ def main() -> int:
         end=6,
         constraints=breaking.path(),
         constraints_output=0,
-        moved_threshold=1e9,  # 이동은 안 보고 제약 끊김만 본다.
+        moved_threshold=1e9,  # do not look at movement, only at constraint breaks.
         output=0,
         limit=5,
     )
@@ -225,7 +225,7 @@ def main() -> int:
         "glue_strength": merged_stats["params_by_type"].get("Glue", {}).get("strength"),
     }
 
-    # --- SOP 레벨 RBD Bullet Solver 는 거절한다(확정 결정) ---------------------
+    # --- The SOP-level RBD Bullet Solver is rejected (settled decision) ---------------------
     try:
         rejected_solver = geo.createNode("rbdbulletsolver", node_name="unsupported_sop_solver")
         call["rbd_piece_stats"](path=rejected_solver.path())

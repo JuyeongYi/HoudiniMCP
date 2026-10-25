@@ -1,12 +1,12 @@
 """Layer stack and value provenance (which layer and LOP node authored a value).
 
-`prim_origin` 이 이 팩의 핵심이다. USD 에서 "이 값이 왜 이 값인가"는 컴포지션
-결과이지 한 군데를 읽어서 알 수 있는 것이 아니다. 서브레이어·레퍼런스·배리언트가
-겹쳐 있을 때 어느 레이어의 어느 의견이 이겼는지, 그리고 Houdini 에서는 **어느 LOP
-노드가 그 레이어를 만들었는지**까지 알려 준다.
+`prim_origin` is the core of this pack. In USD, "why is this value this value" is a composition
+result, not something you can learn by reading one place. When sublayers, references and variants
+overlap, it tells which opinion of which layer won and, in Houdini, even **which LOP
+node made that layer**.
 
-레이어가 익명이라도 `husd.GetEditorNodesForLayer` 가 그 레이어를 쓴 LOP 노드를
-돌려주므로, "이 값은 /stage/mat_override 가 걸었다"까지 답할 수 있다.
+Even if a layer is anonymous, `husd.GetEditorNodesForLayer` returns the LOP node that wrote that layer,
+so it can answer even "this value was set by /stage/mat_override".
 """
 
 from __future__ import annotations
@@ -21,11 +21,11 @@ from .usdcommon import arc_brief, jsonify, layer_brief, prim_at, resolve_lop, st
 DEFAULT_LOP = "/stage"
 
 MAX_LAYER_CHARS = 20000
-"""레이어를 텍스트로 내보낼 때의 상한. 레이어 하나가 수백 MB 일 수 있다."""
+"""Upper limit when exporting a layer as text. A single layer can be hundreds of MB."""
 
 
 def _arc_index(prim) -> dict[tuple[str, str], dict[str, Any]]:
-    """(레이어 identifier, 프림 경로) -> 그 자리를 만든 아크."""
+    """(layer identifier, prim path) -> the arc that made that spot."""
     from pxr import Usd
 
     index: dict[tuple[str, str], dict[str, Any]] = {}
@@ -70,7 +70,7 @@ def layer_stack(lop: str = DEFAULT_LOP, include_session: bool = False) -> dict[s
         brief["prim_specs"] = len(entry.layer.rootPrims)
         layers.append(brief)
 
-    # sublayer 처럼 편집 레이어가 없는 노드는 activeLayer() 가 None 이다(실측).
+    # A node with no edit layer, like sublayer, has activeLayer() of None (measured).
     active = node.activeLayer()
     result: dict[str, Any] = {
         "lop": node.path(),
@@ -125,7 +125,7 @@ def layer_contents(
                 f"Currently open: {', '.join(known[:10])}"
             )
     else:
-        # sublayer 처럼 편집 레이어가 없는 노드는 activeLayer() 가 None 이다.
+        # A node with no edit layer, like sublayer, has activeLayer() of None.
         layer = node.activeLayer() or stage.GetRootLayer()
 
     if primpath:
@@ -135,8 +135,8 @@ def layer_contents(
                 f"This layer has no opinion on {primpath}. "
                 f"Use prim_origin first to find which layer speaks about that prim."
             )
-        # Sdf.PrimSpec 에는 ExportToString 이 없다. 임시 레이어로 복사해 뽑는다.
-        # CopySpec 은 대상에 부모 스펙이 먼저 있어야 하므로 경로를 만들어 둔다.
+        # Sdf.PrimSpec has no ExportToString. Copy to a temporary layer and extract.
+        # CopySpec needs the parent spec to exist in the destination first, so build the path beforehand.
         scratch = Sdf.Layer.CreateAnonymous("houdini_mcp_lop_extract")
         Sdf.CreatePrimInLayer(scratch, primpath)
         Sdf.CopySpec(layer, primpath, scratch, primpath)
@@ -157,7 +157,7 @@ def layer_contents(
 
 
 def _all_layers(stage):
-    """루트와 세션 양쪽의 레이어 스택 정보를 이어 준다."""
+    """Join the layer-stack info of both the root and the session."""
     import husd
 
     return list(husd.GetRootLayerStackInfo(stage.GetRootLayer())) + list(
@@ -237,7 +237,7 @@ def prim_origin(
 
 
 def _opinion(layer, path, rank: int, arcs: dict) -> dict[str, Any]:
-    """의견 하나 - 레이어, 그 레이어를 만든 LOP 노드, 그리고 끌어온 아크."""
+    """One opinion - the layer, the LOP node that made that layer, and the arc it came through."""
     brief = layer_brief(layer)
     key = (layer.identifier, str(path.GetPrimPath()))
     return {

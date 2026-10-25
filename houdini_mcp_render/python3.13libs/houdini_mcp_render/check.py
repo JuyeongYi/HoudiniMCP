@@ -1,10 +1,10 @@
 """Check a stage before rendering (validate_render).
 
-렌더는 비싸다. 한 프레임에 몇 분이 걸리는데, 카메라가 안 걸렸거나 라이트가
-없어서 새까만 그림이 나오면 그 시간을 통째로 버린다. 걸기 전에 안다.
+Rendering is expensive. A frame takes minutes, and if the camera is not set or there are no lights
+and a pitch-black picture comes out, all that time is thrown away. Know before launching.
 
-`start_render` 는 기본적으로 이 점검을 먼저 돌리고, errors 가 있으면 렌더를
-시작하지 않는다.
+`start_render` runs this check first by default, and if there are errors it does not
+start the render.
 """
 
 from __future__ import annotations
@@ -45,16 +45,16 @@ def validate_render(path: str, settings_prim: str | None = None) -> dict[str, An
 
 
 def _resolve_lop(path: str) -> hou.LopNode:
-    """LOP 이면 그대로, ROP 이면 그 ROP 이 렌더하는 LOP 을 찾아 준다.
+    """If it is a LOP, as is; if it is a ROP, find the LOP that ROP renders.
 
-    사용자는 보통 렌더 버튼이 달린 ROP 을 손에 들고 있다. 거기서 LOP 을
-    직접 찾아 오라고 하면 왕복이 는다.
+    The user usually holds the ROP that has the render button. If we ask them to find the LOP
+    themselves from there, the round trips increase.
     """
     node = require_node(path)
     if isinstance(node, hou.LopNode):
         return node
 
-    # usdrender_rop / karma LOP ROP 은 loppath 로 대상을 가리킨다.
+    # usdrender_rop / karma LOP ROP point at the target through loppath.
     for parm_name in ("loppath", "lopoutput"):
         parm = node.parm(parm_name)
         if parm is None:
@@ -66,7 +66,7 @@ def _resolve_lop(path: str) -> hou.LopNode:
         if isinstance(candidate, hou.LopNode):
             return candidate
 
-    # /out 의 karma ROP 처럼 LOP 을 직접 가리키지 않으면 표시 노드를 쓴다.
+    # If it does not point at a LOP directly, like the karma ROP in /out, use the display node.
     stage_net = hou.node("/stage")
     if stage_net is not None:
         display = stage_net.displayNode()

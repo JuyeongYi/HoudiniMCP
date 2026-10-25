@@ -1,21 +1,21 @@
-"""houdini_mcp_groom 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_groom regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/chop 과 같은 방식이다.
+`hou` is not available to a plain system python import, so the test launches this file as a
+hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/chop.
 
-정답을 아는 지오메트리를 만들어 넣는다.
+Geometry with known answers is fed in.
 
-  - 길이 1, 8점 폴리라인 20가닥 (x 로 0.05 간격, 홀수 가닥은 z=0.05 로 띄움)
-    + 길이 0 가닥 하나 + 점 하나짜리 가닥 하나
-  - 스트랜드가 놓인 z=0 평면을 덮는 카드 한 장 + 멀리 떨어진(스트랜드를 못 받는)
-    뒤집힌 카드 한 장 -> 커버리지 절반, 안 쓰인 카드 1, 뒤집힌 카드 1
-  - guideinit -> guideprocess -> (null) -> hairclump -> hairgen 체인에서
-    hairclump 의 Skin 을 원본에서, Skin VDB 를 guideinit 에서 다시 먹인다
-    -> 위반 둘, 나머지 배선은 통과
+  - 20 strands of 8-point polylines of length 1 (spaced 0.05 apart in x, odd strands lifted to z=0.05)
+    + one zero-length strand + one single-point strand
+  - One card covering the z=0 plane where the strands lie + one flipped card far away
+    (that receives no strands) -> coverage one half, 1 unused card, 1 flipped card
+  - In the chain guideinit -> guideprocess -> (null) -> hairclump -> hairgen,
+    hairclump's Skin is re-fed from the original and its Skin VDB from guideinit
+    -> two violations, the rest of the wiring passes
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** Tools that were not called are reported
+as `uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -25,12 +25,12 @@ import sys
 import traceback
 
 MARKER = "GROOMTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it is mixed with Houdini's own output."""
 
 STRANDS = 20
 POINTS = 8
 OFFSET = 0.05
-"""홀수 가닥을 카드 평면에서 띄우는 거리. 카드 적합 거리의 정답이다."""
+"""Distance by which odd strands are lifted off the card plane. This is the correct answer for the card fit distance."""
 
 CLEAN_VEX = f"""
 addpointattrib(0, "width", 0.0);
@@ -66,7 +66,7 @@ def _wrangle(parent, name: str, snippet: str, comment: str, source=None):
 
 def _grid(parent, name: str, size, center):
     node = parent.createNode("grid", name)
-    node.parm("orient").set(0)  # XY 평면, 노멀 +z
+    node.parm("orient").set(0)  # XY plane, normal +z
     node.parmTuple("size").set(size)
     node.parmTuple("t").set(center)
     node.parm("rows").set(2)
@@ -89,14 +89,14 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
         return result
 
     def message_of(tool_name: str, **kwargs) -> str:
-        """실패해야 하는 호출의 메시지."""
+        """The message of a call that must fail."""
         try:
             call[tool_name](**kwargs)
         except Exception as exc:
@@ -107,7 +107,7 @@ def main() -> int:
 
     geo = hou.node("/obj").createNode("geo", "hair_regression")
 
-    # --- 스트랜드 -----------------------------------------------------------
+    # --- Strands ------------------------------------------------------------
     clean = _wrangle(geo, "clean_strands", CLEAN_VEX, "Twenty unit-length strands")
     dirty = _wrangle(geo, "dirty_strands", DIRTY_VEX, "Adds a zero-length and a one-point strand", clean)
 
@@ -136,7 +136,7 @@ def main() -> int:
     out["bad_group_message"] = message_of("strand_stats", path=dirty.path(), group="nope")
     out["bad_output_message"] = message_of("strand_stats", path=dirty.path(), output=2)
 
-    # --- 카드 ---------------------------------------------------------------
+    # --- Cards --------------------------------------------------------------
     card = _grid(geo, "strand_card", (1.1, 1.0), (0.475, 0.5, 0.0))
     far = _grid(geo, "stray_card", (0.2, 0.2), (10.0, 0.5, 0.0))
     flip = geo.createNode("reverse", "stray_card_flipped")
@@ -177,7 +177,7 @@ def main() -> int:
         "card_fit_report", cards_path=cards.path(), strands_path=clean.path(), card_attrib="card_id"
     )
 
-    # --- 그룸 체인 ----------------------------------------------------------
+    # --- Groom chain --------------------------------------------------------
     groom = hou.node("/obj").createNode("geo", "groom_regression")
     skin = groom.createNode("sphere", "skin_source")
     init = groom.createNode("guideinit", "guide_init")
@@ -189,11 +189,11 @@ def main() -> int:
     tweak.setInput(0, process, 0)
     clump = groom.createNode("hairclump", "hair_clump")
     clump.setInput(0, tweak)
-    clump.setInput(1, skin)            # 위반: 원본에서 다시 먹인다
-    clump.setInput(2, init, 2)         # 위반: 더 위의 그룸 노드에서 VDB 를 받는다
+    clump.setInput(1, skin)            # Violation: re-fed from the original
+    clump.setInput(2, init, 2)         # Violation: takes the VDB from a groom node further up
     hair = groom.createNode("hairgen", "hair_gen")
     hair.setInput(1, clump, 0)         # Guides
-    hair.setInput(0, clump, 1)         # Rest Skin — 올바른 배선
+    hair.setInput(0, clump, 1)         # Rest Skin - correct wiring
     for node in (skin, init, process, tweak, clump, hair):
         node.setComment(f"groom regression: {node.name()}")
 
@@ -217,7 +217,7 @@ def main() -> int:
         "count": len(network["groom_nodes"]),
         "errors": network["errors"],
     }
-    # 위반을 고치면 통과해야 한다.
+    # Fixing the violations must make it pass.
     clump.setInput(1, process, 1)
     clump.setInput(2, process, 2)
     fixed = run("groom_chain_info", path=hair.path())

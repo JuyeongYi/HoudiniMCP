@@ -1,13 +1,13 @@
 """Inspect TOP schedulers: which scheduler runs work items and how many run concurrently.
 
-    list_schedulers  스케줄러 노드마다 종류, 기본 여부, 슬롯 설정, 지금 도는·대기 중인 작업 수
+    list_schedulers  Per scheduler node: type, whether default, slot settings, number of jobs running and waiting now
 
-쿡이 느릴 때 먼저 볼 곳이다. 로컬 스케줄러의 기본 슬롯은 CPU 수의 1/4 이라
-워크아이템이 많으면 대부분 대기 상태로 줄을 선다.
+The first place to look when a cook is slow. The local scheduler's default slots are 1/4 of
+the CPU count, so with many work items most of them queue in a waiting state.
 
-실측 (Houdini 22.0.368): localscheduler 의 `maxprocsmenu` 는 0=CPU 1/4, -1=CPU-1,
-1=`maxprocs` 직접 지정. pdg 스케줄러 객체의 `max_cpu_slots` 가 실제로 계산된 슬롯
-수다(32 코어에서 8). pdg 스케줄러는 한 번이라도 쿡(또는 generate)해야 생긴다.
+Measured (Houdini 22.0.368): localscheduler's `maxprocsmenu` is 0=CPU 1/4, -1=CPU-1,
+1=`maxprocs` set directly. The pdg scheduler object's `max_cpu_slots` is the actually
+computed slot count (8 on 32 cores). A pdg scheduler exists only after at least one cook (or generate).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ KEY_PARMS = (
     "local_maximumretries",
     "hythonbin",
 )
-"""스케줄러마다 있으면 싣는 파라미터. 없는 것은 건너뛴다(팜 스케줄러는 이름이 다르다)."""
+"""Parameters to include if a scheduler has them. Missing ones are skipped (farm schedulers use different names)."""
 
 SLOT_MENU = {0: "1/4 of CPU count", -1: "CPU count - 1", 1: "set explicitly via maxprocs"}
 
@@ -63,19 +63,19 @@ def _parm_values(node: hou.Node) -> dict[str, Any]:
 
 
 def _resolve_scheduler(owner: hou.Node, value: str) -> hou.Node | None:
-    """topscheduler 파라미터 값(상대·절대 경로)을 노드로."""
+    """The topscheduler parameter value (relative or absolute path) as a node."""
     if not value:
         return None
     return owner.node(value) or hou.node(value)
 
 
 def _schedulers(network: hou.TopNode) -> list[hou.TopNode]:
-    """네트워크 안의 스케줄러 노드. 네트워크(topnet, TOP subnet)로만 내려간다.
+    """The scheduler nodes in a network. Descends only into networks (topnet, TOP subnet).
 
-    `allSubChildren()` 으로 펼치지 않는다. 잠긴 TOP HDA 가 안에 자기 스케줄러를 품고
-    있으면 사용자가 고칠 수 없는 내부 스케줄러까지 줄로 잡힌다(실측 22.0.368:
-    labs::archive_project 안의 localscheduler1·inprocessscheduler1,
-    labs::ml_cv_rop_synthetic_data 안의 스케줄러 셋). `_pdg.work_nodes` 와 같은 기준이다.
+    Does not flatten with `allSubChildren()`. If a locked TOP HDA contains its own scheduler,
+    internal schedulers the user cannot edit also end up as lines (measured 22.0.368:
+    localscheduler1 and inprocessscheduler1 inside labs::archive_project, three schedulers
+    inside labs::ml_cv_rop_synthetic_data). Same criterion as `_pdg.work_nodes`.
     """
     found: list[hou.TopNode] = []
 
@@ -131,7 +131,7 @@ def list_schedulers(topnet: str) -> dict[str, Any]:
         if context is not None:
             try:
                 pdg_sched = context.schedulerForName(sched.name())
-            except Exception:  # noqa: BLE001 - 쿡 전에는 pdg 스케줄러가 없다
+            except Exception:  # noqa: BLE001 - before a cook there is no pdg scheduler
                 pdg_sched = None
             slots = getattr(pdg_sched, "max_cpu_slots", None)
             if slots is not None:

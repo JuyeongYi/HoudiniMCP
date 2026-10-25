@@ -1,24 +1,24 @@
-"""houdini_mcp_chop 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_chop regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/sop 가 쓰는 방식과 같다.
+`hou` is not available to a plain system python import, so the test launches this file as a
+hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/sop.
 
-여기서 확인하는 것은 "노드를 만들었다"가 아니라 **분석이 맞는가**다. 정답을
-아는 신호를 만들어 넣는다.
+What is checked here is not "a node was created" but **whether the analysis is right**.
+Signals with known answers are fed in.
 
-  - 프레임 60 에 일부러 튐을 넣은 채널 -> find_spikes 가 프레임 60 을 집는가
-    (선형 램프의 부동소수점 오차는 튐으로 잡지 않는가)
-  - 정확히 한 주기인 사인파 -> check_loop 가 루프 가능 판정을 내리는가
-  - 톱니파 -> 첫·끝 값은 같지만 기울기가 끊기므로 루프 불가 판정을 내리는가
-  - 난수 채널 -> 루프 불가 판정을 내리는가
-  - constant CHOP -> 정지 구간이 전 구간인가
-  - lag 필터 -> 표준편차가 줄어드는가 / limit 필터 -> 범위가 잘리는가
-  - 키로 굽고 채널 파일로 오간 값이 원본과 같은가
+  - A channel with a deliberate spike at frame 60 -> does find_spikes pick frame 60
+    (and does it not flag the floating-point error of a linear ramp as a spike)
+  - A sine wave of exactly one period -> does check_loop judge it loopable
+  - A sawtooth -> first and last values are equal but the slope breaks, so does it judge not loopable
+  - A random channel -> does it judge not loopable
+  - A constant CHOP -> is the still range the whole range
+  - lag filter -> does the standard deviation shrink / limit filter -> is the range clipped
+  - Are values baked to keys and round-tripped through channel files the same as the original
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다. 툴을 추가하고 시나리오에 넣는 것을 잊으면, 그 툴은
-미검증인 채로 조용히 배포된다 — 그것을 막으려는 것이다.
+**Every registered tool is called, none left out.** Tools that were not called are reported
+as `uncalled` and the test fails. If a tool is added and forgotten in the scenario, it would
+quietly ship unverified - this is meant to prevent that.
 """
 
 from __future__ import annotations
@@ -33,17 +33,17 @@ import wave
 from pathlib import Path
 
 MARKER = "CHOPTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it is mixed with Houdini's own output."""
 
 FIRST, LAST = 1, 121
-"""검증용 프레임 범위. 121 샘플이라 24fps 에서 5초 주기가 정확히 한 번 돈다."""
+"""Frame range for verification. 121 samples, so a 5-second period runs exactly once at 24fps."""
 
 SPIKE_FRAME = 60
-"""일부러 튐을 넣는 프레임. find_spikes 가 이 번호를 집어내야 한다."""
+"""The frame where a spike is deliberately inserted. find_spikes must pick out this number."""
 
 
 def make_wav(path: Path, seconds: float = 0.5, rate: int = 22050) -> None:
-    """검증용 사인 톤. 앞 절반은 무음이라 포락선에 봉우리가 하나 선다."""
+    """Sine tone for verification. The first half is silent, so the envelope has one peak."""
     count = int(rate * seconds)
     frames = b"".join(
         struct.pack(
@@ -60,13 +60,13 @@ def make_wav(path: Path, seconds: float = 0.5, rate: int = 22050) -> None:
 
 
 def make_aiff(path: Path, seconds: float = 0.25, rate: int = 22050) -> None:
-    """16bit 모노 PCM AIFF. Python 3.13 에 `aifc` 가 없어 청크를 직접 쓴다."""
+    """16bit mono PCM AIFF. Python 3.13 has no `aifc`, so the chunks are written directly."""
     count = int(rate * seconds)
     data = b"".join(
         struct.pack(">h", int(20000 * math.sin(2 * math.pi * 440 * index / rate)))
         for index in range(count)
     )
-    # 샘플레이트는 80bit IEEE extended 다: 지수(바이어스 16383) + 명시적 1 비트 가수.
+    # The sample rate is an 80bit IEEE extended: exponent (bias 16383) + explicit 1-bit mantissa.
     exponent = int(math.floor(math.log2(rate)))
     mantissa = int(rate * (1 << 63) / (1 << exponent))
     comm = struct.pack(">hLh", 1, count, 16) + struct.pack(">HQ", 16383 + exponent, mantissa)
@@ -93,24 +93,24 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다.
+        """Call one tool and record that it was called.
 
-        툴들이 스스로 `name` 인자를 쓰므로 여기 파라미터는 tool_name 이어야 한다.
+        The tools use `name` as an argument themselves, so this parameter has to be tool_name.
         """
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
         return result
 
     def build_chop(parent_path, node_type, comment, name=None, parms=None, inputs=()):
-        """CHOP 네트워크/노드 생성은 이제 houdini_mcp_base 의 create_node 몫이다
-        (D8/D9). 이 시나리오는 base 를 PYTHONPATH 에 올리지 않으므로(팩 독립
-        회귀 시험, PACKAGES 참고) chop 팩이 내부적으로 쓰는 것과 같은
-        `_common.build`/`_common.node_report` 로 직접 만든다 — 등록된 툴을
-        부르는 것이 아니라서 `called` 에는 잡히지 않는다.
+        """Creating CHOP networks/nodes is now the job of create_node in houdini_mcp_base
+        (D8/D9). This scenario does not put base on PYTHONPATH (pack-independence
+        regression test, see PACKAGES), so it builds directly with the same
+        `_common.build`/`_common.node_report` that the chop pack uses internally - it does not
+        call a registered tool, so it is not counted in `called`.
         """
         parent = hou.node(parent_path)
         upstream = [chop_common.require_chop(path) for path in inputs]
@@ -123,9 +123,9 @@ def main() -> int:
     out: dict[str, object] = {"registered": sorted(registered)}
     tmp = Path(tempfile.mkdtemp())
 
-    # --- 네트워크 -----------------------------------------------------------
-    # create_chop_network 는 삭제됐다(D8) — base 의 create_node(node_type=
-    # "chopnet") 몫이다. 여기서는 raw hou API 로 직접 만든다.
+    # --- Network -----------------------------------------------------------
+    # create_chop_network was removed (D8) - it is the job of base's create_node(node_type=
+    # "chopnet"). Here it is built directly with the raw hou API.
     chopnet = hou.node("/obj").createNode("chopnet", node_name="regression_chops")
     chop_common.set_comment(chopnet, "Regression CHOP network")
     chopnet.moveToGoodPosition()
@@ -137,8 +137,8 @@ def main() -> int:
         "expected_samples": int(round(end - start)) + 1,
     }
 
-    # --- 난수 채널: 루프가 아니어야 한다 ----------------------------------
-    # create_chop_node 도 삭제됐다(D9) — build_chop 이 대신한다.
+    # --- Random channel: must not be a loop ----------------------------------
+    # create_chop_node was also removed (D9) - build_chop takes its place.
     noise = build_chop(
         net_path,
         "noise",
@@ -204,7 +204,7 @@ def main() -> int:
         "channel_stats", path=noise["path"], sections=["loop"]
     )["loops"]
 
-    # limit 필터는 값을 잘라야 한다. 자른 뒤 범위가 실제로 좁아지는가.
+    # The limit filter must clip values. Does the range actually narrow after clipping.
     clamped = run(
         "apply_chop_filter",
         path=noise["path"],
@@ -218,7 +218,7 @@ def main() -> int:
         "range_after": clamped["comparison"][0]["range_after"],
     }
 
-    # strength 가 없는 필터에 strength 를 주면 무엇을 하라고 알려 줘야 한다.
+    # Giving strength to a filter that has no strength must tell what to do.
     try:
         call["apply_chop_filter"](
             path=noise["path"], filter="limit", comment="bad", strength=1.0
@@ -232,8 +232,8 @@ def main() -> int:
     except Exception as exc:
         out["bad_filter_message"] = str(exc)
 
-    # --- 정확히 한 주기인 사인파: 루프여야 한다 ---------------------------
-    # 121 샘플, 24fps -> 5.0초. period 5 면 첫 샘플과 끝 샘플이 같은 위상이다.
+    # --- Sine wave of exactly one period: must be a loop ---------------------
+    # 121 samples at 24fps -> 5.0 s. With period 5, the first and last samples have the same phase.
     sine = build_chop(
         net_path,
         "wave",
@@ -248,10 +248,10 @@ def main() -> int:
         "channel": sine_loop["channels"][0]["loop"],
     }
 
-    # 톱니파는 첫 값과 끝 값이 둘 다 0 이라 **값만 보면 루프처럼 보인다.**
-    # 하지만 끝에서 1 -> 0 으로 떨어지므로 이어 붙이면 그 자리에서 튄다.
-    # 기울기 항이 실제로 일하는지 여기서 갈린다.
-    # (삼각파는 Houdini 에서 0 -> 1 -> -1 -> 0 이라 진짜로 이어진다 — 실측)
+    # In the sawtooth, the first and last values are both 0, so **by value alone it looks like a loop.**
+    # But it falls from 1 -> 0 at the end, so joining it jumps at that spot.
+    # This is where it is decided whether the slope term really works.
+    # (A triangle wave goes 0 -> 1 -> -1 -> 0 in Houdini, so it truly joins - measured)
     saw = build_chop(
         net_path,
         "wave",
@@ -263,13 +263,13 @@ def main() -> int:
         "channel_stats", path=saw["path"], sections=["loop"]
     )["channels"][0]["loop"]
 
-    # --- 정지 채널: 전 구간이 정지여야 한다 -------------------------------
+    # --- Still channel: the whole range must be still ------------------------
     still = build_chop(
         net_path,
         "constant",
         "Flat reference channel",
         "flat_reference",
-        # constant CHOP 은 기본이 샘플 하나다. single 을 꺼야 전 구간이 나온다.
+        # A constant CHOP defaults to a single sample. Turn single off to get the whole range.
         parms={"value0": 2.5, "single": 0},
     )
     still_stats = run("channel_stats", path=still["path"])
@@ -280,7 +280,7 @@ def main() -> int:
         "ranges": still_stats["channels"][0]["still"]["ranges"],
     }
 
-    # --- 입력 여러 개: merge 로 두 채널을 합친다 ---------------------------
+    # --- Multiple inputs: merge combines two channels -------------------------
     merged = build_chop(
         net_path,
         "merge",
@@ -293,7 +293,7 @@ def main() -> int:
         "channel_count": merged["channel_count"],
     }
 
-    # --- 일부러 넣은 튐: find_spikes 가 그 프레임을 집어야 한다 ------------
+    # --- Deliberately inserted spike: find_spikes must pick that frame --------
     rig = hou.node("/obj").createNode("geo", node_name="spike_rig")
     ramp = rig.parm("tx")
     keys = []
@@ -328,7 +328,7 @@ def main() -> int:
         ],
     }
 
-    # --- CHOP -> 파라미터 -------------------------------------------------
+    # --- CHOP -> parameter -------------------------------------------------
     hou.node("/obj").createNode("geo", node_name="bake_target")
     baked = run(
         "export_to_keyframes",
@@ -350,7 +350,7 @@ def main() -> int:
     }
     run("set_chop_export", path=grabbed["path"], enable=False)
 
-    # --- 파라미터의 식을 키로 굽기 ----------------------------------------
+    # --- Bake a parameter's expression to keys -----------------------------
     drift = hou.node("/obj").createNode("geo", node_name="drift_box")
     drift.parm("tx").setExpression("$F*0.25")
     drift.parm("rz").setExpression("sin($F*0.2)*30")
@@ -367,9 +367,9 @@ def main() -> int:
         "expressions": [entry["expression_before"] for entry in oven["baked"]],
     }
 
-    # --- 파일 입출력 ------------------------------------------------------
-    # export_channels 는 channel ROP 을 통해 굽는다(A6). 같은 소스를 두 번
-    # 내보내면 같은 ROP 을 다시 써야 한다(ensure_rop) — rop 경로가 같은지 본다.
+    # --- File I/O ----------------------------------------------------------
+    # export_channels bakes through a channel ROP (A6). Exporting the same source twice
+    # must reuse the same ROP (ensure_rop) - check that the rop path is the same.
     clip_file = tmp / "cycle.bclip"
     written = run(
         "export_channels",
@@ -433,9 +433,9 @@ def main() -> int:
         "source_tx_at_60": drift.parm("tx").evalAtFrame(60),
     }
 
-    # --- 오디오 --------------------------------------------------------------
-    # load_audio 는 삭제됐다(D10) — import_channels 가 확장자로 오디오를
-    # 감지해 같은 분석을 한다.
+    # --- Audio ---------------------------------------------------------------
+    # load_audio was removed (D10) - import_channels detects audio by extension and
+    # does the same analysis.
     wav = tmp / "tone.wav"
     make_wav(wav)
     audio = run(
@@ -472,7 +472,7 @@ def main() -> int:
         "peak": aiff_audio["channels"][0]["peak"],
     }
 
-    # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ----------------------
+    # --- Do failure messages say what to do next ------------------------------
     try:
         call["list_channels"](path="/obj/spike_rig")
         out["not_a_chop_message"] = ""

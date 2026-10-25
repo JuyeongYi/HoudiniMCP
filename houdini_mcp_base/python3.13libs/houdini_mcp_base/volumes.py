@@ -1,30 +1,30 @@
 """Read volume fields at chosen positions, and relate one field to another.
 
-통계(`volume_info`, `field_stats`)는 "값이 어떤 범위인가" 까지만 알려 준다. "이 위치에서
-값이 얼마인가", "온도가 높은 곳에 밀도가 얼마나 있나" 는 위치로 읽어야 답이 나온다.
+Stats (`volume_info`, `field_stats`) only tell you "what range the values are in". "What is the value
+at this position" and "how much density is there where temperature is high" can be answered only by reading by position.
 
-볼륨은 컨텍스트를 가리지 않는다. SOP 의 Volume/VDB, DOP 에서 꺼낸 필드, 그리고
-Copernicus 레이어(2D 볼륨)를 같은 툴로 읽는다. 그래서 base 에 둔다.
+Volumes are context-independent. SOP Volume/VDB, fields pulled out of DOP, and
+Copernicus layers (2D volumes) are all read with the same tools. That is why it lives in base.
 
-**읽는 방식이 여럿이고 값이 달라진다(실측).** 그래서 `sampling` 으로 받는다.
+**There are several ways to read, and the values differ (measured).** So it is taken as `sampling`.
 
-    index    그 위치가 속한 복셀의 값 그대로. 섞지 않는다        VEX volumeindex
-    linear   둘레 복셀 8개를 삼선형 보간                        VEX volumesample
-    smooth   삼중 2차(triquadratic) 보간 - 더 매끄럽다           VEX volumesmoothsample
-    cubic    삼중 3차 보간 - 값이 원래 범위를 넘을 수 있다        VEX volumecubicsample
+    index    The value of the voxel the position falls in, as is. No blending      VEX volumeindex
+    linear   Trilinear interpolation of the 8 surrounding voxels                    VEX volumesample
+    smooth   Triquadratic interpolation - smoother                                  VEX volumesmoothsample
+    cubic    Tricubic interpolation - values can exceed the original range          VEX volumecubicsample
 
-    같은 fog 볼륨, 같은 위치: index 0.5714 / linear 0.6327 / smooth 0.6174 / cubic 0.6439
+    Same fog volume, same position: index 0.5714 / linear 0.6327 / smooth 0.6174 / cubic 0.6439
 
-계산은 VEX 가 한다. Attribute VOP 의 verb(`hou.SopVerb`)에 스니펫을 넣어 돌리므로 씬에
-노드를 남기지 않고, 파이썬은 위치를 넣고 결과를 꺼내기만 한다. HOM 에는 `sample`(삼선형)과
-`voxel`(인덱스)뿐이라 smooth·cubic 은 VEX 로만 된다.
+The computation is done by VEX. The snippet is run in the verb of an Attribute VOP (`hou.SopVerb`), so no
+node is left in the scene, and Python only feeds in positions and takes out results. HOM has only
+`sample` (trilinear) and `voxel` (index), so smooth and cubic are possible only with VEX.
 
-Copernicus 레이어는 HOM 에 `bufferIndex`(픽셀 값 그대로)만 있다. OpenCL 의
-`bufferSample`(쌍선형)에 해당하는 것은 둘레 네 픽셀로 여기서 계산한다. smooth·cubic 은
-레이어에 없다. 좌표계는 OpenCL 바인딩과 같은 이름을 쓴다: world / image / texture / pixel /
-index(버퍼 인덱스).
+For Copernicus layers HOM has only `bufferIndex` (pixel value as is). What corresponds to OpenCL
+`bufferSample` (bilinear) is computed here from the four surrounding pixels. smooth and cubic do not
+exist for layers. The coordinate systems use the same names as the OpenCL binding: world / image / texture / pixel /
+index (buffer index).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Volume.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Volume.html
 VEX: https://www.sidefx.com/docs/houdini/vex/functions/volumesample.html
 """
 
@@ -42,10 +42,10 @@ from ._common import require, resolve_geometry
 from ._vexrun import VexRunError, run_snippet
 
 MAX_POSITIONS = 500
-"""sample_volume 이 한 번에 읽을 위치 수."""
+"""Number of positions sample_volume reads at once."""
 
 MAX_VOXELS = 200000
-"""compare_volumes 가 읽을 복셀 수. 넘으면 간격을 띄워 고르게 뽑는다."""
+"""Number of voxels compare_volumes reads. If exceeded, they are picked evenly with a stride."""
 
 MAX_BANDS = 32
 
@@ -72,7 +72,7 @@ _COP_TO_BUFFER = {
 
 
 # --------------------------------------------------------------------------
-# 필드 찾기
+# Finding fields
 # --------------------------------------------------------------------------
 
 
@@ -113,7 +113,7 @@ def _is_vector(prim: hou.Prim) -> bool:
 
 
 def _read_expr(prim: hou.Prim, number: int, sampling: str, position: str, by_index: bool) -> str:
-    """필드 하나를 읽는 VEX 식. by_index 면 position 이 이미 복셀 인덱스다."""
+    """VEX expression that reads one field. If by_index, position is already a voxel index."""
     vector = _is_vector(prim)
     if sampling == "index":
         index = position if by_index else f"volumepostoindex(1, {number}, {position})"
@@ -123,7 +123,7 @@ def _read_expr(prim: hou.Prim, number: int, sampling: str, position: str, by_ind
 
 
 def _run_vex(points: hou.Geometry, volumes: hou.Geometry, snippet: str) -> hou.Geometry:
-    """점마다 스니펫을 돌린다. 입력 1 이 볼륨이다. 노드를 만들지 않는다(_vexrun)."""
+    """Run a snippet per point. Input 1 is the volume. Creates no node (_vexrun)."""
     try:
         return run_snippet([points, volumes], snippet, "point")
     except VexRunError as exc:
@@ -136,12 +136,12 @@ def _column(geo: hou.Geometry, name: str, size: int) -> numpy.ndarray:
 
 
 # --------------------------------------------------------------------------
-# Copernicus 레이어
+# Copernicus layers
 # --------------------------------------------------------------------------
 
 
 def _cop_layers(node: hou.Node, wanted: list[str] | None, frame: float | None) -> dict[str, Any]:
-    """Copernicus 노드의 출력 레이어들. 이름은 출력 포트 이름이다."""
+    """Output layers of a Copernicus node. The name is the output port name."""
     try:
         node.cook(frame_range=(frame, frame)) if frame is not None else node.cook()
     except hou.OperationFailed as exc:
@@ -154,7 +154,7 @@ def _cop_layers(node: hou.Node, wanted: list[str] | None, frame: float | None) -
         try:
             layer = node.layer(index)
         except (hou.OperationFailed, TypeError):
-            continue  # 지오메트리·VDB 출력은 레이어가 아니다
+            continue  # geometry/VDB outputs are not layers
         if layer is not None:
             layers[name] = layer
     if wanted:
@@ -175,7 +175,7 @@ def _texel(layer: Any, x: int, y: int) -> numpy.ndarray:
 
 
 def _cop_read(layer: Any, position: list[float], space: str, sampling: str) -> tuple[Any, list[float]]:
-    """레이어 한 점. (값, 버퍼 좌표). 버퍼 좌표의 정수가 픽셀 중심이다."""
+    """One point of a layer. (value, buffer coordinates). Integers of the buffer coordinates are pixel centers."""
     if space == "index":
         bx, by = float(position[0]), float(position[1])
     else:
@@ -185,7 +185,7 @@ def _cop_read(layer: Any, position: list[float], space: str, sampling: str) -> t
     if sampling == "index":
         value = _texel(layer, int(round(bx)), int(round(by)))
     else:
-        # OpenCL 의 bufferSample 과 같은 쌍선형 보간. 테두리는 bufferIndex 가 처리한다.
+        # Bilinear interpolation, same as OpenCL bufferSample. The border is handled by bufferIndex.
         x0, y0 = math.floor(bx), math.floor(by)
         fx, fy = bx - x0, by - y0
         value = (
@@ -232,7 +232,7 @@ def _sample_cop(
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 
@@ -367,7 +367,7 @@ def sample_volume(
 
 
 def _voxel_grid(prim: hou.Prim) -> tuple[numpy.ndarray, int]:
-    """필드의 복셀 인덱스를 상한 안에서 고르게 뽑는다. ((N, 3) 인덱스, 간격)."""
+    """Pick the field's voxel indices evenly within the limit. ((N, 3) indices, stride)."""
     if isinstance(prim, hou.VDB):
         box = prim.activeVoxelBoundingBox()
         low = [int(v) for v in box.minvec()]
@@ -430,7 +430,7 @@ def compare_volumes(
     if against_path:
         other_source, other_geo = resolve_geometry(against_path, 0, frame)
         reference = _pick(_volume_prims(other_geo), [against], other_source.path())[against]
-        # 두 지오메트리를 한 입력으로 합친다. 뒤에 붙는 쪽은 프림 번호가 밀린다.
+        # Merge two geometries into one input. The one appended later has its prim numbers shifted.
         reference_number = len(geo.prims()) + reference.number()
         volumes.merge(other_geo)
     else:

@@ -1,13 +1,13 @@
 """Tools that combine SOPs: copy geometry onto points, merge inputs.
 
-둘 다 입력이 둘 이상인 노드라 `_common.build`(입력 하나를 잇는다)를 쓰지 않고 직접
-만들고 잇는다. 만든 뒤 쿡해서 전후 통계를 돌려주는 것은 같다 - 결과가 왜 그 크기인지
-(소스 x 타깃 점 수, 입력별 개수) 모델이 다시 묻지 않아도 되어야 한다.
+Both are nodes with two or more inputs, so they do not use `_common.build` (which wires one input); they are
+created and wired directly. They are the same in that they cook after creation and return before/after statistics - the model
+should not have to ask again why the result has that size (source x target point count, per-input counts).
 
-프리미티브·커브를 만드는 얇은 래퍼(create_primitive, create_curve)는 지웠다. base 의
-create_node + set_parms 로 같은 일을 한다.
+The thin wrappers that create primitives/curves (create_primitive, create_curve) were removed. base's
+create_node + set_parms does the same job.
 
-노드 이름은 역할이 드러나게 짓는다. box1, geo2 같은 기본 이름을 쓰지 않는다.
+Name nodes so that their role shows. Do not use default names such as box1 or geo2.
 """
 
 from __future__ import annotations
@@ -74,8 +74,8 @@ def copy_to_points(
             f"Pass two SOPs in the same network."
         )
 
-    # before/delta 는 소스 기준이다. 타깃 점 수는 inputs 에 따로 담는다 —
-    # 결과 크기가 왜 그만큼인지(소스 x 타깃 점 수) 바로 읽히게 하려는 것이다.
+    # before/delta are relative to the source. The target point count goes separately into inputs -
+    # so that it is immediately readable why the result has that size (source x target point count).
     before = snapshot(source_geo)
     inputs = {
         "source": {
@@ -183,7 +183,7 @@ def merge_sops(
 
 
 def _attribute_mismatch(nodes: list[hou.SopNode], geos: list[Any]) -> list[dict[str, Any]]:
-    """입력 일부에만 있는 어트리뷰트. Merge 가 나머지 입력 쪽을 기본값으로 채우는 것들이다."""
+    """Attributes present on only some inputs. These are the ones Merge fills with defaults on the other inputs."""
     if len(geos) < 2:
         return []
     classes = {

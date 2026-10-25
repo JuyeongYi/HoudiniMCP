@@ -3,35 +3,35 @@ info, and checks (mesh validity, UV quality, before/after cook reports, nearest/
 queries). Single-node edits such as bevel, extrude, transform, boolean or UV projection
 need no tool here: use create_node + set_parms (base).
 
-컨텍스트를 가리지 않는 조회(`geometry_stats`, `list_attributes`, `attrib_stats`,
-`group_members`, `prim_intrinsics` 등)는 `houdini_mcp_base` 의 geometry 모듈로 옮겼다.
-여기는 SOP 에서만 의미가 있는 것을 담는다. 이 팩은 base 를 import 하지 않는다 —
-팩은 서로 독립이다.
+Context-independent queries (`geometry_stats`, `list_attributes`, `attrib_stats`,
+`group_members`, `prim_intrinsics`, ...) moved to the geometry module of `houdini_mcp_base`.
+This pack holds only what is meaningful in SOPs. This pack does not import base -
+packs are independent of each other.
 
-노드 하나를 놓고 파라미터를 거는 것이 전부인 얇은 래퍼(프리미티브·커브 생성, 베벨,
-익스트루드, 브리지, 리볼브, 불리언, 컨버트, 삼각화, 리메시, 감면, 트랜스폼, 삭제, 노멀,
-그룹, UV 투영·자동 UV)는 두지 않는다. base 의 create_node + set_parms 로 모두 된다.
-자주 쓰거나 노드 하나로 끝나지 않는 지식이 있는 것만 남긴다.
+Thin wrappers that just place one node and set parameters (primitive/curve creation, bevel,
+extrude, bridge, revolve, boolean, convert, triangulate, remesh, reduce, transform, delete, normal,
+group, UV projection / auto UV) are not provided. base's create_node + set_parms covers all of them.
+Only what is used often or carries knowledge that a single node does not cover is kept.
 
-    create     포인트에 복사, SOP 합치기(merge)
-    attribs    어트리뷰트 만들기 — 클래스·데이터 타입·타입 정보를 원소마다 받아 detail wrangle
-               하나로(attribcreate 는 행렬·int 타입 정보를 못 건다), 분석용 .npy 덤프
-    typeinfo   이미 있는 어트리뷰트의 타입 정보 고치기(detail wrangle 하나)
+        create     copy to points, merge SOPs (merge)
+        attribs    create attributes - takes class, data type and type info per element, via a single detail
+                              wrangle (attribcreate cannot set matrix/int type info); .npy dump for analysis
+        typeinfo   fix the type info of existing attributes (a single detail wrangle)
 
-툴이 없는 모듈:
+Modules without tools:
 
-    _attribtypes  타입 정보 어휘(VEX 이름 12개)·맞는 데이터 모양·HOM 판독 - attribs 와 typeinfo 가 쓴다
-    uv         UV 품질 리포트
-    loops      루프 블록(For-Each / 반복)
-    check      기존 SOP 검사 — 메시 유효성, 쿡 전후 비교
-    query      근접 질의·레이 교차·볼륨
+        _attribtypes  type info vocabulary (12 VEX names), matching data shapes, HOM readout - used by attribs and typeinfo
+        uv         UV quality report
+        loops      loop blocks (For-Each / repeat)
+        check      inspection of existing SOPs - mesh validity, before/after cook comparison
+        query      proximity queries, ray intersection, volumes
 
-이 팩의 조작 툴은 노드를 만들고 끝내지 않는다. 반드시 쿡해서 전후 통계를 비교해
-돌려준다. 모델이 "먹었는지"를 다시 묻지 않아도 되게 하기 위해서다.
-실패하면 그 호출이 만든 노드를 지우고 디스플레이 플래그를 되돌린다.
+The manipulation tools of this pack do not stop at creating a node. They always cook and return the
+before/after statistics, so the model does not have to ask again whether the change took effect.
+On failure they delete the nodes that call created and restore the display flag.
 
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
+No module is imported here. register_pack reads TOOL_MODULES and loads them one by one in
+isolation, so even if one module is broken the remaining tools still get registered.
 """
 
 TOOL_MODULES = (

@@ -1,22 +1,22 @@
 """Edit loop: unlock an HDA instance, edit its contents and bake them back into the definition.
 
-`create_hda` 로 구운 그 노드는 풀린 채 남지만(createDigitalAsset 이 그렇게
-둔다, 실측), 새로 놓은 인스턴스나 hip 에서 다시 읽은 인스턴스는 잠겨 있다.
-잠긴 채로는 안의 노드를 `create_node` 등으로 고칠 수 없고, `promote_parm`(내부적으로 잠금을 풀고 정의를 다시 굽는다) 말고는
-그 루프를 도는 툴이 없었다 — 잠금만 풀고 저장하지 않은 채 `reload_hda` 를
-부르면 고친 내용이 조용히 사라졌다. 이 모듈이 그 왕복을 메운다.
+The node baked with `create_hda` stays unlocked (createDigitalAsset leaves it that way,
+measured), but a newly placed instance or one re-read from the hip is locked.
+While locked, the nodes inside cannot be fixed with `create_node` and the like, and apart from `promote_parm` (which internally unlocks and re-bakes the definition)
+there was no tool to go around that loop — if you only unlocked it, did not save, and then called `reload_hda`,
+the changes quietly disappeared. This module fills in that round trip.
 
-    collapse_to_subnet   HDA 를 굽기 전 단계 - 흩어진 노드를 서브넷으로 묶는다
-    set_hda_editable     인스턴스의 내용물 잠금을 풀거나 되돌린다
-    save_hda_contents    푼 인스턴스의 내용을 정의에 굽고 .hda 파일에 저장한다
-                          (정의 코멘트는 건드리지 않는다 - `note` 는 기록용)
+    collapse_to_subnet   the step before baking an HDA - wrap scattered nodes into a subnet
+    set_hda_editable     unlock the contents of an instance or restore the lock
+    save_hda_contents    bake the contents of an unlocked instance into the definition and save to the .hda file
+                          (the definition comment is not touched - `note` is for the record)
 
-전형적인 흐름: `create_hda` 로 굽는다 → 필요하면 `collapse_to_subnet` 으로
-먼저 노드를 묶는다 → `set_hda_editable(editable=True)` → 안의 노드를
-`create_node`/`connect` 등으로 고친다 → `save_hda_contents(path, note=...)` →
-`validate_hda` 로 확인한다.
+Typical flow: bake with `create_hda` → if needed first wrap nodes with
+`collapse_to_subnet` → `set_hda_editable(editable=True)` → fix the nodes inside with
+`create_node`/`connect` etc. → `save_hda_contents(path, note=...)` →
+check with `validate_hda`.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
 """
 
 from __future__ import annotations
@@ -68,13 +68,13 @@ def collapse_to_subnet(paths: list[str], name: str, comment: str) -> dict[str, A
             f"paths are not all in the same parent network: {', '.join(mismatched)}. "
             f"Pass only nodes inside {parent.path()}."
         )
-    # collapseIntoSubnet 은 원래 노드를 그 자리에서 옮기는 게 아니라 지우고 서브넷
-    # 안에 새로 만든다(실측) - 그 뒤로는 nodes 안의 hou.Node 참조가 죽는다. 경로는
-    # 옮기기 전에 미리 뽑아 둔다.
+    # collapseIntoSubnet does not move the original node in place; it deletes it and creates a new one
+    # inside the subnet (measured) - after that the hou.Node references in nodes are dead. The paths
+    # are extracted beforehand, before moving.
     collapsed_paths = [n.path() for n in nodes]
 
-    # 이름이 이미 있으면 collapseIntoSubnet 이 조용히 grp1 처럼 바꿔 만든다(실측).
-    # 모델이 요청한 이름으로 계속 부르면 엉뚱한 노드를 건드리므로 미리 막는다.
+    # If the name already exists, collapseIntoSubnet quietly makes it with a changed name like grp1 (measured).
+    # If the model kept calling with the requested name it would touch the wrong node, so this is blocked beforehand.
     taken = parent.node(name)
     if taken is not None and taken.path() not in collapsed_paths:
         raise ValueError(

@@ -1,14 +1,14 @@
 """Tools to write, inspect and clear disk caches.
 
-무거운 계산은 한 번 돌려 디스크에 굳혀 두고 다시 읽는 것이 낫다. File Cache
-SOP 이 그 일을 하지만, 만들고 파라미터를 걸고 버튼을 누르고 파일이 생겼는지
-확인하는 네 단계를 매번 밟아야 했다.
+Heavy computation is better run once, frozen to disk and read back. The File Cache
+SOP does that, but each time you had to go through four steps: create it, set parameters, press the button and
+check that the file was produced.
 
-**되돌릴 수 없는 것을 명시적으로 요구한다.** 디스크 파일 삭제는 Undo 로
-되돌아가지 않으므로 `scene.load_scene` 의 `discard_changes` 와 같은 방식으로
-막는다 - `delete_files=True` 를 직접 줘야만 지운다.
+**Irreversible things are explicitly required.** Deleting disk files is not reverted by Undo,
+so it is blocked the same way as `discard_changes` of `scene.load_scene` -
+files are deleted only when `delete_files=True` is given directly.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/SopNode.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/SopNode.html
 """
 
 from __future__ import annotations
@@ -24,14 +24,14 @@ from houdini_mcp import tool, undoable
 from . import paths, rop
 
 CACHE_BASE = "filecache"
-"""새로 만들 캐시 노드의 밑이름. 버전은 설치본에서 고른다(_cache_type)."""
+"""Base name for a newly created cache node. The version is chosen from the installation (_cache_type)."""
 
 
 def _cache_type() -> str:
-    """이 Houdini 에 있는 File Cache SOP 중 최신 버전 이름.
+    """Name of the latest version of the File Cache SOP in this Houdini.
 
-    이름을 박아 두면 SideFX 가 filecache::3.0 을 내도 옛 버전을 만든다. 설치본의
-    노드 타입에서 고른다(22.0.368 실측: filecache, filecache::2.0).
+    If the name is hard-coded, an old version is created even when SideFX ships filecache::3.0. It is
+    chosen from the installed node types (measured on 22.0.368: filecache, filecache::2.0).
     """
     types = hou.sopNodeTypeCategory().nodeTypes()
     found = [name for name in types if name.split("::")[0] == CACHE_BASE and not types[name].hidden()]
@@ -52,7 +52,7 @@ def _cache_type() -> str:
 
     return max(found, key=version)
 
-# 캐시로 볼 노드 타입들. 이름에 버전이 붙으므로 앞부분으로 본다.
+# Node types treated as caches. The name carries a version, so match by prefix.
 CACHE_PREFIXES = ("filecache", "rop_geometry", "rop_alembic", "labs::filecache")
 
 MAX_LIST = 60
@@ -66,17 +66,17 @@ def _require(path: str) -> hou.Node:
 
 
 def _stamp(epoch: float | None) -> str | None:
-    """epoch 초를 읽을 수 있는 시각으로. 숫자만 주면 언제인지 알 수 없다."""
+    """epoch seconds as a readable time. A bare number does not say when."""
     if epoch is None:
         return None
     return datetime.fromtimestamp(epoch).isoformat(timespec="seconds")
 
 
 def _is_cache(node: hou.Node) -> bool:
-    """캐시 노드인지. 타입 이름의 버전 접미사를 떼고 본다.
+    """Whether it is a cache node. Strips the version suffix of the type name.
 
-    File Cache HDA 안에는 rop_geometry 가 들어 있어서 그냥 훑으면 하나를 둘로
-    센다. 잠긴 HDA 안쪽은 사용자가 다룰 대상이 아니므로 뺀다.
+    The File Cache HDA contains rop_geometry, so a plain scan counts one as two.
+    The inside of a locked HDA is not something the user handles, so it is excluded.
     """
     if node.isInsideLockedHDA():
         return False
@@ -109,34 +109,34 @@ def _find_parm(node: hou.Node, names: tuple[str, ...]) -> hou.Parm:
 
 
 def _output_parm(node: hou.Node) -> hou.Parm:
-    """이 캐시 노드가 실제로 쓰는 파일 경로 파라미터(읽기용).
+    """The file path parameter this cache node actually uses (for reading).
 
-    filecache::2.0 의 `sopoutput` 은 식으로 filemethod 를 따라 `file`(explicit)
-    또는 `cachedir/cachename`(constructed, 기본값)을 고른다. 기본값일 때 `file` 은
-    쓰이지 않는 엉뚱한 경로라서 sopoutput 을 먼저 본다(실측).
+    `sopoutput` of filecache::2.0 chooses by expression, following filemethod, `file` (explicit)
+    or `cachedir/cachename` (constructed, the default). By default `file` is an unrelated path that
+    is not used, so sopoutput is looked at first (measured).
     """
     return _find_parm(node, ("sopoutput", "file", "filename"))
 
 
 def _explicit_parm(node: hou.Node) -> hou.Parm:
-    """경로를 직접 걸 파라미터(쓰기용). filecache 는 `file` 에 걸고 filemethod 를
-    explicit 으로 돌린다. sopoutput 은 식이라 덮어쓰면 안 된다."""
+    """The parameter to set a path directly (for writing). For filecache, set `file` and turn filemethod
+    to explicit. sopoutput is an expression and must not be overwritten."""
     return _find_parm(node, ("file", "sopoutput", "filename"))
 
 
 def _output_pattern(node: hou.Node) -> str:
-    """출력 경로의 원문. 원문이 식이면(filecache 의 sopoutput) 따라가는 file 의
-    원문을, 그것도 아니면(constructed) 전개된 값을 준다."""
+    """The raw output path. If the raw value is an expression (sopoutput of filecache), give the raw
+    value of the file it follows; otherwise (constructed) give the expanded value."""
     parm = _output_parm(node)
     try:
         return parm.unexpandedString()
     except hou.OperationFailed:
-        # 키프레임·식이 걸린 파라미터는 원문을 꺼낼 수 없다(실측).
+        # The raw value cannot be extracted from a parameter with keyframes or an expression (measured).
         pass
     method = node.parm("filemethod")
     explicit = node.parm("file")
     if method is not None and explicit is not None and method.evalAsString() == "explicit":
-        # sopoutput 이 chs('file') 을 따르는 중이다. 원문은 file 에 있다.
+        # sopoutput is following chs('file'). The raw value is in file.
         try:
             return explicit.unexpandedString()
         except hou.OperationFailed:
@@ -145,7 +145,7 @@ def _output_pattern(node: hou.Node) -> str:
 
 
 def _output_file(node: hou.Node) -> dict[str, Any] | None:
-    """출력 경로의 원문과 전개판."""
+    """The raw output path and the expanded version."""
     try:
         return paths.describe(_output_pattern(node))
     except ValueError:
@@ -153,7 +153,7 @@ def _output_file(node: hou.Node) -> dict[str, Any] | None:
 
 
 def _written_files(node: hou.Node, start: int, end: int) -> list[dict[str, Any]]:
-    """캐시가 실제로 쓴 파일들. 프레임마다 경로가 달라질 수 있어 프레임별로 푼다."""
+    """The files the cache actually wrote. The path can differ per frame, so resolve per frame."""
     parm = _output_parm(node)
     files: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -170,8 +170,8 @@ def _written_files(node: hou.Node, start: int, end: int) -> list[dict[str, Any]]
         if entry["exists"]:
             stat = target.stat()
             entry["bytes"] = stat.st_size
-            # 사람이 읽을 것과 비교할 것을 둘 다 준다. epoch 숫자만 주면 언제인지
-            # 알 수 없고, 문자열만 주면 노드 수정 시각과 비교할 수 없다.
+            # Give both what a person reads and what is compared. An epoch number alone does not say when,
+            # and a string alone cannot be compared with the node modification time.
             entry["modified"] = _stamp(stat.st_mtime)
             entry["modified_epoch"] = stat.st_mtime
         files.append(entry)
@@ -250,13 +250,13 @@ def write_cache(
     cache.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
     if file_path:
-        # 경로를 직접 주려면 filemethod 를 explicit 으로 돌려야 한다.
+        # To give a path directly, filemethod must be turned to explicit.
         method = cache.parm("filemethod")
         if method is not None:
             method.set("explicit")
-        # 파라미터에는 원문을 건다. Path 로 만들어 넣으면 Windows 에서 역슬래시가
-        # 되어 쓰기가 실패하고, 원문 그대로 mkdir 하면 현재 디렉토리에 `$HIP`
-        # 폴더가 생긴다(둘 다 실측). 디렉토리는 전개판으로 만든다.
+        # Set the raw value on the parameter. Building it with Path turns into backslashes on Windows
+        # and writing fails, and mkdir on the raw value creates a `$HIP` folder in the current directory
+        # (both measured). The directory is made from the expanded version.
         if not paths.has_sequence_token(PurePosixPath(paths.to_parm(file_path)).parent):
             paths.ensure_parent(paths.to_path(file_path))
         _explicit_parm(cache).set(paths.to_parm(file_path))
@@ -286,9 +286,9 @@ def write_cache(
             f"If it is a ROP, use run_rop."
         )
     if background:
-        # 우리 hython 프로세스에서 같은 execute 버튼을 누른다. 잡 파일이 남아
-        # job_status 로 진행과 결과를 볼 수 있다(File Cache 의 자체 백그라운드
-        # 버튼은 pid 도 로그도 남기지 않는다).
+        # Press the same execute button in our hython process. A job file remains,
+        # so progress and result can be seen with job_status (the File Cache's own background
+        # button leaves neither a pid nor a log).
         expected = [f["path"] for f in _written_files(cache, start, end)]
         job = rop.launch(
             cache, f"cache {cache.path()}", button="execute", kind="cache", expected=expected
@@ -405,8 +405,8 @@ def cache_status(path: str) -> dict[str, Any]:
     written = [f for f in files if f["exists"]]
     newest = max((f["modified_epoch"] for f in written), default=None)
 
-    # 입력이 다시 쿡돼야 하면 상류가 캐시를 구운 뒤로 달라졌다는 뜻이다.
-    # 캐시 노드 자신은 늘 dirty 로 나오므로 입력 쪽을 본다(실측 확인).
+    # If the input must cook again, it changed after upstream baked the cache.
+    # The cache node itself always shows dirty, so look at the input side (confirmed by measurement).
     inputs = node.inputs()
     source = inputs[0] if inputs and inputs[0] is not None else None
     stale = source.needsToCook() if source is not None else None
@@ -427,7 +427,7 @@ def cache_status(path: str) -> dict[str, Any]:
         "input_needs_cook": stale,
     }
 
-    # 씬 파일과 캐시 파일은 둘 다 파일 시각이라 비교가 성립한다.
+    # The scene file and the cache file both have file times, so the comparison holds.
     hip = Path(hou.hipFile.path())
     if hip.exists() and newest is not None:
         hip_modified = hip.stat().st_mtime
@@ -477,7 +477,7 @@ def clear_cache(
     result: dict[str, Any] = {}
 
     if memory:
-        # sopcache -c 가 SOP 쿡 결과 캐시를 비운다. hou 에는 해당 API 가 없다.
+        # sopcache -c clears the SOP cook result cache. hou has no corresponding API.
         out, err = hou.hscript("sopcache -c")
         result["memory_cleared"] = True
         if out and out.strip():

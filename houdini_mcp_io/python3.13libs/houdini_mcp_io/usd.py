@@ -1,21 +1,21 @@
 """USD export: writes through the `/stage` USD ROP (`usd_rop`) and re-opens the file with pxr to compare.
 
-포맷마다 쓰는 길과 검증하는 길은 export.py 모듈 docstring 의 표에 있다.
+The route used to write and the route used to verify for each format are in the table in the export.py module docstring.
 
-실측(Houdini 22.0.368, hython Apprentice):
+Measured (Houdini 22.0.368, hython Apprentice):
 
-- 예전 기록 "usd_rop.render() 는 아무 파일도 쓰지 않는다"는 틀렸다. Apprentice 는
-  출력 확장자를 **`.usdnc` 로 바꿔 쓴다**(`out.usd` -> `out.usdnc`, `.usda`·`.usdc`
-  도 같다). 원래 경로만 보고 없다고 판단했던 것이다. 상용 라이선스는 준 경로
-  그대로 쓴다. 그래서 렌더 뒤 원래 경로가 없으면 `.usdnc` 를 찾아 검증한다.
-- `sopimport` 는 `enable_savepath` 가 기본으로 켜져 `$HIP/usd/<노드>.usd` 를 몰래
-  쓴다. 끄면 SOP 레이어가 암묵 경로를 갖게 되어 USD ROP 이 "Layer saved to a
-  location generated from a node path" 로 실패한다. `flattensoplayers=1` 이면
-  SOP 레이어가 출력 파일에 평탄화돼 들어가 파일 하나만 나온다.
-- `ensuremetricsset=1`(기본)이 upAxis·metersPerUnit 을, `clearhoudinicustomdata=1`
-  (기본)이 `op:/obj/...` 같은 Houdini 전용 customData 를 처리한다. 예전에 pxr 로
-  직접 채우던 일이다. defaultPrim 은 sopimport 프림 경로를 바꾼 구성에서 비워 두면
-  저자되지 않으므로 `defaultprim` 에 `/<SOP 이름>` 을 건다.
+- The earlier note "usd_rop.render() writes no file at all" was wrong. Apprentice
+  **changes the output extension to `.usdnc`** (`out.usd` -> `out.usdnc`, and `.usda`/`.usdc`
+  likewise). It had been judged absent by looking only at the original path. A commercial license writes the given path
+  as is. So if the original path is absent after rendering, look for `.usdnc` and verify that.
+- `sopimport` has `enable_savepath` on by default and secretly writes `$HIP/usd/<node>.usd`. Turning it
+  off gives the SOP layer an implicit path, and the USD ROP fails with "Layer saved to a
+  location generated from a node path". With `flattensoplayers=1`, the
+  SOP layer is flattened into the output file and only one file comes out.
+- `ensuremetricsset=1` (default) handles upAxis and metersPerUnit, and `clearhoudinicustomdata=1`
+  (default) handles Houdini-specific customData like `op:/obj/...`. That used to be filled in directly with pxr.
+  If defaultPrim is left empty in a configuration where the sopimport prim path was changed, it is not
+  authored, so `/<SOP name>` is set in `defaultprim`.
 """
 
 from __future__ import annotations
@@ -41,20 +41,19 @@ from ._common import (
 STAGE_NETWORK = "/stage"
 
 WRITABLE_SUFFIXES = tuple(s for s in USD_SUFFIXES if s != ".usdz")
-"""USD ROP 이 쓰는 확장자. .usdz 는 패키징이라 `usdzip` ROP 의 일이다."""
+"""Extensions the USD ROP writes. .usdz is packaging, so it is the job of the `usdzip` ROP."""
 
 
 # --------------------------------------------------------------------------
-# 노드 구성
+# Node setup
 # --------------------------------------------------------------------------
 
 
 def _source_lop(node: hou.Node, comment: str) -> tuple[hou.Node, hou.Node, dict[str, Any]]:
-    """USD ROP 의 입력이 될 LOP 과 ROP 을 둘 네트워크, 소스 요약을 돌려준다.
+    """Return the LOP that will be the input of the USD ROP, the network to put the ROP in, and the source summary.
 
-    LOP 이면 그대로 쓴다(ROP 은 그 LOP 의 네트워크에). SOP 이면 `/stage` 에
-    `<SOP>_usd_import` sopimport 를 만들거나 다시 써서 통과시킨다. 이 노드도 ROP 과
-    함께 씬에 남는다.
+    A LOP is used as is (the ROP goes in that LOP's network). A SOP is passed through by making or reusing a
+    `<SOP>_usd_import` sopimport in `/stage`. This node also stays in the scene together with the ROP.
     """
     if isinstance(node, hou.LopNode):
         try:
@@ -83,13 +82,13 @@ def _source_lop(node: hou.Node, comment: str) -> tuple[hou.Node, hou.Node, dict[
         importer = stage_net.createNode("sopimport", name)
         importer.moveToGoodPosition()
     importer.parm("soppath").set(sop.path())
-    # 프림 이름을 LOP 노드 이름($OS) 대신 SOP 이름으로. 받는 쪽이 읽는 이름이다.
+    # Make the prim name the SOP name instead of the LOP node name ($OS). It is the name the receiver reads.
     prim = f"/{sop.name()}"
     for parm_name in ("primpath", "pathprefix"):
         parm = importer.parm(parm_name)
         if parm is not None:
             parm.set(prim)
-    # $HIP/usd/ 사이드카를 쓰지 않는다. ROP 의 flattensoplayers 가 파일 하나로 담는다.
+    # Do not write the $HIP/usd/ sidecar. The ROP's flattensoplayers puts it all in one file.
     importer.parm("enable_savepath").set(0)
     importer.setComment(comment)
     importer.setGenericFlag(hou.nodeFlag.DisplayComment, True)
@@ -103,7 +102,7 @@ def _source_lop(node: hou.Node, comment: str) -> tuple[hou.Node, hou.Node, dict[
 
 
 def _written_file(target: Path) -> tuple[Path, str | None]:
-    """ROP 이 실제로 쓴 파일. Apprentice 는 확장자를 .usdnc 로 바꾼다(실측)."""
+    """The file the ROP actually wrote. Apprentice changes the extension to .usdnc (measured)."""
     if target.is_file():
         return target, None
     renamed = target.with_suffix(".usdnc")
@@ -116,15 +115,15 @@ def _written_file(target: Path) -> tuple[Path, str | None]:
 
 
 # --------------------------------------------------------------------------
-# 검증
+# Verification
 # --------------------------------------------------------------------------
 
 
 def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict[str, Any]:
-    """쓴 USD 를 pxr 로 다시 열어 확인한다.
+    """Reopen the written USD with pxr and check it.
 
-    파일이 생겼는지가 아니라 **프림이 실제로 들어 있는지**를 본다. LOP 스테이지가
-    비어 있으면 여기서 잡힌다.
+    Look not at whether a file was created but at **whether prims are really in it**. If the LOP stage is
+    empty, it is caught here.
     """
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
@@ -133,13 +132,13 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
 
     try:
         from pxr import Usd, UsdGeom
-    except ImportError as exc:  # pragma: no cover - 번들에 항상 있다
+    except ImportError as exc:  # pragma: no cover - always in the bundle
         result["error"] = f"Cannot verify: pxr could not be imported: {exc}"
         return result
 
     try:
         stage = Usd.Stage.Open(str(target))
-    except Exception as exc:  # pxr 는 hou.Error 를 쓰지 않는다
+    except Exception as exc:  # pxr does not use hou.Error
         result["error"] = f"The file does not open as USD: {str(exc).strip()[:400]}"
         return result
     if stage is None:
@@ -147,8 +146,8 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
         return result
 
     type_counts: dict[str, int] = {}
-    # Mesh 만 세면 포인트 클라우드나 커브를 내보냈을 때 거짓 경보가 난다.
-    # PointBased 는 Mesh / Points / BasisCurves / NurbsCurves 의 공통 조상이다.
+    # Counting only Mesh gives false alarms when a point cloud or curves were exported.
+    # PointBased is the common ancestor of Mesh / Points / BasisCurves / NurbsCurves.
     gprim_points = 0
     for prim in stage.Traverse():
         name = prim.GetTypeName() or "(untyped)"
@@ -159,8 +158,8 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
                 gprim_points += len(points)
 
     default_prim = stage.GetDefaultPrim()
-    # HoudiniLayerInfo 는 Houdini 가 넣는 메타 프림이다. 이것만 남은 파일은
-    # 비어 있는 것이므로 내용 프림을 따로 센다.
+    # HoudiniLayerInfo is a meta prim Houdini inserts. A file with only this left
+    # is empty, so count the content prims separately.
     content_prims = sum(
         count for name, count in type_counts.items() if name != "HoudiniLayerInfo"
     )
@@ -188,7 +187,7 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
             {"field": "gprim_points", "expected": expected_points, "actual": gprim_points}
         )
 
-    # 지오메트리 프림이 하나도 없고 감싸는 Xform 만 남았으면 빈 파일이다.
+    # If there is not a single geometry prim and only the wrapping Xform is left, it is an empty file.
     empty = gprim_points == 0 and content_prims <= 1
     result["empty"] = empty
     if empty:
@@ -200,7 +199,7 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
     result["verified"] = not mismatches and not empty
 
     if run_checker and target.suffix.lower() == ".usdnc":
-        # usdchecker 는 비상용 형식을 열지 못한다("Cannot determine file format", 실측).
+        # usdchecker cannot open the fallback format ("Cannot determine file format", measured).
         result["usdchecker"] = {
             "passed": None,
             "skipped": "usdchecker cannot open .usdnc (Apprentice output). Re-export with a commercial license.",
@@ -218,7 +217,7 @@ def _verify_usd(target: Path, source: dict[str, Any], run_checker: bool) -> dict
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 
@@ -293,8 +292,8 @@ def export_usd(
     rop.set_parm_checked(driver, "savestyle", "flattenstage" if flatten else "flattenimplicitlayers")
     rop.set_parm_checked(driver, "flattensoplayers", 1)
     rop.set_parm_checked(driver, "ensuremetricsset", 1 if set_metadata else 0)
-    # SOP 이면 sopimport 가 만든 프림(/<SOP 이름>)을 defaultPrim 으로 건다. 비워 두면
-    # 이 구성에서는 저자되지 않는다(실측) — usdchecker 가 MissingDefaultPrim 을 낸다.
+    # For a SOP, set the prim sopimport made (/<SOP name>) as defaultPrim. If left empty it is
+    # not authored in this configuration (measured) - usdchecker emits MissingDefaultPrim.
     chosen = default_prim or (source.get("prim") if set_metadata else None) or ""
     rop.set_parm_checked(driver, "defaultprim", chosen)
     range_info = rop.set_range(driver, window)

@@ -1,23 +1,23 @@
 """OBJ node transforms and hierarchy: read/set transform and pivot, parent and unparent.
 
-OBJ 노드는 자기 변환을 갖는다. 그런데 "이 노드가 어디 있나"는 물음에 답이
-여럿이다. 실측으로 확인한 차이는 이렇다.
+An OBJ node has its own transform. But the question "where is this node" has several
+answers. The differences confirmed by measurement are as follows.
 
-| 무엇 | 담는 것 |
+| What | What it holds |
 |---|---|
-| `worldTransform()` | 부모 체인까지 누적한 최종 위치. 뷰포트에 보이는 그것 |
-| `parmTransform()` | t/r/s 파라미터만. 부모를 무시한다 |
-| `localTransform()` | parmTransform 에 pre-transform 을 곱한 것 |
-| `preTransform()` | 파라미터에 안 보이는 숨은 변환. "Clean Transform" 이 여기 쌓는다 |
+| `worldTransform()` | The final position accumulated through the parent chain. What you see in the viewport |
+| `parmTransform()` | Only the t/r/s parameters. Ignores the parent |
+| `localTransform()` | parmTransform multiplied by the pre-transform |
+| `preTransform()` | The hidden transform not visible in the parameters. "Clean Transform" accumulates here |
 
-부모에 tx=5 를 걸고 자식을 보면 world 의 translate 는 [5,0,0] 인데
-parm/local 은 [0,0,0] 이다. **부모를 옮겨도 자식의 파라미터는 그대로다.**
-어느 것을 고쳐야 하는지 헷갈리면 `get_transform` 으로 넷을 다 보고 정한다.
+Put tx=5 on the parent and look at the child: world's translate is [5,0,0] but
+parm/local is [0,0,0]. **Moving the parent leaves the child's parameters unchanged.**
+If you are unsure which to fix, look at all four with `get_transform` and then decide.
 
-`hou.Matrix4` 를 그대로 돌려주지 않는다. 숫자 16개는 읽을 수 없으므로
-`explode()` 로 t/r/s 로 풀어서 준다.
+It does not return a `hou.Matrix4` as is. Sixteen numbers are unreadable, so it is
+decomposed into t/r/s with `explode()`.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/ObjNode.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/ObjNode.html
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from houdini_mcp import tool, undoable
 
 SPACES = ("world", "parm", "local", "pre")
 
-# t/r/s 파라미터 이름. OBJ 노드는 전부 이 이름을 쓴다.
+# t/r/s parameter names. OBJ nodes all use these names.
 PARM_TRIPLES = {
     "translate": ("tx", "ty", "tz"),
     "rotate": ("rx", "ry", "rz"),
@@ -48,7 +48,7 @@ def _require(path: str) -> hou.Node:
 
 
 def _require_transformable(path: str) -> hou.Node:
-    """변환을 가진 노드인지 확인한다. SOP 을 잘못 준 경우가 흔하다."""
+    """Check that the node has a transform. Passing a SOP by mistake is common."""
     node = _require(path)
     if getattr(node, "worldTransform", None) is None:
         raise ValueError(
@@ -60,11 +60,11 @@ def _require_transformable(path: str) -> hou.Node:
 
 
 def _explode(matrix: hou.Matrix4) -> dict[str, list[float]]:
-    """행렬을 t/r/s 로 푼다. 숫자 16개는 사람도 모델도 읽지 못한다."""
+    """Decompose a matrix into t/r/s. Sixteen numbers are unreadable for people and models alike."""
     try:
         parts = matrix.explode()
     except hou.OperationFailed as exc:
-        # 특이 행렬은 분해되지 않는다. 그 사실을 알려 준다.
+        # A singular matrix cannot be decomposed. Say so.
         raise ValueError(
             f"Could not decompose the transform matrix into t/r/s ({exc}). A scale may be 0 "
             f"or the matrix may be singular."
@@ -73,7 +73,7 @@ def _explode(matrix: hou.Matrix4) -> dict[str, list[float]]:
 
 
 def _parm_values(node: hou.Node) -> dict[str, list[float]]:
-    """t/r/s/pivot 파라미터 값. 고쳐야 할 대상이 무엇인지 바로 보이게."""
+    """t/r/s/pivot parameter values. So that what needs fixing is immediately visible."""
     out: dict[str, list[float]] = {}
     for key, names in PARM_TRIPLES.items():
         parms = [node.parm(name) for name in names]
@@ -83,7 +83,7 @@ def _parm_values(node: hou.Node) -> dict[str, list[float]]:
 
 
 def _set_triple(node: hou.Node, key: str, values: list[float]) -> list[str]:
-    """t/r/s 세 성분을 건다. 건 파라미터 이름을 돌려준다."""
+    """Set the three t/r/s components. Returns the names of the parameters set."""
     names = PARM_TRIPLES[key]
     if len(values) != 3:
         raise ValueError(f"{key} needs exactly three values: {values}")
@@ -130,7 +130,7 @@ def get_transform(path: str) -> dict[str, Any]:
         "network_parent": parent.path() if parent is not None else None,
     }
 
-    # OBJ 계층의 부모는 0번 입력이다. 네트워크 부모(/obj)와는 다른 것이다.
+    # The parent in the OBJ hierarchy is input 0. It is different from the network parent (/obj).
     inputs = node.inputs()
     result["transform_parent"] = inputs[0].path() if inputs and inputs[0] else None
     return result
@@ -191,7 +191,7 @@ def set_transform(
             "world": _explode(node.worldTransform()),
         }
 
-    # world - 지금 world 를 기준으로 준 것만 갈아 끼우고 행렬을 다시 세운다.
+    # world - replace only what was given relative to the current world, and rebuild the matrix.
     current = _explode(node.worldTransform())
     matrix = hou.hmath.buildTransform(
         {
@@ -274,7 +274,7 @@ def parent_node(path: str, parent: str, keep_position: bool = True) -> dict[str,
     new_parent = _require_transformable(parent)
     if child.path() == new_parent.path():
         raise ValueError(f"A node cannot be its own parent: {path}")
-    # 순환은 Houdini 가 막아 주지만 메시지가 불친절하다. 먼저 짚어 준다.
+    # Houdini blocks cycles, but the message is unfriendly. Point it out first.
     if new_parent in child.inputAncestors():
         raise ValueError(
             f"{parent} is already below {path}. Parenting would create a cycle. "

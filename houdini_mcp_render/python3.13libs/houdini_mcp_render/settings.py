@@ -1,12 +1,12 @@
 """Read render settings from the stage (render_settings, list_renderers).
 
-노드 파라미터가 아니라 **스테이지에 찍힌 UsdRender 프림**을 읽는다. Karma 는
-USD 렌더 델리게이트라, 실제로 렌더에 쓰이는 것은 `karmarendersettings` 의
-파라미터가 아니라 그것이 만들어 낸 RenderSettings 프림이다. 파라미터 이름은
-버전이 올라가면 바뀌지만 USD 스키마는 안 바뀐다.
+Reads **the UsdRender prims stamped on the stage**, not node parameters. Karma is
+a USD render delegate, so what the render actually uses is not the parameters of `karmarendersettings`
+but the RenderSettings prim they produce. Parameter names change as
+the version goes up, but the USD schema does not.
 
-설정을 **바꾸는** 툴은 `configure` 모듈의 `set_render_settings` 다. 그것도 쓴 뒤
-이 모듈의 읽기 경로로 결과를 다시 확인한다.
+The tool that **changes** settings is `set_render_settings` in the `configure` module. Even that re-checks the result
+through this module's read path after writing.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from ._usdrender import (
 )
 
 _RENDERERS_CACHE: dict[str, Any] | None = None
-"""델리게이트 목록은 한 세션 안에서 바뀌지 않는다. husk 기동이 2초쯤 걸린다."""
+"""The delegate list does not change within a session. Launching husk takes about 2 seconds."""
 
 
 @tool()
@@ -79,7 +79,7 @@ def list_renderers() -> dict[str, Any]:
             [str(husk), "--list-renderers"],
             capture_output=True,
             text=True,
-            # 로케일 기본 코덱(한국어 Windows 는 cp949)으로 읽으면 디코딩에서 깨진다.
+            # Reading with the locale default codec (cp949 on Korean Windows) breaks decoding.
             encoding="utf-8",
             errors="replace",
             timeout=120,
@@ -91,7 +91,7 @@ def list_renderers() -> dict[str, Any]:
         ) from exc
 
     renderers = []
-    # husk 는 목록을 stderr 로 낸다(실측 확인). 둘 다 훑는다.
+    # husk prints the list to stderr (confirmed by measurement). Walk both.
     for line in (proc.stdout + "\n" + proc.stderr).splitlines():
         stripped = line.strip()
         if not stripped.startswith("- "):

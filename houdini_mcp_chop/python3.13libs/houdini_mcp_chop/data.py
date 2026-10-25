@@ -1,13 +1,13 @@
 """Read channels as analysis results (list, stats, samples), not raw value lists.
 
-기존 구현들은 `for i in range(n): track.evalAtSampleIndex(i)` 로 샘플을 하나씩
-파고 그 목록을 그대로 JSON 에 실었다. 샘플 5,000개를 모델에게 보내면 컨텍스트만
-탄다. 여기서는 `allSamples()` 한 번으로 받아 numpy 로 압축한다.
+Existing implementations dug into samples one by one with `for i in range(n):
+track.evalAtSampleIndex(i)` and put that list straight into JSON. Sending 5,000 samples to
+the model just burns context. Here `allSamples()` is called once and numpy compresses it.
 
-원본 샘플이 정말 필요하면 `channel_samples` 로 창을 좁혀 보거나
-`export_channels` 로 파일에 쓴다.
+If the raw samples are really needed, narrow a window with `channel_samples` or write to a
+file with `export_channels`.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -21,14 +21,14 @@ from houdini_mcp import tool
 from . import _common as c
 
 MAX_SAMPLE_POINTS = 200
-"""channel_samples 가 한 번에 돌려주는 값의 상한. 넘으면 추려서 준다."""
+"""Upper limit on the values channel_samples returns at once. If exceeded, they are thinned out."""
 
 ChannelSection = Literal["stats", "spikes", "still", "loop", "sparkline"]
 
 CHANNEL_SECTIONS: tuple[ChannelSection, ...] = ("stats", "spikes", "still", "loop", "sparkline")
-"""channel_stats 의 sections 인자가 받는 값. 과거 check_loop 은 ["loop"],
-find_spikes 는 ["spikes"] 와 같다(CHOP-11 — 같은 _common.analyze 를 쓰므로
-두 툴을 따로 두지 않는다)."""
+"""Values accepted by the sections argument of channel_stats. The former check_loop equals ["loop"] and
+find_spikes equals ["spikes"] (CHOP-11 - they use the same _common.analyze, so the two tools
+are not kept separately)."""
 
 
 @tool()
@@ -212,7 +212,7 @@ def channel_samples(
             f"{axis_start} to {c.frame_of(total - 1, axis_start, step)}."
         )
 
-    # evalAtSampleRange 는 양끝을 포함해서 준다(실측).
+    # evalAtSampleRange returns both ends inclusive (measured).
     window = numpy.asarray(
         track.evalAtSampleRange(first, last), dtype=numpy.float64
     )

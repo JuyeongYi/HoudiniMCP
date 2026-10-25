@@ -1,22 +1,22 @@
-"""houdini_mcp_top 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_top regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/chop 과 같은 방식이다.
+`hou` is not available to a plain system python import, so the test launches this file as a
+hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/chop.
 
-정답을 아는 네트워크를 만든다:
+Builds networks with known answers:
 
-  - run_jobs      genericgenerator 5개. 각 항목이 out-of-process 로 hython 스크립트를
-                  돌리고, index 1·3 은 같은 에러를 stderr 에 찍고 종료 코드 3 으로 죽는다
-                  -> failed_work_items 가 2개를 **한 원인**으로 묶고 종료 코드 3 을 읽는가
-  - summarize     pythonscript(in-process) 3개. 어트리뷰트와 출력 파일을 단다
-                  -> work_item_info 가 어트리뷰트 값과 출력 경로를 그대로 주는가
-  - broken_script pythonscript 가 예외를 낸다. 워크아이템이 지워지고 노드 에러만 남는다
-                  -> failed_work_items 의 node_errors 에 잡히는가
-  - 백그라운드 쿡이 잡 파일 규약대로 파일을 쓰고, 끝나면 같은 모양의 실패 요약을 주는가
+  - run_jobs      5 genericgenerator items. Each item runs a hython script out-of-process,
+                  and indexes 1 and 3 print the same error to stderr and die with exit code 3
+                  -> does failed_work_items group the 2 under **one cause** and read exit code 3
+  - summarize     3 pythonscript (in-process) items. Attach attributes and output files
+                  -> does work_item_info give the attribute values and output paths as they are
+  - broken_script a pythonscript raises an exception. The work item is deleted and only a node error remains
+                  -> is it caught in node_errors of failed_work_items
+  - Does a background cook write files per the job file convention, and give a failure summary of the same shape when finished
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** Tools that were not called are reported
+as `uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 MARKER = "TOPTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it is mixed with Houdini's own output."""
 
 JOB_COUNT = 5
 FAILING = (1, 3)
@@ -48,11 +48,11 @@ if index in {FAILING!r}:
     sys.exit({EXIT_CODE})
 print("ok", index)
 """
-"""워크아이템 하나가 도는 스크립트. 실패 항목은 인덱스만 다른 같은 에러를 낸다."""
+"""The script one work item runs. Failing items print the same error that differs only in index."""
 
 
 def _hip_state() -> dict:
-    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    """The state printed to check that the user's .hip was not overwritten by the background run."""
     import hashlib
 
     import hou
@@ -82,7 +82,7 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test needs to know which tool broke and why.
             errors[f"{tool_name}:{len(errors)}"] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -122,7 +122,7 @@ def main() -> int:
     summarize.setDisplayFlag(True)
     hou.hipFile.save()
 
-    # --- 스케줄러 (쿡 전) ---------------------------------------------------
+    # --- Scheduler (before the cook) ----------------------------------------
     before = run("list_schedulers", topnet=topnet.path())
     out["schedulers_before"] = {
         "count": len(before["schedulers"]),
@@ -152,7 +152,7 @@ def main() -> int:
         "in_process": info["in_process"],
     }
 
-    # --- 실패하는 out-of-process 항목 ----------------------------------------
+    # --- Failing out-of-process items -----------------------------------------
     failed_cook = run("cook_top", path=run_jobs.path(), mode="cook")
     out["cook_run_jobs"] = {
         "totals": failed_cook["status"]["totals"],
@@ -191,7 +191,7 @@ def main() -> int:
         "state": by_id["state"] if by_id else None,
     }
 
-    # --- in-process 예외는 노드 에러로 남는다 --------------------------------
+    # --- An in-process exception remains as a node error ----------------------
     run("cook_top", path=broken.path(), mode="cook")
     broken_report = run("failed_work_items", path=broken.path())
     out["broken"] = {
@@ -215,9 +215,9 @@ def main() -> int:
     cancel = run("cook_top", path=topnet.path(), mode="cancel")
     out["cancel_idle"] = {"was_cooking": cancel["was_cooking"], "note": bool(cancel.get("note"))}
 
-    # --- 잠긴 ROP TOP HDA 를 두 번 세지 않는다 --------------------------------
-    # ropgeometry 는 안에 ropfetch1 을 품는다. 네트워크를 allSubChildren 으로 펼치면
-    # 같은 워크아이템이 두 줄로 잡혀 네트워크 total 이 노드 total 의 두 배가 된다.
+    # --- Do not count a locked ROP TOP HDA twice -------------------------------
+    # ropgeometry contains ropfetch1. If the network is flattened with allSubChildren, the same
+    # work item is counted on two lines and the network total becomes twice the node total.
     geo = hou.node("/obj").createNode("geo", "rop_source")
     box = geo.createNode("box", "source_box")
     rop_net = hou.node("/obj").createNode("topnet", "rop_regression")
@@ -234,9 +234,9 @@ def main() -> int:
         "network_rows": sorted(row["path"].rsplit("/", 1)[-1] for row in rop_network["nodes"]) if rop_network else None,
     }
 
-    # --- 잠긴 TOP HDA 안의 스케줄러는 세지 않는다 ------------------------------
-    # labs::archive_project 는 안에 localscheduler1·inprocessscheduler1 을 품는다.
-    # allSubChildren 으로 펼치면 사용자가 고칠 수 없는 내부 스케줄러가 줄로 잡힌다.
+    # --- Do not count schedulers inside a locked TOP HDA -----------------------
+    # labs::archive_project contains localscheduler1 and inprocessscheduler1 inside.
+    # If flattened with allSubChildren, internal schedulers the user cannot edit end up as lines.
     out["hda_schedulers"] = None
     if hou.nodeType(hou.topNodeTypeCategory(), "labs::archive_project::1.0") is not None:
         hda_net = hou.node("/obj").createNode("topnet", "sched_regression")
@@ -244,7 +244,7 @@ def main() -> int:
         listed = run("list_schedulers", topnet=hda_net.path()) or {}
         out["hda_schedulers"] = sorted(row["path"] for row in listed.get("schedulers", []))
 
-    # --- 세션 비동기 ---------------------------------------------------------
+    # --- Session async ---------------------------------------------------------
     started = run("cook_top", path=summarize.path(), mode="cook", wait=False)
     out["async_how"] = started["how"]
     deadline = time.time() + 60
@@ -256,8 +256,8 @@ def main() -> int:
             break
     out["async_totals"] = polled["totals"] if polled else None
 
-    # --- 백그라운드 hython ---------------------------------------------------
-    # 세션을 더럽힌 채로 띄운다. 사용자 .hip 은 그대로여야 하고 "저장 안 됨" 도 남아야 한다.
+    # --- Background hython -----------------------------------------------------
+    # Launch with the session dirtied. The user's .hip must stay as it is and "unsaved" must remain too.
     hou.node("/obj").createNode("null", "unsaved_marker")
     hip_before = _hip_state()
     launched = run("cook_top", path=run_jobs.path(), mode="cook", background=True)
@@ -272,8 +272,8 @@ def main() -> int:
         "pack": record.get("pack"),
         "prefix": job.startswith("houdini_mcp_top-"),
     }
-    # 백그라운드 상태의 툴 진입점은 base 의 job_status 다. 이 팩은 base 를 부르지 않으므로
-    # base 가 레코드로 하는 일(진행률·요약 읽기)을 팩 내부 `_jobs.job_state` 로 대신 본다.
+    # The tool entry point for background state is base's job_status. This pack does not call base, so
+    # what base does with the record (reading progress and summary) is done with the pack-internal `_jobs.job_state`.
     from houdini_mcp_top import _jobs
 
     deadline = time.time() + 300
@@ -312,14 +312,14 @@ def main() -> int:
         if trimmed and trimmed.get("groups") else None
     )
 
-    # 백그라운드 잡 취소는 base 의 cancel_job 이다. cook_top 에는 job 인자가 없다.
+    # Cancelling a background job is base's cancel_job. cook_top has no job argument.
     out["cook_top_has_job_arg"] = "job" in inspect.signature(call["cook_top"]).parameters
     out["top_status_has_job_arg"] = "job" in inspect.signature(call["top_status"]).parameters
     out["background_cancel_message"] = message(
         "cook_top", path=run_jobs.path(), mode="cancel", background=True
     )
 
-    # --- 요약 없이 죽은 잡: 끝난 것으로 보고, 죽은 pid 를 죽이지 않는다 ------
+    # --- A job that died without a summary: seen as finished, and the dead pid is not killed ---
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
     dead.wait()
     ghost_id = "houdini_mcp_top-deadbeef"
@@ -345,8 +345,8 @@ def main() -> int:
         "failures_error": ghost_failures.get("error"),
         "failures_finished": ghost_failures.get("finished"),
     }
-    # 잡 시작 시각보다 한참 뒤에 생긴 프로세스(이 hython)가 그 pid 를 쥐고 있으면 재사용이다.
-    # 생성 시각 비교는 Windows 경로에만 있다(POSIX 는 os.kill(pid, 0) 뿐).
+    # If a process that appeared well after the job start time (this hython) holds that pid, it is a reuse.
+    # The creation time comparison exists only on the Windows path (POSIX has only os.kill(pid, 0)).
     out["reused_pid_finished"] = None
     if sys.platform == "win32":
         reused = {**ghost, "pid": os.getpid(), "started": "2000-01-01T00:00:00+00:00"}
@@ -354,7 +354,7 @@ def main() -> int:
         out["reused_pid_finished"] = (run("failed_work_items", job=ghost_id) or {}).get("finished")
     ghost_file.unlink()
 
-    # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ------------------------
+    # --- Do failure messages say what to do next --------------------------------
     out["messages"] = {
         "not_top": message("cook_top", path="/obj"),
         "scheduler": message("cook_top", path=topnet.node("localscheduler").path()),

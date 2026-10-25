@@ -1,12 +1,12 @@
 """Tools that check UV quality.
 
-UV 는 노드를 놓았다고 된 것이 아니다 - 0~1 밖으로 새거나, 아일랜드가 겹치거나,
-늘어나 있으면 텍스처가 어긋난다. 그걸 보려면 UV 를 읽어 봐야 한다.
+Placing a node does not make a UV done - if it leaks outside 0-1, islands overlap, or
+it is stretched, the texture is misaligned. To see that you have to read the UVs.
 
-UV 를 만드는 얇은 래퍼(uv_project, auto_uv)는 지웠다. uvproject / uvflatten +
-uvlayout / uvunwrap 노드를 base 의 create_node + set_parms 로 만들고 여기 uv_report 로
-검사한다. 검사는 numpy 벌크 경로와 SOP verb(connectivity 의 UV 연결)로 한다.
-아일랜드 겹침은 아직 재지 않는다 - 점유율과 0~1 이탈만 본다.
+The thin wrappers that create UVs (uv_project, auto_uv) were removed. Create uvproject / uvflatten +
+uvlayout / uvunwrap nodes with base's create_node + set_parms and inspect them here with uv_report.
+The inspection uses the numpy bulk path and the SOP verb (UV connectivity of connectivity).
+Island overlap is not measured yet - only occupancy and the excursion outside 0-1 are looked at.
 """
 
 from __future__ import annotations
@@ -21,20 +21,20 @@ from houdini_mcp import tool
 from ._common import attrib_array, find_attrib, geometry_at
 
 OCCUPANCY_GRID = 64
-"""UV 공간을 나눠 볼 격자 해상도. 정점이 닿은 칸을 센다."""
+"""Grid resolution for dividing UV space. Counts the cells the vertices touch."""
 
 OCCUPANCY_MIN_SAMPLES = OCCUPANCY_GRID * OCCUPANCY_GRID // 4
-"""점유율을 믿을 수 있는 최소 UV 정점 수.
+"""Minimum number of UV vertices for which occupancy can be trusted.
 
-점유율은 정점이 닿은 칸만 세므로 성긴 메시에서는 실제 면적보다 훨씬 작게 나온다.
-상자 하나(정점 24개)의 점유율이 0.3% 로 나오는 식이다. 표본이 이보다 적으면
-reliable=false 로 표시하고 그 값으로 경고하지 않는다."""
+Occupancy counts only the cells the vertices touch, so on a sparse mesh it comes out far smaller than the actual area.
+E.g. a single box (24 vertices) gets an occupancy of 0.3%. If the sample is smaller than this,
+it is marked reliable=false and no warning is based on that value."""
 
 def _uv_array(geo: hou.Geometry, uv_attrib: str) -> tuple[numpy.ndarray, str]:
-    """UV 를 vertex 에서 먼저 찾고 없으면 point 에서 찾는다.
+    """Look for UVs on vertex first, and on point if not found.
 
-    UV 는 보통 vertex 어트리뷰트다(솔기에서 한 점이 여러 UV 를 갖기 때문).
-    하지만 point 에 있는 경우도 흔해서 양쪽을 본다.
+    UVs are usually a vertex attribute (because a point has several UVs at a seam).
+    But they are also commonly on points, so both are checked.
     """
     for owner in ("vertex", "point"):
         try:
@@ -50,14 +50,14 @@ def _uv_array(geo: hou.Geometry, uv_attrib: str) -> tuple[numpy.ndarray, str]:
 
 
 def _island_count(geo: hou.Geometry, uv_attrib: str) -> int | None:
-    """UV 아일랜드 수. connectivity verb 를 UV 연결 기준으로 돌려 class 최댓값을 센다.
+    """Number of UV islands. Runs the connectivity verb by UV connection and takes the maximum class.
 
-    씬에 노드를 만들지 않는다. 폴리곤이 없거나 verb 가 실패하면 None.
+    Creates no nodes in the scene. None if there are no polygons or the verb fails.
     """
     if geo.primCount() == 0:
         return None
     verb = hou.sopNodeTypeCategory().nodeVerb("connectivity")
-    # connecttype: 0 point, 1 prim. byuv 는 prim 연결을 UV 이음매로 끊는다.
+    # connecttype: 0 point, 1 prim. byuv cuts prim connections at UV seams.
     verb.setParms(
         {"connecttype": 1, "byuv": 1, "uvattrib": uv_attrib, "attribname": "__uv_island"}
     )
@@ -75,7 +75,7 @@ def _island_count(geo: hou.Geometry, uv_attrib: str) -> int | None:
 
 
 def _uv_metrics(geo: hou.Geometry, uv_attrib: str) -> dict[str, Any]:
-    """UV 품질 지표. 전부 numpy 벌크 연산이라 점 루프가 없다."""
+    """UV quality metrics. All numpy bulk operations, so there are no point loops."""
     array, owner = _uv_array(geo, uv_attrib)
     uv = array[:, :2].astype(numpy.float64, copy=False)
     if uv.size == 0:
@@ -87,10 +87,10 @@ def _uv_metrics(geo: hou.Geometry, uv_attrib: str) -> dict[str, Any]:
         (uv[:, 0] < 0.0) | (uv[:, 0] > 1.0) | (uv[:, 1] < 0.0) | (uv[:, 1] > 1.0)
     )
 
-    # UV 공간을 얼마나 쓰고 있는지 격자 점유로 어림한다. 면적을 정확히 재려면
-    # 프림별 UV 폴리곤 면적을 구해야 하는데 그건 파이썬 프림 루프를 부른다.
-    # 여기서는 정점 위치만 보고 하한을 낸다 — 그래서 성긴 메시에서는 실제보다
-    # 작게 나오고, OCCUPANCY_MIN_SAMPLES 미만이면 reliable=false 로 표시한다.
+    # Estimate how much of UV space is used by grid occupancy. Measuring the area exactly would need
+    # the UV polygon area per prim, which calls a Python prim loop.
+    # Here a lower bound is made from the vertex positions alone - so on a sparse mesh it comes out
+    # smaller than the real value, and below OCCUPANCY_MIN_SAMPLES it is marked reliable=false.
     inside = uv[(uv[:, 0] >= 0.0) & (uv[:, 0] <= 1.0) & (uv[:, 1] >= 0.0) & (uv[:, 1] <= 1.0)]
     if inside.size:
         cells = numpy.clip((inside * OCCUPANCY_GRID).astype(numpy.int32), 0, OCCUPANCY_GRID - 1)

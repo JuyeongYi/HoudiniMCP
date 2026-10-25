@@ -1,11 +1,12 @@
 """Measure how well hair cards cover the source strands.
 
-어떤 방법(Hair Card Generate, 헤어 카드 HDA, 손으로 만든 카드)으로 만든 카드든
-같은 수치로 비교한다. 스트랜드 샘플마다 카드 표면까지의 최근접 거리를 VEX
-`xyzdist` 가 잰다(카드 메시의 가속 구조를 쓴다). 파이썬은 numpy 로 요약만 한다.
+Cards made by any method (Hair Card Generate, the hair card HDA, hand-made cards) are
+compared with the same numbers. For each strand sample, the VEX `xyzdist` measures the
+nearest distance to the card surface (using the card mesh's acceleration structure). Python
+only summarizes with numpy.
 
-카드 하나 = 연결된 폴리곤 덩어리. 카드 번호 어트리뷰트가 없으면 Connectivity
-동사로 매긴다.
+One card = one connected polygon island. If there is no card-number attribute, it is
+assigned with the Connectivity verb.
 """
 
 from __future__ import annotations
@@ -30,15 +31,15 @@ from ._common import (
 )
 
 CARD_ATTRIB = "__hair_card"
-"""카드 번호를 새로 매길 때 쓰는 임시 프림 어트리뷰트(사본에만 생긴다)."""
+"""A temporary prim attribute used when numbering cards anew (exists only on the copy)."""
 
 DEFAULT_TOLERANCE_RATIO = 0.01
-"""tolerance 를 주지 않으면 스트랜드 bbox 대각선의 1% 를 덮임 기준으로 쓴다."""
+"""If tolerance is not given, 1% of the strand bbox diagonal is used as the coverage criterion."""
 
 WORST_CARDS = 5
-"""평균 거리가 큰 카드를 몇 장 보여줄지."""
+"""How many cards with a large mean distance to show."""
 
-# 스트랜드 점마다: 카드 표면까지 거리와 가장 가까운 카드 번호.
+# Per strand point: the distance to the card surface and the number of the nearest card.
 _POINT_VEX = """
 int hit;
 vector huv;
@@ -46,7 +47,7 @@ f@__hair_d = xyzdist(1, @P, hit, huv);
 i@__hair_card = hit >= 0 ? prim(1, "{card}", hit) : -1;
 """
 
-# 가닥마다: 소속 점 거리의 최대·평균.
+# Per strand: the maximum and mean of the distances of its points.
 _STRAND_VEX = """
 int pts[] = primpoints(0, @primnum);
 float worst = 0, total = 0;
@@ -59,9 +60,9 @@ f@__hair_dmax = worst;
 f@__hair_dmean = len(pts) > 0 ? total / len(pts) : 0;
 """
 
-# 카드 폴리곤마다: 기하 노멀이 가장 가까운 스킨 면의 노멀과 반대를 보는가.
-# Houdini 는 시계 방향 감기가 앞면이고 prim_normal 도 같은 규약이므로, 카드와 스킨을
-# 같은 식으로 재면 비교가 맞다.
+# Per card polygon: does the geometric normal face opposite to the normal of the nearest skin face.
+# In Houdini clockwise winding is the front face and prim_normal follows the same convention, so
+# measuring the card and the skin the same way makes the comparison correct.
 _FLIP_VEX = """
 vector c = primuv(0, "P", @primnum, {0.5, 0.5, 0});
 vector n = prim_normal(0, @primnum, 0.5, 0.5);
@@ -74,7 +75,7 @@ i@__hair_flip = dot(n, sn) < 0 ? 1 : 0;
 
 
 def _card_ids(cards: hou.Geometry, card_attrib: str | None) -> tuple[hou.Geometry, str]:
-    """카드 번호 어트리뷰트가 있는 사본과 그 이름."""
+    """A copy that has a card-number attribute, and its name."""
     if card_attrib is not None:
         check_attrib_name(card_attrib, "card_attrib")
         attrib = cards.findPrimAttrib(card_attrib)
@@ -87,7 +88,7 @@ def _card_ids(cards: hou.Geometry, card_attrib: str | None) -> tuple[hou.Geometr
             )
         return cards, card_attrib
     verb = hou.sopNodeTypeCategory().nodeVerb("connectivity")
-    # connecttype 1 = prim (메뉴: point, prim)
+    # connecttype 1 = prim (menu: point, prim)
     verb.setParms({"connecttype": 1, "attribname": CARD_ATTRIB})
     out = hou.Geometry()
     verb.execute(out, [cards])
@@ -161,7 +162,7 @@ def card_fit_report(
         result["strand_max_distance"] = distribution(worst)
         result["strand_mean_distance"] = distribution(prim_floats(per_strand, "__hair_dmean"))
 
-    # 카드 번호를 0..n-1 로 모은다. 사용자 어트리뷰트는 번호가 띄엄띄엄일 수 있다.
+    # Gather card numbers into 0..n-1. User attributes may have sparse numbers.
     card_of_prim = prim_ints(cards, attrib)
     card_values, card_index_of_prim = numpy.unique(card_of_prim, return_inverse=True)
     card_count = int(card_values.size)
@@ -199,7 +200,7 @@ def card_fit_report(
         if skin.primCount() == 0:
             raise ValueError(f"{skin_path} has no skin polygons. Pass the head mesh SOP.")
         flipped_prims = prim_ints(run_vex(_FLIP_VEX, [cards, skin], "prim"), "__hair_flip")
-        # 카드의 폴리곤 과반이 스킨 쪽을 보면 그 카드를 뒤집혔다고 본다.
+        # If a majority of a card's polygons face the skin, the card is considered flipped.
         flip_votes = numpy.bincount(card_index_of_prim, weights=flipped_prims, minlength=card_count)
         polys = numpy.bincount(card_index_of_prim, minlength=card_count)
         flipped = numpy.nonzero(flip_votes * 2 > polys)[0]

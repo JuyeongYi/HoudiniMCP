@@ -1,15 +1,15 @@
 """Assign materials to geometry and verify the binding actually took effect (SOP / LOP / OBJ).
 
-거는 것보다 **확인하는 것**이 이 모듈의 요점이다. 파라미터를 세팅하고
-{"ok": true} 를 돌려주지 않는다.
+The point of this module is **checking**, more than setting. It does not set a parameter and
+return {"ok": true}.
 
-    SOP  쿡한 뒤 shop_materialpath 프리미티브 어트리뷰트를 벌크로 읽어
-         실제로 몇 개의 프리미티브에 걸렸는지 센다.
-    LOP  UsdShade.MaterialBindingAPI 로 **컴포지션이 끝난 스테이지**에서
-         바인딩을 질의한다. Assign 노드의 파라미터를 다시 읽지 않는다.
-    OBJ  오브젝트 레벨 shop_materialpath 파라미터.
+    SOP  Cook, then read the shop_materialpath primitive attribute in bulk
+         and count how many primitives it actually landed on.
+    LOP  Query the binding with UsdShade.MaterialBindingAPI on the **fully composed stage**.
+         Do not re-read the parameters of the Assign node.
+    OBJ  The object-level shop_materialpath parameter.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -30,24 +30,24 @@ from .common import (
 )
 
 MATERIAL_ATTRIB = "shop_materialpath"
-"""Houdini 가 SOP 레벨에서 머티리얼 할당에 쓰는 어트리뷰트 이름."""
+"""Attribute name Houdini uses for material assignment at the SOP level."""
 
 MAX_PRIMS = 500
-"""LOP 스테이지에서 훑을 프림 수 상한. 스테이지는 수십만 프림이 될 수 있다."""
+"""Upper limit on prims to walk on a LOP stage. A stage can have hundreds of thousands of prims."""
 
 
-# ---- 머티리얼 경로 ---------------------------------------------------
+# ---- material paths ---------------------------------------------------
 
 
 def _usd_material_path(material: str) -> str:
-    """VOP 노드 경로를 USD 머티리얼 프림 경로로 바꾼다.
+    """Turn a VOP node path into a USD material prim path.
 
-    materiallibrary LOP 안의 VOP 머티리얼은 스테이지에서 matpathprefix 아래에
-    나타난다. 사용자가 노드 경로를 줘도 프림 경로로 알아서 바꾼다.
+    A VOP material inside a materiallibrary LOP appears on the stage under matpathprefix.
+    Even if the user gives a node path, it is converted to a prim path automatically.
     """
     node = hou.node(material)
     if node is None:
-        # 이미 프림 경로다.
+        # It is already a prim path.
         return material
     if not isinstance(node, hou.VopNode):
         raise ValueError(
@@ -71,17 +71,17 @@ def _usd_material_path(material: str) -> str:
     return prefix + node.name()
 
 
-# ---- 할당 ------------------------------------------------------------
+# ---- assignment ------------------------------------------------------------
 
 
 def _sop_counts(node: hou.SopNode) -> tuple[dict[str, int], int]:
-    """쿡한 지오메트리의 머티리얼 어트리뷰트를 벌크로 센다. (값별 개수, 프림 수)."""
+    """Count the material attribute of cooked geometry in bulk. (count per value, prim count)."""
     geometry = node.geometry()
     if geometry is None:
         return {}, 0
     counts: dict[str, int] = {}
     if geometry.findPrimAttrib(MATERIAL_ATTRIB) is not None:
-        # 벌크 경로로 한 번에 읽는다. 프리미티브를 파이썬으로 돌지 않는다.
+        # Read it all at once through the bulk path. Do not loop over primitives in Python.
         counts = dict(Counter(geometry.primStringAttribValues(MATERIAL_ATTRIB)))
     return counts, len(geometry.prims())
 
@@ -89,7 +89,7 @@ def _sop_counts(node: hou.SopNode) -> tuple[dict[str, int], int]:
 def _assign_sop(
     target: hou.SopNode, material: str, comment: str, group: str
 ) -> dict[str, Any]:
-    """SOP 뒤에 material SOP 을 끼워 건다. 하류에서 어트리뷰트로 확인한다."""
+    """Insert a material SOP after the SOP and set it. Check downstream through the attribute."""
     if hou.node(material) is None:
         raise ValueError(
             f"No such material node: {material}. "
@@ -101,8 +101,8 @@ def _assign_sop(
     if group:
         node.parm("group1").set(group)
 
-    # 새 노드가 아니라 네트워크가 실제로 보여 주는 노드에서 센다. 하류가
-    # 어트리뷰트를 지우거나 덮어쓰면 여기서 드러난다.
+    # Count from the node the network actually shows, not the new node. If downstream
+    # deletes or overwrites the attribute, it shows up here.
     check = effective_node(node)
     counts, total = _sop_counts(check)
     assigned = counts.get(material, 0)
@@ -137,7 +137,7 @@ def _assign_sop(
 
 
 def _bound_prims(node: hou.LopNode, prim_path: str) -> list[str]:
-    """컴포지션이 끝난 스테이지에서 prim_path 머티리얼이 실제로 바인딩된 프림들."""
+    """Prims on which the prim_path material is actually bound, on the composed stage."""
     from pxr import UsdShade
 
     stage = node.stage()
@@ -159,7 +159,7 @@ def _bound_prims(node: hou.LopNode, prim_path: str) -> list[str]:
 def _assign_lop(
     target: hou.LopNode, material: str, comment: str, prim_pattern: str
 ) -> dict[str, Any]:
-    """LOP 뒤에 assignmaterial 을 끼우고, 하류 스테이지에서 바인딩을 확인한다."""
+    """Insert assignmaterial after the LOP and check the binding on the downstream stage."""
     prim_path = _usd_material_path(material)
     node, rewired = insert_after(
         target, "assignmaterial", f"assign_{target.name()}", comment
@@ -167,8 +167,8 @@ def _assign_lop(
     node.parm("primpattern1").set(prim_pattern or "%type:Mesh")
     node.parm("matspecpath1").set(prim_path)
 
-    # 디스플레이 노드가 하류에 있으면 거기서 읽는다. 하류의 다른 할당이 덮어쓰면
-    # 새 노드에서는 걸렸어도 실제 결과에는 없다.
+    # If the display node is downstream, read from there. If another downstream assignment overwrites it,
+    # it may have been set on the new node but is absent from the actual result.
     check = effective_node(node)
     bound = _bound_prims(check, prim_path)
 
@@ -201,7 +201,7 @@ def _assign_lop(
 
 
 def _assign_obj(target: hou.ObjNode, material: str) -> dict[str, Any]:
-    """오브젝트 레벨에 통째로 건다."""
+    """Set it on the object level as a whole."""
     parm = target.parm("shop_materialpath")
     if parm is None:
         raise ValueError(
@@ -269,11 +269,11 @@ def assign_material(
     )
 
 
-# ---- 조회 ------------------------------------------------------------
+# ---- queries ------------------------------------------------------------
 
 
 def _sop_assignments(node: hou.SopNode) -> dict[str, Any]:
-    """SOP 지오메트리의 머티리얼 어트리뷰트를 벌크로 읽는다."""
+    """Read the material attribute of SOP geometry in bulk."""
     geometry = node.geometry()
     if geometry is None:
         raise ValueError(
@@ -309,7 +309,7 @@ def _sop_assignments(node: hou.SopNode) -> dict[str, Any]:
     if detail is not None:
         result["detail_material"] = geometry.stringAttribValue(MATERIAL_ATTRIB)
 
-    # 걸린 머티리얼이 실제로 존재하는지까지 확인한다.
+    # Also check that the assigned material actually exists.
     missing = [
         path
         for path in result["by_material"]
@@ -324,7 +324,7 @@ def _sop_assignments(node: hou.SopNode) -> dict[str, Any]:
 
 
 def _lop_assignments(node: hou.LopNode, max_prims: int) -> dict[str, Any]:
-    """LOP 스테이지의 실제 바인딩을 UsdShade 로 질의한다."""
+    """Query the actual bindings of a LOP stage through UsdShade."""
     from pxr import UsdShade
 
     stage = lop_stage(node.path())

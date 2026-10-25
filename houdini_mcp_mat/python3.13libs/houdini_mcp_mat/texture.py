@@ -1,17 +1,17 @@
 """Attach textures to shader inputs, opening and checking the file first (assign_texture, reload_textures).
 
-경로 문자열을 파라미터에 넣고 끝내지 않는다. 파일이 있는지, 노멀맵에 채널이
-3개 있는지, 8비트 sRGB 를 러프니스에 물리고 있는지는 렌더를 돌려야 드러나고,
-그때는 원인을 찾기 어렵다.
+Does not stop at putting a path string into a parameter. Whether the file exists, whether a normal map has
+3 channels, and whether an 8-bit sRGB is plugged into roughness only show up when the render runs,
+and by then the cause is hard to find.
 
-여기서는 Houdini 에 번들된 OpenImageIO 로 파일을 열어 해상도, 채널, 비트뎁스,
-컬러스페이스 메타데이터를 읽고 용도와 맞는지 판정한다(내부 헬퍼 `_inspect`).
-UDIM 은 경로의 토큰을 실제 타일 글롭으로 바꿔 몇 장이 있는지 센다.
+Here the file is opened with the OpenImageIO bundled with Houdini to read the resolution, channels, bit depth and
+colorspace metadata and judge whether it fits the usage (internal helper `_inspect`).
+For UDIM, the token in the path is replaced with an actual tile glob to count how many there are.
 
-파일만 따로 들여다보는 툴은 이 팩에 두지 않는다. 이미지 헤더·통계·용도 판정은
-render 팩의 `image_info(usage=...)` 가 맡는다(툴 중복 불허).
+No tool for inspecting just a file is kept in this pack. Image header, statistics and usage judgment are handled by
+`image_info(usage=...)` of the render pack (no tool duplication).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ SIGNATURE_FOR_TYPE = {
     "vector2": "vector2",
     "vector4": "vector4",
 }
-"""mtlximage 의 출력 타입을 대상 입력 타입에 맞춘다 (실측으로 확인한 대응)."""
+"""Match the output type of mtlximage to the target input type (the correspondence confirmed by measurement)."""
 
 SRGB_HINTS = ("srgb", "sRGB", "Gamma", "gamma", "g22", "g18", "g24")
 
@@ -56,7 +56,7 @@ SRGB_HINTS = ("srgb", "sRGB", "Gamma", "gamma", "g22", "g18", "g24")
 def _oiio():
     try:
         import OpenImageIO as oiio
-    except Exception as exc:  # noqa: BLE001 - 번들이 깨진 경우
+    except Exception as exc:  # noqa: BLE001 - when the bundle is broken
         raise RuntimeError(
             f"Could not import OpenImageIO. Check that the Houdini installation is intact. ({exc})"
         ) from exc
@@ -64,9 +64,9 @@ def _oiio():
 
 
 def _udim_tiles(raw: str) -> tuple[str | None, list[str]]:
-    """UDIM 토큰과 실제로 있는 타일들. 토큰이 없으면 (None, []).
+    """UDIM token and the tiles that actually exist. If there is no token, (None, []).
 
-    토큰 인식과 글롭은 base 의 paths 가 한다 - 네 자리 숫자만 타일로 센다.
+    Token recognition and globbing are done by base's paths - only four-digit numbers count as tiles.
     """
     token = paths.UDIM_TOKENS.search(paths.to_parm(raw))
     if token is None:
@@ -76,7 +76,7 @@ def _udim_tiles(raw: str) -> tuple[str | None, list[str]]:
 
 
 def _read_spec(file_path: Path) -> dict[str, Any]:
-    """OIIO 로 파일을 열어 스펙을 읽는다."""
+    """Open the file with OIIO and read the spec."""
     oiio = _oiio()
     source = oiio.ImageInput.open(str(file_path))
     if source is None:
@@ -117,7 +117,7 @@ def _is_low_bitdepth(format_name: str) -> bool:
 
 
 def _usage_warnings(info: dict[str, Any], usage: str, colorspace: str) -> list[str]:
-    """용도와 파일이 맞는지 본다. 렌더를 돌리기 전에 잡아 준다."""
+    """Check whether usage and file match. Catch it before running the render."""
     warnings: list[str] = []
     channels = info.get("channels", 0)
     fmt = info.get("format", "")
@@ -167,7 +167,7 @@ def _usage_warnings(info: dict[str, Any], usage: str, colorspace: str) -> list[s
 
 
 def _inspect(raw: str, usage: str = "", colorspace: str = "") -> dict[str, Any]:
-    """텍스처 하나를 조사한다. UDIM 이면 타일을 세고 첫 타일을 연다."""
+    """Inspect one texture. For UDIM, count the tiles and open the first tile."""
     resolved = paths.to_path(raw)
     info: dict[str, Any] = {
         "raw": raw,
@@ -211,7 +211,7 @@ def _inspect(raw: str, usage: str = "", colorspace: str = "") -> dict[str, Any]:
 
 
 def _file_parm(node: hou.VopNode, name: str) -> hou.Parm | None:
-    """그 이름이 이미지 파일 파라미터인지."""
+    """Whether that name is an image file parameter."""
     parm = node.parm(name)
     if parm is None:
         return None
@@ -224,10 +224,10 @@ def _file_parm(node: hou.VopNode, name: str) -> hou.Parm | None:
 
 
 def _output_shader(material: hou.VopNode, output: str) -> hou.VopNode:
-    """출력(surface/displacement)에 물린 셰이더. displacement 가 비어 있으면 세운다.
+    """Shader plugged into the output (surface/displacement). If displacement is empty, stand one up.
 
-    MaterialX 빌더는 mtlxdisplacement 를 이미 물고 나온다. 사용자가 지웠거나
-    끊었으면 mtlxdisplacement 를 새로 만들어 displacement 출력에 잇는다.
+    The MaterialX builder already comes with mtlxdisplacement plugged in. If the user deleted or
+    disconnected it, a new mtlxdisplacement is created and connected to the displacement output.
     """
     shader = terminal_shader(material, output)
     if shader is not None:
@@ -332,7 +332,7 @@ def assign_texture(
     material_node = require_material(material)
     shader = _output_shader(material_node, output)
 
-    # 1) 셰이더 자신이 파일 파라미터를 가진 경우 (principledshader 등).
+    # 1) When the shader itself has a file parameter (principledshader etc.).
     direct = _file_parm(shader, to_input)
     if direct is not None:
         direct.set(paths.to_parm(file))
@@ -346,7 +346,7 @@ def assign_texture(
             "texture": inspection,
         }
 
-    # 2) MaterialX 계열이면 mtlximage 를 만들어 잇는다.
+    # 2) If it is the MaterialX family, create a mtlximage and connect it.
     names = list(shader.inputNames())
     if to_input not in names:
         close = [candidate for candidate in names if to_input.lower() in candidate.lower()]
@@ -367,7 +367,7 @@ def assign_texture(
 
     node_name = name or f"{to_input}_tex"
     image = material_node.createNode("mtlximage", node_name=node_name)
-    # 노멀맵은 normalmap 의 in(vector3) 에 물리므로 대상 입력 타입과 같다.
+    # A normal map plugs into the in (vector3) of normalmap, so it is the same as the target input type.
     signature = SIGNATURE_FOR_TYPE.get(input_type, "default")
     image.parm("signature").set(signature)
     image.parm("file").set(paths.to_parm(file))
@@ -418,7 +418,7 @@ def assign_texture(
 
 
 def _image_file_references() -> list[tuple[hou.Parm, str]]:
-    """씬이 참조하는 이미지 파일 파라미터만 추린다."""
+    """Pick out only the image file parameters the scene references."""
     entries = []
     for parm, raw in hou.fileReferences():
         if parm is None:

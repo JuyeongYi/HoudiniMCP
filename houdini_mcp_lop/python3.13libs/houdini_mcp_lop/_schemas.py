@@ -1,21 +1,21 @@
 """USD schema registry helpers (no tools; not in TOOL_MODULES).
 
-`Usd.SchemaRegistry` 에서 스키마 목록·정의·속성 타입을 꺼낸다. schema 모듈의
-usd_schema_info, 새 어트리뷰트의 타입과 적용할 API 스키마를 정해야 하는 attrs 의
-set_usd_attribute, prim_info 의 light 섹션(_lightcommon)이 함께 쓴다.
+Pulls the schema list, definitions and attribute types out of `Usd.SchemaRegistry`. Used together by
+usd_schema_info in the schema module, set_usd_attribute in attrs (which must decide the type of a new attribute and the API schema to apply),
+and the light section of prim_info (_lightcommon).
 
-실측(22.0.368, OpenUSD 0.26):
+Measurements (22.0.368, OpenUSD 0.26):
 
-- 스키마 목록은 `Tf.Type.FindByName("UsdSchemaBase").GetAllDerivedTypes()` 에서
-  `GetSchemaTypeName` 이 빈 문자열이 아닌 것. 160 여 개.
-- 스키마 이름(`SphereLight`)과 TfType 이름(`UsdLuxSphereLight`)이 다르다. 프림
-  패턴 `%type:` 과 prune 의 primtype 메뉴는 TfType 이름을 쓴다. 둘 다 받는다.
-- 속성 정의는 `PrimDefinition.GetAttributeDefinition(name)` 이
-  `GetTypeName / GetFallbackValue / GetVariability / GetDocumentation` 을 준다.
-- `Sdf.ValueTypeNames.GetAll()` 은 없다. 모듈 속성을 훑어 모은다.
-- `inputs:shaping:*` 는 ShapingAPI, `inputs:shadow:*` 는 ShadowAPI 하나만 정의한다.
-  `inputs:intensity` 처럼 LightAPI·MeshLightAPI·VolumeLightAPI 가 함께 정의하는
-  이름도 있다. `prim.CanApplyAPI("ShapingAPI")` 는 스키마 이름 문자열을 받는다.
+- The schema list is the types from `Tf.Type.FindByName("UsdSchemaBase").GetAllDerivedTypes()`
+  whose `GetSchemaTypeName` is not an empty string. About 160 of them.
+- The schema name (`SphereLight`) and the TfType name (`UsdLuxSphereLight`) differ. The prim
+  pattern `%type:` and the primtype menu of prune use the TfType name. Both are accepted.
+- Attribute definitions: `PrimDefinition.GetAttributeDefinition(name)` gives
+  `GetTypeName / GetFallbackValue / GetVariability / GetDocumentation`.
+- `Sdf.ValueTypeNames.GetAll()` does not exist. Scan the module attributes and collect them.
+- `inputs:shaping:*` is defined only by ShapingAPI and `inputs:shadow:*` only by ShadowAPI.
+  Some names, like `inputs:intensity`, are defined jointly by LightAPI, MeshLightAPI and VolumeLightAPI.
+  `prim.CanApplyAPI("ShapingAPI")` takes the schema name string.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from typing import Any
 
 @lru_cache(maxsize=1)
 def all_schemas() -> tuple[dict[str, Any], ...]:
-    """등록된 스키마 전부. {name, type_name, kind, concrete, applied_api, multiple_apply}."""
+    """Every registered schema. {name, type_name, kind, concrete, applied_api, multiple_apply}."""
     from pxr import Tf, Usd
 
     registry = Usd.SchemaRegistry()
@@ -51,7 +51,7 @@ def all_schemas() -> tuple[dict[str, Any], ...]:
 
 
 def find_schema(name: str) -> dict[str, Any] | None:
-    """스키마 이름이나 TfType 이름으로 찾는다. 대소문자는 무시하고 한 번 더 본다."""
+    """Find by schema name or TfType name. Ignoring case, look once more."""
     for entry in all_schemas():
         if name in (entry["name"], entry["type_name"]):
             return entry
@@ -63,13 +63,13 @@ def find_schema(name: str) -> dict[str, Any] | None:
 
 
 def close_schema_names(name: str, n: int = 8) -> list[str]:
-    """없는 이름을 받았을 때 줄 후보."""
+    """Candidates to give when an unknown name is received."""
     names = [e["name"] for e in all_schemas()] + [e["type_name"] for e in all_schemas()]
     return difflib.get_close_matches(name, names, n=n, cutoff=0.4)
 
 
 def prim_definition(entry: dict[str, Any]):
-    """스키마의 PrimDefinition. 추상 타입이나 비적용 API 는 None."""
+    """The schema's PrimDefinition. None for abstract types or non-applied APIs."""
     from pxr import Usd
 
     registry = Usd.SchemaRegistry()
@@ -81,10 +81,10 @@ def prim_definition(entry: dict[str, Any]):
 
 
 def api_attribute(name: str) -> list[dict[str, str]]:
-    """이 어트리뷰트 이름을 정의하는 단일 적용 API 스키마들과 그 타입.
+    """The single-apply API schemas that define this attribute name, and their types.
 
-    프림에 아직 적용되지 않은 API 의 속성(예: 라이트에 ShapingAPI 가 없을 때
-    `inputs:shaping:cone:angle`)의 타입을 추정할 때 쓴다.
+    Used to guess the type of an attribute of an API not yet applied to the prim (e.g. when a light lacks ShapingAPI,
+    `inputs:shaping:cone:angle`).
     """
     found = []
     for entry in all_schemas():
@@ -100,10 +100,10 @@ def api_attribute(name: str) -> list[dict[str, str]]:
 
 
 def typed_owners(name: str) -> list[str]:
-    """이 어트리뷰트 이름을 정의하는 구체 프림 타입 이름들.
+    """The concrete prim type names that define this attribute name.
 
-    프림 자신의 타입이 정의하지 않는 이름(예: DistantLight 에 `inputs:radius`)을
-    받았을 때, 그 이름이 어느 타입의 것인지 실패 메시지로 알려 주는 데 쓴다.
+    When a name the prim's own type does not define is received (e.g. `inputs:radius` on a DistantLight),
+    used to tell, in the failure message, which types the name belongs to.
     """
     owners = []
     for entry in all_schemas():
@@ -116,7 +116,7 @@ def typed_owners(name: str) -> list[str]:
 
 
 def api_definition(name: str):
-    """적용 API 스키마의 PrimDefinition. 없으면 None."""
+    """The PrimDefinition of an applied API schema. None if there is none."""
     from pxr import Usd
 
     return Usd.SchemaRegistry().FindAppliedAPIPrimDefinition(name)
@@ -124,7 +124,7 @@ def api_definition(name: str):
 
 @lru_cache(maxsize=1)
 def value_type_names() -> tuple[str, ...]:
-    """Sdf 값 타입 이름 전부(double, float3, token, float3[] ...)."""
+    """Every Sdf value type name (double, float3, token, float3[] ...)."""
     from pxr import Sdf
 
     names = set()
@@ -140,7 +140,7 @@ def close_type_names(name: str, n: int = 6) -> list[str]:
 
 
 def first_sentence(text: str, limit: int = 160) -> str:
-    """문서 문자열의 첫 문장. 스키마 문서는 길어서 목록에 통째로 싣지 않는다."""
+    """The first sentence of a doc string. Schema docs are long, so they are not put whole in the list."""
     text = " ".join((text or "").split())
     cut = text.find(". ")
     if 0 < cut < limit:

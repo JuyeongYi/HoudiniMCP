@@ -1,24 +1,24 @@
-"""houdini_mcp_render 회귀 테스트.
+"""houdini_mcp_render regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 결과가 맞는지 검사한다.
-tests/chop 과 같은 방식이다 — 시스템 python 으로도 돌아간다.
+Launches hython as a subprocess to run scenario.py and checks that the result is correct.
+Same approach as tests/chop - it also runs with the system python.
 
-여기서 못 박는 것:
+What is pinned here:
 
-  - 팩이 houdini_mcp_base 없이 돈다(팩 독립)
-  - set_render_settings 가 쓴 해상도·카메라·출력·AOV 가 스테이지에서 다시 읽힌다
-  - start_render 가 USD Render ROP 을 씬에 남기고 백그라운드 hython 으로 렌더한다.
-    잡 파일 규약을 지키고, 로그에 ALF_PROGRESS 가 찍히고, 사용자 .hip 을 건드리지 않는다
-  - .usd 파일도 같은 ROP(Render Existing File)으로 렌더된다
-  - start_render 가 target 에 기존 ROP 경로를 직접 받고, 잡 파일에 cancel_job 이
-    필요로 하는 pid/pack/kind 를 남긴다(잡 취소 자체는 D6 이후 base 의 cancel_job 이
-    한다 - render 자체 cancel_render 는 삭제됐다)
-  - image_info 가 통계·AOV·UDIM·용도 판정을 낸다
-  - 실패 메시지가 다음에 무엇을 할지 알려 준다
+    - the pack runs without houdini_mcp_base (pack independence)
+    - the resolution, camera, output and AOVs written by set_render_settings are read back from the stage
+    - start_render leaves the USD Render ROP in the scene and renders with a background hython.
+        It keeps the job file convention, ALF_PROGRESS is printed in the log, and the user's .hip is not touched
+    - a .usd file is also rendered by the same ROP (Render Existing File)
+    - start_render takes an existing ROP path directly as target, and leaves in the job file the
+        pid/pack/kind that cancel_job needs (cancelling the job itself is done by base's cancel_job after
+        D6 - render's own cancel_render was removed)
+    - image_info produces statistics, AOVs, UDIM and usage judgments
+    - failure messages say what to do next
 
-백그라운드 렌더를 세 번 띄우므로 1~2분 걸린다.
+It launches the background render three times, so it takes 1-2 minutes.
 
-실행:
+Run:
     python -m pytest tests/render -q
 """
 
@@ -38,7 +38,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """시나리오를 고유한 모듈 이름으로 읽는다(팩마다 scenario.py 가 있어 이름이 겹친다)."""
+    """Load the scenario under a unique module name (each pack has a scenario.py, so the names collide)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_render_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -53,12 +53,12 @@ RES = list(_scenario.RES)
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_render")
-"""PYTHONPATH 에 올릴 패키지들. base 를 일부러 빼서 팩 독립을 확인한다."""
+"""Packages to put on PYTHONPATH. base is left out on purpose to confirm pack independence."""
 
 TIMEOUT = 900
 
 REMOVED_TOOLS = ("render_rop", "render_status", "render_log", "list_aovs", "cancel_render")
-"""다른 팩으로 흡수됐거나(base run_rop / job_status / cancel_job) image_info 로 합친 툴."""
+"""Tools absorbed into other packs (base run_rop / job_status / cancel_job) or merged into image_info."""
 
 
 def _run_scenario() -> dict:
@@ -66,7 +66,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -79,7 +79,7 @@ def _run_scenario() -> dict:
         env=env,
         capture_output=True,
         text=True,
-        # 시나리오가 한국어 메시지를 찍는다. 로케일 기본 코덱(cp949)으로 읽으면 깨진다.
+        # The scenario prints messages. Reading with the locale default codec (cp949) breaks decoding.
         encoding="utf-8",
         errors="replace",
         timeout=TIMEOUT,
@@ -88,7 +88,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -104,7 +104,7 @@ class RenderToolsTest(unittest.TestCase):
             raise unittest.SkipTest(str(exc)) from exc
         cls.result = _run_scenario()
 
-    # ---- 등록 ------------------------------------------------------------
+    # ---- registration ------------------------------------------------------------
 
     def test_no_step_failed(self) -> None:
         self.assertEqual(self.result["errors"], {})
@@ -112,8 +112,8 @@ class RenderToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/render/scenario.py 에 호출을 추가하세요.",
+            "Some tools were never called in the scenario. "
+            "Add calls to tests/render/scenario.py.",
         )
         self.assertEqual(sorted(self.result["called"]), sorted(self.result["registered"]))
 
@@ -135,7 +135,7 @@ class RenderToolsTest(unittest.TestCase):
     def test_pack_runs_without_base(self) -> None:
         self.assertFalse(self.result["base_loaded"])
 
-    # ---- 렌더 설정 --------------------------------------------------------
+    # ---- render settings --------------------------------------------------------
 
     def test_aov_sources_come_from_the_install(self) -> None:
         sources = self.result["aov_sources"]
@@ -167,7 +167,7 @@ class RenderToolsTest(unittest.TestCase):
         self.assertTrue(self.result["validate"]["ok"], self.result["validate"]["errors"])
         self.assertIn("BRAY_HdKarma", self.result["renderers"])
 
-    # ---- 백그라운드 렌더 ----------------------------------------------------
+    # ---- background render ----------------------------------------------------
 
     def test_start_render_leaves_a_rop_and_renders_in_background(self) -> None:
         lop = self.result["start_lop"]
@@ -178,7 +178,7 @@ class RenderToolsTest(unittest.TestCase):
         self.assertEqual(len(lop["expected"]), 2)
         self.assertTrue(lop["alf_in_log"], lop["log_tail"])
         self.assertTrue(lop["done_in_log"], lop["log_tail"])
-        # 범위를 건 ROP: 식이 지워지고 범위 모드다.
+        # ROP with a range set: the expression is cleared and it is in range mode.
         self.assertEqual(lop["trange"], 1)
         self.assertTrue(lop["f1_expr"])
 
@@ -207,9 +207,9 @@ class RenderToolsTest(unittest.TestCase):
         self.assertEqual(from_file["files"], ["fromfile.0001.exr"])
 
     def test_start_render_accepts_an_existing_rop_target(self) -> None:
-        # cancel_render 는 삭제됐다(D6) - base 의 cancel_job(job) 이 대신한다.
-        # 여기서는 target 에 usdrender_rop 경로를 직접 줬을 때 source 가 잡히고,
-        # cancel_job 이 필요로 하는 필드(pid/pack/kind)가 잡 파일에 남는지만 본다.
+        # cancel_render was removed (D6) - base's cancel_job(job) takes its place.
+        # Here we only check that when a usdrender_rop path is given directly as target the source is picked up, and that
+        # the fields cancel_job needs (pid/pack/kind) remain in the job file.
         self.assertEqual(self.result["rop_target_source"], "rop")
         record = self.result["rop_target_record"]
         self.assertIsInstance(record["pid"], int)
@@ -217,7 +217,7 @@ class RenderToolsTest(unittest.TestCase):
         self.assertEqual(record["kind"], "render")
         self.assertEqual(record["exit_code"], 0)
 
-    # ---- 결과 이미지 ------------------------------------------------------
+    # ---- result images ------------------------------------------------------
 
     def test_image_info_reports_stats_and_aovs(self) -> None:
         info = self.result["image_info"]
@@ -242,7 +242,7 @@ class RenderToolsTest(unittest.TestCase):
         self.assertTrue(self.result["compare_identical"])
         self.assertEqual(self.result["sequence"], {"missing": [], "black": []})
 
-    # ---- 실패 메시지 ------------------------------------------------------
+    # ---- failure messages ------------------------------------------------------
 
     def test_failure_messages_say_what_to_do(self) -> None:
         self.assertIn("list_aov_sources", self.result["bad_aov_message"])

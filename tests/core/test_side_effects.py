@@ -1,14 +1,14 @@
-"""부작용 표시 회귀 테스트. Houdini 없이 소스를 AST 로 읽는다.
+"""Regression test for side-effect marks. Reads the source with AST, without Houdini.
 
-읽기 전용 세션(HOUDINI_MCP_READ_ONLY)은 `@undoable` 툴과 `@tool(writes=True)` 툴을 올리지 않는다.
-그러니 Undo 로 되돌릴 수 없는 일(파일 쓰기·지우기, 프로세스, 씬 파일 열기·저장·비우기, 세션 상태)을
-하는 툴에 표시가 빠지면 읽기 전용 세션에서 그대로 보인다. 툴 본문이 그런 호출을 직접 하는데 둘 다
-없으면 실패한다.
+A read-only session (HOUDINI_MCP_READ_ONLY) does not load `@undoable` tools and `@tool(writes=True)` tools.
+So if the mark is missing on a tool that does something Undo cannot revert (writing/deleting files, processes, opening/saving/clearing scene files, session state),
+it stays visible in a read-only session. Fails if a tool body makes such a call directly and has neither
+mark.
 
-헬퍼 안에서 하는 호출까지 따라가지는 않는다 - 흔한 진입점(ensure_rop·launch·press, hipFile, shutil,
-subprocess, unlink ...)을 툴 본문에서 바로 부르는 경우를 잡는다.
+It does not follow calls made inside helpers - it catches the case where common entry points (ensure_rop, launch, press, hipFile, shutil,
+subprocess, unlink ...) are called directly in the tool body.
 
-실행:
+Run:
     python -m pytest tests/core/test_side_effects.py -q
 """
 
@@ -21,21 +21,21 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 
 SIDE_EFFECT_ATTRS = {
-    # 파일
+    # files
     "unlink", "rmtree", "write_text", "write_bytes", "copy2", "copytree", "saveToFile",
-    # 프로세스
+    # processes
     "Popen", "kill", "terminate",
-    # 세션·씬 파일
+    # session / scene files
     "installFile", "uninstallFile", "setUpdateMode", "performUndo", "performRedo",
     "setFrameRange", "setPlaybackRange", "cancelCook", "executeGraph",
-    # 팩 헬퍼(ROP 만들기·돌리기, 백그라운드 띄우기)
+    # pack helpers (creating and running ROPs, launching in the background)
     "ensure_rop", "launch", "press", "_bake_foreground",
 }
 SIDE_EFFECT_DOTTED = ("hipFile.save", "hipFile.load", "hipFile.clear", "hipFile.merge", "numpy.save", "np.save")
 
 ALLOWED = {
-    "viewport_sequence": "캡처는 임시 폴더에 찍는다(CLAUDE.md 의 예외)",
-    "list_renderers": "husk --list-renderers 를 읽기만 한다",
+    "viewport_sequence": "Captures go to a temp folder (an exception in CLAUDE.md)",
+    "list_renderers": "It only reads husk --list-renderers",
 }
 
 
@@ -50,7 +50,7 @@ def _dotted(node: ast.expr) -> str:
 
 
 def _decorators(fn: ast.FunctionDef) -> tuple[bool, bool, bool]:
-    """(tool 인지, writes=True 인지, undoable 인지)."""
+    """(whether it is a tool, whether writes=True, whether undoable)."""
     is_tool = writes = undo = False
     for dec in fn.decorator_list:
         target = dec.func if isinstance(dec, ast.Call) else dec
@@ -76,7 +76,7 @@ class SideEffectMarkTest(unittest.TestCase):
                 if not is_tool or writes or undo or fn.name in ALLOWED:
                     continue
                 if path.parent.name == "houdini_mcp":
-                    continue  # 코어 툴(load_package 등)은 정책 밖이다
+                    continue  # core tools (load_package, etc.) are outside the policy
                 hits = set()
                 for call in ast.walk(fn):
                     if not isinstance(call, ast.Call):
@@ -89,8 +89,8 @@ class SideEffectMarkTest(unittest.TestCase):
                     unmarked.append(f"{path.relative_to(REPO).as_posix()}::{fn.name} calls {sorted(hits)}")
         self.assertEqual(
             unmarked, [],
-            "Undo 밖의 부작용이 있는 툴은 @tool(writes=True) 로 표시한다(CLAUDE.md). "
-            "읽기만 하는 것이 확실하면 ALLOWED 에 이유와 함께 넣는다.",
+            "A tool with side effects outside Undo is marked @tool(writes=True) (CLAUDE.md). "
+            "If it is certain to only read, put it in ALLOWED with the reason.",
         )
 
 

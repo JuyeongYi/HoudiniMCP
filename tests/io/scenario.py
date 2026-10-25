@@ -1,13 +1,13 @@
-"""houdini_mcp_io 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_io regression scenario. Runs inside hython.
 
-테스트는 이 파일을 hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어
-검사한다(tests/sop 와 같은 방식).
+The test launches this file as a hython subprocess and reads the last line of JSON it prints
+to check it (same approach as tests/sop).
 
-**PYTHONPATH 에는 houdini_mcp(코어)와 houdini_mcp_io 만 올린다.** 팩이 다른 툴 팩
-(houdini_mcp_base 포함)을 import 하지 않는다는 것을 여기서 못 박는다.
+**Only houdini_mcp (the core) and houdini_mcp_io are put on PYTHONPATH.** This pins down here that the pack
+does not import other tool packs (houdini_mcp_base included).
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 라이선스로 막히는 툴(Apprentice 의
-Alembic·FBX 내보내기)은 거절 메시지가 기대한 대로 나오면 호출한 것으로 친다.
+**Every registered tool is called, without exception.** A tool blocked by the license (Apprentice's
+Alembic and FBX export) counts as called if the refusal message comes out as expected.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import traceback
 from pathlib import Path
 
 MARKER = "IOTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""The test reads only the one line that carries this prefix, because it is mixed with Houdini's own output."""
 
 ASCII_FBX = """; FBX 7.4.0 project file
 FBXHeaderExtension:  {
@@ -56,13 +56,13 @@ Connections:  {
 \tC: "OO",2000,0
 }
 """
-"""삼각형 하나짜리 최소 ASCII FBX. Apprentice 는 FBX 를 쓰지 못하므로 손으로 만든다.
-importFBX 가 이것을 geo 오브젝트 하나로 들인다(실측). 그 안에 SOP 은 생기지 않는다 -
-지오메트리 연결이 최소 형식으로는 모자라다. 계층 들이기만 확인하는 용도다."""
+"""A minimal ASCII FBX with a single triangle. Apprentice cannot write FBX, so it is made by hand.
+importFBX brings this in as one geo object (measured). No SOP is created inside it -
+the geometry connection is not enough in the minimal form. It is only for checking the hierarchy import."""
 
 
 def _hip_state() -> dict:
-    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    """State printed to see whether the user's .hip was overwritten by the background run."""
     import hashlib
 
     import hou
@@ -90,9 +90,9 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, expect_error: str | None = None, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다.
+        """Call one tool and record that it was called.
 
-        expect_error 를 주면 그 문구가 든 예외를 기대한다. 그때는 메시지를 돌려준다.
+        If expect_error is given, an exception containing that text is expected. In that case the message is returned.
         """
         try:
             result = call[tool_name](**kwargs)
@@ -104,7 +104,7 @@ def main() -> int:
             errors[f"{tool_name}:{len(errors)}"] = message
             return None
         if expect_error is not None:
-            errors[f"{tool_name}:{len(errors)}"] = f"예외를 기대했는데 성공했습니다({expect_error})"
+            errors[f"{tool_name}:{len(errors)}"] = f"Expected an exception but it succeeded ({expect_error})"
             return result
         called.add(tool_name)
         return result
@@ -116,7 +116,7 @@ def main() -> int:
     out["license"] = str(hou.licenseCategory()).rsplit(".", 1)[-1]
     apprentice = out["license"].startswith("Apprentice")
 
-    # --- 소스 ---------------------------------------------------------------
+    # --- Sources ------------------------------------------------------------
     castle = hou.node("/obj").createNode("geo", "castle")
     box = castle.createNode("box", "wall_box")
     wall = castle.createNode("xform", "wall_body")
@@ -124,7 +124,7 @@ def main() -> int:
     wall.parm("ty").setExpression("$F*0.1")
     wall.setDisplayFlag(True)
     wall.setRenderFlag(True)
-    empty = castle.createNode("null", "empty_out")  # 입력 없음 = 빈 지오메트리
+    empty = castle.createNode("null", "empty_out")  # no input = empty geometry
 
     formats = run("export_formats")
     out["formats"] = {"keys": sorted(formats), "gltf": formats["gltf"]["tool"]} if formats else None
@@ -156,11 +156,11 @@ def main() -> int:
               comment="Regression empty stl")
     out["write_empty"] = {"all_verified": stl["all_verified"] if stl else None}
 
-    # 앞선 툴 호출로 세션은 이미 "저장 안 됨" 이다(테스트가 단정한다). 사용자 .hip 은
-    # 그대로여야 하고 그 표시도 남아야 한다.
+    # The session is already "unsaved" because of the earlier tool calls (the test asserts this). The user's .hip must
+    # stay as it is, and that marker must remain too.
     hip_before = _hip_state()
-    # $HIP 으로 건다: 백그라운드가 사본을 읽은 뒤 setName 으로 $HIP 을 되돌려야
-    # tmp/bg 에 쓴다(되돌리지 못하면 잡 디렉토리 아래에 쓴다).
+    # Set it with $HIP: after the background reads the copy, it must restore $HIP with setName, so that
+    # it writes to tmp/bg (if it cannot restore, it writes under the job directory).
     bg = run("write_geometry", path=wall.path(), file_path="$HIP/bg/wall.$F4.bgeo.sc",
              comment="Regression background bake", frame_range=[1, 2], background=True,
              overwrite=True)
@@ -174,8 +174,8 @@ def main() -> int:
             "kind": job["kind"],
             "frame_range": job["frame_range"],
         }
-        # 백그라운드 hython 이 끝나기를 잠깐 기다린다. 라이선스가 모자라면 못 끝날
-        # 수 있으므로 테스트는 잡 파일 모양만 단정하고, 완료는 참고로 싣는다.
+        # Wait briefly for the background hython to finish. If the license is lacking it may not
+        # finish, so the test asserts only the shape of the job file, and completion is included for reference.
         deadline = time.time() + 150
         while time.time() < deadline:
             job = json.loads(job_file.read_text(encoding="utf-8"))
@@ -199,7 +199,7 @@ def main() -> int:
             "importer": usd["source"].get("importer"),
             "usdchecker": usd["verification"].get("usdchecker"),
         }
-    # sopimport 의 기본 savepath($HIP/usd/<노드>.usd) 사이드카가 생기면 안 된다.
+    # The sopimport default savepath ($HIP/usd/<node>.usd) sidecar must not appear.
     out["usd_sidecar"] = (tmp / "usd").exists()
     usd_anim = run("export_usd", path=wall.path(), file_path=f"{tmp.as_posix()}/usdout/wall_anim.usd",
                    comment="Regression USD range", frame_range=[1, 3])
@@ -224,8 +224,8 @@ def main() -> int:
         out["gltf"] = {"verified": gltf["verified"],
                        "triangles": gltf["verification"].get("triangles"),
                        "container": gltf["verification"].get("container")}
-    # 회귀: /obj 에 null 이 castle 보다 뒤에 있으면 glTF ROP(objpath=/obj) 은 마지막
-    # 뿌리인 null 만 쓰고 Objects 패턴을 무시해 메시가 0 개가 됐다(22.0.368 실측).
+    # Regression: if a null in /obj comes after castle, the glTF ROP (objpath=/obj) writes only the last
+    # root, the null, and ignores the Objects pattern, so the mesh count became 0 (measured on 22.0.368).
     marker = hou.node("/obj").createNode("null", "gltf_marker")
     gltf_obj = run("export_gltf", path=castle.path(), file_path=f"{tmp.as_posix()}/gltf/castle.gltf",
                    comment="Regression glTF object export")
@@ -236,7 +236,7 @@ def main() -> int:
          "objpath": hou.node(gltf_obj["rop"]).parm("objpath").eval()}
         if gltf_obj else None
     )
-    # 뿌리 오브젝트가 여럿인 서브넷은 ROP 이 하나만 쓰므로 거절해야 한다.
+    # A subnet with several root objects must be refused because the ROP writes only one.
     props = hou.node("/obj").createNode("subnet", "gltf_props")
     for prop_name in ("prop_a", "prop_b"):
         props.createNode("geo", prop_name).createNode("box", "prop_box")
@@ -253,7 +253,7 @@ def main() -> int:
     props.destroy()
     marker.destroy()
 
-    # --- Alembic / FBX (Apprentice 면 거절) ----------------------------------
+    # --- Alembic / FBX (refused on Apprentice) -------------------------------
     if apprentice:
         abc = run("export_alembic", expect_error="license", path=wall.path(),
                   file_path=f"{tmp.as_posix()}/abc/wall.abc", comment="Regression Alembic")

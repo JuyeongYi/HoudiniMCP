@@ -1,23 +1,23 @@
 """Node input/output ports: reads name, label, data type and connections in one shape and resolves names to indexes. Not a tool module.
 
-node_info / node_type_info / network_graph / connect_nodes / disconnect_input 이 함께 쓴다.
-포트는 네트워크 종류를 가리지 않는다. 데이터 타입은 VOP·COP(Copernicus) 노드에만 있다
-(`inputDataTypes` 는 hou.VopNode·hou.CopNode 에만 있다 - SOP/LOP/CHOP 에는 없다).
+Shared by node_info / node_type_info / network_graph / connect_nodes / disconnect_input.
+Ports do not depend on the network type. Data types exist only on VOP and COP (Copernicus) nodes
+(`inputDataTypes` exists only on hou.VopNode and hou.CopNode - not on SOP/LOP/CHOP).
 
-실측 (Houdini 22.0.368)
-- `hou.NodeConnection` 의 이름이 헷갈린다. `inputNode()` 가 값을 내보내는 쪽이고,
-  `inputName()` 은 **그 쪽의 출력** 이름("out", "output1"), `outputName()` 이 **이 노드의
-  입력** 이름("base_color", "input2")이다.
-- 서브넷의 간접 입력에 이어진 연결은 `inputNode()` 가 None 이고 `inputName()` 이
-  hou.ObjectWasDeleted 를 던진다.
-- `isInputCompatible(idx, other, other_idx, allow_conversions)` 가 Houdini 자체의 호환
-  판정이다. allow_conversions=True 면 Houdini 가 알아서 바꿔 주는 조합(float -> color,
-  시그니처가 따라 바뀌는 mtlxadd 등)도 True 다. False 면 이어도 "Input data type does
-  not match" 쿡 에러가 난다(mtlxstandard_surface 의 surface 출력 -> float 입력,
-  worleynoise 의 id(ID) -> blur 의 source(Mono)).
-- COP 의 `input`/`output` 프록시와 VOP 의 `subnetconnector`/`subinput` 은 타입 목록이
-  비어 있다. 타입을 모르면 검사하지 않는다(문자열 비교로 정상 연결을 잘못 잡지 않게).
-- `rop_image` 는 Cop 카테고리지만 hou.RopNode 라 데이터 타입이 없다.
+Measured (Houdini 22.0.368)
+- The names on `hou.NodeConnection` are confusing. `inputNode()` is the side emitting the value,
+  `inputName()` is the name of **that side's output** ("out", "output1"), and `outputName()` is the name of
+  **this node's input** ("base_color", "input2").
+- For a connection attached to a subnet's indirect input, `inputNode()` is None and `inputName()`
+  raises hou.ObjectWasDeleted.
+- `isInputCompatible(idx, other, other_idx, allow_conversions)` is Houdini's own compatibility
+  check. With allow_conversions=True, combinations Houdini converts automatically (float -> color,
+  mtlxadd whose signature changes along, etc.) are also True. With False, even if connected a "Input data type does
+  not match" cook error occurs (surface output of mtlxstandard_surface -> float input,
+  id(ID) of worleynoise -> source(Mono) of blur).
+- The COP `input`/`output` proxies and the VOP `subnetconnector`/`subinput` have empty type lists.
+  If the type is unknown, no check is made (so a valid connection is not wrongly caught by string comparison).
+- `rop_image` is in the Cop category but is a hou.RopNode, so it has no data type.
 """
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ from typing import Any
 import hou
 
 MAX_PORTS = 64
-"""한 번에 읽어 줄 포트 수 상한. MaterialX 셰이더는 입력이 40개를 넘는다."""
+"""Upper limit on ports read at once. MaterialX shaders have more than 40 inputs."""
 
 
 def port_list(node: hou.Node, method: str) -> list[Any]:
-    """포트 목록 메서드(inputNames, outputDataTypes ...)를 안전하게 부른다. 없으면 []."""
+    """Safely call port list methods (inputNames, outputDataTypes ...). [] if absent."""
     getter = getattr(node, method, None)
     if getter is None:
         return []
@@ -42,7 +42,7 @@ def port_list(node: hou.Node, method: str) -> list[Any]:
 
 
 def is_typed(node: hou.Node) -> bool:
-    """포트에 데이터 타입이 있는 노드인지(VOP, Copernicus COP)."""
+    """Whether the node has data types on its ports (VOP, Copernicus COP)."""
     return hasattr(node, "inputDataTypes")
 
 
@@ -54,9 +54,9 @@ def _source_output_name(connection: hou.NodeConnection) -> str | None:
 
 
 def ports(node: hou.Node, connections: bool = True) -> dict[str, Any]:
-    """입력·출력 포트 목록. 포트마다 index, name, label, (타입이 있으면) data_type.
+    """Input and output port lists. Each port has index, name, label and (if typed) data_type.
 
-    connections 면 입력마다 connected_from(노드 경로)·from_output(그 쪽 출력 이름)을 붙인다.
+    With connections, each input gets connected_from (node path) and from_output (that side's output name).
     """
     typed = is_typed(node)
     in_names = port_list(node, "inputNames")
@@ -75,7 +75,7 @@ def ports(node: hou.Node, connections: bool = True) -> dict[str, Any]:
                 "from_output": _source_output_name(connection) if source is not None else None,
                 "from_output_index": connection.outputIndex(),
             }
-    # merge 처럼 입력이 가변인 노드는 inputNames 가 이어진 수만큼만 늘어난다.
+    # For nodes with variable inputs like merge, inputNames grows only as far as the connected count.
     count = max([len(in_names)] + [index + 1 for index in wired])
 
     inputs = []
@@ -115,7 +115,7 @@ def ports(node: hou.Node, connections: bool = True) -> dict[str, Any]:
 
 
 def resolve_input(node: hou.Node, port: int | str) -> int:
-    """입력 번호나 이름(또는 라벨)을 번호로. 없으면 무엇이 있는지 알려 준다."""
+    """Input index or name (or label) to index. If absent, says what exists."""
     if isinstance(port, int):
         if port < 0:
             raise ValueError(f"Input index must be 0 or greater: {port}")
@@ -140,7 +140,7 @@ def resolve_input(node: hou.Node, port: int | str) -> int:
 
 
 def resolve_output(node: hou.Node, port: int | str) -> int:
-    """출력 번호나 이름(또는 라벨)을 번호로."""
+    """Output index or name (or label) to index."""
     if isinstance(port, int):
         if port < 0:
             raise ValueError(f"Output index must be 0 or greater: {port}")
@@ -168,10 +168,10 @@ def port_name(names: list[str], index: int) -> str | None:
 def type_check(
     target: hou.Node, input_index: int, source: hou.Node, output_index: int
 ) -> dict[str, Any] | None:
-    """VOP/COP 연결의 데이터 타입 판정. 타입이 없는 노드면 None.
+    """Data type check for a VOP/COP connection. None if the node has no types.
 
-    {"from_type", "to_type", "compatible", "converted"}. compatible 이 False 면 이어도
-    쿡 에러가 나는 조합이다. converted 는 Houdini 가 알아서 변환·시그니처 전환을 하는 조합.
+    {"from_type", "to_type", "compatible", "converted"}. If compatible is False, the combination gives
+    a cook error even when connected. converted is a combination where Houdini converts or switches signature itself.
     """
     if not (is_typed(target) and is_typed(source)) or not hasattr(target, "isInputCompatible"):
         return None
@@ -180,7 +180,7 @@ def type_check(
     to_type = to_types[input_index] if input_index < len(to_types) else None
     from_type = from_types[output_index] if output_index < len(from_types) else None
     if not to_type or not from_type:
-        # 타입이 비어 있는 프록시(COP input/output, VOP subnetconnector)는 판정하지 않는다.
+        # Proxies with empty types (COP input/output, VOP subnetconnector) are not checked.
         return None
     try:
         exact = bool(target.isInputCompatible(input_index, source, output_index))
@@ -193,7 +193,7 @@ def type_check(
 
 
 def mismatch_message(target: hou.Node, to_input: str, source: hou.Node, from_output: str, check: dict[str, Any]) -> str:
-    """타입이 맞지 않아 잇지 않았을 때 다음에 무엇을 할지."""
+    """What to do next when the types do not match and no connection was made."""
     if target.type().category().name() == "Cop":
         fix = (
             "Pick a source output of a matching type with output_index (see `ports` in node_info), "

@@ -1,13 +1,13 @@
-"""툴 팩마다 README.md 와 루트 TOOLS.md 를 코드에서 만든다.
+"""Build README.md for each tool pack and the root TOOLS.md from the code.
 
-툴 docstring 이 영어다(CLAUDE.md "모델이 읽는 텍스트는 영어로") - README 는 그것을 그대로
-싣는다. 번역 카탈로그는 없다. 팩 개요는 __init__.py docstring 첫 문단(엔트리 설명과 같은 것)이다.
+Tool docstrings are in English (CLAUDE.md "text the model reads is in English") - the README carries them
+as is. There is no translation catalog. The pack overview is the first paragraph of the __init__.py docstring (the same as the entry description).
 
-툴 목록은 import 없이 ast 로 읽는다. Houdini 도 MCP SDK 도 없이 시스템 python 으로 돈다.
-모델이 받는 전체 본문은 README 에 싣지 않는다 - 요약과 인자 설명만 싣는다.
+The tool list is read with ast without importing. Runs with the system python, without Houdini or the MCP SDK.
+The full body the model receives is not put in the README - only the summary and argument descriptions are.
 
-    python scripts/gen_pack_readmes.py          # README.md, TOOLS.md 를 쓴다
-    python scripts/gen_pack_readmes.py --check  # 어긋났거나 툴 이름이 겹치면 실패
+    python scripts/gen_pack_readmes.py          # write README.md and TOOLS.md
+    python scripts/gen_pack_readmes.py --check  # fail if out of sync or tool names collide
 """
 
 from __future__ import annotations
@@ -23,24 +23,24 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SERVER_PACKAGE = "houdini_mcp"
 PACKAGES_DIR = REPO / "packages"
-"""번역 카탈로그 디렉토리. docs/ 는 로컬 전용이라 없을 수 있다. --i18n-dir 로 바꾼다."""
+"""Translation catalog directory. docs/ is local only, so it may be absent. Change it with --i18n-dir."""
 OPTIONAL_SUFFIX = ".json.example"
 CATALOG_PATH = REPO / "TOOLS.md"
 CORE_PACKS = ("houdini_mcp_base",)
-"""카탈로그 맨 앞에 두는 팩. 나머지 기본 팩은 이름순, 선택 팩은 그 뒤에 이름순."""
+"""Packs placed first in the catalog. The other default packs follow in name order, then optional packs in name order."""
 RETURNS_HEADERS = ("Returns:", "Return:", "Yields:")
 
 
 def _load_docstrings():
-    """서버의 docstring 파서를 경로로 읽는다. houdini_mcp 패키지 전체를 import 하지 않는다."""
+    """Read the server's docstring parser by path. Does not import the whole houdini_mcp package."""
     libs = sorted((REPO / SERVER_PACKAGE).glob("python3.*libs"))
     if not libs:
-        raise SystemExit(f"{SERVER_PACKAGE}: python3.*libs 디렉토리가 없습니다.")
+        raise SystemExit(f"{SERVER_PACKAGE}: no python3.*libs directory.")
     path = libs[-1] / SERVER_PACKAGE / "docstrings.py"
     spec = importlib.util.spec_from_file_location("houdini_mcp_docstrings", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # dataclass 가 문자열 애너테이션을 풀 때 sys.modules[cls.__module__] 를 찾는다.
+    # dataclass looks up sys.modules[cls.__module__] when resolving string annotations.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -56,7 +56,7 @@ class ToolArg:
     default: str | None
     doc: str = ""
     expanded: str = ""
-    """모듈의 Literal 별칭(`Owner = Literal[...]`)을 풀어 쓴 타입. TOOLS.md 가 쓴다."""
+    """The type with the module's Literal alias (`Owner = Literal[...]`) spelled out. Used by TOOLS.md."""
 
 
 @dataclass
@@ -66,10 +66,10 @@ class ToolInfo:
     args: list[ToolArg]
     undoable: bool
     returns: str = ""
-    """docstring Returns: 절 본문을 한 줄로. 절이 없으면 빈 문자열."""
+    """The docstring Returns: section body as one line. Empty string if there is no section."""
 
     def source(self) -> str:
-        """번역 대상 원문 전체. 해시로 번역이 낡았는지 본다."""
+        """The whole source text subject to translation. The hash shows whether a translation is stale."""
         parts = [self.summary] + [f"{a.name}: {a.doc}" for a in self.args]
         return "\n".join(parts)
 
@@ -88,7 +88,7 @@ class PackInfo:
     doc: str
     modules: list[ModuleInfo]
     json_name: str = ""
-    """packages/ 안의 파일 이름. 선택 팩은 `.json.example` 로 끝난다."""
+    """File names inside packages/. Optional packs end with `.json.example`."""
 
     @property
     def tool_count(self) -> int:
@@ -96,12 +96,12 @@ class PackInfo:
 
     @property
     def optional(self) -> bool:
-        """`.json.example` 로 둔 선택 팩인가(기본으로 로드되지 않는다)."""
+        """Whether it is an optional pack kept as `.json.example` (not loaded by default)."""
         return self.json_name.endswith(OPTIONAL_SUFFIX)
 
 
 # --------------------------------------------------------------------------
-# 코드 읽기
+# Reading code
 # --------------------------------------------------------------------------
 
 
@@ -114,7 +114,7 @@ def _decorator_names(node: ast.FunctionDef) -> list[str]:
 
 
 def _tool_name(node: ast.FunctionDef) -> str:
-    """@tool("이름") 이나 @tool(name="이름") 으로 바꾼 이름이 있으면 그것을 쓴다."""
+    """If there is a name changed with @tool("name") or @tool(name="name"), use it."""
     for dec in node.decorator_list:
         if not isinstance(dec, ast.Call):
             continue
@@ -130,12 +130,12 @@ def _tool_name(node: ast.FunctionDef) -> str:
 
 
 def _arg_docs(doc: str) -> dict[str, str]:
-    """Google 스타일 Args: 절에서 인자별 설명을 뽑는다. 서버와 같은 파서다."""
+    """Extract per-argument descriptions from a Google-style Args: section. The same parser as the server."""
     return docstrings.parse_args(doc)
 
 
 def _returns(doc: str) -> str:
-    """Google 스타일 Returns: 절 본문을 한 줄로 잇는다. 머리는 들여쓰기 0 인 줄 전체여야 한다."""
+    """Join the Google-style Returns: section body into one line. The head must be a whole line with indentation 0."""
     lines = doc.splitlines()
     for start, line in enumerate(lines):
         if line.strip() in RETURNS_HEADERS and line == line.lstrip():
@@ -150,7 +150,7 @@ def _returns(doc: str) -> str:
 
 
 def _literal_aliases(tree: ast.Module) -> dict[str, ast.expr]:
-    """모듈 최상위의 `Name = Literal[...]` (또는 `Name: TypeAlias = ...`) 별칭."""
+    """Module top-level `Name = Literal[...]` (or `Name: TypeAlias = ...`) aliases."""
     aliases: dict[str, ast.expr] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
@@ -173,7 +173,7 @@ class _ExpandAliases(ast.NodeTransformer):
 
 
 def _expand(annotation: ast.expr | None, aliases: dict[str, ast.expr]) -> str:
-    """애너테이션의 Literal 별칭을 풀어 쓴다. 원래 트리는 README 가 쓰므로 복사본을 고친다."""
+    """Spell out the annotation's Literal aliases. The README uses the original tree, so a copy is modified."""
     if annotation is None:
         return ""
     copied = ast.parse(ast.unparse(annotation), mode="eval").body
@@ -213,7 +213,7 @@ def load_pack(pack_json: Path) -> PackInfo:
     name = pack_json.name.removesuffix(OPTIONAL_SUFFIX).removesuffix(".json")
     libs = sorted((REPO / name).glob("python3.*libs"))
     if not libs:
-        raise SystemExit(f"{name}: python3.*libs 디렉토리가 없습니다.")
+        raise SystemExit(f"{name}: no python3.*libs directory.")
     package_dir = libs[-1] / name
     init_tree = ast.parse((package_dir / "__init__.py").read_text(encoding="utf-8"))
     declared: list[str] = []
@@ -236,10 +236,10 @@ def load_pack(pack_json: Path) -> PackInfo:
 
 
 def load_packs() -> list[PackInfo]:
-    # 선택 팩은 `.json.example` 로 끝난다 - Houdini 가 읽지 않도록 확장자를 비켜 둔 것이다.
-    # 기본으로 로드되지 않을 뿐 팩이므로 README 는 만든다. 점이 든 이름은 팩이 아니므로 뺀다.
-    # 선택 팩을 켜려고 `.json.example` 을 복사해 둔 로컬 `.json`(gitignore 됨)이 있어도 선택 팩으로
-    # 한 번만 읽는다. 그래야 켠 사람의 체크아웃에서도 README/TOOLS.md 가 커밋본과 같다.
+    # Optional packs end with `.json.example` - the extension is kept out of the way so Houdini does not read them.
+    # They are packs that are merely not loaded by default, so a README is made. Names containing a dot are not packs, so they are left out.
+    # Even if there is a local `.json` (gitignored) copied from `.json.example` to turn on an optional pack, it is
+    # read only once, as an optional pack. That way README/TOOLS.md equal the committed ones on the checkout of whoever turned it on.
     optional = sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*{OPTIONAL_SUFFIX}"))
     optional_names = {path.name.removesuffix(OPTIONAL_SUFFIX) for path in optional}
     found = [p for p in sorted(PACKAGES_DIR.glob(f"{SERVER_PACKAGE}_*.json")) if p.stem not in optional_names]
@@ -253,9 +253,9 @@ def load_packs() -> list[PackInfo]:
 
 
 def load_core() -> PackInfo:
-    """서버 패키지(houdini_mcp)가 직접 갖는 툴 - 패키지 엔트리 조회와 올리기·내리기.
+    """Tools the server package (houdini_mcp) owns directly - listing package entries and loading/unloading packs.
 
-    코어는 TOOL_MODULES 를 선언하지 않는다(팩이 아니다). @tool 이 있는 모듈만 싣는다.
+    The core does not declare TOOL_MODULES (it is not a pack). Only modules with @tool are included.
     """
     package_dir = sorted((REPO / SERVER_PACKAGE).glob("python3.*libs"))[-1] / SERVER_PACKAGE
     init_tree = ast.parse((package_dir / "__init__.py").read_text(encoding="utf-8"))
@@ -268,7 +268,7 @@ def load_core() -> PackInfo:
     return PackInfo(SERVER_PACKAGE, [], ast.get_docstring(init_tree) or "", modules, f"{SERVER_PACKAGE}.json")
 
 # --------------------------------------------------------------------------
-# 렌더 (영어 전용 - 툴 docstring 이 영어다. CLAUDE.md "모델이 읽는 텍스트는 영어로")
+# Rendering (English only - tool docstrings are in English. CLAUDE.md "text the model reads is in English")
 # --------------------------------------------------------------------------
 
 LABELS = {
@@ -304,8 +304,8 @@ def _signature(tool: ToolInfo) -> str:
 
 def render(pack: PackInfo) -> str:
     label = LABELS
-    # 개요는 팩 docstring 의 첫 문단만 싣는다. 첫 문단이 엔트리 설명(영어)이고, 그 뒤는 저장소 안의
-    # 내부 설명(한국어)이다.
+    # The overview carries only the first paragraph of the pack docstring. The first paragraph is the entry description (English), and what follows is
+    # internal notes inside the repository.
     overview = docstrings.summary(pack.doc) or pack.doc.strip()
     lines = [
         f"# {pack.name}",
@@ -353,12 +353,12 @@ def render(pack: PackInfo) -> str:
 
 
 # --------------------------------------------------------------------------
-# 전체 툴 카탈로그 (TOOLS.md)
+# Full tool catalog (TOOLS.md)
 # --------------------------------------------------------------------------
 
 
 def catalog_order(packs: list[PackInfo]) -> list[PackInfo]:
-    """코어 팩 먼저, 나머지 기본 팩 이름순, 선택 팩은 맨 뒤 이름순."""
+    """Core pack first, the other default packs in name order, optional packs last in name order."""
 
     def key(pack: PackInfo) -> tuple[int, int, str]:
         core = CORE_PACKS.index(pack.name) if pack.name in CORE_PACKS else len(CORE_PACKS)
@@ -368,7 +368,7 @@ def catalog_order(packs: list[PackInfo]) -> list[PackInfo]:
 
 
 def duplicate_tools(packs: list[PackInfo]) -> dict[str, list[str]]:
-    """둘 이상 등장하는 툴 이름 -> 그 팩들. 같은 팩 안에서 겹치는 것도 잡는다."""
+    """Tool names that appear more than once -> those packs. Also catches overlaps within the same pack."""
     owners: dict[str, list[str]] = {}
     for pack in packs:
         for module in pack.modules:
@@ -429,31 +429,31 @@ def render_catalog(packs: list[PackInfo]) -> str:
 
 
 def catalog_problems(packs: list[PackInfo]) -> list[str]:
-    """TOOLS.md 가 생성 결과와 다르거나 툴 이름이 겹치면 사람이 읽을 문장 목록. 테스트가 쓴다."""
+    """A list of human-readable sentences if TOOLS.md differs from the generated result or tool names collide. Used by tests."""
     problems = []
     current = CATALOG_PATH.read_text(encoding="utf-8") if CATALOG_PATH.exists() else None
     if current != render_catalog(packs):
-        problems.append("TOOLS.md 가 코드와 어긋났습니다. python scripts/gen_pack_readmes.py 로 다시 생성하세요.")
+        problems.append("TOOLS.md is out of sync with the code. Regenerate it with python scripts/gen_pack_readmes.py.")
     for name, where in duplicate_tools(packs).items():
-        problems.append(f"툴 이름 '{name}' 이 여러 번 있습니다: {', '.join(where)}. 한 개념에 툴 하나만 남기세요.")
+        problems.append(f"Tool name '{name}' appears more than once: {', '.join(where)}. Keep only one tool per concept.")
     return problems
 
 
 # --------------------------------------------------------------------------
-# 진입점
+# Entry point
 # --------------------------------------------------------------------------
 
 
 def readme_targets(pack: PackInfo) -> list[tuple[Path, str]]:
-    """팩의 README 경로와 생성 결과."""
+    """The pack's README path and the generated result."""
     return [(REPO / pack.name / "README.md", render(pack))]
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="툴 팩마다 README.md 와 루트 TOOLS.md 를 코드에서 만든다.")
+    parser = argparse.ArgumentParser(description="Build README.md for each tool pack and the root TOOLS.md from the code.")
     parser.add_argument(
         "--check", action="store_true",
-        help="README/TOOLS.md 가 코드와 어긋났거나 툴 이름이 겹치면 1 로 끝낸다",
+        help="exit with 1 if README/TOOLS.md is out of sync with the code or tool names collide",
     )
     options = parser.parse_args()
 
@@ -480,13 +480,13 @@ def main() -> int:
             CATALOG_PATH.write_text(catalog_text, encoding="utf-8", newline="\n")
             print(f"wrote {CATALOG_PATH.relative_to(REPO).as_posix()}")
     if duplicates:
-        print("툴 이름이 여러 번 있습니다. 한 개념에 툴 하나만 남기세요(CLAUDE.md 툴 팩 분리 규칙):")
+        print("Tool names appear more than once. Keep only one tool per concept (tool pack separation rule in CLAUDE.md):")
         for name, where in duplicates.items():
             print(f"  {name}: {', '.join(where)}")
 
     if options.check:
         if stale_files:
-            print("README/TOOLS.md 가 코드와 어긋났습니다. python scripts/gen_pack_readmes.py 로 다시 생성하세요:")
+            print("README/TOOLS.md is out of sync with the code. Regenerate it with python scripts/gen_pack_readmes.py:")
             for path in stale_files:
                 print(f"  {path}")
         return 1 if (stale_files or duplicates) else 0

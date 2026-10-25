@@ -1,15 +1,15 @@
 """Read render result images: pixel stats, AOVs, previews, comparison and sequence checks.
 
-기존 Houdini MCP 구현 다섯 중 렌더 결과를 열어 보는 곳은 한 곳도 없다. 렌더를
-걸고 `{"status": "done"}` 을 돌려주면, 새까만 프레임이 나와도 모델은 성공한
-줄 안다. 여기의 툴은 픽셀을 실제로 읽는다.
+Of the five existing Houdini MCP implementations, not one opens render results. If a render is
+launched and `{"status": "done"}` is returned, the model assumes success even if a pitch-black frame
+comes out. The tools here actually read the pixels.
 
-`image_preview` 는 그림 자체를 돌려주고, 나머지는 숫자를 돌려준다. 숫자가 먼저다 -
-평균이 0 이라는 사실은 썸네일을 보는 것보다 확실하고 싸다.
+`image_preview` returns the picture itself, and the rest return numbers. Numbers come first -
+the fact that the average is 0 is more certain and cheaper than looking at a thumbnail.
 
-이미지·텍스처 정보의 진입점은 `image_info` 하나다. 결과 파일의 AOV 목록(예전
-`list_aovs`)과 텍스처 용도·UDIM 판정(예전 houdini_mcp_mat 의 `texture_info`)을
-인자로 흡수했다.
+The entry point for image/texture information is the single `image_info`. The AOV list of the result file (formerly
+`list_aovs`) and the texture usage / UDIM judgment (formerly `texture_info` of houdini_mcp_mat) were absorbed
+as arguments.
 """
 
 from __future__ import annotations
@@ -24,17 +24,17 @@ from ._image import USAGES, compare, quick_level, summarize, usage_warnings
 
 MAX_PREVIEW_WIDTH = 2048
 MAX_SEQUENCE_FRAMES = 240
-"""시퀀스 점검에서 훑을 프레임 상한. 한 장마다 파일을 열어 통계를 낸다."""
+"""Upper limit on frames to walk in a sequence check. A file is opened per frame to compute statistics."""
 
 FLICKER_RATIO = 2.0
-"""이웃 프레임 대비 평균 밝기가 이 배수 이상 튀면 깜빡임으로 본다."""
+"""If the average brightness jumps by this multiple or more versus neighbor frames, it is seen as flicker."""
 
 
 MAX_LISTED_TILES = 20
 
 
 def _udim_target(path: str) -> tuple[Path, dict[str, Any]]:
-    """UDIM 경로면 실제 타일을 세고 첫 타일을 돌려준다."""
+    """For a UDIM path, count the actual tiles and return the first tile."""
     token = paths.UDIM_TOKENS.search(paths.to_parm(path))
     if token is None:
         raise ValueError(f"Path has no UDIM token: {path}")
@@ -228,7 +228,7 @@ def image_sequence_report(
             continue
         try:
             level = quick_level(resolved)
-        except Exception as exc:  # noqa: BLE001 - 깨진 파일도 결과에 담는다
+        except Exception as exc:  # noqa: BLE001 - include broken files in the result too
             broken.append(frame)
             entries.append({"frame": frame, "error": str(exc)[:200]})
             continue
@@ -237,7 +237,7 @@ def image_sequence_report(
             black.append(frame)
         entries.append(entry)
 
-    # 깜빡임 - 이웃한 두 프레임의 평균 밝기가 크게 튀는 곳
+    # Flicker - where the average brightness of two adjacent frames jumps a lot
     flicker: list[dict[str, Any]] = []
     levels = [(e["frame"], e["mean"]) for e in entries if "mean" in e]
     for (prev_frame, prev_mean), (frame, mean) in zip(levels, levels[1:]):

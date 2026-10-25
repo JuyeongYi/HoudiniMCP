@@ -1,19 +1,19 @@
 """Layout edits: prim transforms, activate/deactivate, importing SOP geometry.
 
-Solaris 레이아웃의 기본 동작을 전용 툴로 둔다. 전부 노드로 남는다.
+The basic Solaris layout operations are provided as dedicated tools. All of them remain as nodes.
 
-    set_prim_transform   pythonscript LOP 으로 XformCommonAPI 를 써서 로컬
-                         변환(t/r/s)을 **절대값으로** 건다. xform LOP 은 기존
-                         변환 위에 덧붙이는(상대) 노드라 "여기에 놓아라"를
-                         표현하지 못한다(22.0.368 실측: setabsolutexform 을 켜도
-                         기존 translate 위에 더해졌다).
-    set_prim_active      configureprimitive LOP 의 activation. 비활성화뿐 아니라
-                         다시 활성화도 된다(prune 은 끄기만 한다).
-    import_sop           sopimport LOP. primpath 와 pathprefix 를 같게 둬서
-                         지오메트리가 <primpath>/mesh_0 처럼 그 아래로 온다.
+    set_prim_transform   Sets the local transform (t/r/s) as **absolute values** with
+                         XformCommonAPI from a pythonscript LOP. The xform LOP is a
+                         node that adds on top of the existing transform (relative), so it cannot
+                         express "put it here" (measured on 22.0.368: even with setabsolutexform on,
+                         it was added on top of the existing translate).
+    set_prim_active      The activation of a configureprimitive LOP. It can not only deactivate but
+                         also reactivate (prune only turns off).
+    import_sop           A sopimport LOP. primpath and pathprefix are set the same so that
+                         the geometry arrives under it like <primpath>/mesh_0.
 
-인스턴싱(PointInstancer)은 별도 툴을 두지 않는다. prim_info 가 인스턴서의
-프로토타입·인스턴스 수를 돌려주는 데서 시작한다.
+Instancing (PointInstancer) gets no separate tool. It starts from prim_info returning the instancer's
+prototypes and instance count.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ from .usdcommon import (
 Space = Literal["local", "world"]
 
 MAX_REPORT = 20
-"""결과에 실을 프림 수 상한."""
+"""Upper limit of prims to put in the result."""
 
 XFORM_BODY = '''\
 from pxr import Gf, UsdGeom
@@ -66,7 +66,7 @@ for item in spec:
         if not author(UsdGeom.XformCommonAPI(prim)):
             raise hou.NodeError("Could not author a common transform on " + item["prim"])
 '''
-"""절대 로컬 변환을 거는 pythonscript 본문. t/r/s 는 셋 다 채워서 넘긴다."""
+"""The pythonscript body that sets an absolute local transform. Pass t/r/s all filled in."""
 
 
 def _to_hou(matrix) -> hou.Matrix4:
@@ -79,7 +79,7 @@ def _explode(matrix: hou.Matrix4) -> dict[str, list[float]]:
 
 
 def _transforms(prim, frame: float | None):
-    """(로컬 행렬, 부모 월드 행렬) - 둘 다 hou.Matrix4."""
+    """(local matrix, parent world matrix) - both hou.Matrix4."""
     from pxr import Usd, UsdGeom
 
     time = Usd.TimeCode(frame) if frame is not None else Usd.TimeCode.Default()

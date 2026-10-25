@@ -1,25 +1,24 @@
-"""팩 전체가 쓰는 헬퍼 2 — 쿡된 시뮬의 상태를 읽는다.
+"""Shared helper 2 for the whole pack - reads the state of a cooked sim.
 
-씬을 만드는 쪽은 `_common.py` 에 있다. 여기는 **읽기 전용**이다.
+The side that builds the scene is in `_common.py`. This is **read-only**.
 
-1. **시뮬 상태 읽기** — `hou.DopSimulation` / `hou.DopObject` / 레코드를
-   요약한다.
-2. **필드 통계** — 볼륨 필드를 통계로 압축한다. 복셀 배열을 그대로 내보내지
-   않는다.
-3. **프레임 진행과 발산 감지** — 프레임을 하나씩 진행시키며 매 프레임 상태를
-   기록하고, 값이 폭발하거나 NaN 이 되면 잡는다.
+1. **Reading sim state** - summarizes `hou.DopSimulation` / `hou.DopObject` / records.
+2. **Field statistics** - compresses volume fields into statistics. The voxel
+   arrays are not exported as is.
+3. **Frame advance and divergence detection** - advances one frame at a time, records
+   the state each frame, and catches values that blow up or become NaN.
 
-실측으로 확인한 것(Houdini 22.0.368):
+Confirmed by measurement (Houdini 22.0.368):
 
-- `hou.DopSimulation.setTime` 은 dopnet 이 소유한 시뮬에서 `hou.PermissionError`
-  를 낸다. 프레임 진행은 `hou.setFrame` + `dopnet.cook()` 이 맞다.
-- `hou.DopObject.geometry()` 는 **오브젝트 공간**이다. 월드 위치는
-  `transform()` 에서 얻는다. 스모크처럼 지오메트리가 없는 오브젝트는 None 이다.
-- 강체는 점 속도(`v`)가 없다. 속도는 Position 서브데이터(RBD_State)의
-  `vel` / `angvel` 에 있다.
-- 필드에 NaN 이 섞이면 `hou.Volume.volumeAverage()` 가 NaN 을, Inf 가 섞이면
-  `volumeMax()` 가 Inf 를 돌려준다. 복셀을 numpy 로 다 읽지 않고도 발산을
-  잡을 수 있다.
+- `hou.DopSimulation.setTime` raises `hou.PermissionError` on a sim owned by a
+  dopnet. Advancing frames is correctly done with `hou.setFrame` + `dopnet.cook()`.
+- `hou.DopObject.geometry()` is in **object space**. The world position comes from
+  `transform()`. For objects without geometry, such as smoke, it is None.
+- Rigid bodies have no point velocity (`v`). The velocity is in `vel` / `angvel` of the
+  Position subdata (RBD_State).
+- If NaN gets mixed into a field, `hou.Volume.volumeAverage()` returns NaN, and if Inf
+  gets mixed in, `volumeMax()` returns Inf. Divergence can be caught without reading
+  every voxel into numpy.
 """
 
 from __future__ import annotations
@@ -32,10 +31,10 @@ import hou
 import numpy
 
 # --------------------------------------------------------------------------
-# 시뮬 상태 읽기
+# Reading sim state
 # --------------------------------------------------------------------------
 
-# 솔버가 내부적으로 쓰는 임시 필드. 통계에 섞이면 읽히지 않는다.
+# Temporary fields the solver uses internally. If mixed into the statistics, they are not read.
 _TEMP_FIELD_PREFIX = "__tempfield"
 
 _FIELD_TYPES = ("ScalarField", "VectorField", "IndexField", "MatrixField")
@@ -46,7 +45,7 @@ def is_field(data: hou.DopData) -> bool:
 
 
 def field_names(obj: hou.DopObject, include_temp: bool = False) -> list[str]:
-    """이 오브젝트가 가진 필드 이름. 임시 필드는 기본으로 뺀다."""
+    """Field names this object has. Temporary fields are excluded by default."""
     names = []
     for name, data in obj.subData().items():
         if not include_temp and name.startswith(_TEMP_FIELD_PREFIX):
@@ -57,7 +56,7 @@ def field_names(obj: hou.DopObject, include_temp: bool = False) -> list[str]:
 
 
 def record_dict(record: hou.DopRecord | None) -> dict[str, Any]:
-    """DopRecord 를 JSON 으로 낼 수 있는 사전으로. 읽을 수 없는 필드는 건너뛴다."""
+    """DopRecord as a JSON-serializable dict. Fields that cannot be read are skipped."""
     if record is None:
         return {}
     out: dict[str, Any] = {}
@@ -83,7 +82,7 @@ def _jsonable(value: Any) -> Any:
 
 
 def memory_of(data: hou.DopData) -> int:
-    """DOP 데이터가 쓰는 바이트. Basic 레코드의 memusage 다."""
+    """Bytes used by DOP data. The memusage of a Basic record."""
     try:
         record = data.record("Basic")
     except hou.Error:
@@ -97,7 +96,7 @@ def memory_of(data: hou.DopData) -> int:
 
 
 def object_summary(obj: hou.DopObject, with_fields: bool = True) -> dict[str, Any]:
-    """시뮬 오브젝트 하나의 요약. 점 좌표를 통째로 넘기지 않는다."""
+    """Summary of one sim object. Does not hand over the point coordinates whole."""
     geo = obj.geometry()
     transform = obj.transform()
     translate = transform.extractTranslates()
@@ -119,7 +118,7 @@ def object_summary(obj: hou.DopObject, with_fields: bool = True) -> dict[str, An
         summary["prims"] = geo.primCount()
         summary["bbox_local"] = _bbox(geo.boundingBox())
     else:
-        # 스모크·FLIP 컨테이너처럼 지오메트리 대신 필드를 가진 오브젝트다.
+        # An object that has fields instead of geometry, like a smoke or FLIP container.
         summary["points"] = None
         summary["prims"] = None
     if with_fields:
@@ -132,15 +131,15 @@ def _creator_path(data: hou.DopData) -> str:
     return str(basic.get("creator", ""))
 
 
-# 움직이지 않는 것이 정상인 오브젝트 타입. 충돌체가 가만히 있다고 경고하면 안 된다.
+# Object types for which not moving is normal. Do not warn that a collider is standing still.
 PASSIVE_TYPES = ("staticobject", "terrainobject")
 
 
 def creator_type(obj: hou.DopObject) -> str:
-    """이 오브젝트를 만든 DOP 노드의 타입.
+    """Type of the DOP node that made this object.
 
-    creator 는 `/obj/sim/ground_static/emptyobject1` 처럼 DOP 노드 **안쪽**을
-    가리킨다. 우리가 알고 싶은 것은 그 부모인 ground_static 의 타입이다.
+    creator points **inside** a DOP node, like `/obj/sim/ground_static/emptyobject1`.
+    What we want to know is the type of its parent, ground_static.
     """
     path = _creator_path(obj)
     if not path:
@@ -161,12 +160,12 @@ def _bbox(bbox: hou.BoundingBox) -> dict[str, list[float]]:
 
 
 # --------------------------------------------------------------------------
-# 필드 통계
+# Field statistics
 # --------------------------------------------------------------------------
 
 
 def field_volumes(obj: hou.DopObject, name: str) -> list[hou.Volume]:
-    """필드의 볼륨 프림들. 스칼라는 1개, 벡터는 3개(MAC 스태거)다."""
+    """Volume prims of a field. One for a scalar, three for a vector (MAC staggered)."""
     if name not in obj.subData():
         raise ValueError(
             f"{obj.name()} has no field {name!r}. "
@@ -183,10 +182,10 @@ def field_volumes(obj: hou.DopObject, name: str) -> list[hou.Volume]:
 
 
 def cheap_stats(volume: hou.Volume) -> dict[str, Any]:
-    """복셀을 파이썬으로 읽지 않고 얻는 통계. C++ 쪽에서 한 번에 센다.
+    """Statistics obtained without reading voxels in Python. Counted in one go on the C++ side.
 
-    NaN 이 섞이면 average 가 NaN, Inf 가 섞이면 max 가 Inf 로 나온다(실측).
-    그래서 이 세 값만으로 발산을 잡을 수 있다.
+    If NaN is mixed in, average comes out NaN; if Inf is mixed in, max comes out Inf (measured).
+    So divergence can be caught from just these three values.
     """
     low, high, avg = volume.volumeMin(), volume.volumeMax(), volume.volumeAverage()
     resolution = volume.resolution()
@@ -201,15 +200,15 @@ def cheap_stats(volume: hou.Volume) -> dict[str, Any]:
 
 
 def _finite(value: float) -> Any:
-    """JSON 으로 낼 수 없는 NaN/Inf 를 문자열로 바꾼다. 정보를 버리지 않는다."""
+    """Turn NaN/Inf, which cannot go out as JSON, into strings. Does not discard information."""
     return float(value) if math.isfinite(value) else str(float(value))
 
 
 def deep_stats(volume: hou.Volume, bins: int = 16) -> dict[str, Any]:
-    """복셀을 numpy 로 받아 히스토그램까지. 큰 필드에서는 비싸다.
+    """Take the voxels as numpy and go as far as a histogram. Expensive on a large field.
 
-    `allVoxelsAsString` 으로 바이트를 통째로 받아 `numpy.frombuffer` 로 꽂는다.
-    `allVoxels()` 로 파이썬 튜플을 만들면 복셀 100만 개에 수 초가 걸린다.
+    Takes the bytes whole with `allVoxelsAsString` and drops them in with `numpy.frombuffer`.
+    Building a Python tuple with `allVoxels()` takes several seconds for a million voxels.
     """
     stats = cheap_stats(volume)
     raw = volume.allVoxelsAsString()
@@ -247,7 +246,7 @@ def _histogram(values: numpy.ndarray, bins: int) -> dict[str, Any]:
 
 
 def point_health(geo: hou.Geometry | None) -> dict[str, Any] | None:
-    """점 좌표와 속도의 건전성. 벌크 접근자로 받아 numpy 로 본다."""
+    """Soundness of point coordinates and velocity. Taken through bulk accessors and inspected with numpy."""
     if geo is None or geo.pointCount() == 0:
         return None
     health: dict[str, Any] = {}
@@ -267,11 +266,11 @@ def point_health(geo: hou.Geometry | None) -> dict[str, Any] | None:
 
 
 def body_health(obj: hou.DopObject) -> dict[str, Any] | None:
-    """강체처럼 점 속도가 없는 오브젝트의 속도. Position 서브데이터에서 읽는다.
+    """Velocity of an object without point velocity, such as a rigid body. Read from the Position subdata.
 
-    강체는 지오메트리가 움직이지 않고 변환만 바뀐다. 그래서 점 속도(`v`)가
-    없고, 속도는 Position 서브데이터(RBD_State / SIM_Motion)의 `vel` 과
-    `angvel` 에 있다(실측). 이걸 안 보면 강체가 튕겨 나가는 것을 못 잡는다.
+    For a rigid body the geometry does not move and only the transform changes. So there is
+    no point velocity (`v`), and the velocity is in `vel` and `angvel` of the Position
+    subdata (RBD_State / SIM_Motion) (measured). Without looking at this, a rigid body flying off is missed.
     """
     position = obj.findSubData("Position")
     if position is None:
@@ -308,12 +307,12 @@ def _bulk_point(geo: hou.Geometry, name: str) -> numpy.ndarray | None:
 
 
 # --------------------------------------------------------------------------
-# 프레임 진행과 발산 감지
+# Frame advance and divergence detection
 # --------------------------------------------------------------------------
 
 
 def frame_state(dopnet: hou.Node, deep: bool = False) -> dict[str, Any]:
-    """현재 프레임의 시뮬 상태. 오브젝트별 요소 수와 필드 통계."""
+    """Sim state at the current frame. Per-object element counts and field statistics."""
     sim = dopnet.simulation()
     objects = []
     for obj in sim.objects():
@@ -332,7 +331,7 @@ def frame_state(dopnet: hou.Node, deep: bool = False) -> dict[str, Any]:
             entry["prims"] = geo.primCount()
             bbox = geo.boundingBox()
             if bbox.isValid():
-                # 천·파티클은 변환이 아니라 점이 움직인다. 중심으로 움직임을 본다.
+                # Cloth and particles move by points, not by transform. Look at motion via the center.
                 entry["geometry_center"] = [round(float(v), 6) for v in bbox.center()]
             health.update(point_health(geo) or {})
         health.update(body_health(obj) or {})
@@ -363,9 +362,9 @@ def frame_state(dopnet: hou.Node, deep: bool = False) -> dict[str, Any]:
 
 
 def divergence_warnings(state: dict[str, Any], speed_limit: float) -> list[str]:
-    """이 프레임에서 발산 징후를 찾는다. 값이 유한하지 않거나 너무 빠른 것.
+    """Find signs of divergence in this frame. Values that are not finite or too fast.
 
-    시뮬은 터지는 게 정상이고, 터졌는지 아는 것이 전부다.
+    It is normal for a sim to blow up; knowing that it blew up is everything.
     """
     warnings: list[str] = []
     for entry in state["objects"]:
@@ -405,14 +404,14 @@ def run_frames(
     speed_limit: float = 1.0e5,
     on_frame: Callable[[int, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """프레임을 하나씩 진행시키며 매 프레임 상태를 기록한다.
+    """Advance one frame at a time and record the state each frame.
 
-    `hou.DopSimulation.setTime` 은 dopnet 이 소유한 시뮬에서 거부되므로
-    `hou.setFrame` + `dopnet.cook()` 으로 간다(실측). 시뮬은 앞 프레임에
-    의존하므로 건너뛰지 않고 순차로 돈다.
+    `hou.DopSimulation.setTime` is rejected on a sim owned by a dopnet, so
+    we go with `hou.setFrame` + `dopnet.cook()` (measured). A sim depends on the
+    previous frame, so it runs sequentially without skipping.
 
-    끝나면 원래 프레임으로 돌려놓는다. 사용자의 타임라인을 움직인 채로 두지
-    않기 위해서다.
+    When done, the original frame is restored, so as not to leave the
+    user's timeline moved.
     """
     original_frame = hou.frame()
     frames: list[dict[str, Any]] = []
@@ -446,7 +445,7 @@ def frame_record(
     deep: bool = False,
     speed_limit: float = 1.0e5,
 ) -> dict[str, Any]:
-    """이미 쿡된 프레임 하나의 기록. run_frames 와 Dynamics ROP 굽기가 같이 쓴다."""
+    """Record of one already-cooked frame. Shared by run_frames and the Dynamics ROP bake."""
     state = frame_state(dopnet, deep=deep)
     record: dict[str, Any] = {
         "frame": frame,
@@ -464,7 +463,7 @@ def frame_record(
 
 
 def summarize(frames: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """프레임 기록 목록을 리포트로. 첫 에러 프레임과 요약을 붙인다."""
+    """Frame record list as a report. Attaches the first error frame and a summary."""
     first = next((f for f in frames if f.get("errors")), None)
     return {
         "frames": list(frames),
@@ -475,7 +474,7 @@ def summarize(frames: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _run_summary(frames: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """프레임 기록을 한 눈에 보는 요약. 총 시간, 메모리 증가, 첫 발산."""
+    """Summary to take in at a glance for the frame records. Total time, memory growth, first divergence."""
     if not frames:
         return {"frames": 0}
     total = sum(f["cook_seconds"] for f in frames)
@@ -499,11 +498,11 @@ def _run_summary(frames: Sequence[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _element_trend(frames: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """오브젝트별 점 수와 월드 위치가 어떻게 변했는지.
+    """How each object's point count and world position changed.
 
-    점 수만 보면 안 된다. 강체는 점 수가 변하지 않는 것이 정상이고, 움직였는지는
-    변환(월드 위치)으로만 알 수 있다. 천(Vellum)은 반대로 변환은 그대로이고 점이
-    움직이므로 지오메트리 중심도 본다. 파티클·FLIP 은 점 수가 늘어야 소스가 먹은 것이다.
+    Point count alone is not enough. For a rigid body, an unchanged point count is normal, and whether it moved can
+    only be known from the transform (world position). Cloth (Vellum) is the opposite: the transform stays and the points
+    move, so the geometry center is also looked at. For particles and FLIP, the point count must grow for the source to have taken.
     """
     trend: dict[str, dict[str, Any]] = {}
     for record in frames:
@@ -537,11 +536,11 @@ def _element_trend(frames: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]
 
 
 def _field_trend(frames: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """필드별 최대값이 프레임에 따라 어떻게 변했는지.
+    """How each field's max value changed over the frames.
 
-    스모크·파이로 컨테이너는 복셀 수가 고정이라 `element_trend` 로는 소스가
-    먹고 있는지 알 수 없다. 대신 density max 가 0 에서 올라가는지를 본다.
-    벡터 필드는 성분 중 가장 큰 값을 쓴다.
+    A smoke/pyro container has a fixed voxel count, so `element_trend` cannot tell whether the source
+    is feeding. Instead, look at whether density max rises from 0.
+    For vector fields, the largest component value is used.
     """
     trend: dict[str, list[float]] = {}
     for record in frames:
@@ -555,7 +554,7 @@ def _field_trend(frames: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
     out: dict[str, dict[str, Any]] = {}
     for key, series in trend.items():
-        # 전부 0 인 필드는 아직 쓰이지 않는 것이라 목록만 어지럽힌다.
+        # A field that is all 0 is not used yet and would only clutter the list.
         if not any(series):
             continue
         out[key] = {

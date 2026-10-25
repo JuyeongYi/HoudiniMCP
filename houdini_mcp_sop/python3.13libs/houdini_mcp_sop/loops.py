@@ -1,15 +1,15 @@
 """Tools that create SOP loop blocks (For-Each / repeat).
 
-루프는 노드 하나가 아니라 짝이다. Block Begin 과 Block End 가 서로를
-blockpath 로 가리켜야 하고, 조각별 루프는 End 의 templatepath 도 Begin 을
-가리켜야 한다. 메타데이터(iteration, numiterations)를 읽으려면 method=metadata
-인 Block Begin 이 하나 더 필요하다. 셸프 도구가 해 주는 이 배선을 스크립트로는
-하나라도 빠뜨리기 쉽다 — 빠뜨리면 "Invalid sop specified" 로 쿡이 깨진다.
+A loop is a pair, not a single node. Block Begin and Block End must point at each other
+through blockpath, and for a per-piece loop the End's templatepath must also point at
+the Begin. Reading the metadata (iteration, numiterations) needs one more Block Begin
+with method=metadata. It is easy to miss one of these wires in a script, although the shelf tool does it for you -
+if one is missing the cook breaks with "Invalid sop specified".
 
-22.0 실측:
-- Block Begin 의 blockpath 는 메타데이터 노드까지 포함해 전부 **Block End** 를
-  가리킨다. 메타데이터 노드가 Begin 을 가리키면 "Invalid sop specified" 다.
-- 메타데이터 노드를 쿡하면 detail 어트리뷰트 iteration / numiterations 가 나온다.
+Measured in 22.0:
+- The blockpath of Block Begin, including the metadata node, all point at **Block End**.
+    If the metadata node points at the Begin it is "Invalid sop specified".
+- Cooking the metadata node yields the detail attributes iteration / numiterations.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from ._common import (
 )
 
 DEFAULT_ITERATIONS = 10
-"""count/feedback 에서 iterations 를 생략했을 때. Block End 의 기본값과 같다."""
+"""When count/feedback omits iterations. Same as the default of Block End."""
 
 _BASE_NAMES = {"feedback": "repeat", "pieces": "foreach", "count": "foreach_count"}
 
@@ -121,7 +121,7 @@ def create_loop_block(
     set_menu(meta, "method", "metadata")
     set_menu(end, "itermethod", iter_method)
     set_menu(end, "method", gather)
-    # Begin 쪽은 메타데이터 노드까지 전부 End 를 가리킨다(실측).
+    # On the Begin side, everything including the metadata node points at the End (measured).
     begin.parm("blockpath").set(f"../{end.name()}")
     meta.parm("blockpath").set(f"../{end.name()}")
     end.parm("blockpath").set(f"../{begin.name()}")
@@ -183,7 +183,7 @@ def _piece_attrib(
     piece_class: str,
     notes: list[str],
 ) -> tuple[bool, str]:
-    """pieces 루프가 쓸 어트리뷰트. 노드를 만들기 전에 검사한다."""
+    """Attributes the pieces loop uses. Checked before creating nodes."""
     if kind != "pieces":
         if piece_attrib:
             notes.append("piece_attrib is only used with kind='pieces'; ignored.")
@@ -212,7 +212,7 @@ def _piece_attrib(
 
 
 def _iteration_count(meta: hou.SopNode) -> int | None:
-    """메타데이터 노드가 보고하는 전체 반복 수. 읽지 못하면 None."""
+    """Total iteration count reported by the metadata node. None if it cannot be read."""
     try:
         meta.cook(force=True)
         geo = meta.geometry()

@@ -1,22 +1,23 @@
 """Shared helpers for the whole pack (no tools here).
 
-다섯 가지를 모아 뒀다. 이 팩은 다른 툴 팩을 import 하지 않으므로(팩 독립) 필요한
-헬퍼는 전부 여기와 `_output.py` 에 있다.
+Holds five things. This pack does not import other tool packs (pack independence),
+so every helper it needs lives here and in `_output.py`.
 
-1. **노드 해석과 조립** — SOP 경로를 받아 지오메트리를 꺼내고, 입력 옆에 노드를
-   만들어 잇는다(`build`).
-2. **스켈레톤 읽기** — KineFX 스켈레톤은 특수 자료구조가 아니라 **점과
-   폴리라인**이다. `read_skeleton` 이 이름·부모·월드 위치·회전행렬을 numpy 배열로
-   한 번에 꺼낸다.
-3. **캡처 웨이트 읽기** — `boneCapture` 는 인덱스 페어 어트리뷰트다. 레이아웃은
-   실측으로 확인했다(아래 `read_capture` 주석). 점 10만 개를 numpy 로 한 번에
-   받는다. `weight_summary` 가 합·영향 수 분포를 낸다.
-4. **부모 인덱스 유도** — `parent_idx` 가 없는 스켈레톤(FBX 로 들여온 것 등)은
-   폴리라인에서 부모를 찾는다. 조인트 수만큼만 도는 작은 파이썬 루프다
-   (`_derive_parents` 주석 참고).
-5. **클립 정보** — `clipinfo` detail 딕셔너리를 씬 프레임으로 푼다.
+1. **Node resolution and assembly** - takes a SOP path, pulls out the geometry, and
+   creates a node next to its input and wires it up (`build`).
+2. **Reading skeletons** - a KineFX skeleton is not a special data structure but
+   **points and polylines**. `read_skeleton` pulls names, parents, world positions
+   and rotation matrices out as numpy arrays in one go.
+3. **Reading capture weights** - `boneCapture` is an index-pair attribute. The layout
+   was confirmed by measurement (see the `read_capture` comment below). 100k points
+   are read in one go with numpy. `weight_summary` produces the sum and
+   influence-count distributions.
+4. **Deriving parent indices** - skeletons without `parent_idx` (e.g. imported from
+   FBX) get their parents from the polylines. It is a small Python loop that runs
+   only as many times as there are joints (see the `_derive_parents` comment).
+5. **Clip info** - unpacks the `clipinfo` detail dictionary into scene frames.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -29,32 +30,32 @@ import hou
 import numpy
 
 BONE_CAPTURE = "boneCapture"
-"""스킨 웨이트가 들어 있는 점 어트리뷰트 이름. Houdini 전역 규약이다."""
+"""Name of the point attribute holding the skin weights. A Houdini-wide convention."""
 
 CAPTURE_PATH_PROP = "pCaptPath"
 CAPTURE_DATA_PROP = "pCaptData"
-"""인덱스 페어 테이블의 프로퍼티 이름. 각각 조인트 이름과 역 바인드 행렬이다."""
+"""Property names of the index-pair table: the joint names and the inverse bind matrices respectively."""
 
 TRANSFORM_ATTRIB = "transform"
-"""조인트의 월드 회전/스케일. matrix3(9개 float) 이다. 위치는 P 가 갖는다."""
+"""World rotation/scale of a joint. A matrix3 (9 floats). The position is held by P."""
 
 PARENT_ATTRIB = "parent_idx"
-"""rigdoctor 가 켜 주는 부모 점 번호. 없으면 폴리라인에서 유도한다."""
+"""Parent point number enabled by rigdoctor. If absent, derived from the polylines."""
 
 NAME_ATTRIB = "name"
-"""조인트 이름. 이것이 없으면 스켈레톤으로 볼 수 없다."""
+"""Joint name. Without it the geometry cannot be treated as a skeleton."""
 
 WEIGHT_TOLERANCE = 1e-4
-"""웨이트 합이 1 에서 이만큼 벗어나면 문제로 본다. float32 누적 오차보다는 크게."""
+"""A weight sum deviating from 1 by more than this is treated as a problem. Kept larger than float32 accumulation error."""
 
 
 # --------------------------------------------------------------------------
-# 노드 해석과 조립
+# Node resolution and assembly
 # --------------------------------------------------------------------------
 
 
 def require_sop(path: str) -> hou.SopNode:
-    """SOP 노드를 얻는다. 아니면 무엇을 주면 되는지 알려 주고 실패한다."""
+    """Get a SOP node. If it is not one, fail and say what to pass instead."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -70,7 +71,7 @@ def require_sop(path: str) -> hou.SopNode:
 
 
 def geometry_of(node: hou.SopNode) -> hou.Geometry:
-    """SOP 을 쿡해서 지오메트리를 꺼낸다. 쿡 실패는 노드 에러를 그대로 전한다."""
+    """Cook a SOP and fetch its geometry. A cook failure passes the node error through unchanged."""
     try:
         node.cook()
     except hou.Error as exc:
@@ -90,7 +91,7 @@ def geometry_of(node: hou.SopNode) -> hou.Geometry:
 
 
 def geometry_at(path: str) -> tuple[hou.SopNode, hou.Geometry]:
-    """경로 하나로 노드와 지오메트리를 함께 얻는다."""
+    """Get the node and its geometry together from one path."""
     node = require_sop(path)
     return node, geometry_of(node)
 
@@ -104,13 +105,13 @@ def require_comment(comment: str) -> None:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Attach a comment and show it in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
-    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다."""
+    """Skip entries whose value is None. Vectors are set through the parmTuple."""
     for name, value in parms.items():
         if value is None:
             continue
@@ -128,7 +129,7 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
 
 
 def _parm_hint(node: hou.Node, name: str) -> str:
-    """틀린 파라미터 이름에 붙일 후보. 한 번 더 조회하지 않아도 고칠 수 있게 한다."""
+    """Candidates to attach to a wrong parameter name, so it can be fixed without another lookup."""
     names = sorted({p.name() for p in node.parms()} | {t.name() for t in node.parmTuples()})
     close = difflib.get_close_matches(name, names, n=5, cutoff=0.5)
     if close:
@@ -146,13 +147,13 @@ def build(
     source_output: int = 0,
     display: bool = False,
 ) -> hou.SopNode:
-    """입력 SOP 옆에 노드를 만들어 잇는다.
+    """Create a node next to the input SOP and wire it up.
 
-    코멘트를 달고 네트워크 뷰에 보이게 한다. 디스플레이/렌더 플래그는 display=True
-    일 때만 새 노드로 옮긴다 - 기본은 지금 보이는 노드를 그대로 둔다.
+    Attaches a comment and shows it in the network view. The display/render flags move
+    to the new node only when display=True - by default the currently visible node stays.
 
-    출력이 여럿인 노드(fbxcharacterimport, rigmatchpose 등)는 `source_output` 과
-    `extra_inputs` 의 `(노드, 출력 번호)` 로 어느 출력을 이을지 고른다.
+    For nodes with several outputs (fbxcharacterimport, rigmatchpose, etc.), pick which
+    output to wire with `source_output` and the `(node, output number)` pairs in `extra_inputs`.
     """
     require_comment(comment)
 
@@ -181,7 +182,7 @@ def build(
     try:
         node.moveToGoodPosition()
     except hou.Error:
-        # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
+        # Layout does not affect the result. A failure here must not fail the tool.
         pass
     if display:
         node.setDisplayFlag(True)
@@ -190,13 +191,13 @@ def build(
 
 
 def same_parent_hint(first: hou.Node, second: hou.Node) -> None:
-    """두 노드가 같은 네트워크에 있는지 확인한다.
+    """Check that two nodes are in the same network.
 
-    Houdini 는 네트워크를 가로질러 입력을 잇지 못한다. 그대로 두면 `setInput` 이
-    조용히 실패하고 노드가 입력 없이 쿡돼 엉뚱한 에러가 나므로, 여기서 막는다.
+    Houdini cannot wire inputs across networks. Left alone, `setInput` fails silently
+    and the node cooks without an input, giving a misleading error, so we stop it here.
 
-    HOM 은 같은 노드에도 매번 새 래퍼 객체를 주기 때문에 `is` 나 `==` 가 아니라
-    경로로 비교한다.
+    HOM returns a fresh wrapper object each time even for the same node, so compare
+    by path rather than with `is` or `==`.
     """
     if first.parent().path() != second.parent().path():
         raise ValueError(
@@ -208,7 +209,7 @@ def same_parent_hint(first: hou.Node, second: hou.Node) -> None:
 
 
 def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
-    """바운딩 박스를 JSON 으로 낼 수 있는 모양으로."""
+    """Bounding box in a JSON-serializable shape."""
     if not bbox.isValid():
         return {"min": [], "max": [], "size": [], "center": []}
     minvec, maxvec = bbox.minvec(), bbox.maxvec()
@@ -222,7 +223,7 @@ def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
 
 
 def node_brief(node: hou.SopNode) -> dict[str, Any]:
-    """만든 노드를 가리키는 최소 정보. 코멘트를 반드시 포함한다."""
+    """Minimal info pointing at a created node. Always includes the comment."""
     return {
         "path": node.path(),
         "name": node.name(),
@@ -233,15 +234,15 @@ def node_brief(node: hou.SopNode) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 벌크 어트리뷰트 읽기
+# Bulk attribute reads
 # --------------------------------------------------------------------------
 
 
 def point_floats(geo: hou.Geometry, name: str, size: int) -> numpy.ndarray:
-    """점 float 어트리뷰트를 (점 수, size) numpy 배열로.
+    """Point float attribute as a (point count, size) numpy array.
 
-    `*AsString` 으로 바이트를 통째로 받아 `numpy.frombuffer` 로 꽂는다. 파이썬
-    점 루프를 돌지 않는다(README 제3원칙).
+    Takes the bytes whole through `*AsString` and drops them in with `numpy.frombuffer`.
+    No Python point loop (README principle 3).
     """
     raw = geo.pointFloatAttribValuesAsString(name, hou.numericData.Float32)
     array = numpy.frombuffer(raw, dtype=numpy.float32)
@@ -249,31 +250,31 @@ def point_floats(geo: hou.Geometry, name: str, size: int) -> numpy.ndarray:
 
 
 def point_ints(geo: hou.Geometry, name: str) -> numpy.ndarray:
-    """점 int 어트리뷰트를 numpy 배열로."""
+    """Point int attribute as a numpy array."""
     raw = geo.pointIntAttribValuesAsString(name, hou.numericData.Int32)
     return numpy.frombuffer(raw, dtype=numpy.int32)
 
 
 # --------------------------------------------------------------------------
-# 스켈레톤
+# Skeleton
 # --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Skeleton:
-    """스켈레톤 지오메트리를 numpy 로 읽어 둔 것.
+    """A skeleton geometry read into numpy.
 
-    KineFX 스켈레톤의 실제 스키마는 이렇다(실측):
+    The actual KineFX skeleton schema is this (measured):
 
-        P             점 위치 = 조인트의 월드 위치
-        name          조인트 이름 (string)
-        transform     월드 회전/스케일 matrix3 (float 9개)
-        parent_idx    부모 점 번호. rigdoctor 가 켜 줬을 때만 있다
-        폴리라인 프림  부모 -> 자식 순서로 점을 잇는다
+        P             point position = world position of the joint
+        name          joint name (string)
+        transform     world rotation/scale matrix3 (9 floats)
+        parent_idx    parent point number. Present only when rigdoctor has enabled it
+        polyline prim  connects points in parent -> child order
     """
 
     names: list[str]
-    parents: numpy.ndarray  # (n,) int32, 루트는 -1
+    parents: numpy.ndarray  # (n,) int32, -1 for the root
     positions: numpy.ndarray  # (n, 3) float32
     transforms: numpy.ndarray | None  # (n, 3, 3) float32
     parent_source: str
@@ -286,7 +287,7 @@ class Skeleton:
         return [int(i) for i in numpy.flatnonzero(self.parents < 0)]
 
     def children(self) -> list[list[int]]:
-        """부모별 자식 목록. 부모 배열 한 번 훑기로 만든다."""
+        """Child list per parent. Built with one sweep over the parent array."""
         out: list[list[int]] = [[] for _ in range(self.count)]
         for child, parent in enumerate(self.parents.tolist()):
             if 0 <= parent < self.count:
@@ -294,7 +295,7 @@ class Skeleton:
         return out
 
     def depths(self) -> numpy.ndarray:
-        """루트부터의 깊이. 사이클에 걸린 조인트는 -1 로 남는다."""
+        """Depth from the root. Joints caught in a cycle stay at -1."""
         depth = numpy.full(self.count, -1, dtype=numpy.int32)
         children = self.children()
         stack = [(root, 0) for root in self.roots()]
@@ -307,7 +308,7 @@ class Skeleton:
         return depth
 
     def index_of(self, name: str) -> int:
-        """이름으로 조인트 번호를 찾는다. 없으면 비슷한 이름을 알려 준다."""
+        """Find a joint index by name. If missing, suggest similar names."""
         try:
             return self.names.index(name)
         except ValueError:
@@ -321,7 +322,7 @@ class Skeleton:
         )
 
     def descendants(self, index: int, inclusive: bool = True) -> list[int]:
-        """자기 자신과 모든 자손. 포즈를 걸 때 함께 움직여야 하는 점들이다."""
+        """The joint itself and all its descendants. These are the points that must move together when posing."""
         children = self.children()
         out: list[int] = []
         stack = [index]
@@ -338,7 +339,7 @@ class Skeleton:
         return sorted(out)
 
     def chain_to_root(self, index: int) -> list[str]:
-        """루트에서 이 조인트까지의 이름 경로. 사이클이면 거기서 멈춘다."""
+        """Name path from the root to this joint. Stops there if there is a cycle."""
         path: list[int] = []
         seen: set[int] = set()
         current = index
@@ -350,10 +351,10 @@ class Skeleton:
 
 
 def read_skeleton(geo: hou.Geometry, path: str = "") -> Skeleton:
-    """스켈레톤 지오메트리를 numpy 배열로 읽는다.
+    """Read a skeleton geometry into numpy arrays.
 
-    `name` 점 어트리뷰트가 없으면 스켈레톤이 아니다. 그 경우 무엇을 주면 되는지
-    알려 주고 실패한다.
+    Without a `name` point attribute it is not a skeleton. In that case, fail and say
+    what to pass instead.
     """
     if geo.findPointAttrib(NAME_ATTRIB) is None:
         existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(none)"
@@ -388,18 +389,19 @@ def read_skeleton(geo: hou.Geometry, path: str = "") -> Skeleton:
 
 
 def _derive_parents(geo: hou.Geometry) -> numpy.ndarray:
-    """폴리라인에서 부모 점 번호를 유도한다. 한 폴리라인 안에서 바로 앞 점이 부모다.
+    """Derive parent point numbers from the polylines. Within a polyline, the point just before is the parent.
 
-    여기만 파이썬 프림 루프를 돈다. 벌크 경로가 없어서다 — 지오메트리 인트린식에
-    정점-점 대응을 통째로 주는 것이 없고(실측), attribwrangle 은 서브넷이라
-    verb 가 없다(`nodeVerb("attribwrangle")` 이 None 이다).
+    This is the only place with a Python prim loop, because there is no bulk path: no
+    geometry intrinsic gives the whole vertex-to-point mapping (measured), and
+    attribwrangle is a subnet so it has no verb (`nodeVerb("attribwrangle")` is None).
 
-    그래도 문제가 되지 않는 이유는 **스켈레톤이 작기 때문**이다. 본 수는 조인트
-    수와 같아서 많아야 수백이다. 이 팩에서 실제로 커지는 데이터는 스킨 웨이트
-    (점 10만 개 x 영향 수)이고, 그쪽은 `read_capture` 가 전부 numpy 로 읽는다.
+    It is not a problem because **skeletons are small**. The bone count equals the
+    joint count, at most a few hundred. The data that actually grows in this pack is
+    the skin weights (100k points x influence count), and `read_capture` reads those
+    entirely with numpy.
 
-    `parent_idx` 가 있는 스켈레톤(kinefx::rigdoctor 를 거친 것)은 이 경로로 아예
-    오지 않는다.
+    Skeletons that already have `parent_idx` (those that went through
+    kinefx::rigdoctor) never come down this path.
     """
     count = geo.pointCount()
     parents = numpy.full(count, -1, dtype=numpy.int32)
@@ -413,38 +415,38 @@ def _derive_parents(geo: hou.Geometry) -> numpy.ndarray:
 
 
 def skeleton_at(path: str) -> tuple[hou.SopNode, hou.Geometry, Skeleton]:
-    """경로 하나로 노드·지오메트리·스켈레톤을 함께 얻는다."""
+    """Get the node, geometry and skeleton together from one path."""
     node, geo = geometry_at(path)
     return node, geo, read_skeleton(geo, path)
 
 
 # --------------------------------------------------------------------------
-# 캡처 웨이트
+# Capture weights
 # --------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Capture:
-    """`boneCapture` 를 numpy 로 읽어 둔 것.
+    """`boneCapture` read into numpy.
 
-    레이아웃은 실측으로 확인했다. `boneCapture` 는 **Index Pair** 자격을 가진
-    float 점 어트리뷰트이고, 크기는 `2 * 최대영향수` 다. 값은
+    The layout was confirmed by measurement. `boneCapture` is a float point attribute
+    with the **Index Pair** qualifier, and its size is `2 * max influence count`. The values are
 
-        [조인트번호0, 웨이트0, 조인트번호1, 웨이트1, ...]
+        [joint index 0, weight 0, joint index 1, weight 1, ...]
 
-    처럼 **끼워 넣기(interleave)** 돼 있다. 쓰이지 않는 슬롯의 조인트 번호는
-    -1 이다.
+    **interleaved** like that. The joint index of an unused slot is
+    -1.
 
-    조인트 번호가 가리키는 이름은 어트리뷰트에 딸린 인덱스 페어 테이블
-    (`hou.Attrib.indexPairPropertyTables`)의 `pCaptPath` 에 있다. 같은 테이블의
-    `pCaptData` 는 float 20개인데, 앞 16개가 그 조인트의 **역 바인드 월드 행렬**
-    (행 우선, 이동 성분이 3행)이다. 뒤 4개는 테이퍼/캡 값으로 스키닝에 쓰이지
-    않는다.
+    The names the joint indices point to are in `pCaptPath` of the index-pair table
+    attached to the attribute (`hou.Attrib.indexPairPropertyTables`). `pCaptData` of
+    the same table is 20 floats, and the first 16 are the joint's **inverse bind world
+    matrix** (row-major, translation in row 3). The last 4 are taper/cap values and
+    are not used for skinning.
     """
 
     joints: list[str]
     bind_inverse: numpy.ndarray  # (m, 4, 4) float64
-    indices: numpy.ndarray  # (n, k) int32, 빈 슬롯은 -1
+    indices: numpy.ndarray  # (n, k) int32, -1 for empty slots
     weights: numpy.ndarray  # (n, k) float32
 
     @property
@@ -456,7 +458,7 @@ class Capture:
         return int(self.indices.shape[1])
 
     def bind_positions(self) -> numpy.ndarray:
-        """각 조인트의 바인드 포즈 월드 위치. 역 바인드 행렬을 뒤집어 얻는다."""
+        """Bind-pose world position of each joint. Obtained by inverting the inverse bind matrix."""
         if not len(self.joints):
             return numpy.zeros((0, 3))
         out = numpy.zeros((len(self.joints), 3))
@@ -464,20 +466,24 @@ class Capture:
             try:
                 out[i] = numpy.linalg.inv(matrix)[3, :3]
             except numpy.linalg.LinAlgError:
-                # 특이 행렬이면 바인드 위치를 알 수 없다. validate_rig 가 잡는다.
+                # A singular matrix gives no bind position. validate_rig catches it.
                 out[i] = numpy.nan
         return out
 
 
 def read_capture(geo: hou.Geometry, path: str = "") -> Capture:
-    """스킨 지오메트리에서 캡처 웨이트를 numpy 로 읽는다."""
+    """Read the capture weights from a skin geometry into numpy."""
     attrib = geo.findPointAttrib(BONE_CAPTURE)
     if attrib is None:
         existing = ", ".join(a.name() for a in geo.pointAttribs()) or "(none)"
+        # kinefx::capturepackedgeo matches joints by the skin's prim name. If name is on the
+        # point, there are 0 matches and boneCapture is never created (reproduced 2026-10-07, no warning).
         raise ValueError(
             f"{path or 'This geometry'} has no skin weights ({BONE_CAPTURE}). "
             f"Point attributes present: {existing}. Bind it to a skeleton with "
-            f"capture_skin first."
+            f"capture_skin first. If it comes from kinefx::capturepackedgeo, the packed "
+            f"pieces need `name` as a prim attribute matching the joint names; a point "
+            f"`name` (what copy_to_points leaves) matches nothing and no capture is written."
         )
     if attrib.size() % 2:
         raise ValueError(
@@ -515,25 +521,25 @@ def read_capture(geo: hou.Geometry, path: str = "") -> Capture:
 
 
 def capture_at(path: str) -> tuple[hou.SopNode, hou.Geometry, Capture]:
-    """경로 하나로 노드·지오메트리·캡처를 함께 얻는다."""
+    """Get the node, geometry and capture together from one path."""
     node, geo = geometry_at(path)
     return node, geo, read_capture(geo, path)
 
 
 def effective_weights(capture: Capture) -> numpy.ndarray:
-    """빈 슬롯(조인트 번호 -1)을 0 으로 지운 웨이트 배열."""
+    """Weight array with empty slots (joint index -1) erased to 0."""
     return numpy.where(capture.indices >= 0, capture.weights, 0.0)
 
 
 def sample_indices(count: int, limit: int) -> list[int]:
-    """개수가 많으면 고르게 솎아 낸다. 원본을 그대로 돌려주지 않는다."""
+    """Thin out evenly when there are many items. Does not return the original as is."""
     if count <= limit:
         return list(range(count))
     return [int(i) for i in numpy.linspace(0, count - 1, limit).round().astype(int)]
 
 
 def weight_summary(capture: Capture) -> dict[str, Any]:
-    """합·영향 수 분포. capture_skin·weight_stats·fix_weights·import_character 가 같이 쓴다."""
+    """Sum and influence-count distributions. Shared by capture_skin, weight_stats, fix_weights and import_character."""
     weights = effective_weights(capture)
     if not capture.point_count:
         return {"points": 0}
@@ -564,22 +570,22 @@ def weight_summary(capture: Capture) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------
-# 클립 정보
+# Clip info
 # --------------------------------------------------------------------------
 
 CLIPINFO_ATTRIB = "clipinfo"
-"""KineFX 가 애니메이션 범위를 적어 두는 detail 딕셔너리 어트리뷰트.
+"""The detail dictionary attribute where KineFX records the animation range.
 
-실측(22.0.368): `{'name': ..., 'range': Vector2(시작초, 끝초), 'rate': 24.0,
-'source_range': ..., 'source_rate': 30.0}`. range 는 **초 단위 씬 시간**이다.
-FBX 캐릭터 임포트의 Animated Pose 와 MotionClip 이 이것을 단다.
+Measured (22.0.368): `{'name': ..., 'range': Vector2(start sec, end sec), 'rate': 24.0,
+'source_range': ..., 'source_rate': 30.0}`. range is **scene time in seconds**.
+FBX character import's Animated Pose and MotionClip attach this.
 """
 
 
 def clip_info(geo: hou.Geometry | None) -> dict[str, Any] | None:
-    """clipinfo 를 씬 프레임으로 풀어 준다. 없으면 None.
+    """Unpack clipinfo into scene frames. None if absent.
 
-    프레임은 `시간 * 씬 fps + 1` 이다(Houdini 의 시간-프레임 규약).
+    The frame is `time * scene fps + 1` (Houdini's time-to-frame convention).
     """
     if geo is None or geo.findGlobalAttrib(CLIPINFO_ATTRIB) is None:
         return None
@@ -607,10 +613,10 @@ def clip_info(geo: hou.Geometry | None) -> dict[str, Any] | None:
 
 
 def orthonormal(matrices: numpy.ndarray) -> numpy.ndarray:
-    """(n, 3, 3) 회전행렬에서 스케일을 걷어 낸다. 행마다 길이를 1로 맞춘다.
+    """Strip scale from (n, 3, 3) rotation matrices. Normalizes each row's length to 1.
 
-    KineFX `transform` 은 회전에 스케일이 섞여 있을 수 있다(FBX 단위 변환 등).
-    각도를 잴 때는 순수 회전만 본다.
+    A KineFX `transform` may have scale mixed into the rotation (FBX unit conversion, etc.).
+    Only the pure rotation is used when measuring angles.
     """
     matrices = matrices.astype(numpy.float64)
     lengths = numpy.linalg.norm(matrices, axis=2, keepdims=True)
@@ -619,7 +625,7 @@ def orthonormal(matrices: numpy.ndarray) -> numpy.ndarray:
 
 
 def rotation_angles(first: numpy.ndarray, second: numpy.ndarray) -> numpy.ndarray:
-    """두 (n, 3, 3) 회전 묶음 사이의 각도(도). R1 * R2^T 의 트레이스로 낸다."""
+    """Angle in degrees between two (n, 3, 3) rotation sets. Computed from the trace of R1 * R2^T."""
     delta = first @ numpy.transpose(second, (0, 2, 1))
     trace = numpy.clip((numpy.trace(delta, axis1=1, axis2=2) - 1.0) / 2.0, -1.0, 1.0)
     return numpy.degrees(numpy.arccos(trace))

@@ -1,19 +1,19 @@
-"""houdini_mcp_groom 회귀 테스트.
+"""houdini_mcp_groom regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, **검사 결과가 정답과
-맞는지** 본다. tests/chop 과 같은 방식이다 — 시스템 python 으로도 돌아간다.
+Launches hython as a subprocess to run scenario.py and checks **whether the inspection
+results match the correct answers**. Same approach as tests/chop - it also runs from the system python.
 
-여기서 못 박는 것:
+What is pinned here:
 
-  - strand_stats 가 길이 0 가닥과 점 하나 가닥을 번호로 집어내고, 정상 가닥의
-    길이·점 수·폭을 맞게 잰다는 것
-  - card_fit_report 가 카드 평면에서 띄운 가닥을 정확한 거리로 잡고, 스트랜드를
-    받지 못한 카드와 뒤집힌 카드를 센다는 것
-  - groom_chain_info 가 원본에서 다시 먹인 Skin 과 더 위 그룸 노드에서 받은
-    Skin VDB 를 위반으로 잡고, 고치면 통과시킨다는 것
-  - 팩이 houdini_mcp_base 없이 돈다는 것 (PYTHONPATH 에 올리지 않는다)
+  - strand_stats picks out the zero-length strand and the single-point strand by number, and
+    measures the length, point count and width of the normal strands correctly
+  - card_fit_report catches strands lifted off the card plane with the exact distance, and
+    counts the cards that received no strands and the flipped cards
+  - groom_chain_info catches a Skin re-fed from the original and a Skin VDB taken from a groom
+    node further up as violations, and passes them once fixed
+  - The pack runs without houdini_mcp_base (it is not put on PYTHONPATH)
 
-실행:
+Run:
     python -m pytest tests/groom -q
 """
 
@@ -33,7 +33,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """시나리오를 고유한 모듈 이름으로 읽는다(tests/chop 주석 참고)."""
+    """Load the scenario under a unique module name (see the comment in tests/chop)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_groom_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -50,7 +50,7 @@ OFFSET = _scenario.OFFSET
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_groom")
-"""PYTHONPATH 에 올릴 패키지들. base 를 빼서 팩 독립을 함께 확인한다."""
+"""Packages to put on PYTHONPATH. base is left out so pack independence is checked at the same time."""
 
 TIMEOUT = 600
 
@@ -60,7 +60,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME is left over, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -73,7 +73,7 @@ def _run_scenario() -> dict:
         env=env,
         capture_output=True,
         text=True,
-        # 시나리오가 한국어 에러 메시지를 찍는다(cp949 로 읽으면 깨진다).
+        # The scenario may print non-ASCII text (reading as cp949 would garble it).
         encoding="utf-8",
         errors="replace",
         timeout=TIMEOUT,
@@ -82,7 +82,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -109,8 +109,8 @@ class GroomToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/groom/scenario.py 에 호출을 추가하세요.",
+            "Some tools were never called by the scenario. "
+            "Add calls to tests/groom/scenario.py.",
         )
         self.assertEqual(sorted(self.result["called"]), sorted(self.result["registered"]))
 
@@ -127,7 +127,7 @@ class GroomToolsTest(unittest.TestCase):
 
     def test_strand_stats_flags_anomalies_by_prim_number(self) -> None:
         stats = self.result["strand_stats"]
-        # 정상 가닥 20개(0..19) 뒤에 길이 0 가닥(20), 점 하나 가닥(21)이 붙는다.
+        # After the 20 normal strands (0..19) come the zero-length strand (20) and the single-point strand (21).
         self.assertEqual(stats["zero_length"], {"count": 1, "samples": [STRANDS]})
         self.assertEqual(stats["single_point"], {"count": 1, "samples": [STRANDS + 1]})
         self.assertEqual(stats["non_finite"], 0)
@@ -137,7 +137,7 @@ class GroomToolsTest(unittest.TestCase):
         stats = self.result["strand_stats"]
         width = stats["width"]
         self.assertEqual(width["owner"], "point")
-        # 새로 붙인 점은 width 0 — 폭이 없는 점으로 잡혀야 한다.
+        # The newly added point has width 0 - it must be caught as a point without width.
         self.assertEqual(width["range"]["min"], 0.0)
         self.assertAlmostEqual(width["range"]["max"], 0.01, places=6)
         self.assertEqual(width["zero_or_negative"], POINTS + 1)
@@ -158,7 +158,7 @@ class GroomToolsTest(unittest.TestCase):
         self.assertEqual(fit["strand_samples"], STRANDS * POINTS)
         self.assertAlmostEqual(fit["distance_max"], OFFSET, places=5)
         self.assertAlmostEqual(fit["distance_min"], 0.0, places=6)
-        # 홀수 가닥만 띄웠으므로 딱 절반이 덮인다.
+        # Only odd strands were lifted, so exactly half is covered.
         self.assertAlmostEqual(fit["sample_coverage"], 0.5, places=6)
         self.assertAlmostEqual(fit["strand_coverage"], 0.5, places=6)
 
@@ -210,7 +210,7 @@ class GroomToolsTest(unittest.TestCase):
         fixed = self.result["groom_fixed"]
         self.assertTrue(fixed["ok"], fixed["violations"])
 
-    # ---- 실패 메시지 ------------------------------------------------------
+    # ---- Failure messages --------------------------------------------------
 
     def test_failure_messages_say_what_to_do(self) -> None:
         self.assertIn("group", self.result["bad_group_message"])

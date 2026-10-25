@@ -1,18 +1,18 @@
 """Look up node types before creating them: catalog, parameters, ports and help.
 
-노드를 만들어 봐야만 파라미터 이름을 알 수 있으면 작업이 느려진다. 실제로 성을
-만들 때 `tube` 의 `rad1` 이 위쪽인지 아래쪽인지 몰라 원뿔을 거꾸로 붙였고,
-Houdini 문서에는 `rad1`/`rad2` 가 아예 없다 - 라벨 "Radius" 하나뿐이다.
+If you can learn a parameter name only by creating the node, work slows down. When actually
+building a castle, it was unclear whether `rad1` of `tube` was the top or the bottom, so a cone was
+attached upside down, and Houdini docs have no `rad1`/`rad2` at all - only the single label "Radius".
 
-여기 있는 툴은 노드를 만들지 않고 타입 정의에서 직접 읽는다. 씬을 건드리지
-않으므로 마음껏 조회해도 된다.
+The tools here do not create nodes; they read directly from the type definition. They do not
+touch the scene, so query as much as you like.
 
-노드가 무엇을 하는지는 설치본의 도움말(`$HFS/houdini/help/nodes.zip`)에서 읽는다
-(helpdocs 모듈). 컴파일된 빌트인은 embeddedHelp() 가 비어 있기 때문이다.
-"하려는 일 -> 노드 타입" 은 `list_node_types(query=...)` 가 도움말 요약·태그·Tab
-메뉴 위치까지 뒤져 찾는다 - 외부 서비스 없이 설치본 안에서 끝난다.
+What a node does is read from the install's help (`$HFS/houdini/help/nodes.zip`)
+(helpdocs module), because embeddedHelp() is empty for compiled built-ins.
+"What I want to do -> node type" is found by `list_node_types(query=...)`, which searches
+help summaries, tags and even Tab menu locations - it finishes inside the install with no external service.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -29,15 +29,15 @@ from . import _ports, helpdocs, paths
 from ._common import require, suggest
 
 MAX_TYPES = 200
-"""한 번에 돌려줄 노드 타입 수 상한. Sop 만 1,690개라 전부 주면 읽히지 않는다."""
+"""Upper limit on node types returned at once. Sop alone has 1,690, so giving them all would be unreadable."""
 
 MAX_MENU = 40
 
 MAX_PARMS = 250
-"""node_type_info 가 한 번에 줄 파라미터 수. pyrosolver 처럼 수백 개인 타입이 있다."""
+"""Number of parameters node_type_info gives at once. Some types, like pyrosolver, have hundreds."""
 
-# 벡터 파라미터의 성분 접미사. 템플릿은 튜플 이름(`rad`)만 주므로 실제 이름
-# (`rad1`, `rad2`)을 이 규칙으로 편다. Sop 1,690개 전수로 검증했다.
+# Component suffixes of vector parameters. The template gives only the tuple name (`rad`), so the real names
+# (`rad1`, `rad2`) are expanded with this rule. Verified against all 1,690 Sop types.
 SUFFIX = {
     "Base1": lambda i: str(i + 1),
     "XYZW": lambda i: "xyzw"[i],
@@ -67,12 +67,12 @@ def _category(name: str) -> Any:
 
 
 def _find_type(category: str, type_name: str) -> Any:
-    """타입을 찾는다. 버전 없이 준 이름은 Houdini 가 고르는 기본 버전으로 푼다."""
+    """Find the type. A name given without a version resolves to the default version Houdini picks."""
     cat = _category(category)
     types = cat.nodeTypes()
     if type_name in types:
         return types[type_name]
-    # 버전이 붙은 것만 있으면(voronoifracture::3.0) Houdini 의 선호 순서로 고른다.
+    # If only versioned ones exist (voronoifracture::3.0), pick in Houdini's preference order.
     versioned = [t for n, t in types.items() if n.split("::")[0] == type_name]
     if versioned:
         order = versioned[0].namespaceOrder()
@@ -144,7 +144,7 @@ def _describe(template: Any, folder: str, multi: bool, detailed: bool) -> list[d
             if len(items) > MAX_MENU:
                 menu_extra["menu_truncated"] = len(items)
         elif getattr(template, "itemGeneratorScript", lambda: "")():
-            # 스크립트로 채우는 메뉴는 인스턴스가 있어야 채워진다.
+            # A menu filled by script is only filled when an instance exists.
             menu_extra["dynamic_menu"] = "Create the node, then look with parm_info."
     help_text = ""
     if detailed:
@@ -215,16 +215,16 @@ _LABEL_HOSTS = {
     "Cop2": ("/obj", "cop2net"),
     "Vop": ("/mat", None),
 }
-"""컴파일 노드의 라벨을 읽으려고 임시 인스턴스를 놓을 자리. 카테고리 -> (부모, 감쌀 네트워크)."""
+"""Where to place a temporary instance to read the label of a compiled node. Category -> (parent, network to wrap)."""
 
 
 def _port_labels(node_type: Any) -> dict[str, Any]:
-    """입출력 포트 라벨.
+    """Input/output port labels.
 
-    노드 타입에는 라벨을 주는 API 가 없다(실측 - inputLabels 는 노드 인스턴스에만
-    있다). HDA 는 DialogScript 의 inputlabel/outputlabel 줄에서 읽고, 컴파일 노드는
-    Undo 를 끈 채 임시 노드를 놓아 읽은 뒤 지운다. DialogScript 에는 쓰이지 않는
-    "Sub-Network Input #4" 같은 줄도 있어 최대 포트 수로 자른다.
+    Node types have no API that gives labels (measured - inputLabels exists only on node
+    instances). For an HDA, read them from the inputlabel/outputlabel lines of the DialogScript;
+    for a compiled node, place a temporary node with Undo off, read it, and delete it. The
+    DialogScript also has lines that are not used, like "Sub-Network Input #4", so cut at the max port count.
     """
     definition = node_type.definition()
     if definition is not None:
@@ -232,8 +232,8 @@ def _port_labels(node_type: Any) -> dict[str, Any]:
         text = section.contents() if section is not None else ""
         inputs = _dialog_labels(text, "inputlabel", node_type.maxNumInputs())
         outputs = _dialog_labels(text, "outputlabel", node_type.maxNumOutputs())
-        # 한쪽만 적힌 HDA 가 흔하다(connectadjacentpieces 는 inputlabel 만 있다).
-        # 빈 쪽을 []로 두면 출력이 없는 노드로 읽히므로 임시 노드로 채운다.
+        # HDAs with only one side written are common (connectadjacentpieces has only inputlabel).
+        # Leaving the empty side as [] would read as a node with no outputs, so fill it from a temporary node.
         missing_in = not inputs and node_type.maxNumInputs() > 0
         missing_out = not outputs and node_type.maxNumOutputs() > 0
         if not missing_in and not missing_out:
@@ -249,7 +249,7 @@ def _port_labels(node_type: Any) -> dict[str, Any]:
 
 
 def _with_placed(node_type: Any, read: Any) -> Any:
-    """Undo 를 끈 채 임시 노드를 놓아 read(node) 를 부르고 지운다. 놓을 수 없으면 None."""
+    """Place a temporary node with Undo off, call read(node), and delete it. None if it cannot be placed."""
     host = _LABEL_HOSTS.get(node_type.category().name())
     if host is None:
         return None
@@ -282,7 +282,7 @@ def _with_placed(node_type: Any, read: Any) -> Any:
 
 
 def _placed_labels(node_type: Any) -> dict[str, Any]:
-    """Undo 를 끈 채 임시 노드를 놓아 라벨을 읽고 지운다."""
+    """Place a temporary node with Undo off, read the labels, and delete it."""
     labels = _with_placed(node_type, lambda node: {
         "input_labels": list(node.inputLabels())[: max(node_type.maxNumInputs(), 0)][:16],
         "output_labels": list(node.outputLabels())[:16],
@@ -291,14 +291,14 @@ def _placed_labels(node_type: Any) -> dict[str, Any]:
 
 
 TYPED_PORT_CATEGORIES = ("Vop", "Cop")
-"""포트에 데이터 타입이 있는 카테고리. 이 둘만 node_type_info 가 ports 를 준다."""
+"""Categories whose ports have data types. Only these two get ports from node_type_info."""
 
 
 def _typed_ports(node_type: Any) -> dict[str, Any]:
-    """VOP·COP 타입의 입출력 포트 이름과 데이터 타입. 임시 노드를 놓아 읽는다.
+    """Input/output port names and data types of a VOP/COP type. Read by placing a temporary node.
 
-    타입 정의에는 포트 데이터 타입을 주는 API 가 없다. 쿡하지 않아도 이름·타입은
-    읽힌다(file COP 처럼 경로 없이는 쿡이 실패하는 것도 있다).
+    Type definitions have no API that gives port data types. Names and types can be read
+    without cooking (though some, like the file COP, fail to cook without a path).
     """
     placed = _with_placed(node_type, lambda node: _ports.ports(node, connections=False))
     if placed is None:
@@ -324,10 +324,10 @@ def _dialog_labels(text: str, keyword: str, count: int) -> list[str]:
 
 
 def _origin(node_type: Any) -> dict[str, Any]:
-    """배포 출처. definition() 이 None 이면 빌트인이라는 단순 분류로는 안 된다.
+    """Distribution origin. The simple classification that definition() being None means built-in does not work.
 
-    SideFX 공식 노드 상당수가 $HFS 안의 HDA 로 배포되므로, 외부 패키지와
-    구분하려면 라이브러리 경로를 봐야 한다.
+    A good share of the official SideFX nodes ship as HDAs inside $HFS, so telling them apart
+    from external packages requires looking at the library path.
     """
     definition = node_type.definition()
     if definition is None:
@@ -343,7 +343,7 @@ def _origin(node_type: Any) -> dict[str, Any]:
 
 
 def _search_text(category: str, name: str, node_type: Any) -> tuple[str, dict[str, Any]]:
-    """의도 검색에 쓸 글과, 결과에 붙일 설명(도움말 첫 줄·태그·Tab 메뉴)."""
+    """Text used for intent search, and the description attached to results (first help line, tags, Tab menu)."""
     summary, tags = helpdocs.summary_line(node_type)
     menu = helpdocs.tab_menu(category, name)
     extra: dict[str, Any] = {}
@@ -420,7 +420,7 @@ def list_node_types(
         if not (fnmatch.fnmatchcase(name.lower(), lowered) or fnmatch.fnmatchcase(label.lower(), lowered)):
             continue
         if "/" in name:
-            # 다른 HDA 안에서만 쓰는 내부 타입(Sop/rbdmaterialfracture::2.0::...)은 만들 수 없다.
+            # Internal types used only inside other HDAs (Sop/rbdmaterialfracture::2.0::...) cannot be created.
             continue
         entry: dict[str, Any] = {"name": name, "label": label}
         if words:
@@ -429,7 +429,7 @@ def list_node_types(
             hits = [w for w in words if w in title or w in text]
             if not hits or (match == "all" and len(hits) < len(words)):
                 continue
-            # 이름·라벨에 걸린 말은 도움말에만 걸린 말보다 무겁게 친다.
+            # Words hitting the name/label count more than words hitting only the help.
             entry["score"] = sum(2 if w in title else 1 for w in hits)
             entry.update(extra)
         if node_type.deprecated():
@@ -442,7 +442,7 @@ def list_node_types(
         matched.sort(key=lambda e: (-e["score"], e["name"]))
     page = matched[offset: offset + limit]
     if not words:
-        # 검색 없이 훑을 때도 무엇을 하는 노드인지 알 수 있게 한 줄씩 붙인다.
+        # Attach a line each so you can tell what a node does even when scanning without a search.
         for entry in page:
             summary, _tags = helpdocs.summary_line(types[entry["name"]])
             if summary:

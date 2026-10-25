@@ -1,25 +1,25 @@
-"""houdini_mcp_cop 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_cop regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/chop 가 쓰는 방식과 같다.
+`hou` is not available to a plain system python import, so the test launches this file as a
+hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/chop.
 
-이 팩은 `houdini_mcp_base` 를 import 하지 않는다(팩 독립 규칙) - 그래서
-PYTHONPATH 에도 `houdini_mcp_base` 를 올리지 않는다(test_cop_tools.py 참고).
-포트 이름·데이터 타입 조회(`cop_node_ports`)는 감사 D3(2026-09-29)로 base
-`node_type_info` 에 흡수되어 이 팩에서는 지웠다 - base 팩 테스트가 COP 카테고리
-경로를 커버한다(이 팩은 base 를 import 하지 않으므로 여기서 직접 검증하지 않는다).
-여기서 확인하는 것:
+This pack does not import `houdini_mcp_base` (pack independence rule) - so `houdini_mcp_base`
+is not put on PYTHONPATH either (see test_cop_tools.py).
+The port name / data type lookup (`cop_node_ports`) was absorbed into base `node_type_info`
+by audit D3 (2026-09-29) and removed from this pack - the base pack tests cover the COP
+category path (this pack does not import base, so it is not verified directly here).
+What is checked here:
 
-  - `validate_cop_network` 가 실제로 타입이 안 맞는 연결(Geometry -> Mono)을
-    잡고, 맞는 연결(Mono -> Mono)은 통과시키는가. 연결 안 된 입력도 보고하는가
-  - `export_cop_layers` 가 `image` ROP 으로 실제 파일을 쓰고, 다시 읽은 해상도·
-    채널·통계가 맞는가. 출력을 두 개 요청하면 파일도 두 개가 되는가(한 파일에
-    채널이 섞이지 않는가). 같은 출력을 다시 내보내면 ROP 이 쌓이지 않고
-    재사용되는가. color/resolution 옵션이 실제로 파라미터에 반영되는가
+  - Does `validate_cop_network` catch a connection whose types really do not match
+    (Geometry -> Mono) and let a matching one (Mono -> Mono) pass. Does it also report unconnected inputs
+  - Does `export_cop_layers` really write files with the `image` ROP, and do the resolution,
+    channels and statistics read back match. If two outputs are requested, are there two files
+    (are channels not mixed into one file). If the same output is exported again, is the ROP
+    reused rather than piled up. Are the color/resolution options actually reflected in the parameters
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** Tools that were not called are reported
+as `uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import traceback
 from pathlib import Path
 
 MARKER = "COPTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the single line with this prefix is read by the test, because it is mixed with Houdini's own output."""
 
 
 def main() -> int:
@@ -49,7 +49,7 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # The test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -61,7 +61,7 @@ def main() -> int:
     out: dict[str, object] = {"registered": sorted(registered)}
     tmp = Path(tempfile.mkdtemp(prefix="hmcp_cop_test_")).as_posix()
 
-    # --- 네트워크 ---------------------------------------------------------
+    # --- Network ----------------------------------------------------------
     img = hou.node("/img")
     net = img.createNode("copnet", "regression_cop")
 
@@ -69,28 +69,28 @@ def main() -> int:
     noise.setDisplayFlag(True)
 
     blur = net.createNode("blur", "smooth_noise")
-    blur.setInput(0, noise, 0)  # Mono -> Mono, 맞는 연결
+    blur.setInput(0, noise, 0)  # Mono -> Mono, a matching connection
 
     sopimport = net.createNode("sopimport", "bad_geo_source")
     mismatched = net.createNode("blur", "mismatched_input")
-    mismatched.setInput(0, sopimport, 0)  # Geometry -> Mono, 안 맞는 연결
+    mismatched.setInput(0, sopimport, 0)  # Geometry -> Mono, a mismatching connection
 
-    # subnet 안에 중첩된, 타입이 안 맞는 연결 - validate_cop_network 가 직속
-    # 자식만 보면 이 노드를 건너뛴다(감사 지적).
+    # A mismatching connection nested inside a subnet - if validate_cop_network looked only at direct
+    # children it would skip this node (audit finding).
     nested_subnet = net.createNode("subnet", "nested_group")
     nested_sopimport = nested_subnet.createNode("sopimport", "nested_bad_geo_source")
     nested_mismatched = nested_subnet.createNode("blur", "nested_mismatched_input")
-    nested_mismatched.setInput(0, nested_sopimport, 0)  # Geometry -> Mono, 중첩
+    nested_mismatched.setInput(0, nested_sopimport, 0)  # Geometry -> Mono, nested
 
-    # copnet 안의 ROP COP(`rop_image`, hou.RopNode) - inputDataTypes() 가 없어
-    # validate_cop_network 가 AttributeError 로 죽었다(재감사 지적).
+    # A ROP COP (`rop_image`, hou.RopNode) inside a copnet - it has no inputDataTypes(), so
+    # validate_cop_network died with AttributeError (re-audit finding).
     in_net_rop = net.createNode("rop_image", "in_net_image_rop")
     in_net_rop.setInput(0, blur, 0)
-    # 사용자가 놓는 최상위 Cop/output - 타입 이름 "output" 이라 통째로 빠졌었다.
+    # A top-level Cop/output that the user places - it was dropped entirely because its type name is "output".
     top_output = net.createNode("output", "final_output")
     top_output.setInput(0, blur, 0)
 
-    # --- preview (기존 구현) ------------------------------------------------
+    # --- preview (existing implementation) ------------------------------------
     preview = run("cop_preview", nodes=[noise.path() + ":dist1", noise.path() + ":id"])
     out["preview"] = {"has_data": preview is not None}
 
@@ -121,7 +121,7 @@ def main() -> int:
         out["not_a_network_message"] = str(exc)
 
     # --- export_cop_layers ---------------------------------------------------
-    # 단일 출력, 현재 프레임 한 장.
+    # Single output, one frame at the current frame.
     single = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -140,7 +140,7 @@ def main() -> int:
         "channels": single_file.get("channels"),
     }
 
-    # 같은 출력을 다시 내보낸다 - ROP 이 쌓이지 않고 재사용돼야 한다.
+    # Export the same output again - the ROP must be reused, not piled up.
     single_again = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -151,7 +151,7 @@ def main() -> int:
     )
     out["export_reused_rop"] = single_again["outputs"][0]["rop"] == single["outputs"][0]["rop"]
 
-    # 출력 둘, 프레임 셋 - 파일이 출력마다 따로 나와야 한다(채널이 섞이지 않는다).
+    # Two outputs, three frames - the files must come out separately per output (channels are not mixed).
     multi = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -172,7 +172,7 @@ def main() -> int:
         "distinct_files": len({f["path"] for entry in multi["outputs"] for f in entry["files"]}) == 6,
     }
 
-    # color 오버라이드.
+    # color override.
     raw_forced = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -196,7 +196,7 @@ def main() -> int:
         "converted_forced": converted_forced["outputs"][0]["raw"],
     }
 
-    # resolution 오버라이드.
+    # resolution override.
     resized = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -208,8 +208,8 @@ def main() -> int:
     )
     out["export_resolution"] = resized["outputs"][0]["files"][0].get("resolution")
 
-    # resolution 오버라이드 뒤 같은 (노드, 출력) 을 resolution 없이 다시 내보낸다 -
-    # ROP 이 재사용되므로 이전 호출의 setres/res1/res2 가 남아 있으면 안 된다.
+    # After a resolution override, export the same (node, output) again without resolution -
+    # the ROP is reused, so setres/res1/res2 from the previous call must not remain.
     override_then_default_1 = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -232,8 +232,8 @@ def main() -> int:
         "second_resolution": override_then_default_2["outputs"][0]["files"][0].get("resolution"),
     }
 
-    # 중괄호가 있는 프레임 토큰(${F4}) + 여러 출력 - str.format 을 썼으면
-    # "{output}" 을 채우다가 "${F4}" 도 필드로 오인해 KeyError 가 났다.
+    # A frame token with braces (${F4}) + several outputs - with str.format, filling in
+    # "{output}" would also mistake "${F4}" for a field and raise a KeyError.
     brace_frame = run(
         "export_cop_layers",
         cop_path=noise.path(),
@@ -247,8 +247,8 @@ def main() -> int:
         "all_exist": all(f["exists"] for entry in brace_frame["outputs"] for f in entry["files"]),
     }
 
-    # RGB 색 레이어(typeInfo=Raw)를 PNG 로 - auto 가 raw 로 쓰면 어둡게 나온다
-    # (재감사 지적: 0.5 가 PNG 에 0.503 로, 변환하면 0.737).
+    # An RGB color layer (typeInfo=Raw) to PNG - if auto writes it as raw it comes out dark
+    # (re-audit finding: 0.5 becomes 0.503 in the PNG, 0.737 if converted).
     rgb_const = net.createNode("constant", "albedo_constant")
     rgb_const.parm("signature").set("f3")
     rgb_const.parmTuple("f3").set((0.5, 0.5, 0.5))
@@ -276,7 +276,7 @@ def main() -> int:
         "exr_warning": exr_entry["color_warning"] or "",
     }
 
-    # file COP: filename 만 걸어서는 출력이 없고, addaovs 를 눌러야 생긴다.
+    # file COP: setting only filename gives no outputs; they appear only after pressing addaovs.
     file_cop = net.createNode("file", "reload_albedo")
     file_cop.parm("filename").set(f"{tmp}/albedo_auto.png")
     try:
@@ -288,7 +288,7 @@ def main() -> int:
     file_info = run("cop_layer_info", path=file_cop.path())
     out["file_cop_after_addaovs"] = [o["name"] for o in file_info["outputs"]] if file_info else []
 
-    # --- 실패 메시지가 다음에 무엇을 할지 알려 주는가 ------------------------
+    # --- Do failure messages say what to do next -----------------------------
     try:
         call["export_cop_layers"](
             cop_path=noise.path(), outputs=["dist1"],

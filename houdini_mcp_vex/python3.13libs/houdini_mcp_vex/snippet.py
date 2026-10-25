@@ -1,32 +1,32 @@
 """Translate a VEXpression (`@P.y += 1;`) into plain VEX that vcc can compile.
 
-wrangle 에 쓰는 것은 VEX 가 아니라 **VEXpression** 이다. 지어낸 이름이 아니라
-wrangle 의 `snippet` 파라미터 라벨이 Houdini 안에서 그대로 `VEXpression` 이다
-(실측 - attribwrangle / volumewrangle / pointwrangle 셋 다).
+What goes into a wrangle is not VEX but **VEXpression**. This is not an invented name:
+the label of the wrangle's `snippet` parameter is literally `VEXpression` inside Houdini
+(measured - all three of attribwrangle / volumewrangle / pointwrangle).
 
-둘의 차이가 이 모듈이 있는 이유다. VEX 에는 `@` 가 없고 vcc 는 VEX 만 받는다.
-`@name` 은 Snippet VOP 이 스니펫을 CVEX 함수로 감싸면서 바인딩된 파라미터로
-바꿔 주는 설탕이다. 그 변환을 여기서 우리가 똑같이 한다 - `@` 가 틀린 것이
-아니라 층이 다른 것이므로, 아래로 한 층 내려 주면 vcc 가 읽는다.
+The difference between the two is why this module exists. VEX has no `@`, and vcc accepts only VEX.
+`@name` is sugar that the Snippet VOP turns into a bound parameter when it wraps the snippet in a
+CVEX function. We do exactly the same conversion here - `@` is not wrong, it is just on a different
+layer, so bringing it down one layer lets vcc read it.
 
-Houdini 에게 그 변환을 시킬 수는 없다. attribwrangle 안의 attribvop1 은
-canGenerateCookCode() 가 False 라 생성된 코드를 꺼낼 수 없다.
+We cannot have Houdini do that conversion. attribvop1 inside attribwrangle has
+canGenerateCookCode() False, so the generated code cannot be pulled out.
 
-## 줄·열 번호를 보존하는 방법
+## How line and column numbers are preserved
 
-두 가지 장치를 쓴다.
+Two devices are used.
 
-1. 함수 본문 바로 앞에 `#line 1 "vex"` 를 심는다. 그러면 vcc 진단의 줄 번호가
-   사용자가 준 코드 기준 그대로 나온다. 래퍼가 몇 줄이든 상관없다.
-2. `@` 를 지울 때 **길이를 유지한다.** `v@scale` 은 `  scale` 이 된다 - 접두사와
-   `@` 자리를 공백으로 채우므로 열 번호까지 어긋나지 않는다.
+1. `#line 1 "vex"` is planted right before the function body. Then the line numbers of vcc
+   diagnostics come out relative to the code the user gave. It does not matter how many lines the wrapper has.
+2. When removing `@`, **the length is preserved.** `v@scale` becomes `  scale` - the prefix and
+   the `@` slot are filled with spaces, so even column numbers do not drift.
 
-## 타입 추론
+## Type inference
 
-Houdini 실측(22.0.368)으로 확인한 규칙이다. 입력 지오메트리에 이미 그 이름의
-어트리뷰트가 있어도 **타입을 거기서 가져오지 않는다.** 접두사가 없으면 아래
-표를 보고, 표에 없으면 float 다. 우리도 똑같이 해야 Houdini 와 같은 진단이
-나온다.
+These are rules confirmed by measuring Houdini (22.0.368). Even if the input geometry already has an
+attribute of that name, **the type is not taken from there.** Without a prefix, look at the table
+below, and if it is not in the table it is float. We must do exactly the same so that the same
+diagnostics as Houdini come out.
 """
 
 from __future__ import annotations
@@ -48,10 +48,10 @@ PREFIX_TYPES: dict[str, str] = {
     "s": "string",
     "d": "dict",
 }
-"""`@` 앞 접두사 -> VEX 타입. 실측으로 확인한 크기: u=2, v=3, p=4, 2=4, 3=9, 4=16."""
+"""Prefix before `@` -> VEX type. Sizes confirmed by measurement: u=2, v=3, p=4, 2=4, 3=9, 4=16."""
 
 IMPLICIT_TYPES: dict[str, str] = {
-    # vector - 실측
+    # vector - measured
     "P": "vector",
     "N": "vector",
     "Cd": "vector",
@@ -64,11 +64,11 @@ IMPLICIT_TYPES: dict[str, str] = {
     "uv": "vector",
     "scale": "vector",
     "accel": "vector",
-    # vector4 - 실측
+    # vector4 - measured
     "orient": "vector4",
     "rot": "vector4",
     "backtrack": "vector4",
-    # int - 실측. 어트리뷰트가 아니라 wrangle 전역인 것들도 섞여 있다.
+    # int - measured. Some are wrangle globals rather than attributes.
     "id": "int",
     "nextid": "int",
     "pstate": "int",
@@ -86,14 +86,14 @@ IMPLICIT_TYPES: dict[str, str] = {
     "resx": "int",
     "resy": "int",
     "resz": "int",
-    # string - 실측
+    # string - measured
     "name": "string",
     "instance": "string",
 }
-"""접두사 없는 `@name` 의 타입. 여기 없으면 float 다(Houdini 도 그렇다)."""
+"""Type of `@name` without a prefix. If not here, it is float (Houdini does the same)."""
 
 GROUP_PREFIX = "group_"
-"""`@group_foo` 는 그룹 소속 여부라 int 다."""
+"""`@group_foo` is group membership, so it is int."""
 
 WRANGLE_GLOBALS: frozenset[str] = frozenset(
     {
@@ -118,10 +118,10 @@ WRANGLE_GLOBALS: frozenset[str] = frozenset(
         "resz",
     }
 )
-"""어트리뷰트가 아니라 wrangle 이 늘 넣어 주는 전역.
+"""Globals a wrangle always supplies, rather than attributes.
 
-입력 지오메트리에 없다고 경고하면 안 되는 이름들이다. `group_*` 과
-`opinput*` 도 같은 이유로 예외지만 접두사 규칙으로 따로 거른다.
+These are names that must not trigger a warning that they are missing from the input geometry. `group_*` and
+`opinput*` are exceptions for the same reason, but are filtered separately by the prefix rule.
 """
 
 DEFAULTS: dict[str, str] = {
@@ -136,7 +136,7 @@ DEFAULTS: dict[str, str] = {
     "string": '""',
     "dict": "{}",
 }
-"""바인딩 파라미터의 기본값. 전부 실제로 컴파일되는 것을 확인했다."""
+"""Default values of the binding parameters. All were confirmed to actually compile."""
 
 CHANNEL_TYPES: dict[str, str] = {
     "ch": "float",
@@ -154,39 +154,39 @@ CHANNEL_TYPES: dict[str, str] = {
     "chramp": "float",
     "chrampderiv": "float",
 }
-"""`chf("scale")` 같은 호출에서 유도할 스페어 파라미터 타입. `chsop` 은 노드
-경로를 받는 문자열이다(create_channel_parms 가 참조 파라미터로 만든다)."""
+"""Spare parameter type to derive from calls like `chf("scale")`. `chsop` is a string that takes a node
+path (create_channel_parms makes it a reference parameter)."""
 
 CHECK_FUNCTION = "houdini_mcp_vex_check"
-"""검증용 래퍼 함수 이름. 씬에 남지 않으므로 아무 이름이어도 된다."""
+"""Name of the wrapper function for validation. It does not remain in the scene, so any name will do."""
 
 _BINDING = re.compile(
     r"(?P<prefix>[fivpu234sd])?(?P<array>\[\])?@(?P<name>[A-Za-z_][A-Za-z_0-9]*)"
 )
 
 _ACCESS = re.compile(r"(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*|\s*\[[^\]]*\])*")
-"""바인딩 뒤에 붙는 성분/인덱스 접근. `@P.y`, `@arr[3]` 를 건너뛰는 데 쓴다."""
+"""Component/index access following a binding. Used to skip over `@P.y`, `@arr[3]`."""
 
 _ASSIGN = re.compile(r"\s*(?P<op>\+\+|--|(?:\+|-|\*|/|%|&|\||\^|<<|>>)?=)(?!=)")
-"""쓰기로 볼 연산자. `==`, `!=`, `<=`, `>=` 는 걸리지 않는다."""
+"""Operators counted as writes. `==`, `!=`, `<=`, `>=` do not match."""
 
 _CHANNEL = re.compile(
     r"\b(?P<fn>ch[a-z0-9]*)\s*\(\s*(?P<quote>[\"'])(?P<name>[^\"']*)(?P=quote)"
 )
 
 _VECTOR_CAST = re.compile(r"\bvector\s*\(\s*$")
-"""`vector(chramp("c", ...))` - 램프 결과를 벡터로 받으면 색 램프다(Houdini 버튼과 같은 규칙)."""
+"""`vector(chramp("c", ...))` - a ramp result taken as a vector is a color ramp (same rule as the Houdini button)."""
 
 _INCLUDE = re.compile(r"^\s*#\s*include\b")
 
 
 def anchor(code: str, label: str) -> str:
-    """코드에 `#line` 앵커를 심어 진단의 줄 번호를 원본에 고정한다.
+    """Plant `#line` anchors in the code to pin diagnostic line numbers to the original.
 
-    `#include` 하나를 지날 때마다 전처리기가 줄 번호를 한 칸씩 밀어 놓는다(실측:
-    include 두 개면 두 줄이 밀린다). 그래서 include 줄 바로 다음에 `#line` 을
-    다시 박아 번호를 되돌린다. `#line` 은 물리적인 줄 수와 무관하게 번호를
-    다시 잡아 주므로, 줄을 끼워 넣어도 사용자 코드의 번호는 그대로다.
+    Each time the preprocessor passes one `#include`, it shifts the line number by one
+    (measured: with two includes, two lines are shifted). So a `#line` is planted again right
+    after the include line to restore the number. `#line` re-establishes the number regardless
+    of the physical line count, so even if lines are inserted, the user code's numbers stay the same.
     """
     masked = mask(code)
     out = [f'#line 1 "{label}"']
@@ -201,7 +201,7 @@ def anchor(code: str, label: str) -> str:
 
 @dataclass
 class Binding:
-    """스니펫이 참조하는 어트리뷰트 하나."""
+    """One attribute the snippet references."""
 
     name: str
     base_type: str
@@ -216,10 +216,10 @@ class Binding:
         return f"{self.base_type}[]" if self.array else self.base_type
 
     def declaration(self) -> str:
-        """cvex 파라미터 선언 한 줄. 읽기만 해도 export 로 둔다.
+        """One cvex parameter declaration line. Even if only read, it is kept as export.
 
-        Houdini 도 wrangle 바인딩을 읽기·쓰기 양쪽으로 열어 둔다. export 를
-        빼면 `@P.y += 1` 이 'Read-only expression' 로 잘못 걸린다.
+        Houdini also opens wrangle bindings for both reading and writing. Without export,
+        `@P.y += 1` is wrongly flagged as 'Read-only expression'.
         """
         if self.array:
             return f"export {self.base_type} {self.name}[] = {{}}"
@@ -237,10 +237,10 @@ class Binding:
 
 
 def mask(code: str, *, strings: bool = True) -> str:
-    """주석(과 선택적으로 문자열)을 공백으로 덮은 사본. 줄 구조는 그대로 둔다.
+    """A copy with comments (and optionally strings) covered by spaces. The line structure is kept.
 
-    `// @Cd 를 고친다` 같은 주석이나 `"@P"` 같은 문자열 안의 `@` 를 어트리뷰트로
-    오인하지 않기 위해서다. 길이와 줄바꿈을 유지하므로 원본과 위치가 1:1 이다.
+    This is so that `@` inside a comment like `// fix @Cd` or a string like `"@P"` is not mistaken
+    for an attribute. Length and newlines are preserved, so positions are 1:1 with the original.
     """
     out = list(code)
     index = 0
@@ -303,16 +303,16 @@ def _resolve_type(name: str, prefix: str, overrides: Mapping[str, str] | None) -
 def translate(
     code: str, *, attrib_types: Mapping[str, str] | None = None
 ) -> tuple[str, list[Binding], list[dict[str, Any]]]:
-    """스니펫을 순수 VEX 본문으로 바꾼다. (본문, 바인딩, 충돌).
+    """Convert a snippet to a plain VEX body. (body, bindings, conflicts).
 
-    본문은 원본과 **글자 수가 같다.** `v@scale` -> `  scale` 처럼 접두사와 `@`
-    자리를 공백으로 채우기 때문이다. 줄과 열이 하나도 어긋나지 않는다.
+    The body has **the same number of characters** as the original, because the prefix and `@` are
+    filled with spaces, as in `v@scale` -> `  scale`. Not a single line or column drifts.
 
     Args:
-        code: wrangle 스니펫.
-        attrib_types: 접두사가 없는 어트리뷰트의 타입을 직접 지정한다.
-            `{"myvec": "vector"}` 처럼 준다. 모델이 스니펫 안에서 접두사를 쓰지
-            않았는데 float 가 아닌 것을 알고 있을 때 쓴다.
+        code: The wrangle snippet.
+        attrib_types: Specify directly the type of attributes without a prefix.
+            Give it as `{"myvec": "vector"}`. Used when the model did not use a prefix in the
+            snippet but knows the attribute is not float.
     """
     if attrib_types:
         unknown = sorted(set(attrib_types.values()) - set(DEFAULTS))
@@ -334,7 +334,7 @@ def translate(
         line = _line_of(code, match.start())
         base_type = _resolve_type(name, prefix, attrib_types)
 
-        # 접두사와 `@` 를 공백으로 바꾼다. 길이가 같아야 열 번호가 보존된다.
+        # Replace the prefix and `@` with spaces. The length must be the same to preserve column numbers.
         for position in range(match.start(), match.start("name")):
             body[position] = " "
 
@@ -360,7 +360,7 @@ def translate(
                         "found": f"{base_type}[]" if array else base_type,
                     }
                 )
-                # 명시한 쪽을 채택한다. 둘 다 명시했으면 먼저 나온 것을 남긴다.
+                # Adopt the explicit one. If both are explicit, keep the one that appeared first.
                 if prefix and not existing.explicit:
                     existing.base_type = base_type
                     existing.array = array
@@ -375,7 +375,7 @@ def translate(
         elif assign.group("op") in ("=",):
             existing.write = True
         else:
-            # `+=`, `++` 등은 읽고 쓴다.
+            # `+=`, `++` etc. both read and write.
             existing.read = True
             existing.write = True
 
@@ -383,11 +383,11 @@ def translate(
 
 
 def channels(code: str) -> list[dict[str, Any]]:
-    """`chf("scale")` 류 호출에서 스페어 파라미터 후보를 뽑는다.
+    """Extract spare parameter candidates from calls like `chf("scale")`.
 
-    vcc 의 `-u` 는 함수 시그니처만 다이얼로그 스크립트로 내보내고 ch() 호출은
-    보지 않는다(실측). 그래서 여기서 직접 훑는다. 문자열 리터럴이 아닌
-    `chf(some_var)` 는 정적으로 알 수 없으므로 건너뛴다.
+    vcc's `-u` exports only function signatures as a dialog script and does not look at
+    ch() calls (measured). So we scan for them directly here. `chf(some_var)`, where the
+    argument is not a string literal, cannot be known statically and is skipped.
     """
     scanned = mask(code, strings=False)
     found: dict[str, dict[str, Any]] = {}
@@ -412,8 +412,8 @@ def channels(code: str) -> list[dict[str, Any]]:
                 entry["ramp"] = "color"
         if line not in entry["lines"]:
             entry["lines"].append(line)
-        # 같은 이름을 다른 모양의 ch 함수로 읽으면(chf("k") 와 chv("k")) 파라미터
-        # 하나로는 둘 다 맞출 수 없다. 첫 함수로 조용히 만들지 않고 알린다.
+        # If the same name is read by ch functions of different shapes (chf("k") and chv("k")), one
+        # parameter cannot satisfy both. Report it instead of quietly creating it with the first function.
         if _channel_shape(function) != _channel_shape(entry["function"]):
             mismatched = entry.setdefault("mismatched", [entry["function"]])
             if function not in mismatched:
@@ -422,11 +422,11 @@ def channels(code: str) -> list[dict[str, Any]]:
 
 
 RAMP_FUNCTIONS = ("chramp", "chrampderiv")
-"""램프 파라미터를 만드는 ch 함수."""
+"""ch functions that create a ramp parameter."""
 
 
 def _channel_shape(function: str) -> str:
-    """스페어 파라미터 모양. ch 와 chf 는 같은 float 파라미터를 만든다."""
+    """Spare parameter shape. ch and chf create the same float parameter."""
     if function in ("ch", "chf"):
         return "chf"
     return function
@@ -437,10 +437,10 @@ def wrap(
     *,
     attrib_types: Mapping[str, str] | None = None,
 ) -> tuple[str, list[Binding], list[dict[str, Any]]]:
-    """스니펫을 vcc 에 넣을 수 있는 완전한 CVEX 소스로 감싼다.
+    """Wrap the snippet into complete CVEX source that can be fed to vcc.
 
-    래퍼는 `#line` 라벨 두 개로 갈라 둔다. 사용자 코드에서 난 진단과 우리가 만든
-    바인딩에서 난 진단을 구별하기 위해서다.
+    The wrapper is split by two `#line` labels. This is to tell apart diagnostics from the user code
+    and diagnostics from the bindings we generated.
     """
     from .compiler import BINDING_LABEL, USER_LABEL
 

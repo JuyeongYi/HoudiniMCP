@@ -1,23 +1,23 @@
-"""houdini_mcp_lop 회귀 테스트.
+"""houdini_mcp_lop regression test.
 
-hython 을 서브프로세스로 띄워 scenario.py 를 돌리고, 스테이지 결과가 기대한 값인지
-검사한다. tests/package_order 와 같은 방식이다 — 시스템 python 으로도 돌아간다.
+Launches hython as a subprocess, runs scenario.py, and checks that the stage results are the expected values.
+Same approach as tests/package_order - it also runs on the system python.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - 팩 독립: PYTHONPATH 에 base 없이 코어와 lop 만 올려도 전부 등록·동작한다
-  - 모든 등록 툴이 한 번 이상 불린다
-  - `_control` 이 none 인 속성(섀도)을 걸면 set 으로 올라가 실제로 쓰인다
-  - create_light 가 스테이지에 안 쓰인 속성(Spotlight 꺼진 셰이핑)을 경고로 알린다
-  - set_usd_attribute(values=...) 가 여러 속성을 노드 하나(Undo 하나)로 걸고, 속성을
-    정의한 API 스키마(ShapingAPI)를 찾아 적용한다. 프림이 갖지 않고 API 도 정의하지
-    않는 이름(다른 타입의 속성 포함)이 하나라도 있으면 노드 없이 실패한다
-  - prim_info 의 light 섹션 키(USD 이름)가 그대로 set_usd_attribute 로 돌아간다
-  - 카메라 프레이밍·라이트 리그 배치가 대상·카메라 기준으로 맞는다
-  - 레이아웃 쓰기(절대 변환, 활성/비활성, SOP 들여오기)가 스테이지에 반영된다
-  - 실패 메시지가 다음에 무엇을 할지 알려 준다
+  - Pack independence: even with only the core and lop on PYTHONPATH and no base, everything registers and works
+  - Every registered tool is called at least once
+  - Setting an attribute (shadow) whose `_control` is none raises it to set so that it is actually written
+  - create_light reports attributes not written to the stage (shaping with Spotlight off) as a warning
+  - set_usd_attribute(values=...) sets several attributes with one node (one Undo) and finds and applies the
+    API schema (ShapingAPI) that defines the attribute. If even one name is neither on the prim nor defined by an API
+    (including attributes of other types), it fails without a node
+  - The light-section keys (USD names) of prim_info go straight back into set_usd_attribute
+  - Camera framing and light rig placement are right relative to the target and camera
+  - Layout writes (absolute transform, active/inactive, SOP import) are reflected on the stage
+  - Failure messages say what to do next
 
-실행:
+How to run:
     python -m pytest tests/lop -q
 """
 
@@ -38,7 +38,7 @@ from harness import HoudiniNotFound, find_hfs, hython_path, python_tag  # noqa: 
 
 
 def _load_scenario():
-    """scenario.py 를 이 테스트 전용 이름으로 읽는다(팩마다 같은 파일명이라서)."""
+    """Load scenario.py under a name dedicated to this test (because every pack has a file of the same name)."""
     path = Path(__file__).with_name("scenario.py")
     spec = importlib.util.spec_from_file_location("houdini_mcp_lop_scenario", path)
     module = importlib.util.module_from_spec(spec)
@@ -51,7 +51,7 @@ MARKER = _load_scenario().MARKER
 REPO = Path(__file__).resolve().parents[2]
 
 PACKAGES = ("houdini_mcp", "houdini_mcp_lop")
-"""PYTHONPATH 에 올릴 패키지들. base 를 넣지 않는다 - 팩 독립을 여기서 확인한다."""
+"""Packages to put on PYTHONPATH. base is not included - pack independence is checked here."""
 
 TIMEOUT = 600
 
@@ -61,7 +61,7 @@ def _run_scenario() -> dict:
     tag = python_tag(hfs)
 
     env = dict(os.environ)
-    # Git Bash 의 HOME 이 남아 있으면 pref 디렉토리가 빗나간다(harness 주석 참고).
+    # If Git Bash's HOME remains, the pref directory goes astray (see the harness comment).
     env.pop("HOME", None)
     lib_dirs = [str(REPO / name / f"python{tag}libs") for name in PACKAGES]
     existing = env.get("PYTHONPATH")
@@ -82,7 +82,7 @@ def _run_scenario() -> dict:
         if line.startswith(MARKER):
             return json.loads(line[len(MARKER):])
     raise AssertionError(
-        f"시나리오가 결과를 내지 않았습니다 (exit {proc.returncode}).\n"
+        f"The scenario produced no result (exit {proc.returncode}).\n"
         f"--- stdout ---\n{proc.stdout[-4000:]}\n--- stderr ---\n{proc.stderr[-4000:]}"
     )
 
@@ -104,8 +104,8 @@ class LopToolsTest(unittest.TestCase):
     def test_every_registered_tool_was_called(self) -> None:
         self.assertEqual(
             self.result["uncalled"], [],
-            "시나리오에서 한 번도 호출되지 않은 툴이 있습니다. "
-            "tests/lop/scenario.py 에 호출을 추가하세요.",
+            "Some tools were never called in the scenario. "
+            "Add calls to tests/lop/scenario.py.",
         )
         self.assertEqual(sorted(self.result["called"]), sorted(self.result["registered"]))
 
@@ -116,11 +116,11 @@ class LopToolsTest(unittest.TestCase):
                          "validate_stage"):
             self.assertIn(expected, names)
         self.assertNotIn("list_variants", names)
-        # 라이트 값 읽기·쓰기는 prim_info / set_usd_attribute 하나씩이다(한 개념에 툴 하나).
+        # Reading and writing light values is one each, prim_info / set_usd_attribute (one tool per concept).
         self.assertNotIn("set_light", names)
         self.assertNotIn("light_info", names)
 
-    # --- 레이아웃 -----------------------------------------------------------
+    # --- Layout -------------------------------------------------------------
 
     def test_import_sop_into_empty_stage(self) -> None:
         imported = self.result["import_sop"]
@@ -145,7 +145,7 @@ class LopToolsTest(unittest.TestCase):
         self.assertEqual(self.result["deactivate"], [{"path": "/world/crate", "active": False}])
         self.assertEqual(self.result["reactivate"], [{"path": "/world/crate", "active": True}])
 
-    # --- 조회·스키마 ---------------------------------------------------------
+    # --- Queries / schema ----------------------------------------------------
 
     def test_schema_info_gives_types_and_parm_names(self) -> None:
         light = self.result["schema_sphere_light"]
@@ -182,25 +182,25 @@ class LopToolsTest(unittest.TestCase):
         self.assertEqual(self.result["variant_radius"], 10.0)
         self.assertIn("reference", self.result["arcs"])
 
-    # --- 카메라 -------------------------------------------------------------
+    # --- Camera -------------------------------------------------------------
 
     def test_camera_frames_target(self) -> None:
         cam = self.result["camera"]
         framing = cam["framing"]
         center = framing["center"]
-        # direction [0,0,1] - 카메라가 대상 정면(+Z)에 선다.
+        # direction [0,0,1] - the camera stands in front of the target (+Z).
         self.assertAlmostEqual(cam["world"][0], center[0], places=4)
         self.assertAlmostEqual(cam["world"][1], center[1], places=4)
         self.assertGreater(cam["world"][2], center[2] + framing["radius"])
         self.assertAlmostEqual(cam["focal"], 35.0, places=4)
         self.assertAlmostEqual(cam["v_ap"] / cam["h_ap"], 1080 / 1920, places=3)
-        # 바운드 구가 세로 화각 안에 든다.
+        # The bounding sphere fits within the vertical field of view.
         half = math.radians(cam["vfov"]) / 2.0
         self.assertLessEqual(framing["radius"] / math.sin(half), framing["distance"] + 1e-6)
         self.assertLess(cam["clip"][0], framing["distance"] - framing["radius"])
         self.assertIn("frame_prims", self.result["messages"]["camera_direction_alone"])
 
-    # --- 라이트 -------------------------------------------------------------
+    # --- Lights -------------------------------------------------------------
 
     def test_create_light_raises_none_controls(self) -> None:
         parms = {p["usd"]: p for p in self.result["create_light"]["parms"]}
@@ -210,7 +210,7 @@ class LopToolsTest(unittest.TestCase):
         self.assertIn("inputs:radius", parms)
 
     def test_create_light_reports_attributes_missing_from_stage(self) -> None:
-        # Spotlight 토글이 꺼진 light LOP 은 셰이핑을 쓰지 않는다. 그 이름만 경고에 실린다.
+        # A light LOP with Spotlight toggled off does not use shaping. Only those names go into the warning.
         warnings = self.result["create_light"]["warnings"]
         missed = [w for w in warnings if "not written to the stage" in w]
         self.assertEqual(len(missed), 1, warnings)
@@ -224,7 +224,7 @@ class LopToolsTest(unittest.TestCase):
         self.assertEqual(rig["count"], 4)
         center = rig["reference"]["center"]
         placements = {p["name"]: p for p in rig["placements"]}
-        # 카메라가 +Z 에 있으므로 key 는 +X(오른쪽)·+Z(앞), rim 은 -Z(뒤)다.
+        # The camera is at +Z, so key is +X (right) and +Z (front), and rim is -Z (behind).
         self.assertGreater(placements["key_light"]["translate"][0], center[0])
         self.assertGreater(placements["key_light"]["translate"][2], center[2])
         self.assertLess(placements["fill_light"]["translate"][0], center[0])
@@ -238,7 +238,7 @@ class LopToolsTest(unittest.TestCase):
         self.assertEqual(tuned["set"]["inputs:shaping:cone:angle"], 40.0)
         self.assertIs(tuned["set"]["inputs:shadow:enable"], False)
         self.assertEqual(tuned["types"]["inputs:shaping:cone:angle"], "float")
-        # 섀도 API 는 light LOP 이 이미 적용했으므로 셰이핑만 새로 적용된다.
+        # The light LOP already applied the shadow API, so only shaping is newly applied.
         self.assertEqual(tuned["applied"], ["ShapingAPI"])
         self.assertEqual(tuned["warnings"], [])
 
@@ -263,7 +263,7 @@ class LopToolsTest(unittest.TestCase):
             self.assertIn(name, attrs)
         self.assertEqual(attrs["inputs:intensity"], 8.0)
         self.assertAlmostEqual(attrs["inputs:radius"], 0.2, places=5)
-        # 모양 속성은 그 라이트 타입의 것만, 셰이핑·섀도는 따로 묶인다.
+        # Shape attributes belong only to that light type; shaping and shadow are grouped separately.
         self.assertNotIn("inputs:width", attrs)
         self.assertFalse(any(n.startswith(("inputs:shaping:", "inputs:shadow:")) for n in attrs))
         shaping, shadow = section["shaping"], section["shadow"]
@@ -302,7 +302,7 @@ class LopToolsTest(unittest.TestCase):
         self.assertIn("values", messages["attr_no_form"])
         self.assertIn("name + value", messages["attr_no_form"])
         self.assertIn("type_name only works with name + value", messages["attr_values_type_name"])
-        # inputs:brightness 는 라이트 필터(KarmaGelLightFilter)의 것이라 라이트에는 쓰지 않는다.
+        # inputs:brightness belongs to a light filter (KarmaGelLightFilter), so it is not written to a light.
         unknown = messages["attr_values_unknown"]
         self.assertIn("Nothing was authored: 1 of 2", unknown)
         self.assertIn("'inputs:brightness'", unknown)

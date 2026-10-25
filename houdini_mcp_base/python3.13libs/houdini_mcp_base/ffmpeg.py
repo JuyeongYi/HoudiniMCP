@@ -1,20 +1,20 @@
 r"""Helpers that locate and run the external ffmpeg. No tools - not in TOOL_MODULES.
 
-`FFMPEG_BIN_PATH` 환경변수가 가리키는 bin 디렉토리의 ffmpeg / ffprobe 를 쓴다.
-변수가 없으면 영상 툴은 아무것도 하기 전에 멈춘다.
+Uses ffmpeg / ffprobe from the bin directory that the `FFMPEG_BIN_PATH` environment variable points to.
+Without the variable, the video tools stop before doing anything.
 
-Houdini 에 들어 있는 `$HFS/bin/hffmpeg` 로 대신하지 않는다. SideFX 빌드
-(22.0.368 의 `sidefx_7.1.0-5`)에는 drawtext 필터와 libx264 가 없어서(실측),
-그것으로 대신하면 라벨과 화질이 기계마다 달라진다.
+It is not substituted with Houdini's `$HFS/bin/hffmpeg`. The SideFX build
+(`sidefx_7.1.0-5` in 22.0.368) has neither the drawtext filter nor libx264 (measured),
+so substituting it would make labels and quality differ from machine to machine.
 
-실측(gyan.dev full build, Windows):
+Measured (gyan.dev full build, Windows):
 
-- 폰트 파일 없이 drawtext 를 쓰면 fontconfig 설정을 못 찾는다는 경고를 내고 기본
-  글꼴로 그린다. 영문은 나오지만 한글은 네모가 된다. 그래서 ASCII 가 아닌 라벨은
-  한글 글리프가 있는 폰트 파일을 반드시 넘긴다.
-- 라벨은 `text=` 대신 `textfile=` 로 넘긴다. 라벨 내용 안의 따옴표·콜론을
-  필터 문법으로 이스케이프하지 않아도 된다. 경로의 `:` 는 `\:` 로 막는다
-  (Windows 드라이브 문자). `expansion=none` 으로 `%{...}` 치환을 끈다.
+- Using drawtext without a font file prints a warning that the fontconfig configuration was not found and draws
+  with a default font. Latin text appears but Korean (Hangul) becomes boxes. So for non-ASCII labels,
+  always pass a font file that has Korean glyphs.
+- Labels are passed with `textfile=` instead of `text=`. Quotes and colons inside the label
+  need not be escaped for the filter syntax. The `:` in a path is protected with `\:`
+  (Windows drive letter). `expansion=none` turns off `%{...}` substitution.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from typing import Any, Sequence
 ENV_VAR = "FFMPEG_BIN_PATH"
 
 DEFAULT_TIMEOUT = 900.0
-"""인코딩 한 번의 한도(초). 워커 스레드에서 돌므로 메인 스레드 한도와 무관하다."""
+"""Limit for one encode (seconds). It runs on a worker thread, so it is unrelated to the main thread limit."""
 
 CONTAINERS: dict[str, tuple[str, ...]] = {
     ".mp4": ("libx264", "libopenh264"),
@@ -39,7 +39,7 @@ CONTAINERS: dict[str, tuple[str, ...]] = {
     ".mkv": ("libx264", "libopenh264"),
     ".webm": ("libvpx-vp9",),
 }
-"""출력 확장자마다 쓸 수 있는 인코더. 앞에 있는 것이 먼저다."""
+"""Encoders usable for each output extension. The earlier one comes first."""
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ class FFmpeg:
 
 
 def require_ffmpeg() -> FFmpeg:
-    """`FFMPEG_BIN_PATH` 의 ffmpeg 과 ffprobe. 없으면 설정하는 법을 알려 준다."""
+    """ffmpeg and ffprobe from `FFMPEG_BIN_PATH`. If absent, says how to set it."""
     raw = os.environ.get(ENV_VAR, "").strip()
     if not raw:
         raise RuntimeError(
@@ -69,7 +69,7 @@ def require_ffmpeg() -> FFmpeg:
             f"The directory {ENV_VAR} points to does not exist: {base.as_posix()}. "
             f"Fix it to the bin directory containing ffmpeg and restart Houdini."
         )
-    # shutil.which 가 Windows 의 PATHEXT 를 봐서 .exe 를 찾아 준다.
+    # shutil.which finds .exe by looking at PATHEXT on Windows.
     found = {name: shutil.which(name, path=str(base)) for name in ("ffmpeg", "ffprobe")}
     missing = [name for name, hit in found.items() if not hit]
     if missing:
@@ -81,7 +81,7 @@ def require_ffmpeg() -> FFmpeg:
 
 
 def _subprocess_flags() -> dict[str, Any]:
-    # Windows 의 GUI Houdini 에서 콘솔 프로그램을 띄우면 콘솔 창이 깜빡인다.
+    # Launching a console program from a GUI Houdini on Windows makes a console window flash.
     if sys.platform == "win32":
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {}
@@ -90,7 +90,7 @@ def _subprocess_flags() -> dict[str, Any]:
 def run(
     executable: Path, args: Sequence[str], timeout: float = DEFAULT_TIMEOUT
 ) -> subprocess.CompletedProcess[str]:
-    """실행하고, 실패하면 stderr 끝부분을 담아 예외를 던진다."""
+    """Run, and on failure raise an exception carrying the tail of stderr."""
     try:
         proc = subprocess.run(
             [str(executable), *args],
@@ -119,14 +119,14 @@ _LISTINGS: dict[tuple[str, str], frozenset[str]] = {}
 
 
 def _listing(ff: FFmpeg, flag: str) -> frozenset[str]:
-    """`-encoders` / `-filters` 목록의 이름들. 실행 파일마다 한 번만 읽는다."""
+    """Names in the `-encoders` / `-filters` list. Read only once per executable."""
     key = (ff.ffmpeg.as_posix(), flag)
     if key not in _LISTINGS:
         proc = run(ff.ffmpeg, ["-hide_banner", flag], timeout=30)
         names = set()
         for line in proc.stdout.splitlines():
             parts = line.split()
-            # 범례 줄은 "V..... = Video", 구분 줄은 "------" 이다.
+            # The legend line is "V..... = Video" and the separator line is "------".
             if len(parts) >= 2 and parts[1] != "=":
                 names.add(parts[1])
         _LISTINGS[key] = frozenset(names)
@@ -151,9 +151,9 @@ def require_filters(ff: FFmpeg, names: Sequence[str]) -> None:
 
 
 def encode_args(ff: FFmpeg, output: Path, crf: int) -> tuple[str, list[str]]:
-    """출력 확장자에 맞는 인코더와 인자. 없으면 무엇이 필요한지 알려 준다.
+    """Encoder and arguments matching the output extension. If absent, says what is needed.
 
-    crf 는 x264 기준이다(낮을수록 좋다, 18 이면 눈으로 구분하기 어렵다).
+    crf is on the x264 scale (lower is better; at 18 it is hard to tell apart by eye).
     """
     ext = output.suffix.lower()
     if ext not in CONTAINERS:
@@ -171,10 +171,10 @@ def encode_args(ff: FFmpeg, output: Path, crf: int) -> tuple[str, list[str]]:
     if chosen == "libx264":
         args += ["-crf", str(crf), "-preset", "medium"]
     elif chosen == "libopenh264":
-        # crf 가 없다. 품질 모드 기본값은 흐리므로 넉넉한 비트레이트를 준다.
+        # No crf. The default quality mode is blurry, so give a generous bitrate.
         args += ["-b:v", "8M"]
     elif chosen == "libvpx-vp9":
-        # VP9 의 crf 범위(0~63)는 x264 와 달라 대략 맞춰 옮긴다.
+        # The VP9 crf range (0-63) differs from x264, so it is mapped roughly.
         args += ["-crf", str(min(63, crf + 13)), "-b:v", "0", "-row-mt", "1"]
     if ext in (".mp4", ".mov"):
         args += ["-movflags", "+faststart"]
@@ -182,7 +182,7 @@ def encode_args(ff: FFmpeg, output: Path, crf: int) -> tuple[str, list[str]]:
 
 
 def filter_path(path: Path) -> str:
-    """필터 문자열 안에 넣을 경로. 작은따옴표로 감싸고 `:` 를 막는다."""
+    """A path to put inside a filter string. Wrapped in single quotes with `:` protected."""
     text = path.as_posix()
     if "'" in text:
         raise ValueError(
@@ -193,7 +193,7 @@ def filter_path(path: Path) -> str:
 
 
 def drawtext(text_file: Path, font_file: Path | None, font_size: int) -> str:
-    """왼쪽 위에 반투명 상자를 깐 라벨."""
+    """A label with a semi-transparent box at the upper left."""
     parts = [f"textfile={filter_path(text_file)}", "expansion=none"]
     if font_file is not None:
         parts.append(f"fontfile={filter_path(font_file)}")
@@ -211,7 +211,7 @@ def drawtext(text_file: Path, font_file: Path | None, font_size: int) -> str:
 
 
 def find_font(text: str, font_file: str | None) -> Path | None:
-    """라벨을 그릴 폰트 파일. ASCII 라벨이면 None(ffmpeg 기본 글꼴)이어도 된다."""
+    """Font file to draw the label. For an ASCII label, None (the ffmpeg default font) is also fine."""
     if font_file:
         path = Path(font_file)
         if not path.is_file():
@@ -229,7 +229,7 @@ def find_font(text: str, font_file: str | None) -> Path | None:
 
 
 def _cjk_font_candidates() -> list[Path]:
-    # 한글 글리프가 든 기본 글꼴의 위치는 OS 마다 정해져 있어 플랫폼별로 나눈다.
+    # The location of a default font with Korean glyphs is fixed per OS, so it is split by platform.
     if sys.platform == "win32":
         windir = os.environ.get("WINDIR")
         if not windir:
@@ -276,10 +276,10 @@ def _rate(value: Any) -> float | None:
 
 
 def probe(ff: FFmpeg, path: Path, count_frames: bool = True) -> dict[str, Any]:
-    """영상·이미지 파일을 ffprobe 로 읽는다.
+    """Read a video/image file with ffprobe.
 
-    count_frames 면 프레임 수를 실제로 디코딩해서 센다. 이미지 한 장의 해상도만
-    볼 때는 끈다.
+    With count_frames, the frame count is obtained by actually decoding. Turned off when only
+    looking at the resolution of a single image.
     """
     args = ["-v", "error", "-select_streams", "v:0"]
     if count_frames:

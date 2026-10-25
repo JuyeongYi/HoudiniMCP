@@ -1,22 +1,22 @@
 """Alembic, FBX and glTF export: DCC / game-engine interchange formats, all written through ROPs.
 
-ROP 은 이름·코멘트를 달아 씬에 남긴다(임시로 만들고 지우지 않는다). 범위는
-`_rop.set_range` 로 건다 — 예전 코드는 `parmTuple("f").set()` 으로 넣어
-`$FSTART`/`$FEND` 식에 져서 frame_range 가 조용히 무시됐다(Geometry ROP 으로
-재현, 22.0.368).
+A ROP is left in the scene with a name and a comment (it is not created temporarily and then deleted). The range is
+set with `_rop.set_range` - the old code put it in with `parmTuple("f").set()`, lost to the
+`$FSTART`/`$FEND` expressions, and frame_range was silently ignored (reproduced with the
+Geometry ROP, 22.0.368).
 
-검증 경로가 포맷마다 다르다(실측):
+The verification route differs per format (measured):
 
-- Alembic: `hou.Geometry.loadFromFile` 로 읽으면 오브젝트마다 AlembicRef packed
-  프림이 하나씩 나오고, 인트린식 `abcpointcount` 에 점 수가 있다. 그 합을 소스
-  점 수와 대조한다. 계층과 타입은 `$HFS/bin/abcinfo` 로 본다(파이썬 바인딩 없음).
-- FBX: `loadFromFile` 과 File SOP 은 FBX 를 **읽지 못한다**("Could not read from
-  the specified file"). 읽는 길은 `hou.hipFile.importFBX` 뿐인데 씬에 노드를
-  들인다. 그래서 헤더(시그니처·버전)와 크기까지만 본다.
-- glTF: JSON(glb 는 JSON 청크)을 직접 읽어 메시·POSITION·삼각형 수를 센다.
-  `loadFromFile` 은 glb 를 packed 프림 하나로 읽어 대조가 안 된다.
+- Alembic: reading with `hou.Geometry.loadFromFile` gives one AlembicRef packed
+  prim per object, and the point count is in the intrinsic `abcpointcount`. The sum is compared with the source
+  point count. Hierarchy and types are checked with `$HFS/bin/abcinfo` (no Python binding).
+- FBX: `loadFromFile` and the File SOP **cannot read** FBX ("Could not read from
+  the specified file"). The only way to read is `hou.hipFile.importFBX`, but it brings
+  nodes into the scene. So only the header (signature, version) and the size are checked.
+- glTF: the JSON (for glb, the JSON chunk) is read directly to count meshes, POSITION and triangles.
+  `loadFromFile` reads a glb as a single packed prim, so no comparison is possible.
 
-Apprentice 는 Alembic·FBX 내보내기가 막혀 있다(실측). glTF 는 된다.
+Apprentice blocks Alembic and FBX export (measured). glTF works.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ _ABC_COUNT = re.compile(r"^(\d+)\s+Objects displayed")
 
 
 def parse_abcinfo(stdout: str) -> dict[str, Any]:
-    """abcinfo -o -b 출력을 읽는다. Alembic 파이썬 바인딩이 번들에 없어서 CLI 다."""
+    """Read the output of abcinfo -o -b. It is a CLI because the Alembic Python binding is not in the bundle."""
     objects: list[dict[str, str]] = []
     type_counts: dict[str, int] = {}
     declared = None
@@ -75,10 +75,10 @@ def parse_abcinfo(stdout: str) -> dict[str, Any]:
 
 
 def alembic_points(target: Path) -> dict[str, Any]:
-    """Houdini 로 .abc 를 읽어 오브젝트별 점 수(`abcpointcount`)를 더한다.
+    """Read the .abc in Houdini and add up the per-object point counts (`abcpointcount`).
 
-    loadFromFile 은 오브젝트마다 AlembicRef packed 프림을 하나 만든다(실측).
-    풀지 않아도 인트린식에 점 수가 있다.
+    loadFromFile makes one AlembicRef packed prim per object (measured).
+    Even without unpacking, the point count is in the intrinsic.
     """
     geo = hou.Geometry()
     try:
@@ -98,7 +98,7 @@ def alembic_points(target: Path) -> dict[str, Any]:
 
 
 def _verify_alembic(target: Path, source: dict[str, Any]) -> dict[str, Any]:
-    """abcinfo 로 계층을, Houdini 로 점 수를 다시 읽어 소스와 대조한다."""
+    """Reread the hierarchy with abcinfo and the point count with Houdini, and compare with the source."""
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
         result["error"] = "The file was not created. Check the ROP errors and the output path."
@@ -216,7 +216,7 @@ FbxAxis = Literal["yupright", "yupleft", "zupright", "currentup"]
 
 
 def fbx_header(target: Path) -> dict[str, Any]:
-    """FBX 헤더를 읽는다. 바이너리면 버전(23바이트 뒤 uint32), ASCII 면 첫 줄."""
+    """Read the FBX header. For binary, the version (uint32 after 23 bytes); for ASCII, the first line."""
     with target.open("rb") as handle:
         head = handle.read(512)
     binary = head.startswith(b"Kaydara FBX Binary")
@@ -234,7 +234,7 @@ def fbx_header(target: Path) -> dict[str, Any]:
 
 
 def _verify_fbx(target: Path, ascii_format: bool) -> dict[str, Any]:
-    """FBX 시그니처·버전·크기를 본다. 내용 대조는 하지 않는다(모듈 docstring)."""
+    """Check the FBX signature, version and size. Does not compare content (module docstring)."""
     result: dict[str, Any] = {"reread": False, "verified": False}
     if not target.is_file():
         result["error"] = "The file was not created. Check the ROP errors and the output path."
@@ -326,7 +326,7 @@ def export_fbx(
     rop.guard_foreground(window, background, "export_fbx")
 
     if isinstance(node, hou.SopNode):
-        cooked_geometry(node)  # 쿡 에러를 ROP 에러보다 먼저, 읽기 쉽게.
+        cooked_geometry(node)  # Cook errors first, more readable than ROP errors.
         driver = rop.ensure_rop(node.parent(), "rop_fbx", rop.rop_name(node, "fbx"), note,
                                 input_node=node)
         scope = "sop"
@@ -380,9 +380,9 @@ GLTF_SUFFIXES = (".gltf", ".glb")
 
 
 def read_gltf(target: Path) -> dict[str, Any]:
-    """glTF 2.0 을 JSON 으로 읽어 요약한다. glb 는 12바이트 헤더 뒤 첫 청크가 JSON 이다.
+    """Read glTF 2.0 as JSON and summarize it. For glb, the first chunk after the 12-byte header is the JSON.
 
-    Houdini 로 읽으면 packed 프림 하나라(실측) 이쪽이 실질 검증 경로다.
+    Reading in Houdini gives a single packed prim (measured), so this is the real verification route.
     """
     data = target.read_bytes()
     container = "gltf"
@@ -457,7 +457,7 @@ def read_gltf(target: Path) -> dict[str, Any]:
 
 
 def _source_triangles(geo: hou.Geometry) -> int | None:
-    """폴리곤만 있으면 삼각화했을 때의 삼각형 수. 아니면 None(대조하지 않는다)."""
+    """The triangle count if triangulated, when there are only polygons. Otherwise None (no comparison)."""
     polys = geo.countPrimType(hou.primType.Polygon)
     if polys == 0 or polys != geo.primCount():
         return None
@@ -465,10 +465,10 @@ def _source_triangles(geo: hou.Geometry) -> int | None:
 
 
 def _root_objects(container: hou.Node) -> list[hou.ObjNode]:
-    """컨테이너 바로 아래에서 같은 컨테이너의 다른 오브젝트에 부모로 걸리지 않은 오브젝트.
+    """Objects directly under the container that are not parented to another object of the same container.
 
-    glTF 2.0 ROP 이 Root Object 아래에서 "뿌리" 로 보는 것들이다. 표시 플래그는
-    가리지 않는다(꺼진 null 도 뿌리 자리를 차지한다, 22.0.368 실측).
+    These are what the glTF 2.0 ROP sees as "roots" under the Root Object. The display flag is
+    not discriminated (a turned-off null also takes a root slot, measured on 22.0.368).
     """
     roots = []
     for child in container.children():
@@ -499,8 +499,8 @@ def _verify_gltf(
             {"field": "triangles", "expected": source_triangles, "actual": summary["triangles"]}
         )
     if summary["nodes"] and summary["scene_roots"] == 0:
-        # glTF 2.0 ROP 은 뿌리 오브젝트에 메시가 없으면(null 등) scene.nodes 를 비운다
-        # (22.0.368 실측). 뷰어는 scene.nodes 만 그리므로 빈 장면으로 보인다.
+        # The glTF 2.0 ROP empties scene.nodes if the root object has no mesh (a null etc.)
+        # (measured on 22.0.368). Viewers draw only scene.nodes, so it looks like an empty scene.
         mismatches.append({
             "field": "scene_roots", "expected": ">0", "actual": 0,
             "hint": "The root object is a null without a mesh. Make a geometry object the "
@@ -585,11 +585,11 @@ def export_gltf(
         rop.set_parm_checked(driver, "soppath", node.path())
         source: dict[str, Any] = {"kind": "sop", **{k: geometry_summary(geo)[k] for k in SOURCE_KEYS}}
     else:
-        # Root Object 를 항상 그 노드 자신으로 건다. glTF 2.0 ROP(22.0.368)은
-        # Root Object 바로 아래 뿌리 오브젝트 중 **마지막 하나만** 쓰고 Objects
-        # 패턴은 무시한다(실측). 예전처럼 objpath=/obj, objects=<이름> 으로 걸면
-        # /obj 에 null 하나만 더 있어도 그 null 만 나가 메시가 0 개가 됐다.
-        # 잎 오브젝트면 그 자신이 유일한 뿌리라 안전하다(부모로 걸린 자식도 따라 나간다).
+        # Always set the Root Object to that node itself. The glTF 2.0 ROP (22.0.368)
+        # uses **only the last one** of the root objects directly under the Root Object and ignores the Objects
+        # pattern (measured). With the old objpath=/obj, objects=<name>, even one extra null in
+        # /obj meant only that null went out and the mesh count became 0.
+        # For a leaf object it is the only root, so it is safe (children parented to it go out with it).
         if isinstance(node, hou.ObjNode) and any(
             isinstance(child, hou.ObjNode) for child in node.children()
         ):
@@ -625,8 +625,8 @@ def export_gltf(
         return {**base, "job": job, "verified": False}
 
     rop.render_foreground(driver, f"glTF export of {node.path()}")
-    # Draco 로 압축하면 POSITION 접근자는 그대로지만 대조 기준을 믿기 어렵다.
-    # OBJ 를 줬으면 그 이름의 glTF 노드가 있어야 한다(다른 오브젝트가 대신 나가는 ROP 버그 감시).
+    # With Draco compression the POSITION accessor stays the same, but the comparison baseline is hard to trust.
+    # If an OBJ was given, a glTF node of that name must exist (watching for the ROP bug where another object goes out instead).
     expected_node = (
         node.name()
         if isinstance(node, hou.ObjNode) and not any(isinstance(c, hou.ObjNode) for c in node.children())

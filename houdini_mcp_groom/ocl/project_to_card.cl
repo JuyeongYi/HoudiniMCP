@@ -1,18 +1,18 @@
-// 스트랜드 샘플을 자기 카드에 투영한다 (논문 4.3, Eq. 3) - 명시적 카드 텍스처.
+// Project strand samples onto their own card (paper 4.3, Eq. 3) - explicit card texture.
 //
-// 작업 항목 = 정렬된 스트랜드의 점 (p*ns + j). 자기 클러스터의 카드 스트립에서
-// 행 j 근처 쿼드(2개 삼각형씩)만 검사해 최근접점을 찾고,
-//   cuv  : 카드 로컬 텍스처 좌표. 코너의 luv 를 무게중심으로 보간한 값 - luv 는
-//          card_strips 가 미터 기준(u = 0.5 ± W_j/W_max)으로 두므로 폭이 행마다
-//          변해도 텍스처 안의 스트랜드는 곧다. 최종 버텍스 uv(아틀라스 [0,1])는
-//          cards_final 이 texture_id 셀로 옮겨 만든다
-//   zoff : 삼각형 노멀 n★ 방향 오프셋 (Eq. 3 의 z)
-//   crow : 최근접 쿼드의 행, ctri : 그 쿼드의 삼각형(0/1), bary : 그 삼각형 안 무게중심
-//   tan  : 스트랜드 접선 t3D (다음 샘플 방향, 끝점은 이전 샘플 방향)
-// 을 쓴다. 이 값들로 s = bary·(p0,p1,p2) + z·n★ 가 정확히 복원돼야 한다.
+// Work item = a point of the sorted strands (p*ns + j). In its own cluster's card strip, check
+// only the quads near row j (2 triangles each) to find the closest point, and write
+//   cuv  : card-local texture coordinate. The corner luv interpolated with barycentric weights -
+//          card_strips sets luv metrically (u = 0.5 ± W_j/W_max), so the strand inside the
+//          texture stays straight even if the width changes per row. The final vertex uv
+//          (atlas [0,1]) is made by cards_final by moving into the texture_id cell
+//   zoff : offset along the triangle normal n★ (the z of Eq. 3)
+//   crow : row of the closest quad, ctri : triangle (0/1) of that quad, bary : barycentric inside that triangle
+//   tan  : strand tangent t3D (direction to the next sample, the previous sample's direction at the endpoint)
+// With these values, s = bary·(p0,p1,p2) + z·n★ must be restored exactly.
 //
-// 입력 0 = 정렬된 스트랜드(출력 어트리뷰트는 앞 노드가 만들어 둠),
-// 입력 1 = 카드 코너 점, pidx = card*2*ns + 2*row + side 순으로 정렬돼 있다.
+// Input 0 = sorted strands (the preceding node created the output attributes),
+// input 1 = card corner points, sorted in the order pidx = card*2*ns + 2*row + side.
 
 #bind point P float3
 #bind point &cuv float2 noread
@@ -27,7 +27,7 @@
 #bind point uvc float3 name=luv input=1
 #bind parm ns int val=32
 
-// Ericson 5.1.5. 최근접점과 함께 무게중심 좌표 (wa, wb, wc) 를 돌려준다.
+// Ericson 5.1.5. Returns the barycentric coordinates (wa, wb, wc) together with the closest point.
 float3 hc_closest_on_tri_bary(float3 p, float3 a, float3 b, float3 c, float3 *bary)
 {
     float3 ab = b - a, ac = c - a, ap = p - a;
@@ -70,15 +70,15 @@ float3 hc_closest_on_tri_bary(float3 p, float3 a, float3 b, float3 c, float3 *ba
 
     float3 s = @P;
 
-    // 접선 t3D
+    // Tangent t3D
     float3 s_next = (j < ns - 1) ? @P.getAt(idx + 1) : s;
     float3 s_prev = (j > 0)      ? @P.getAt(idx - 1) : s;
     float3 tdir = (j < ns - 1) ? (s_next - s) : (s - s_prev);
     float tl = length(tdir);
     @tan.set(tl > 1e-9f ? tdir / tl : (float3)(0, -1, 0));
 
-    // 행 j 근처 쿼드들의 삼각형 중 최근접. 스트립이 굽는 곳에서 수직 발이 이웃
-    // 행으로 넘어가므로 위아래 두 행씩 본다.
+    // Closest among the triangles of the quads near row j. Where the strip bends, the perpendicular foot
+    // moves to a neighboring row, so look at two rows above and below.
     int base = k * 2 * ns;
     float best = INFINITY;
     float2 bestuv = (float2)(0, 0);
@@ -92,7 +92,7 @@ float3 hc_closest_on_tri_bary(float3 p, float3 a, float3 b, float3 c, float3 *ba
         float2 uL0 = @uvc.getAt(base + 2 * r).xy,     uR0 = @uvc.getAt(base + 2 * r + 1).xy;
         float2 uL1 = @uvc.getAt(base + 2 * r + 2).xy, uR1 = @uvc.getAt(base + 2 * r + 3).xy;
         for (int tri = 0; tri < 2; tri++) {
-            // tri 0: L0 R0 R1  /  tri 1: L0 R1 L1  (card_fit_error.cl 과 같은 분할)
+            // tri 0: L0 R0 R1  /  tri 1: L0 R1 L1  (same split as card_fit_error.cl)
             float3 a = L0, b = tri ? R1 : R0, c = tri ? L1 : R1;
             float2 ua = uL0;
             float2 ub = tri ? uR1 : uR0;

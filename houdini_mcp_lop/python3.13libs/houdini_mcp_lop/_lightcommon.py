@@ -1,14 +1,14 @@
 """Shared light helpers (no tools; not in TOOL_MODULES).
 
-lights(라이트 목록·만들기·링킹), lightrig(검증용 기본 조명), stage(prim_info 의
-light 섹션)가 함께 쓴다. 모듈 하나가 깨져도 다른 쪽 툴은 등록되도록 툴 모듈끼리
-서로 import 하지 않고 여기에 둔다.
+Used together by lights (list/create/link lights), lightrig (default lighting for
+verification) and stage (the light section of prim_info). Kept here instead of
+having the tool modules import each other, so one broken module does not stop the other tools from registering.
 
-라이트 속성의 이름은 USD 이름 그대로다(inputs:intensity, inputs:shaping:cone:angle ...).
-별칭을 두지 않는다. 읽기(prim_info 의 light 섹션)와 쓰기(set_usd_attribute,
-create_light 의 properties)가 같은 이름을 쓰므로 읽은 키를 그대로 다시 넣을 수 있다.
-값을 고치는 전용 툴도 두지 않는다 - 라이트 속성도 USD 어트리뷰트라 set_usd_attribute
-하나로 충분하고, 셰이핑·섀도 API 는 그 툴이 스키마 레지스트리로 찾아 적용한다.
+Light attribute names are the USD names as they are (inputs:intensity, inputs:shaping:cone:angle ...).
+No aliases. Reading (the light section of prim_info) and writing (set_usd_attribute,
+the properties of create_light) use the same names, so a key that was read can be fed back in as is.
+There is no dedicated tool for editing values either - light attributes are USD attributes, so
+set_usd_attribute alone is enough, and it finds and applies the shaping/shadow APIs via the schema registry.
 """
 
 from __future__ import annotations
@@ -29,27 +29,27 @@ LIGHT_TYPES: dict[str, tuple[str, str | None]] = {
     "cylinder": ("light::2.0", "UsdLuxCylinderLight"),
     "dome": ("domelight::3.0", None),
 }
-"""라이트 종류 -> (LOP 노드 타입, lighttype 토큰). 실측으로 확인한 토큰이다.
+"""Light kind -> (LOP node type, lighttype token). The tokens were confirmed by measurement.
 
-돔은 `light::2.0` 의 lighttype 에 없고 전용 노드다. 22.0 의 `domelight::3.0` 은
-`UsdLuxDomeLight_1` 프림을 만든다(새 돔 스키마). `point` 는 `treatAsPoint` 가 켜진
-SphereLight 다.
+The dome is not in the lighttype of `light::2.0`; it has its own node. In 22.0 `domelight::3.0`
+creates a `UsdLuxDomeLight_1` prim (the new dome schema). `point` is a SphereLight with
+`treatAsPoint` turned on.
 """
 
 LIGHT_API_SECTIONS = (("shaping", "ShapingAPI"), ("shadow", "ShadowAPI"))
-"""light 섹션에 따로 묶어 보여 줄 API 스키마 (섹션 키, 스키마 이름).
+"""API schemas shown grouped separately in the light section (section key, schema name).
 
-속성 이름은 스키마 레지스트리에서 얻는다(하드코딩하지 않는다). 렌더러는 API 가
-적용돼 있어야 이 속성을 읽는다. 적용되지 않았으면 스키마 기본값을 보여 준다 -
-set_usd_attribute 가 이 이름을 받으면 API 를 먼저 적용한다.
+Attribute names come from the schema registry (not hardcoded). The renderer reads these
+attributes only when the API is applied. When it is not applied, the schema defaults are shown -
+when set_usd_attribute receives one of these names it applies the API first.
 """
 
 POSITION_DIGITS = 6
-"""light 섹션의 월드 위치·방향을 반올림할 자릿수. 1e-17 같은 잡음을 걷어 낸다."""
+"""Digits to round the light section's world position/direction to. Removes noise such as 1e-17."""
 
 
 def light_brief(prim) -> dict[str, Any]:
-    """라이트 프림 하나를 요약한다."""
+    """Summarize one light prim."""
     from pxr import UsdGeom, UsdLux
 
     light = UsdLux.LightAPI(prim)
@@ -70,7 +70,7 @@ def light_brief(prim) -> dict[str, Any]:
 
 
 def collection_brief(collection) -> dict[str, Any]:
-    """라이트·섀도 링킹 콜렉션 하나. set_light_link 의 결과와 light 섹션이 같이 쓴다."""
+    """One light/shadow linking collection. Used by both the result of set_light_link and the light section."""
     include_root = collection.GetIncludeRootAttr().Get()
     return {
         "include_root": bool(include_root) if include_root is not None else None,
@@ -80,7 +80,7 @@ def collection_brief(collection) -> dict[str, Any]:
 
 
 def light_kind(prim) -> str:
-    """create_light 의 light_type 어휘로. 맞는 것이 없으면 프림 타입 이름."""
+    """As the light_type vocabulary of create_light. The prim type name when nothing matches."""
     type_name = str(prim.GetTypeName())
     if type_name == "SphereLight":
         treat = prim.GetAttribute("treatAsPoint")
@@ -94,13 +94,13 @@ def light_kind(prim) -> str:
 
 
 def settable(value: Any, type_name=None) -> Any:
-    """set_usd_attribute 에 그대로 다시 넣을 수 있는 값. 넣을 값이 없으면 None.
+    """A value that can be fed back into set_usd_attribute as is. None when there is no value to feed.
 
-    jsonify 는 에셋 경로를 {asset_path, resolved} 로 풀지만, 그대로 돌려보내면
-    문자열이 아니라서 받지 못한다. 여기서는 경로 문자열만 남긴다. 에셋 속성은
-    스키마 기본값이 없어 값이 없으면 None 이 온다(inputs:texture:file,
-    inputs:shaping:ies:file - 22.0.368 실측). 빈 경로 ""가 같은 뜻(파일 없음)이고
-    그대로 다시 넣을 수 있으므로 그것으로 바꾼다.
+    jsonify unpacks an asset path into {asset_path, resolved}, but sending that back
+    is not accepted because it is not a string. Here only the path string is kept. Asset attributes
+    have no schema default, so None comes back when there is no value (inputs:texture:file,
+    inputs:shaping:ies:file - measured on 22.0.368). The empty path "" means the same (no file)
+    and can be fed back as is, so it is substituted.
     """
     from pxr import Sdf
 
@@ -112,12 +112,12 @@ def settable(value: Any, type_name=None) -> Any:
 
 
 def _rounded(vector) -> list[float]:
-    # + 0.0 은 -0.0 을 0.0 으로 바꾼다.
+    # + 0.0 turns -0.0 into 0.0.
     return [round(float(c), POSITION_DIGITS) + 0.0 for c in vector]
 
 
 def _api_names(api: str) -> list[str]:
-    """API 스키마가 정의하는 속성 이름. 스키마가 없으면 빈 목록."""
+    """Attribute names defined by the API schema. An empty list when there is no schema."""
     definition = api_definition(api)
     if definition is None:
         return []
@@ -125,7 +125,7 @@ def _api_names(api: str) -> list[str]:
 
 
 def _api_values(prim, api: str, time) -> dict[str, Any]:
-    """API 스키마 하나가 정의하는 속성의 값. 적용 전이면 스키마 기본값."""
+    """Values of the attributes one API schema defines. Schema defaults before it is applied."""
     definition = api_definition(api)
     values: dict[str, Any] = {}
     for name in _api_names(api):
@@ -139,11 +139,11 @@ def _api_values(prim, api: str, time) -> dict[str, Any]:
 
 
 def light_section(prim, time) -> dict[str, Any]:
-    """prim_info 가 라이트 프림에 붙이는 `light` 섹션.
+    """The `light` section prim_info attaches to a light prim.
 
-    값의 키는 USD 이름이다. attributes 는 셰이핑·섀도를 뺀 `inputs:*` 전부라서
-    라이트 종류마다 의미 있는 모양 속성(radius, width ...)만 저절로 들어온다.
-    넣을 값이 없는 속성은 뺀다 - 그대로 돌려보낼 수 없기 때문이다.
+    The keys of the values are USD names. attributes is every `inputs:*` except shaping/shadow, so
+    only the shape attributes meaningful for each light kind (radius, width ...) come in by themselves.
+    Attributes with no value to feed back are dropped - because they cannot be sent back as is.
     """
     from pxr import Gf, UsdGeom, UsdLux
 
@@ -172,7 +172,7 @@ def light_section(prim, time) -> dict[str, Any]:
     xformable = UsdGeom.Xformable(prim)
     if xformable:
         matrix = xformable.ComputeLocalToWorldTransform(time)
-        # 라이트는 로컬 -Z 로 비춘다. 스케일이 섞여 있을 수 있어 정규화한다.
+        # A light shines along local -Z. Scale may be mixed in, so normalize.
         section["world_position"] = _rounded(matrix.ExtractTranslation())
         section["world_direction"] = _rounded(
             matrix.TransformDir(Gf.Vec3d(0.0, 0.0, -1.0)).GetNormalized()

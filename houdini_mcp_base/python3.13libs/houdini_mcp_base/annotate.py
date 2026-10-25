@@ -1,22 +1,22 @@
 """Make a network readable for people: node color, shape and position, network boxes and sticky notes.
 
-결과(지오메트리·렌더)에는 영향이 없다. 나중에 씬을 여는 사람이 그래프를 읽게 하는 것이 목적이다 -
-노드 코멘트(노드를 만들 때 강제한다)가 노드 하나를 설명한다면, 네트워크 박스는 노드 묶음의 역할을,
-스티키 노트는 그래프 한 부분의 사정(미완성, 손대지 말 것)을 적는다. 박스 제목과 노트 텍스트는 씬에
-저장되므로 영어로 쓴다. 읽기는 info.network_graph 와 analyze.network_overview 가 한다(_common 의
-network_annotations).
+This does not affect results (geometry, renders). The goal is to let whoever opens the scene later read the graph -
+if a node comment (enforced when creating a node) explains one node, a network box describes the role of a group
+of nodes, and a sticky note records the circumstances of a part of the graph (unfinished, do not touch). Box
+titles and note text are saved in the scene, so they are written in English. Reading is done by
+info.network_graph and analyze.network_overview (network_annotations in _common).
 
-Houdini 22.0.368 실측:
+Measured on Houdini 22.0.368:
 
-- 박스·노트는 노드처럼 경로가 있다(`/obj/geo1/__netbox1`, `__stickynote1`). `parent.item(name)` 과
-  `hou.item(path)` 가 노드·노트·박스를 모두 찾는다. 이름이 겹치면 Houdini 가 뒤에 숫자를 붙인다.
-- 박스를 지워도 안의 노드는 남는다. 박스는 안의 항목이 밖으로 움직이면 넓어지지만 줄지는 않는다 -
-  fitAroundContents 로 다시 맞춘다.
-- 새 노트는 2.5 x 2.5, Houdini 노란색이고 텍스트에 맞춰 크기가 바뀌지 않는다. 그래서 텍스트 길이로
-  크기를 잡는다(`_note_size` - 글자 폭은 GUI 기본 글꼴 기준의 어림값).
-- Undo 그룹 하나로 만든 박스·노트는 Undo 한 번에 함께 사라진다.
+- Boxes and notes have paths like nodes (`/obj/geo1/__netbox1`, `__stickynote1`). `parent.item(name)` and
+  `hou.item(path)` find nodes, notes and boxes alike. If names collide, Houdini appends a number.
+- Deleting a box leaves the nodes inside. A box widens when an item inside moves outside but does not shrink -
+  refit it with fitAroundContents.
+- A new note is 2.5 x 2.5, Houdini yellow, and does not resize to fit its text. So the size is
+  set from the text length (`_note_size` - the character width is an estimate based on the GUI default font).
+- Boxes and notes made in one Undo group disappear together with one Undo.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/NetworkBox.html,
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/NetworkBox.html,
 https://www.sidefx.com/docs/houdini/hom/hou/StickyNote.html
 """
 
@@ -32,27 +32,27 @@ from houdini_mcp import tool, undoable
 from ._common import item_rect, require
 
 MAX_NOTE_TEXT = 4000
-"""노트 텍스트 상한. 긴 설명은 노드 코멘트나 문서로 보낸다."""
+"""Upper limit on note text. Send long explanations to node comments or documents."""
 
 NOTE_GAP = 0.5
-"""노트와 이웃 항목 사이 간격(네트워크 단위)."""
+"""Gap between a note and neighboring items (network units)."""
 
 _CHAR_WIDTH = 0.11
 _LINE_HEIGHT = 0.26
 _NOTE_PADDING = 0.4
 _NOTE_WIDTH = (2.5, 6.0)
 _NOTE_HEIGHT = (1.0, 15.0)
-"""노트 크기 어림값. 글자 폭·줄 높이는 GUI 기본 글꼴에서 눈으로 맞춘 값이다 - hython 에서는 글꼴을
-잴 수 없다. 최소 폭은 Houdini 기본 노트(2.5)와 같다."""
+"""Estimated note size. Character width and line height are values tuned by eye with the GUI default font - fonts
+cannot be measured in hython. The minimum width equals the Houdini default note (2.5)."""
 
 _MAX_PLACEMENT_TRIES = 50
 
 
-# ---- 공통 --------------------------------------------------------------------
+# ---- Common ------------------------------------------------------------------
 
 
 def _network(path: str) -> hou.Node:
-    """박스·노트를 담을 네트워크. 네트워크가 아닌 노드(box SOP 등)면 부모를 쓰라고 알린다."""
+    """Network that holds boxes and notes. If the node is not a network (box SOP etc.), say to use its parent."""
     node = require(path, "Pass the network that holds the nodes, e.g. /obj/geo1.")
     if not node.isNetwork():
         parent = node.parent()
@@ -62,7 +62,7 @@ def _network(path: str) -> hou.Node:
 
 
 def _item(network: hou.Node, ref: str) -> Any:
-    """노드·노트·박스를 이름(network 안) 또는 경로로 찾는다. 다른 네트워크의 것은 거절한다."""
+    """Find a node, note or box by name (inside network) or by path. Items of another network are refused."""
     item = hou.item(ref) if ref.startswith("/") else network.item(ref)
     if item is None:
         raise ValueError(
@@ -91,11 +91,11 @@ def _rgb(item: Any) -> list[float]:
     return [round(c, 3) for c in item.color().rgb()]
 
 
-# ---- 노드 모양 ---------------------------------------------------------------
+# ---- Node shape --------------------------------------------------------------
 
 
 def _node_shapes() -> list[str] | None:
-    """네트워크 에디터가 아는 노드 모양 이름. UI 가 없으면 None."""
+    """Node shape names the network editor knows. None if there is no UI."""
     if not hou.isUIAvailable():
         return None
     for tab in hou.ui.paneTabs():
@@ -159,7 +159,7 @@ def set_node_appearance(
     return {"path": node.path(), **changed}
 
 
-# ---- 네트워크 박스 -------------------------------------------------------------
+# ---- Network box -------------------------------------------------------------
 
 
 def _box_entry(box: Any) -> dict[str, Any]:
@@ -263,11 +263,11 @@ def set_network_box(
     return {"parent": network.path(), "created": not name, **_box_entry(box)}
 
 
-# ---- 스티키 노트 ---------------------------------------------------------------
+# ---- Sticky note -------------------------------------------------------------
 
 
 def _note_size(text: str) -> tuple[float, float]:
-    """텍스트가 다 보이는 노트 크기(어림). 가장 긴 줄로 폭을 정하고 넘치는 줄은 접는다."""
+    """Estimated note size that shows all the text. The longest line sets the width and overflowing lines wrap."""
     lines = text.split("\n")
     longest = max((len(line) for line in lines), default=0)
     width = min(max(longest * _CHAR_WIDTH + _NOTE_PADDING, _NOTE_WIDTH[0]), _NOTE_WIDTH[1])
@@ -282,10 +282,10 @@ def _overlaps(a: tuple[float, float, float, float], b: tuple[float, float, float
 
 
 def _place(network: hou.Node, note: Any, near: Any | None) -> None:
-    """near 의 오른쪽, 위를 맞춰 놓는다. 다른 항목과 겹치면 그 항목 오른쪽으로 비켜 간다.
+    """Place at the right of near, with the top aligned. If it overlaps another item, step aside to its right.
 
-    near 를 담은 박스는 장애물로 보지 않는다 - 박스 안 노드 옆의 노트가 박스 배경 위에
-    놓이는 것은 괜찮다. near 가 없으면 네트워크의 모든 항목 오른쪽 위에 놓는다.
+    The box that contains near is not treated as an obstacle - a note next to a node inside a box
+    may sit on the box background. If near is absent, place it at the upper right of all items in the network.
     """
     width, height = note.size()[0], note.size()[1]
     others = [item for item in network.allItems() if item.path() != note.path()]

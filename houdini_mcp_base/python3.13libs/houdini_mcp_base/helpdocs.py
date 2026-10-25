@@ -1,24 +1,24 @@
 """Reads node help from the Houdini installation. Has no tools, so it is not listed in TOOL_MODULES.
 
-컴파일된 빌트인 노드는 `embeddedHelp()` 가 비어 있다(실측). 그래서 모델은 노드가
-무엇을 하는지, 파라미터가 무슨 뜻인지를 기억에 기대거나 run_python 으로 뒤졌다.
-그런데 설치본에는 `$HFS/houdini/help/nodes.zip` 이 있고, 그 안에 노드마다 위키
-텍스트(`sop/box.txt`)가 들어 있다(22.0.368 에서 5,034개). 이것을 읽는다.
+For compiled built-in nodes, `embeddedHelp()` is empty (measured). So the model either relied on memory for
+what a node does and what a parameter means, or dug with run_python.
+But the install has `$HFS/houdini/help/nodes.zip`, and inside it there is wiki text per node
+(`sop/box.txt`) (5,034 of them in 22.0.368). This is what we read.
 
-zip 안의 구조(실측):
+Structure inside the zip (measured):
 
-    <context>/<type>.txt          최신 버전. 예: sop/copytopoints.txt (#version: 2.0)
-    <context>/<type>-<ver>.txt    옛 버전. 예: sop/voronoifracture-2.0.txt
-    "\"\"\"한 줄 요약\"\"\""          요약
-    #tags: a, b                   태그
-    @parameters / @inputs / @outputs   절. 항목은 "Label:" 한 줄 + 들여쓴 본문,
-                                  본문 첫머리의 "#id: name" 이 내부 이름이다.
+    <context>/<type>.txt          Latest version. E.g. sop/copytopoints.txt (#version: 2.0)
+    <context>/<type>-<ver>.txt    Old version. E.g. sop/voronoifracture-2.0.txt
+    "\"\"\"one-line summary\"\"\""   Summary
+    #tags: a, b                   Tags
+    @parameters / @inputs / @outputs   Sections. An item is a "Label:" line + indented body,
+                                  and the "#id: name" at the start of the body is the internal name.
 
-카테고리 -> context 디렉토리는 Sop->sop, Object->obj, Driver->out 처럼 다르므로
-표로 둔다. Tab 메뉴 위치(서브메뉴)는 `hou.shelves.tools()` 에서 읽는다 - 도구 이름이
-`<카테고리 소문자>_<타입>` 규칙이다(예: sop_scatter::2.0).
+The category -> context directory differs (Sop->sop, Object->obj, Driver->out), so it is kept
+as a table. The Tab menu location (submenu) is read from `hou.shelves.tools()` - the tool name follows the
+`<lowercase category>_<type>` rule (e.g. sop_scatter::2.0).
 
-경로는 `hou.text.expandString("$HFS")` 와 pathlib 으로 유도한다.
+The path is derived with `hou.text.expandString("$HFS")` and pathlib.
 """
 
 from __future__ import annotations
@@ -44,17 +44,17 @@ CONTEXT_DIRS = {
     "Top": "top",
     "Shop": "shop",
 }
-"""hou 카테고리 이름 -> nodes.zip 안의 디렉토리."""
+"""hou category name -> directory inside nodes.zip."""
 
 TOOL_PREFIXES = {
     "Object": ("object",),
     "Dop": ("dop", "dynamics"),
     "Driver": ("driver",),
 }
-"""카테고리 -> 셸프 도구 이름 접두사. 나머지는 카테고리 이름 소문자다."""
+"""Category -> shelf tool name prefix. Otherwise it is the lowercase category name."""
 
 MAX_SECTION_TEXT = 400
-"""파라미터 설명 하나를 몇 자까지 실을지."""
+"""How many characters of one parameter description to include."""
 
 _SUMMARY = re.compile(r'^"""(.+?)"""\s*$', re.M)
 _TAGS = re.compile(r"^#tags:\s*(.+)$", re.M)
@@ -86,13 +86,13 @@ def _names() -> frozenset[str]:
 
 
 def _entry_for(node_type: hou.NodeType) -> str | None:
-    """노드 타입의 도움말 파일 이름. 버전이 붙은 옛 타입은 `-<ver>` 파일을 먼저 본다."""
+    """Help file name of a node type. For an old versioned type, the `-<ver>` file is checked first."""
     directory = CONTEXT_DIRS.get(node_type.category().name())
     if directory is None:
         return None
     _scope, namespace, base, version = node_type.nameComponents()
     if namespace:
-        return None  # labs:: 같은 네임스페이스 HDA 는 nodes.zip 에 없다.
+        return None  # Namespaced HDAs like labs:: are not in nodes.zip.
     names = _names()
     candidates = []
     if version:
@@ -116,14 +116,14 @@ def _read(entry: str) -> str:
 
 
 def _clean(text: str) -> str:
-    """위키 마크업을 걷어 읽을 수 있는 한 문단으로."""
+    """Strip the wiki markup into one readable paragraph."""
     text = _MARKUP.sub(r"\1", text)
     text = text.replace("__", "").replace("((", "").replace("))", "")
     return re.sub(r"\s+", " ", text).strip()
 
 
 def _sections(text: str) -> dict[str, list[str]]:
-    """@parameters 같은 절을 줄 목록으로 가른다."""
+    """Split a section such as @parameters into a list of lines."""
     sections: dict[str, list[str]] = {"_head": []}
     current = "_head"
     for line in text.splitlines():
@@ -136,7 +136,7 @@ def _sections(text: str) -> dict[str, list[str]]:
 
 
 def _items(lines: list[str]) -> list[dict[str, Any]]:
-    """절 안의 "Label:" 항목과 본문. 가장 얕은 들여쓰기의 항목만 본다."""
+    """"Label:" items and bodies in a section. Only items at the shallowest indentation are seen."""
     indents = [
         len(line) - len(line.lstrip())
         for line in lines
@@ -171,7 +171,7 @@ def _items(lines: list[str]) -> list[dict[str, Any]]:
 
 
 def node_help(node_type: hou.NodeType) -> dict[str, Any] | None:
-    """노드 타입의 도움말 요약. 없으면 None.
+    """Help summary of a node type. None if there is none.
 
     {"source", "title", "summary", "tags", "parameters": [{label, id, help}],
      "inputs": [{label, help}], "outputs": [...]}
@@ -207,7 +207,7 @@ def node_help(node_type: hou.NodeType) -> dict[str, Any] | None:
 
 
 def parm_help_map(node_type: hou.NodeType, help_doc: dict[str, Any]) -> dict[str, str]:
-    """파라미터 이름 -> 도움말 설명. #id 가 없으면 라벨로 이름을 맞춘다."""
+    """Parameter name -> help description. If there is no #id, match the name by label."""
     by_label: dict[str, list[str]] = {}
     for template in _flat_templates(node_type.parmTemplateGroup().entries()):
         by_label.setdefault(template.label().strip().lower(), []).append(template.name())
@@ -228,13 +228,13 @@ def _flat_templates(entries: Any):
 
 
 # --------------------------------------------------------------------------
-# 의도 검색 색인
+# Intent search index
 # --------------------------------------------------------------------------
 
 
 @lru_cache(maxsize=32)
 def _tab_menu(category: str) -> dict[str, tuple[str, ...]]:
-    """타입 이름 -> Tab 메뉴 위치(예: ('Geometry/Copying',))."""
+    """Type name -> Tab menu location (e.g. ('Geometry/Copying',))."""
     prefixes = TOOL_PREFIXES.get(category, (category.lower(),))
     out: dict[str, tuple[str, ...]] = {}
     try:
@@ -259,7 +259,7 @@ def tab_menu(category: str, type_name: str) -> tuple[str, ...]:
 
 
 def summary_line(node_type: hou.NodeType) -> tuple[str, list[str]]:
-    """도움말 첫 줄과 태그. 전체를 파싱하지 않고 머리만 본다(검색 색인용)."""
+    """First help line and tags. Looks only at the head without parsing everything (for the search index)."""
     entry = _entry_for(node_type)
     if entry is None:
         return "", []
@@ -269,7 +269,7 @@ def summary_line(node_type: hou.NodeType) -> tuple[str, list[str]]:
 
 @lru_cache(maxsize=8192)
 def _head(entry: str) -> tuple[str, tuple[str, ...]]:
-    """요약과 태그만. 카테고리 하나를 통째로 훑을 때 쓰므로 따로 캐시한다."""
+    """Summary and tags only. Cached separately because it is used when sweeping a whole category."""
     archive = _archive()
     if archive is None:
         return "", ()

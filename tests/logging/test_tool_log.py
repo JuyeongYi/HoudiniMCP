@@ -1,19 +1,19 @@
-"""툴 호출 로깅·통계 회귀 테스트. Houdini 도 mcp SDK 도 없이 시스템 python 으로 돈다.
+"""Tool call logging/stats regression test. Runs with the system python, with neither Houdini nor the mcp SDK.
 
-여기서 못 박는 것:
+What is pinned down here:
 
-  - ENABLE_HOUDINI_MCP_LOG 는 import 시점에 한 번 읽힌다. 꺼져 있으면 adapter 는
-    툴 함수를 그대로 돌려주고(비용 0) configure 는 핸들러를 달지 않는다.
-  - adapter.bind 가 call / done / failed 를 구조화 필드(event, tool, args, elapsed_ms,
-    error)와 함께 남긴다 - scripts/tool_stats.py 가 이 필드에 의존한다.
-  - observe.classify 가 SDK 2.x 의 오류 텍스트 형식으로 스키마 거부·미등록 툴을
-    가르고, 어댑터가 올린 ToolError 는 거부로 오판하지 않는다.
-  - ToolCallObserver 가 거부된 호출을 rejected 로 남긴다.
-  - tool_stats.aggregate 가 미호출 툴·거부·개명된 이름을 낸다.
-  - report_issue(코어)가 모델의 문제 보고를 event=feedback 으로 남기고, 같은 보고는 한 번만, 로깅이
-    꺼져 있으면 남기지 못했다고 알린다. tool_stats 가 그것을 모은다.
+  - ENABLE_HOUDINI_MCP_LOG is read once at import time. When it is off, adapter returns
+    the tool function as is (zero cost) and configure attaches no handler.
+  - adapter.bind leaves call / done / failed with structured fields (event, tool, args, elapsed_ms,
+    error) - scripts/tool_stats.py depends on these fields.
+  - observe.classify tells schema rejections and unregistered tools apart from the SDK 2.x error text
+    format, and does not misjudge a ToolError raised by the adapter as a rejection.
+  - ToolCallObserver records rejected calls as rejected.
+  - tool_stats.aggregate yields uncalled tools, rejections and renamed names.
+  - report_issue (core) records the model's problem report as event=feedback, the same report only once, and when logging
+    is off it says it could not record. tool_stats collects them.
 
-실행:
+Run:
     python -m pytest tests/logging -q
 """
 
@@ -31,7 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-# ENABLED 는 import 시점 상수다. 로깅이 켜진 상태의 어댑터를 시험하려면 import 전에 켠다.
+# ENABLED is an import-time constant. To test the adapter with logging on, turn it on before import.
 _SAVED_ENABLE = os.environ.get("ENABLE_HOUDINI_MCP_LOG")
 os.environ["ENABLE_HOUDINI_MCP_LOG"] = "1"
 
@@ -41,8 +41,8 @@ sys.path.insert(0, str(REPO / "houdini_mcp" / "python3.13libs"))
 from houdini_mcp import adapter, logs  # noqa: E402
 
 if not logs.ENABLED:
-    # 같은 pytest 프로세스에서 다른 테스트(tests/core 등)가 로깅이 꺼진 채로 먼저 import
-    # 했다. ENABLED 는 import 시점 상수이므로 logs 와 그것을 읽는 adapter 를 다시 읽는다.
+    # Another test in the same pytest process (tests/core etc.) imported first with logging off.
+    # ENABLED is an import-time constant, so reload logs and the adapter that reads it.
     import importlib
 
     logs = importlib.reload(logs)
@@ -50,8 +50,8 @@ if not logs.ENABLED:
 
 from houdini_mcp.adapter import bind  # noqa: E402
 
-# 읽혔으니 바로 되돌린다. 남겨 두면 같은 pytest 프로세스가 뒤에 띄우는 hython 시나리오
-# (tests/base 등)가 이 값을 물려받아, 테스트 호출을 사용자의 실사용 로그에 쓴다(통계가 오염된다).
+# It has been read, so restore it right away. If left, the hython scenarios the same pytest process launches later
+# (tests/base etc.) inherit this value and write test calls into the user's real usage log (stats get polluted).
 if _SAVED_ENABLE is None:
     os.environ.pop("ENABLE_HOUDINI_MCP_LOG", None)
 else:
@@ -66,7 +66,7 @@ SCHEMA_REJECTION = (
     "  Field required [type=missing, input_value={'path': '/obj/x', 'attribute': 'uv'}, input_type=dict]\n"
     "    For further information visit https://errors.pydantic.dev/2.13/v/missing"
 )
-"""2026-09-22 에 실제로 받은 거부 메시지 형식. SDK 가 형식을 바꾸면 여기서 먼저 깨진다."""
+"""Rejection message format actually received on 2026-09-22. If the SDK changes the format, this breaks first."""
 
 
 def _load_tool_stats():
@@ -74,14 +74,14 @@ def _load_tool_stats():
     spec = importlib.util.spec_from_file_location("hmcp_tool_stats", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    # dataclasses 가 문자열 애너테이션을 풀 때 sys.modules[cls.__module__] 를 찾는다.
+    # dataclasses looks up sys.modules[cls.__module__] when resolving string annotations.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
 class _LogDir:
-    """임시 로그 디렉토리로 logs 를 다시 설정한다. 끝나면 핸들러를 닫고 원래대로."""
+    """Reconfigure logs with a temporary log directory. When done, close the handlers and restore."""
 
     def __init__(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -98,7 +98,7 @@ class _LogDir:
             os.environ.pop("HOUDINI_MCP_LOG_DIR", None)
         else:
             os.environ["HOUDINI_MCP_LOG_DIR"] = self.saved
-        # 파일 핸들러를 닫아야 Windows 에서 임시 디렉토리가 지워진다.
+        # The file handler must be closed for the temporary directory to be deleted on Windows.
         logs.configure(force=True)
         self.tmp.cleanup()
 
@@ -129,7 +129,7 @@ class GateTest(unittest.TestCase):
                 self.assertIsNone(logs.configure(force=True))
                 root = logging.getLogger(logs.ROOT_NAME)
                 self.assertTrue(all(isinstance(h, logging.NullHandler) for h in root.handlers))
-                logs.get_tool_logger("x").info("무시된다")
+                logs.get_tool_logger("x").info("ignored")
                 self.assertFalse((Path(tmp) / logs.LOG_FILENAME).exists())
             finally:
                 logs.configure(force=True)
@@ -142,7 +142,7 @@ class GateTest(unittest.TestCase):
             self.assertEqual(_lines(log), [])
 
     def test_only_0_and_1_are_flag_values(self) -> None:
-        """켬/끔 환경변수는 0/1 만 쓴다(envflag). 다른 철자는 기본값(여기서는 끔)으로 읽고 INVALID 에 남는다."""
+        """On/off environment variables use only 0/1 (envflag). Other spellings read as the default (off here) and are recorded in INVALID."""
         with mock.patch.dict(os.environ, {logs.ENABLE_ENV: "1"}):
             self.assertTrue(logs._read_enabled())
         for value in ("0", ""):
@@ -167,7 +167,7 @@ class AdapterLogTest(unittest.TestCase):
         self.assertEqual(events[0]["msg"], "call node_info")
         self.assertIsInstance(events[1]["elapsed_ms"], int)
         for event in events:
-            self.assertNotIn("/obj/geo1", json.dumps(event), "인자 값은 로그에 남기지 않는다")
+            self.assertNotIn("/obj/geo1", json.dumps(event), "argument values are not left in the log")
 
     def test_failed_records_original_error_type(self) -> None:
         def boom(**_kwargs):
@@ -195,7 +195,7 @@ class AdapterLogTest(unittest.TestCase):
     def test_activity_wrapper_keeps_the_result(self) -> None:
         spec = ToolSpec(name="activity_probe", fn=_ok, package="houdini_mcp_testpack")  # affinity main
         with mock.patch.object(adapter, "SHOW_ACTIVITY", True):
-            self.assertEqual(bind(spec)(path="/obj"), "ok")  # hou 가 없으면 상태바는 조용히 건너뛴다
+            self.assertEqual(bind(spec)(path="/obj"), "ok")  # without hou, the status bar is quietly skipped
 
     def test_signature_survives_the_layers(self) -> None:
         import inspect
@@ -207,7 +207,7 @@ class AdapterLogTest(unittest.TestCase):
         parameters = inspect.signature(bound).parameters
         self.assertEqual(list(parameters), ["path", "depth"])
         self.assertEqual(parameters["depth"].default, 1)
-        self.assertIs(inspect.unwrap(bound), tool, "__wrapped__ 사슬이 원래 함수까지 이어진다")
+        self.assertIs(inspect.unwrap(bound), tool, "the __wrapped__ chain leads back to the original function")
 
 
 class ClassifyTest(unittest.TestCase):
@@ -249,7 +249,7 @@ class ObserverTest(unittest.TestCase):
         with _LogDir() as log:
             returned = self._run(observer, ctx, result)
             events = _lines(log)
-        self.assertIs(returned, result, "미들웨어는 결과를 바꾸지 않는다")
+        self.assertIs(returned, result, "the middleware does not change the result")
         self.assertEqual(len(events), 1)
         event = events[0]
         self.assertEqual(event["event"], "rejected")
@@ -280,18 +280,18 @@ class StatsTest(unittest.TestCase):
             {"timestamp": "2026-09-22T10:00:01+09:00", "category": "tools.houdini_mcp_base", "event": "done", "tool": "node_info", "elapsed_ms": 12},
             {"timestamp": "2026-09-22T10:00:02+09:00", "category": "tools.houdini_mcp_base", "event": "rejected", "tool": "set_parms",
              "reason": "schema", "args": ["values"], "missing": ["parms"]},
-            # 구조화 필드가 없는 옛 줄
+            # an old line without structured fields
             {"timestamp": "2026-09-21T10:00:00+09:00", "category": "tools.houdini_mcp_jev_judge", "msg": "call judge_render", "level": "info"},
             {"timestamp": "2026-09-21T10:00:01+09:00", "category": "tools.houdini_mcp_jev_judge", "msg": "failed judge_render", "level": "error",
              "exception": "Traceback ...\nRuntimeError: boom"},
-            {"timestamp": "2026-09-21T10:00:02+09:00", "category": "server", "msg": "서버 시작"},
+            {"timestamp": "2026-09-21T10:00:02+09:00", "category": "server", "msg": "server started"},
         ]
         events = [stats_module.parse_event(d) for d in docs]
         stats = stats_module.aggregate([e for e in events if e is not None], registered)
 
         self.assertEqual(stats["totals"], {"registered": 3, "called": 1, "calls": 2, "failed": 1, "rejected": 1})
         self.assertEqual(stats["never_called"]["houdini_mcp_sop"], ["bevel"])
-        self.assertEqual(stats["never_called"]["houdini_mcp_base"], [], "거부만 된 툴은 미호출이 아니라 rejected_only 다")
+        self.assertEqual(stats["never_called"]["houdini_mcp_base"], [], "a tool that was only rejected is rejected_only, not uncalled")
         self.assertEqual(stats["rejected_only"], ["set_parms"])
         self.assertEqual(stats["tools"]["set_parms"]["missing"], {"parms": 1})
         self.assertEqual(stats["tools"]["set_parms"]["sent_args"], {"values": 1})
@@ -299,7 +299,7 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(stats["unregistered"], ["judge_render"])
         self.assertEqual(stats["tools"]["judge_render"]["errors"], {"RuntimeError": 1})
         self.assertEqual(stats["days"], {"2026-09-21": 1, "2026-09-22": 1})
-        # 렌더가 예외 없이 끝나고 핵심 항목을 담는다
+        # the render ends without an exception and contains the key items
         text = stats_module.render(stats, top=5)
         self.assertIn("bevel", text)
         self.assertIn("set_parms", text)
@@ -316,12 +316,12 @@ class StatsTest(unittest.TestCase):
         stats = stats_module.aggregate(
             [e for e in (stats_module.parse_event(d) for d in docs) if e is not None], {"set_view": "houdini_mcp_base"}
         )
-        self.assertEqual(stats["totals"]["calls"], 0, "보고는 호출로 세지 않는다")
+        self.assertEqual(stats["totals"]["calls"], 0, "a report does not count as a call")
         feedback_stats = stats["feedback"]
         self.assertEqual(feedback_stats["count"], 2)
         self.assertEqual(feedback_stats["by_kind"], {"wrong_result": 1, "missing_tool": 1})
         self.assertEqual(feedback_stats["by_tool"], {"set_view": 1, "(general)": 1})
-        self.assertEqual(feedback_stats["reports"][0]["summary"], "No tool to bake a camera")  # 최신이 먼저
+        self.assertEqual(feedback_stats["reports"][0]["summary"], "No tool to bake a camera")  # newest first
         text = stats_module.render(stats, top=5)
         self.assertIn("report_issue", text)
         self.assertIn("Ortho view breaks set_view", text)
@@ -335,7 +335,7 @@ class StatsTest(unittest.TestCase):
 
 
 class ReportIssueTest(unittest.TestCase):
-    """report_issue - 모델이 툴 자체의 문제를 알리는 코어 툴."""
+    """report_issue - the core tool with which the model reports a problem in a tool itself."""
 
     def setUp(self) -> None:
         feedback._seen.clear()
@@ -343,7 +343,7 @@ class ReportIssueTest(unittest.TestCase):
 
     def test_report_is_logged_as_feedback_event(self) -> None:
         with _LogDir() as log, mock.patch.object(logs, "ENABLED", True):
-            # 이 테스트 프로세스에는 팩이 없다 - 늘 등록되는 코어 툴 이름을 쓴다.
+            # This test process has no packs - use the name of a core tool that is always registered.
             result = feedback.report_issue(
                 kind="unclear_doc", tool="describe_tool",
                 summary="It did not say which package holds an unloaded tool",

@@ -1,14 +1,14 @@
 """Save, open and reset the scene file, and set the frame range.
 
-이게 없으면 만든 것이 Houdini 를 닫는 순간 사라진다. 실제로 성을 만들어 놓고
-저장하지 못해 날아간 적이 있다.
+Without this, what was built disappears the moment Houdini is closed. A castle was once built and then lost
+because it could not be saved.
 
-파일을 덮어쓰거나 저장하지 않은 변경을 버리는 일은 되돌릴 수 없으므로, 그런
-동작은 전부 명시적으로 요구한다(`overwrite`, `discard_changes`).
+Overwriting a file or discarding unsaved changes cannot be undone, so every such
+action must be requested explicitly (`overwrite`, `discard_changes`).
 
-현재 씬 경로·저장 상태·라이선스는 info 모듈의 `scene_info` 가 준다.
+The current scene path, save state and license are provided by `scene_info` in the info module.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def save_scene(path: str | None = None, overwrite: bool = False) -> dict[str, An
     license_name, required = _license_hint()
 
     if path:
-        # hou.hipFile.save 는 `$HIP` 원문을 받지 않는다(실측). 전개해서 넘긴다.
+        # hou.hipFile.save does not accept a raw `$HIP` (measured). Expand it before passing.
         paths.require_resolved(path)
         target = paths.to_path(path)
     else:
@@ -82,7 +82,7 @@ def load_scene(path: str, discard_changes: bool = False) -> dict[str, Any]:
         path: .hip / .hipnc / .hiplc path to open.
         discard_changes: Discard unsaved changes and open.
     """
-    # hou.hipFile.load 도 `$HIP` 원문을 받지 않는다(실측).
+    # hou.hipFile.load does not accept a raw `$HIP` either (measured).
     target = paths.require_file(path)
 
     if hou.hipFile.hasUnsavedChanges() and not discard_changes:
@@ -94,7 +94,7 @@ def load_scene(path: str, discard_changes: bool = False) -> dict[str, Any]:
     try:
         hou.hipFile.load(str(target), suppress_save_prompt=True)
     except hou.LoadWarning as warning:
-        # 경고는 치명적이지 않다. 무엇이 문제였는지 알려 주고 계속한다.
+        # Warnings are not fatal. Report what the problem was and continue.
         return {"path": hou.hipFile.path(), "warnings": str(warning)[:1000]}
     return {"path": hou.hipFile.path(), "name": hou.hipFile.basename()}
 

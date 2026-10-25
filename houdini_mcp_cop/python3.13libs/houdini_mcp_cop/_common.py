@@ -1,12 +1,12 @@
 """Small helpers used only inside the COP pack (ROP reuse, frame range, name sanitizing). No tools here.
 
-팩은 서로 완전히 독립이라 `houdini_mcp_base` 를 import 하지 않는다(저장소 규칙).
-여기 있는 `ensure_rop`/`set_range` 는 `houdini_mcp_base/rop.py` 에서 이 팩에
-필요한 부분만 복사했다 - 그쪽은 백그라운드 실행까지 갖춘 범용 버전이고, 여기는
-`image` ROP 하나만 다루므로 훨씬 작다. 코드 중복은 저장소 규칙이 허용한다
-(MCP 툴 중복만 금지).
+Packs are fully independent of each other, so `houdini_mcp_base` is not imported (repository rule).
+`ensure_rop`/`set_range` here were copied from `houdini_mcp_base/rop.py`, only the parts this
+pack needs - that one is a general version with background execution, and this one handles only
+a single `image` ROP, so it is much smaller. The repository rule allows code duplication
+(only MCP tool duplication is forbidden).
 
-여기 있는 것은 툴이 아니다 - `TOOL_MODULES` 에 이 모듈을 넣지 않는다.
+What is here is not a tool - this module is not put in `TOOL_MODULES`.
 """
 
 from __future__ import annotations
@@ -17,12 +17,12 @@ from typing import Any
 import hou
 
 FRAME_PARMS = ("f1", "f2", "f3")
-"""ROP 의 프레임 범위 파라미터. 기본값이 $FSTART/$FEND 식이라 지우고 써야 한다."""
+"""Frame-range parameters of a ROP. Their default is a $FSTART/$FEND expression, so it must be cleared before writing."""
 
 _FRAME_TOKEN = re.compile(r"\$\{?F\d*\}?", re.IGNORECASE)
-"""파일 이름에 프레임 번호가 들어가는 자리. 여러 프레임을 구울 때 없으면 마지막
-프레임이 앞의 것을 덮어쓴다. base/paths.py 의 전체 토큰 정규식(UDIM·printf 까지)은
-여기서 쓸 일이 없어 $F 만 본다."""
+"""The spot where the frame number goes in a file name. If absent when baking several frames, the last
+frame overwrites the earlier ones. The full token regex of base/paths.py (including UDIM and printf)
+has no use here, so only $F is looked at."""
 
 _NAME_BAD_CHARS = re.compile(r"[^A-Za-z0-9_]+")
 
@@ -32,9 +32,9 @@ def has_frame_token(text: str) -> bool:
 
 
 def sanitize_name(label: str) -> str:
-    """COP 출력 이름을 Houdini 노드 이름으로 쓸 수 있게 다듬는다.
+    """Tidy a COP output name so it can be used as a Houdini node name.
 
-    숫자로 시작하면 Houdini 가 노드 이름으로 받지 않으므로 접두사를 붙인다.
+    Houdini does not accept a node name that starts with a digit, so a prefix is added.
     """
     cleaned = _NAME_BAD_CHARS.sub("_", label).strip("_") or "layer"
     if cleaned[0].isdigit():
@@ -43,10 +43,10 @@ def sanitize_name(label: str) -> str:
 
 
 def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopNode:
-    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다.
+    """Reuse a ROP with the same name if it exists, otherwise create one.
 
-    같은 출력을 다시 내보낼 때마다 `image1`, `image2` 가 쌓이지 않게 한다.
-    (base/rop.py 의 `ensure_rop` 과 동작이 같다.)
+    Keeps `image1`, `image2` from piling up each time the same output is exported again.
+    (Behaves the same as `ensure_rop` in base/rop.py.)
     """
     network = hou.node(parent)
     if network is None:
@@ -69,10 +69,10 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
 
 
 def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: float = 1.0) -> dict[str, Any]:
-    """프레임 범위를 건다. start 가 없으면 현재 프레임 하나만 굽는다.
+    """Set the frame range. If start is absent, bake only the current frame.
 
-    `f1`/`f2`/`f3` 의 기본 식($FSTART/$FEND)을 먼저 지운다. 지우지 않으면 값을
-    넣어도 식이 이긴다(실측, base/rop.py 와 같다).
+    First clear the default expression ($FSTART/$FEND) of `f1`/`f2`/`f3`. If not cleared,
+    the expression wins even when a value is set (measured, same as base/rop.py).
     """
     trange = rop.parm("trange")
     if start is None:
@@ -91,7 +91,7 @@ def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: fl
         parm = rop.parm(parm_name)
         if parm is None:
             continue
-        parm.deleteAllKeyframes()  # 기본 식($FSTART 등)을 지운다.
+        parm.deleteAllKeyframes()  # Clear the default expression ($FSTART etc.).
         parm.set(float(value))
     return {"mode": "range", "start": start, "end": end, "step": step}
 

@@ -1,22 +1,22 @@
 """UsdLux lights: list, create and link.
 
-라이트를 **프림으로** 다룬다. 노드 파라미터로 찾지 않는다 - 레퍼런스로 들어온
-라이트나 다른 DCC 가 만든 라이트는 LOP 노드가 아예 없기 때문이다.
-`prim.HasAPI(UsdLux.LightAPI)` 가 출처와 무관하게 라이트를 찾아 준다.
+Treats lights **as prims**. Does not look for them via node parameters - a light brought in by a reference
+or made by another DCC has no LOP node at all.
+`prim.HasAPI(UsdLux.LightAPI)` finds lights regardless of origin.
 
-    create_light      라이트 LOP 노드를 만든다. 프림을 새로 만드는 일이라
-                      노드가 맞다. USD 속성 이름을 hou.text.encode 로
-                      파라미터 이름으로 바꿔 걸고, 짝 `_control` 을 set 으로
-                      올린다(섀도 속성은 기본이 none 이라 그대로면 안 쓰인다).
-                      파라미터에 넣었는데 스테이지에 안 쓰인 속성은 경고로 알린다.
-    set_light_link    라이트(또는 섀도) 링킹 콜렉션을 건다.
+    create_light      Creates a light LOP node. Since this makes a new prim,
+                      a node is right. USD attribute names are turned into
+                      parameter names with hou.text.encode and set, and the paired `_control` is raised to
+                      set (shadow attributes default to none, so left alone they are unused).
+                      Attributes put in a parameter but not written to the stage are reported as a warning.
+    set_light_link    Sets a light (or shadow) linking collection.
 
-라이트 전용 읽기·고치기 툴은 두지 않는다(한 개념에 툴 하나). 라이트 속성도 USD
-어트리뷰트라서 이미 있는 라이트의 값은 attrs 의 set_usd_attribute(values=...)로
-고친다 - 셰이핑·섀도 API 는 그 툴이 스키마 레지스트리로 찾아 적용한다. 라이트 하나의
-상세(값, 셰이핑·섀도, 링킹, 월드 위치·방향)는 stage 의 prim_info 가 `light` 섹션으로
-준다. 속성 이름은 어디서나 USD 이름 그대로다. 검증용 기본 조명(create_light_rig)은
-lightrig 모듈에 있다.
+There is no light-specific read/edit tool (one tool per concept). Light attributes are USD
+attributes too, so the values of an existing light are edited with set_usd_attribute(values=...) in attrs
+- that tool finds and applies the shaping/shadow APIs via the schema registry. The details of one light
+(values, shaping/shadow, linking, world position and direction) are given by prim_info of stage
+as the `light` section. Attribute names are the USD names everywhere. The default lighting for verification (create_light_rig)
+is in the lightrig module.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ DEFAULT_LOP = "/stage"
 LinkKind = Literal["light", "shadow"]
 
 MAX_LINK_REPORT = 20
-"""set_light_link 결과에 실을 포함/제외 지오메트리 경로 수 상한."""
+"""Upper limit of included/excluded geometry paths to put in the result of set_light_link."""
 
 
 def _require_light(prim, primpath: str):
@@ -177,9 +177,9 @@ def create_light(
     prim = prim_at(stage_of(created), primpath)
     result = node_report(created, {"light": light_brief(prim), "parms": applied})
 
-    # 파라미터에 넣어도 스테이지에 안 쓰이는 속성이 있다. 셰이핑(inputs:shaping:*)은
-    # Spotlight 토글(spotlightenable)이 켜져야 쓰인다(22.0.368 실측). 조용히 넘어가지
-    # 않고 무엇으로 고치는지 알린다.
+    # Some attributes put in a parameter are still not written to the stage. Shaping (inputs:shaping:*)
+    # is used only when the Spotlight toggle (spotlightenable) is on (measured on 22.0.368). Do not pass over it silently;
+    # say what to fix it with.
     missed = [usd_name for usd_name in values if not _authored(prim, usd_name)]
     if missed:
         result["warnings"] = list(result["warnings"]) + [
@@ -208,7 +208,7 @@ for item in spec:
     collection.CreateIncludesRel().SetTargets([Sdf.Path(p) for p in item["includes"]])
     collection.CreateExcludesRel().SetTargets([Sdf.Path(p) for p in item["excludes"]])
 '''
-"""라이트/섀도 링킹 콜렉션을 거는 pythonscript 본문."""
+"""The pythonscript body that sets a light/shadow linking collection."""
 
 
 @tool()

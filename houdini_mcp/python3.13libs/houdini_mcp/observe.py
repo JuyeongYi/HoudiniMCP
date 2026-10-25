@@ -1,23 +1,23 @@
-"""어댑터에 닿지 못한 툴 호출을 기록하는 MCP 미들웨어.
+"""MCP middleware that records tool calls that never reached the adapter.
 
-adapter.bind 는 툴 함수가 실제로 불렸을 때만 로그를 남긴다. 그런데 모델이 인자
-이름을 틀리면(`attribute` 를 보냈는데 스키마는 `name`) MCP SDK 가 pydantic 검증에서
-거부해 어댑터까지 오지 않고, 등록되지 않은 툴 이름도 마찬가지다. 이 호출들이
-통계에서 빠지면 "쓰려고 했지만 스키마를 못 맞춘 툴" - 인자 이름과 설명을 고칠
-가장 직접적인 근거 - 가 보이지 않는다.
+adapter.bind logs only when the tool function is actually called. But when the model gets an argument
+name wrong (sends `attribute` while the schema says `name`), the MCP SDK rejects it in pydantic validation
+and it never reaches the adapter, and the same goes for unregistered tool names. If these calls
+drop out of the stats, we cannot see "tools that were attempted but whose schema could not be matched" - the most direct
+evidence for fixing argument names and descriptions.
 
-그래서 SDK 의 컨텍스트 미들웨어(`MCPServer.middleware`)에 하나를 끼운다. 이것은
-스키마 검증보다 바깥에서 모든 인바운드 메시지를 감싸므로 거부된 호출도 본다.
+So one is inserted into the SDK's context middleware (`MCPServer.middleware`). It wraps all inbound
+messages outside schema validation, so it sees rejected calls too.
 
-거부를 가르는 기준은 SDK 가 돌려주는 오류 텍스트의 형식이다(`tools/base.py`):
-    "Error executing tool <이름>: <N> validation error(s) for <Model>\n<필드>\n  ..."
-    "Unknown tool: <이름>"
-어댑터가 올린 ToolError 는 "Error executing tool <이름>: <예외클래스>: ..." 라
-이 둘과 겹치지 않는다. 형식에 기대는 것이라 SDK 를 2.x 로 고정한 requirements 와
-함께 간다. 형식이 바뀌면 tests/logging 이 먼저 깨진다.
+The criterion for telling rejections apart is the format of the error text the SDK returns (`tools/base.py`):
+    "Error executing tool <name>: <N> validation error(s) for <Model>\n<field>\n  ..."
+    "Unknown tool: <name>"
+A ToolError raised by the adapter is "Error executing tool <name>: <exception class>: ...", so
+it does not overlap with these two. Since it relies on the format, it goes together with the requirements that pin the SDK to 2.x.
+If the format changes, tests/logging will break first.
 
-이 모듈은 `mcp` 를 import 하지 않는다. 결과 객체는 덕 타이핑으로 읽어, SDK 없는
-단위 테스트에서도 돈다.
+This module does not import `mcp`. Result objects are read by duck typing, so it also runs in
+unit tests without the SDK.
 """
 
 from __future__ import annotations
@@ -39,18 +39,18 @@ REASON_UNKNOWN = "unknown"
 
 
 def classify(text: str) -> tuple[str, list[str]] | None:
-    """오류 텍스트가 '어댑터에 닿지 못한 거부' 인지 가른다.
+    """Decide whether the error text is a 'rejection that never reached the adapter'.
 
     Returns:
-        (reason, missing) - reason 은 REASON_SCHEMA / REASON_UNKNOWN, missing 은
-        스키마 거부에서 pydantic 이 지목한 필드 이름들. 거부가 아니면 None.
+        (reason, missing) - reason is REASON_SCHEMA / REASON_UNKNOWN, missing is the
+        field names pydantic pointed to in a schema rejection. None if it is not a rejection.
     """
     if _UNKNOWN.match(text):
         return REASON_UNKNOWN, []
     header = _SCHEMA.search(text)
     if header is None:
         return None
-    # pydantic 은 헤더 아래에 필드 이름 한 줄, 들여쓴 설명 한 줄을 번갈아 낸다.
+    # Under the header, pydantic alternates one line of field name and one indented line of explanation.
     missing = []
     for line in text[header.end():].splitlines():
         if not line.strip() or line[0].isspace() or line.startswith(_PYDANTIC_FOOTER):
@@ -60,7 +60,7 @@ def classify(text: str) -> tuple[str, list[str]] | None:
 
 
 def _error_text(result: Any) -> str | None:
-    """CallToolResult(모델 또는 dict)가 오류면 그 텍스트를, 아니면 None."""
+    """The text if the CallToolResult (model or dict) is an error, otherwise None."""
     if result is None:
         return None
     if isinstance(result, dict):
@@ -80,10 +80,10 @@ def _error_text(result: Any) -> str | None:
 
 
 class ToolCallObserver:
-    """`tools/call` 중 거부된 것을 `rejected` 이벤트로 남긴다.
+    """Record rejected `tools/call` requests as `rejected` events.
 
-    성공·실패는 어댑터가 이미 남기므로 여기서는 건드리지 않는다. 등록된 툴이면
-    그 팩의 로거로, 모르는 이름이면 adapter 로거로 남겨 통계가 팩별로 모인다.
+    Success and failure are already recorded by the adapter, so they are left alone here. For a registered tool
+    it logs to that pack's logger, for an unknown name to the adapter logger, so the stats gather per pack.
     """
 
     def __init__(self, registry: ToolRegistry) -> None:
@@ -99,7 +99,7 @@ class ToolCallObserver:
         try:
             result = await call_next(ctx)
         except Exception as exc:
-            # 요청 자체가 깨진 경우(params 검증 실패). SDK 가 MCPError 로 올린다.
+            # The request itself is broken (params validation failed). The SDK raises it as MCPError.
             self._record(name, sent, REASON_SCHEMA, [], str(exc))
             raise
         text = _error_text(result)

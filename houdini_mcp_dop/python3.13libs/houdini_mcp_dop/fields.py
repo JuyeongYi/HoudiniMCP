@@ -1,17 +1,17 @@
 """Read volume fields as statistics (never raw voxels).
 
-파이로·FLIP 의 필드는 복셀이 수백만 개다. 모델에게 그대로 보내면 컨텍스트만
-태우므로 여기서는 **통계만** 돌려준다.
+Pyro and FLIP fields have millions of voxels. Sending them to the model as is just
+burns context, so here we return **statistics only**.
 
-두 층으로 나눠 둔다.
+It is split into two layers.
 
-- `list_dop_fields` 와 `field_stats(deep=False)` 는 `hou.Volume.volumeMin/Max/
-  Average` 만 쓴다. C++ 쪽에서 한 번에 세므로 복셀 수와 무관하게 싸다.
-- `field_stats(deep=True)` 는 `allVoxelsAsString` 으로 바이트를 받아
-  `numpy.frombuffer` 로 꽂고 히스토그램과 NaN 개수까지 낸다. 필드가 크면 비싸다.
+- `list_dop_fields` and `field_stats(deep=False)` use only `hou.Volume.volumeMin/Max/
+  Average`. These are counted in one go on the C++ side, so they are cheap regardless of voxel count.
+- `field_stats(deep=True)` takes the bytes with `allVoxelsAsString`, drops them in with
+  `numpy.frombuffer`, and goes as far as a histogram and NaN count. Expensive on a large field.
 
-실측해 보니 NaN 이 섞인 필드는 `volumeAverage()` 가 NaN 을, Inf 가 섞이면
-`volumeMax()` 가 Inf 를 돌려준다. 그래서 싼 층만으로도 발산을 잡을 수 있다.
+Measured: a field with NaN mixed in makes `volumeAverage()` return NaN, and with Inf mixed in,
+`volumeMax()` returns Inf. So divergence can be caught with the cheap layer alone.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from ._state import (
     record_dict,
 )
 
-# 벡터 필드의 성분 이름. MAC 스태거라 성분마다 해상도가 하나씩 다르다.
+# Component names of a vector field. It is MAC staggered, so each component has a different resolution.
 _COMPONENTS = ("x", "y", "z")
 
 

@@ -1,13 +1,13 @@
 """Inspect node parameters: names, current values, types, menus, ramps.
 
-노드에 어떤 파라미터가 있는지, 지금 값이 무엇인지, 어떤 값을 넣을 수 있는지를
-알아야 set_parms 를 제대로 쓸 수 있다. 노드마다 파라미터가 수백 개라 이름
-패턴·라벨 검색으로 좁혀 본다.
+You need to know what parameters a node has, what their values are now, and what values can go in
+to use set_parms properly. A node has hundreds of parameters, so narrow down with
+name patterns and label search.
 
-메뉴 항목은 **인스턴스** `parm.menuItems()` 로 읽는다. 템플릿의 menuItems() 는
-스크립트로 채우는 동적 메뉴(어트리뷰트 이름, 컬러스페이스 등)에서 빈 목록이다.
+Menu items are read from the **instance** `parm.menuItems()`. menuItems() on the template is an empty list
+for dynamic menus filled by script (attribute names, colorspaces, etc.).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from ._common import jsonable, require
 from .parmset import find_parm, menu_items, not_found
 
 MAX_MENU_ITEMS = 40
-"""메뉴 항목을 몇 개까지 보여줄지. 노드 타입 목록처럼 수백 개인 것도 있다."""
+"""How many menu items to show. Some, like the node type list, have hundreds."""
 
 MAX_LISTED = 300
-"""list_parms 가 한 번에 돌려줄 파라미터 수 상한."""
+"""Upper limit on parameters list_parms returns at once."""
 
 
 def _template_type(template: hou.ParmTemplate) -> str:
@@ -34,7 +34,7 @@ def _template_type(template: hou.ParmTemplate) -> str:
 
 
 def _folder(parm: hou.Parm) -> str | None:
-    """파라미터가 들어 있는 폴더 경로. 예: "Transform/Pivot"."""
+    """Folder path containing the parameter. E.g. "Transform/Pivot"."""
     try:
         labels = parm.containingFolders()
     except (hou.OperationFailed, AttributeError):
@@ -43,7 +43,7 @@ def _folder(parm: hou.Parm) -> str | None:
 
 
 def _describe(parm: hou.Parm, detailed: bool = False) -> dict[str, Any]:
-    """파라미터 하나를 요약한다."""
+    """Summarize one parameter."""
     template = parm.parmTemplate()
     kind = _template_type(template)
     entry: dict[str, Any] = {
@@ -56,7 +56,7 @@ def _describe(parm: hou.Parm, detailed: bool = False) -> dict[str, Any]:
 
     tuple_parm = parm.tuple()
     if tuple_parm is not None and len(tuple_parm) > 1:
-        # 벡터 성분이면 set_parms 에 어떤 이름을 줘야 하는지 알려 준다.
+        # For a vector component, tell what name to give set_parms.
         entry["component_of"] = tuple_parm.name()
         entry["components"] = [p.name() for p in tuple_parm]
 
@@ -77,7 +77,7 @@ def _describe(parm: hou.Parm, detailed: bool = False) -> dict[str, Any]:
 
 
 def _expression(parm: hou.Parm) -> str | None:
-    """식이 걸려 있으면 그 식. 아니면 None."""
+    """The expression if one is attached. Otherwise None."""
     try:
         return parm.expression()
     except hou.OperationFailed:
@@ -85,7 +85,7 @@ def _expression(parm: hou.Parm) -> str | None:
 
 
 def _menu(parm: hou.Parm, template: hou.ParmTemplate) -> dict[str, Any]:
-    """메뉴 항목과 종류. 인스턴스에서 먼저 읽고, 비면 템플릿으로 내려간다."""
+    """Menu items and kind. Read from the instance first, and fall back to the template if empty."""
     items, labels = menu_items(parm)
     source = "instance"
     if not items:
@@ -113,7 +113,7 @@ def _menu(parm: hou.Parm, template: hou.ParmTemplate) -> dict[str, Any]:
             kind = None
         if kind:
             out["menu_type"] = kind
-            # Normal/Mini 는 메뉴에 있는 값만 받는다. Replace 류는 자유 입력이다.
+            # Normal/Mini accept only values in the menu. Replace types are free input.
             out["menu_strict"] = kind in ("Normal", "Mini")
     if script:
         out["dynamic_menu"] = True
@@ -131,7 +131,7 @@ def _menu(parm: hou.Parm, template: hou.ParmTemplate) -> dict[str, Any]:
 
 
 def _details(parm: hou.Parm, template: hou.ParmTemplate) -> dict[str, Any]:
-    """값 범위, 메뉴, 도움말, 램프 키, 버튼 콜백."""
+    """Value range, menu, help, ramp keys, button callback."""
     out: dict[str, Any] = {}
     kind = _template_type(template)
 
@@ -179,7 +179,7 @@ def _details(parm: hou.Parm, template: hou.ParmTemplate) -> dict[str, Any]:
 
 
 def _matches_search(parm: hou.Parm, words: list[str]) -> bool:
-    """이름·라벨·폴더·툴팁에 검색어가 하나라도 들어 있는지."""
+    """Whether the search term appears in any of name, label, folder and tooltip."""
     template = parm.parmTemplate()
     haystack = [parm.name(), template.label()]
     folder = _folder(parm)
@@ -233,7 +233,7 @@ def list_parms(
                 raise not_found(node, name)
             matched.extend(target if isinstance(target, hou.ParmTuple) else [target])
     else:
-        # node_type_info(parm_pattern) 과 같은 규칙: 공백으로 가른 패턴 중 하나라도 맞으면.
+        # Same rule as node_type_info(parm_pattern): matches if any of the whitespace-separated patterns match.
         patterns = [part.lower() for part in pattern.split()] or ["*"]
         matched = [
             p for p in node.parms()
@@ -289,6 +289,6 @@ def parm_info(path: str, name: str) -> dict[str, Any]:
         target = target[0]
 
     described = _describe(target, detailed=True)
-    # 파라미터만 보면 맥락이 없다. 노드가 무엇을 위한 것인지 함께 준다.
+    # Parameters alone lack context. Also give what the node is for.
     described["node"] = {"path": node.path(), "comment": node.comment()}
     return described

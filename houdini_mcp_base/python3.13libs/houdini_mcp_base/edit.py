@@ -1,11 +1,11 @@
 """Create, modify and wire nodes in any network type (OBJ/SOP/DOP/COP/LOP...).
 
-OBJ / SOP / DOP / COP / LOP 어디서나 같은 방식으로 동작한다. 특정 컨텍스트에만
-의미가 있는 툴은 그 컨텍스트 전용 팩(houdini_mcp_sop 등)에 둔다.
+Works the same way in OBJ / SOP / DOP / COP / LOP. Tools that make sense only in a particular
+context go in that context's dedicated pack (houdini_mcp_sop etc.).
 
-씬을 바꾸는 툴이다. 툴 호출 하나가 Undo 하나가 되도록 `@undoable` 로 감싼다.
+These tools change the scene. Each is wrapped in `@undoable` so one tool call is one Undo.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from ._nodeops import connect_inputs, connect_one, current_input, move_display, 
 from .parmset import ParmValue, apply_many, apply_parms
 
 MAX_BATCH = 64
-"""set_parms(batch=) 의 노드 수, connect_nodes(connections=) 의 연결 수 상한."""
+"""Upper limit on node count of set_parms(batch=) and connection count of connect_nodes(connections=)."""
 
 
 @tool()
@@ -89,8 +89,8 @@ def create_node(
         _set_comment(node, comment)
         applied = apply_parms(node, parms) if parms else {"applied": [], "warnings": []}
         connected = connect_inputs(node, inputs or [])
-        # 표시 플래그가 없는 노드(Driver ROP, VOP)면 여기서 실패한다. 노드를 남기지
-        # 않도록 되돌림 구간 안에 둔다.
+        # This fails here for a node with no display flag (Driver ROP, VOP). Keep it inside
+        # the undo scope so no node is left behind.
         flags = move_display(node) if display else None
     except Exception as exc:
         created = node.path()
@@ -215,7 +215,7 @@ def set_parms(
 
 
 Port = int | str
-"""포트 번호(0부터) 또는 이름. 이름은 node_info 의 ports 에 있는 name(또는 label)."""
+"""Port number (from 0) or name. The name is the name (or label) in the ports of node_info."""
 
 
 @tool()
@@ -273,7 +273,7 @@ _CONNECTION_KEYS = {"source", "target", "input_index", "output_index"}
 
 
 def _connect_many(connections: list[dict[str, Any]]) -> dict[str, Any]:
-    """연결 여러 개. 하나가 실패하면 이 호출이 바꾼 입력을 전부 원래대로 되돌린다."""
+    """Several connections. If one fails, restore every input this call changed to the original."""
     if not connections:
         raise ValueError('connections is empty. E.g. [{"source": "/obj/geo1/a", "target": "/obj/geo1/b"}]')
     if len(connections) > MAX_BATCH:
@@ -522,8 +522,8 @@ def reorder_inputs(path: str, order: list[int]) -> dict[str, Any]:
         )
 
     rearranged = [current[i] for i in order]
-    # 전부 끊고 새 순서로 다시 꽂는다. merge 처럼 입력이 가변인 노드는 중간을
-    # 끊으면 뒤가 당겨지므로, 부분 교체가 아니라 통째로 다시 배선해야 한다.
+    # Disconnect everything and plug back in the new order. For a node with variable inputs like merge,
+    # cutting in the middle pulls the later ones forward, so rewire wholesale rather than replacing part.
     for index in range(len(current)):
         node.setInput(index, None)
     for index, source in enumerate(rearranged):
@@ -586,7 +586,7 @@ def set_selection(
     if pattern:
         matched = list(require(root).glob(pattern))
         if node_type:
-            # 버전 접미사(box::2.0)가 붙은 타입도 같은 것으로 본다.
+            # A type with a version suffix (box::2.0) is treated as the same.
             matched = [n for n in matched if n.type().name().split("::", 1)[0] == node_type]
         seen = {n.path() for n in nodes}
         nodes += [n for n in matched if n.path() not in seen]

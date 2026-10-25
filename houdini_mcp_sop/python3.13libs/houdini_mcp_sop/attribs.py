@@ -1,17 +1,17 @@
 """Tools that create attributes (with their type info) and export attribute values.
 
-분포 통계(`attrib_stats`)는 base 의 geometry 모듈로 옮겼다 - 컨텍스트를 가리지 않는 조회이기
-때문이다. 여기는 SOP 노드를 만들어 어트리뷰트를 심는 것과, 분석용 원본 배열을 파일로 떨어뜨리는
-것만 남았다. 이미 있는 어트리뷰트의 뜻을 고치는 것은 typeinfo 모듈(set_attrib_typeinfo)이다.
-어트리뷰트를 만드는 쪽이 type info 도 정한다 - 여기서는 원소의 typeinfo 로, wrangle 은 자기 코드로.
+The distribution statistics (`attrib_stats`) moved to base's geometry module - they are a context-independent
+query. Only two things remain here: creating SOP nodes that plant attributes, and dumping the raw arrays for
+analysis to a file. Fixing the meaning of existing attributes is the typeinfo module (set_attrib_typeinfo).
+Whoever creates an attribute also decides its type info - here via the element's typeinfo, in a wrangle via its own code.
 
-create_attributes 는 attribcreate 노드를 쓰지 않는다. attribcreate 는 값 파라미터가 4성분뿐이라
-행렬을 못 채우고(22.0 실측: (1,2,3,4) -> (1,2,3,4,8,8,8,8,8)), int 에는 type info 를 걸지 못한다.
-detail 로 한 번 도는 wrangle 에서 어트리뷰트마다 `{ }` 블록으로 addattrib + setattribtypeinfo 를
-쓰면 클래스·데이터 타입·type info 를 전부 정할 수 있고, 블록끼리 지역 변수 이름이 겹치지 않는다.
+create_attributes does not use the attribcreate node. attribcreate has only 4 components in its value parameter, so
+it cannot fill a matrix (measured in 22.0: (1,2,3,4) -> (1,2,3,4,8,8,8,8,8)), and it cannot set type info on an int.
+A wrangle that runs once over the detail, with addattrib + setattribtypeinfo in a `{ }` block per attribute,
+can decide class, data type and type info, and local variable names do not collide between blocks.
 
-읽기 경로는 `pointFloatAttribValuesAsString` 계열이다. C++ 쪽에서 바이트를 통째로 받아
-`numpy.frombuffer` 로 꽂으므로 파이썬 점 루프가 없다.
+The read path is the `pointFloatAttribValuesAsString` family. The bytes are received whole on the C++ side
+and loaded with `numpy.frombuffer`, so there is no Python point loop.
 """
 
 from __future__ import annotations
@@ -81,8 +81,8 @@ def export_attribute(
     _, geo = geometry_at(path)
     array = attrib_array(geo, owner, name)
 
-    # 확장자는 원문에서 고친다. 원문을 Path 로 만들어 mkdir 하면 현재 디렉토리에
-    # `$HIP` 폴더가 생긴다(실측). 파일시스템에는 전개판만 넘긴다.
+    # Fix the extension on the original text. Making the original a Path and calling mkdir creates a `$HIP` folder
+    # in the current directory (measured). Pass only the expanded form to the filesystem.
     raw = PurePosixPath(paths.to_parm(file_path))
     if raw.suffix != ".npy":
         raw = raw.with_suffix(".npy")
@@ -106,7 +106,7 @@ AttribType = Literal[
     "float", "int", "string", "vector2", "vector", "vector4", "matrix3", "matrix",
     "float[]", "int[]", "string[]", "vector2[]", "vector[]", "vector4[]",
 ]
-"""create_attributes 가 만드는 데이터 타입. VEX 의 선언 타입과 이름이 같다(배열은 [])."""
+"""Data types create_attributes can make. Same names as VEX declaration types (arrays are [])."""
 
 Owner = Literal["point", "prim", "vertex", "detail"]
 
@@ -120,9 +120,9 @@ AttributeSpec = TypedDict(
         "value": NotRequired[Any],
     },
 )
-"""create_attributes 의 원소 하나. "class" 는 파이썬 예약어라 함수형 TypedDict 로 쓴다."""
+"""One element of create_attributes. "class" is a Python reserved word, so use a functional TypedDict."""
 
-# type -> (VEX 선언 타입, 원소 성분 수, 데이터 종류, 배열인지)
+# type -> (VEX declaration type, number of components per element, data kind, whether it is an array)
 _TYPES: dict[str, tuple[str, int, str, bool]] = {
     "float": ("float", 1, "float", False),
     "int": ("int", 1, "int", False),
@@ -140,9 +140,9 @@ _TYPES: dict[str, tuple[str, int, str, bool]] = {
     "vector4[]": ("vector4", 4, "float", True),
 }
 
-# 값을 주지 않았을 때(배열이 아닌 것). vector4 는 (0,0,0,1) - 단위 쿼터니언(0 쿼터니언은 복사본을
-# 찌그러뜨린다), w=1 동차 좌표, 불투명 검정 RGBA 가 모두 이것이다. 행렬은 단위행렬 - `matrix3 m = 0`
-# 은 영행렬이 된다(22.0 실측). 요소를 돌며 채우는 경우의 빈 값(blank)도 같은 것을 쓴다.
+# When no value is given (non-arrays). vector4 is (0,0,0,1) - a unit quaternion (a zero quaternion would squash copies),
+# a w=1 homogeneous coordinate, and opaque black RGBA are all this. Matrices get the identity - `matrix3 m = 0`
+# gives a zero matrix (measured in 22.0). The blank value for filling while looping over elements uses the same one.
 _DEFAULTS = {
     "float": "0.0",
     "int": "0",
@@ -156,7 +156,7 @@ _DEFAULTS = {
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-# 클래스 -> (요소 수 함수, 요소 하나에 쓰는 식). vertex 는 선형 번호로 쓴다(primnum -1).
+# class -> (element count function, expression used for a single element). vertex uses the linear number (primnum -1).
 _CLASS_VEX = {
     "point": ("npoints", 'setpointattrib(0, "{name}", i, value, "set")'),
     "prim": ("nprimitives", 'setprimattrib(0, "{name}", i, value, "set")'),
@@ -247,7 +247,7 @@ def create_attributes(
 
 
 def _attribute_specs(geo: hou.Geometry, attributes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """원소를 검사해 코드 생성에 쓸 모양으로 바꾼다. 문제는 한꺼번에 알린다(노드를 만들기 전)."""
+    """Check the elements and turn them into a shape usable for code generation. Problems are reported all at once (before creating the node)."""
     problems: list[str] = []
     specs: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
@@ -329,7 +329,7 @@ def _type_fits(typeinfo: str, kind: str, size: int) -> bool:
 
 
 def _literal(kind_name: str, value: Any, where: str) -> str:
-    """값을 VEX 리터럴로. 배열은 원소 리터럴을 {} 로 묶는다."""
+    """Value as a VEX literal. Arrays wrap element literals in {}."""
     decl, size, kind, is_array = _TYPES[kind_name]
     if is_array:
         if value is None:
@@ -356,7 +356,7 @@ def _element(decl: str, size: int, kind: str, value: Any, where: str) -> str:
     numbers = _flatten(value)
     if numbers is None:
         if decl in ("vector2", "vector") and isinstance(value, (int, float)) and not isinstance(value, bool):
-            numbers = [value] * size  # 숫자 하나는 vector2/vector 의 모든 성분을 채운다
+            numbers = [value] * size  # a single number fills all components of vector2/vector
         else:
             raise ValueError(f"{where}: {decl} needs {size} numbers, got {value!r}.")
     if len(numbers) != size:
@@ -366,7 +366,7 @@ def _element(decl: str, size: int, kind: str, value: Any, where: str) -> str:
 
 
 def _flatten(value: Any) -> list[Any] | None:
-    """[1,2,3] 이나 [[1,0,0],[0,1,0],[0,0,1]] 을 평평하게. 목록이 아니면 None."""
+    """Flatten [1,2,3] or [[1,0,0],[0,1,0],[0,0,1]]. None if not a list."""
     if not isinstance(value, (list, tuple)):
         return None
     flat: list[Any] = []
@@ -385,7 +385,7 @@ def _number(value: Any, where: str) -> str:
 
 
 def _vex_string(text: str) -> str:
-    """VEX 문자열 리터럴. Houdini 의 스니펫 전개용 이스케이프는 _houdini_escape 가 따로 한다."""
+    """VEX string literal. The escape for Houdini's snippet expansion is done separately by _houdini_escape."""
     escaped = (
         text.replace("\\", "\\\\").replace('"', '\\"')
         .replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
@@ -394,13 +394,13 @@ def _vex_string(text: str) -> str:
 
 
 def _houdini_escape(snippet: str) -> str:
-    """wrangle 스니펫은 VEX 에 닿기 전에 Houdini 문자열 전개를 거친다(22.0 실측: `$F` 는 전개되고
-    백틱은 hscript 로 실행된다, `\\\\` 는 `\\` 가 된다). 그 층을 위해 한 번 더 이스케이프한다."""
+    """A wrangle snippet goes through Houdini string expansion before reaching VEX (measured in 22.0: `$F` is expanded,
+    backticks are run as hscript, `\\\\` becomes `\\`). Escape once more for that layer."""
     return snippet.replace("\\", "\\\\").replace("$", "\\$").replace("`", "\\`")
 
 
 def _attributes_snippet(specs: list[dict[str, Any]]) -> str:
-    """detail 로 한 번 도는 VEX. 어트리뷰트마다 {} 블록이라 value·blank·i 가 서로 겹치지 않는다."""
+    """VEX that runs once over the detail. Each attribute is a {} block, so value, blank and i do not collide with each other."""
     lines = ["// Create attributes (one block per attribute; written by create_attributes)."]
     for spec in specs:
         lines.extend(_attribute_block(spec))
@@ -422,8 +422,8 @@ def _attribute_block(spec: dict[str, Any]) -> list[str]:
         count, setter = _CLASS_VEX[klass]
         loop = f"    for (int i = 0; i < {count}(0); i++) {setter.format(name=attrib_name)};"
         if kind == "string" or is_array:
-            # 문자열·배열은 addattrib 의 기본값이 기존 요소에 들어가지 않으므로(22.0 실측) 빈 값으로
-            # 만든 뒤 요소를 돌며 넣는다. 이미 있으면 addattrib 는 아무 일도 안 한다.
+            # For strings and arrays, addattrib's default does not go into existing elements (measured in 22.0), so create it
+            # with a blank value and then fill in while looping over the elements. If it already exists, addattrib does nothing.
             blank = f"{decl} blank[]" if is_array else f"{decl} blank"
             blank_literal = "{}" if is_array else _DEFAULTS[decl]
             lines += [
@@ -432,7 +432,7 @@ def _attribute_block(spec: dict[str, Any]) -> list[str]:
                 loop,
             ]
         else:
-            # 새 어트리뷰트는 addattrib 의 기본값으로 모든 요소가 채워진다(루프 없음). 이미 있으면 덮어쓴다.
+            # A new attribute is filled on all elements by addattrib's default (no loop). If it already exists, it is overwritten.
             lines += [
                 f'    if (hasattrib(0, "{klass}", "{attrib_name}")) {{',
                 f"    {loop}",
@@ -447,7 +447,7 @@ def _attribute_block(spec: dict[str, Any]) -> list[str]:
 
 
 def _created_back(node: hou.SopNode, specs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[str]]:
-    """쿡한 결과에서 다시 읽는다. 데이터 타입이나 고른 type info 가 다르면 실패시킨다(되돌리기는 데코레이터)."""
+    """Read back from the cooked result. Fail if the data type or the chosen type info differs (rollback is done by the decorator)."""
     geo = node.geometry()
     entries: list[dict[str, Any]] = []
     wrong: list[str] = []

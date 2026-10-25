@@ -1,17 +1,17 @@
-"""houdini_mcp_dop 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_dop regression scenario. Runs inside hython.
 
-테스트(test_dop_tools.py)가 이 파일을 hython 서브프로세스로 띄우고, 마지막에
-찍는 JSON 한 줄을 읽어 검사한다. tests/sop 과 같은 방식이다.
+The test (test_dop_tools.py) launches this file in a hython subprocess and reads and checks the
+single JSON line printed at the end. Same approach as tests/sop.
 
-PYTHONPATH 에는 houdini_mcp(코어)와 houdini_mcp_dop 만 올린다. base 가 없어도
-팩이 도는지가 여기서 함께 확인된다(팩 독립 규칙).
+Only houdini_mcp (core) and houdini_mcp_dop go on PYTHONPATH. Whether the pack runs even
+without base is checked here too (pack independence rule).
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** A tool that is not called is
+reported as `uncalled` and the test fails.
 
-시뮬 다섯 종을 끝까지 조립해 실제로 돌린다: RBD, 파이로(sparse), FLIP, Vellum, POP.
-"만들었다"가 아니라 **돌렸더니 무언가 일어났는가**(떨어졌다, density 가 올랐다,
-파티클이 늘었다, 천이 움직였다)를 본다.
+Five kinds of sim are assembled all the way and actually run: RBD, pyro (sparse), FLIP, Vellum, POP.
+We look not at "it was made" but at **whether something happened when run** (it fell, density rose,
+particles grew, the cloth moved).
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ import traceback
 from pathlib import Path
 
 MARKER = "DOPTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""The test reads only the one line with this prefix, because Houdini's own output is mixed in."""
 
 
 def _hip_state() -> dict:
-    """사용자 .hip 이 백그라운드 실행에 덮어써지지 않았는지 보려고 찍는 상태."""
+    """State printed to check that the user's .hip was not overwritten by the background run."""
     import hashlib
 
     import hou
@@ -58,14 +58,14 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which tool broke and why.
             errors[f"{tool_name}#{len(errors)}"] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
         return result
 
     def fails(tool_name: str, **kwargs) -> str:
-        """실패해야 하는 호출. 메시지를 돌려준다(다음 행동을 알려 주는지 본다)."""
+        """A call that must fail. Returns the message (to see whether it says what to do next)."""
         try:
             call[tool_name](**kwargs)
         except Exception as exc:
@@ -76,7 +76,7 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="dop_test_"))
     obj = hou.node("/obj")
 
-    # ================================================================ 레시피
+    # ================================================================ Recipes
     recipes = run("dop_recipes")
     rows = {row["object_type"]: row for row in recipes["recipes"]}
     out["recipes"] = {
@@ -139,7 +139,7 @@ def main() -> int:
     reset = run("reset_simulation", dopnet=rbd)
     out["reset_has_state"] = reset["initial_state"] is not None
 
-    # 캐시: 포그라운드는 Dynamics ROP. 파이썬 setFrame 루프가 아니다.
+    # Cache: foreground is the Dynamics ROP. Not a Python setFrame loop.
     cache_dir = (tmp / "sim").as_posix()
     baked = run("write_sim_cache", dopnet=rbd, directory=cache_dir, start=1, end=5,
                 comment="Bake regression rbd, frames 1-5")
@@ -158,13 +158,13 @@ def main() -> int:
     off = run("load_sim_cache", dopnet=rbd, comment="Solve again", enable=False)
     out["load_off"] = off["mode"]
 
-    # 백그라운드: 잡 파일 규약. 저장된 씬이어야 한다.
+    # Background: job file convention. The scene must be saved.
     hou.hipFile.save(str(tmp / "dop_regression.hip"))
-    # 세션을 더럽힌 채로 띄운다. 사용자 .hip 은 그대로여야 하고 "저장 안 됨" 도 남아야 한다.
+    # Launch with a dirtied session. The user's .hip must stay as it is and the "unsaved" state must remain.
     hou.node("/obj").createNode("null", "unsaved_marker")
     hip_before = _hip_state()
-    # $HIP 으로 건다: 백그라운드가 사본을 읽은 뒤 setName 으로 $HIP 을 되돌려야
-    # tmp/bg 에 쓴다(되돌리지 못하면 잡 디렉토리 아래에 쓴다).
+    # Set it with $HIP: after the background reads the copy, it must restore $HIP with setName
+    # to write to tmp/bg (if it cannot restore, it writes under the job directory).
     bg = run("write_sim_cache", dopnet=rbd, directory="$HIP/bg", start=1, end=3,
              comment="Background bake", background=True)
     out["hip_untouched"] = {"before": hip_before, "after": _hip_state()}
@@ -181,7 +181,7 @@ def main() -> int:
             time.sleep(2)
         out["bg_files"] = len(files)
 
-    # ================================================================ 파이로(sparse)
+    # ================================================================ Pyro (sparse)
     emitter = obj.createNode("geo", "pyro_emitter")
     sphere = emitter.createNode("sphere", "emit_shape")
     sphere.parm("type").set("poly")
@@ -292,7 +292,7 @@ def main() -> int:
     out["pop_points"] = pop_test["summary"]["element_trend"]["sparks"]["points"]
     out["pop_verdict"] = pop_test["verdict"]
 
-    # ================================================================ 진단
+    # ================================================================ Diagnosis
     wrong = run("create_dopnet", parent="/obj", name="wrong_pair", comment="Mismatched solver")["path"]
     run("add_dop_object", dopnet=wrong, object_type="smokeobject", comment="Smoke on FLIP solver",
         name="bad_smoke", solver_type="flipsolver::2.0", create_import=False)
@@ -323,5 +323,5 @@ if __name__ == "__main__":
         traceback.print_exc()
         code = 1
     sys.stdout.flush()
-    # hython 이 남은 백그라운드 프로세스나 UI 정리로 늦게 끝나지 않게 바로 나간다.
+    # Exit right away so hython does not finish late because of leftover background processes or UI cleanup.
     os._exit(code)

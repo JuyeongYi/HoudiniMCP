@@ -1,15 +1,15 @@
-"""houdini_mcp_rig 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_rig regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/sop 이 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test
+launches this file in a hython subprocess and reads and checks the single JSON line
+printed at the end. Same approach as tests/sop.
 
-여기서 확인하는 것은 "노드를 만들었다"가 아니라 **쿡한 결과가 기대한 값인가**,
-그리고 **일부러 망가뜨린 리그를 validate_rig 가 실제로 잡는가**다. 잡지 못하는
-검증 툴은 없느니만 못하다.
+What is checked here is not "a node was created" but **whether the cooked result is the
+expected value**, and **whether validate_rig really catches a deliberately broken
+rig**. A validation tool that cannot catch anything is worse than none.
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, none left out.** A tool that is not called is
+reported as `uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -21,10 +21,10 @@ import traceback
 from pathlib import Path
 
 MARKER = "RIGTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""The test reads only the one line with this prefix, because Houdini's own output is mixed in."""
 
-# 스킨 웨이트를 일부러 망가뜨리는 파이썬 SOP 코드. boneCapture 는
-# [조인트, 웨이트, 조인트, 웨이트, ...] 로 끼워 넣어져 있으므로 홀수 자리만 건드린다.
+# Python SOP code that deliberately breaks the skin weights. boneCapture is interleaved as
+# [joint, weight, joint, weight, ...], so only the odd positions are touched.
 BREAK_WEIGHTS = '''\
 import hou
 
@@ -33,12 +33,12 @@ attrib = geo.findPointAttrib("boneCapture")
 size = attrib.size()
 values = list(geo.pointFloatAttribValues("boneCapture"))
 
-# 앞쪽 20개 점은 웨이트를 반으로 줄인다 -> 합이 1이 아니게 된다.
+# Halve the weights of the first 20 points -> the sum is no longer 1.
 for point in range(20):
     for slot in range(1, size, 2):
         values[point * size + slot] *= 0.5
 
-# 그다음 10개 점은 어디에도 붙지 않게 만든다 -> 웨이트 합이 0이 된다.
+# Make the next 10 points attach to nothing -> the weight sum becomes 0.
 for point in range(20, 30):
     for slot in range(size):
         values[point * size + slot] = -1.0 if slot % 2 == 0 else 0.0
@@ -47,7 +47,7 @@ geo.setPointFloatAttribValues("boneCapture", values)
 '''
 
 
-# 리타깃 테스트용 매핑. 원본은 SideFX 테스트 모캡(biped_kicks), 대상은 electra.
+# Mapping for the retarget test. The source is the SideFX test mocap (biped_kicks), the target is electra.
 KICKS_TO_ELECTRA = {
     "C_pelvis": "Hips",
     "L_thigh": "LeftUpLeg",
@@ -68,9 +68,9 @@ KICKS_TO_ELECTRA = {
 
 
 def find_sample(*parts: str) -> str | None:
-    """SideFX 가 함께 설치하는 샘플 FBX 를 찾는다. 없으면 None (그 단계는 건너뛴다).
+    """Find the sample FBX that SideFX installs alongside. None if absent (that step is skipped).
 
-    22.0 은 샘플 지오메트리를 $HFS 옆 shfs 폴더에 둔다(실측).
+    22.0 puts the sample geometry in the shfs folder next to $HFS (measured).
     """
     import hou
 
@@ -99,10 +99,10 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다."""
+        """Call one tool and record that it was called."""
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test needs to know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()
             return None
@@ -110,7 +110,7 @@ def main() -> int:
         return result
 
     def expect_error(tool_name: str, **kwargs) -> str:
-        """실패해야 맞는 호출. 에러 문구를 돌려주고 호출한 것으로 친다."""
+        """A call that is right to fail. Returns the error message and counts it as called."""
         try:
             call[tool_name](**kwargs)
         except Exception as exc:
@@ -122,7 +122,7 @@ def main() -> int:
     out: dict[str, object] = {"registered": sorted(registered)}
     parent = hou.node("/obj").createNode("geo", node_name="regression").path()
 
-    # --- 스켈레톤 ---------------------------------------------------------
+    # --- Skeleton ---------------------------------------------------------
     skeleton = run(
         "create_skeleton",
         parent=parent,
@@ -172,7 +172,7 @@ def main() -> int:
         "sampled": attribs["sampled"],
     }
 
-    # --- 스킨 -------------------------------------------------------------
+    # --- Skin -------------------------------------------------------------
     network = hou.node(parent)
     tube = network.createNode("tube", node_name="body_mesh")
     tube.parm("type").set(1)  # polygon
@@ -221,7 +221,7 @@ def main() -> int:
         "bbox": influence["influence_bbox"],
     }
 
-    # --- 포즈와 디폼 ------------------------------------------------------
+    # --- Pose and deform --------------------------------------------------
     posed = run(
         "pose_joints",
         path=skeleton_path,
@@ -239,7 +239,7 @@ def main() -> int:
     }
     posed_path = posed["path"]
 
-    # 월드 축 포즈: spine 을 월드 Z 로 45도, chest 를 월드 +X 로 0.5 옮긴다.
+    # World-axis pose: rotate spine 45 degrees about world Z, move chest 0.5 along world +X.
     world = run(
         "pose_joints",
         path=skeleton_path,
@@ -337,7 +337,7 @@ def main() -> int:
         "outputs": len(fkik["outputs"]),
     }
 
-    # --- APEX 스크립트 쓰기: 에러를 돌려받고, 고쳐서 다시 컴파일한다 --------
+    # --- Writing APEX script: get the error back, fix it, compile again -----
     broken_script = run(
         "apex_script_apply",
         path=parent,
@@ -369,7 +369,7 @@ def main() -> int:
         "outputs": callback["outputs"],
     }
 
-    # --- 검증: 멀쩡한 리그 ------------------------------------------------
+    # --- Validation: a healthy rig ----------------------------------------
     good = run("validate_rig", skeleton=skeleton_path, skin=capture_path)
     out["validate_good"] = {
         "ok": good["ok"],
@@ -378,7 +378,7 @@ def main() -> int:
         "issues": good["issues"],
     }
 
-    # --- 검증: 일부러 계층을 끊는다 ---------------------------------------
+    # --- Validation: deliberately break the hierarchy ---------------------
     detached = run(
         "create_skeleton",
         parent=parent,
@@ -398,7 +398,7 @@ def main() -> int:
         "issues": broken_hierarchy["issues"],
     }
 
-    # --- 검증: transform 이 없는 날 스켈레톤 ------------------------------
+    # --- Validation: a raw skeleton without transform ---------------------
     raw = run("validate_rig", skeleton=skeleton["definition_path"])
     out["validate_raw"] = raw and {
         "ok": raw["ok"],
@@ -406,7 +406,7 @@ def main() -> int:
         "hierarchy_source": raw["skeleton"]["hierarchy_source"],
     }
 
-    # --- 검증: 일부러 웨이트를 망가뜨린다 ---------------------------------
+    # --- Validation: deliberately break the weights -----------------------
     breaker = network.createNode("python", node_name="break_weights")
     breaker.setFirstInput(hou.node(capture_path))
     breaker.parm("python").set(BREAK_WEIGHTS)
@@ -423,7 +423,7 @@ def main() -> int:
     broken_stats = call["weight_stats"](path=breaker.path())
     out["broken_weight_stats"] = broken_stats["weights"]
 
-    # --- 웨이트 고치기: 망가뜨린 웨이트를 스무딩·정규화로 되살린다 ------------
+    # --- Fixing weights: revive the broken weights with smoothing and normalization ---
     fixed = run(
         "fix_weights",
         path=breaker.path(),
@@ -446,16 +446,16 @@ def main() -> int:
             "counts": repaired["counts"],
         }
 
-    # --- 검증: 바인드 포즈가 어긋난 스켈레톤 ------------------------------
+    # --- Validation: a skeleton whose bind pose is off --------------------
     drifted = run("validate_rig", skeleton=posed_path, skin=capture_path)
     out["validate_bind_drift"] = {
         "ok": drifted["ok"],
         "checks": [i["check"] for i in drifted["issues"]],
     }
 
-    # --- MotionClip 과 리타깃 (합성 애니메이션) ----------------------------
-    # spine 을 프레임마다 5도씩 돌리는 애니메이션 스켈레톤. 테스트 입력이라 툴이 아니라
-    # 직접 만든다.
+    # --- MotionClip and retarget (synthetic animation) ---------------------
+    # An animated skeleton that rotates spine 5 degrees per frame. It is a test input, so it is
+    # built directly rather than with a tool.
     anim = network.createNode("kinefx::rigpose", "spine_swing")
     anim.setFirstInput(hou.node(skeleton_path))
     anim.parm("transformations").set(1)
@@ -509,7 +509,7 @@ def main() -> int:
         "frames": report["frames"],
     }
 
-    # --- FBX 캐릭터: 임포트 -> 리타깃 -> 내보내기 -----------------------------
+    # --- FBX character: import -> retarget -> export ----------------------
     electra_file = find_sample("geo", "testgeometry", "electra", "electra.fbx")
     kicks_file = find_sample("geo", "testanimation", "biped_kicks.fbx")
     out["fbx_samples"] = bool(electra_file and kicks_file)
@@ -601,7 +601,7 @@ def main() -> int:
             comment="Static export",
         )
 
-    # --- 실패 메시지가 다음에 무엇을 할지 알려 주는지 ----------------------
+    # --- Do failure messages say what to do next ---------------------------
     try:
         call["joint_info"](path=skeleton_path, joint="elbow")
         out["missing_joint_message"] = ""

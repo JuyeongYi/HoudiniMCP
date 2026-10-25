@@ -1,15 +1,15 @@
 """Undo and redo scene changes, and switch the cook update mode.
 
-툴 호출 하나는 Undo 하나로 묶여 있다(`@undoable`, 레이블 접두사 "MCP: "). 그 묶음을
-모델이 직접 되돌릴 수 있게 한다. 잘못 만든 것을 delete_node 로 하나씩 치우는 것보다
-정확하다 - 파라미터 변경·연결·플래그까지 호출 전 상태로 돌아간다.
+Each tool call is bundled into one Undo (`@undoable`, label prefix "MCP: "). This lets
+the model undo that bundle itself. It is more accurate than removing a wrongly built thing with delete_node
+one by one - parameter changes, connections and flags all return to the state before the call.
 
-Undo 히스토리는 사용자와 함께 쓴다. 맨 위 항목이 모델이 한 일이 아니면(접두사가 없으면)
-사용자의 작업이므로, 명시적으로 허락받지 않으면 되돌리지 않는다.
+The Undo history is shared with the user. If the top entry was not made by the model (no prefix),
+it is the user's work, so do not undo it without explicit permission.
 
-여기 툴은 `@undoable` 로 감싸지 않는다. Undo 를 Undo 그룹 안에서 부를 수 없다.
+The tools here are not wrapped in `@undoable`. Undo cannot be called inside an Undo group.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/undos.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/undos.html
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import hou
 from houdini_mcp import tool
 
 LABEL_PREFIX = "MCP: "
-"""houdini_mcp.undo.LABEL_PREFIX 와 같은 값. 모델이 만든 Undo 항목의 표식이다."""
+"""Same value as houdini_mcp.undo.LABEL_PREFIX. It marks Undo entries made by the model."""
 
 MAX_STEPS = 20
 PREVIEW = 5
@@ -145,8 +145,8 @@ def set_update_mode(mode: UpdateMode | None = None) -> dict[str, Any]:
         return {"mode": previous}
     if mode not in _MODES:
         raise ValueError(f"Unknown mode {mode!r}. Use one of: {', '.join(_MODES)}.")
-    # setUpdateMode 는 접두사 없는 "Change Update Mode" Undo 항목을 남긴다(실측). 남으면
-    # 그 뒤의 undo 툴이 사용자 작업으로 보고 멈추고, 되돌리면 뷰포트가 다시 얼어붙는다.
+    # setUpdateMode leaves a "Change Update Mode" Undo entry without the prefix (measured). If it stays,
+    # a later undo tool treats it as user work and stops, and undoing it freezes the viewport again.
     with hou.undos.disabler():
         hou.setUpdateMode(_MODES[mode])
     result: dict[str, Any] = {"mode": _mode_name(hou.updateModeSetting()), "previous": previous}

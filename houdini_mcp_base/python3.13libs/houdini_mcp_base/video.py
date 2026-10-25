@@ -1,30 +1,30 @@
 """Video tools: encode frames into a video and compare two sources side by side.
 
-    make_video      카메라 OpenGL 렌더·이미지 시퀀스·영상 파일을 영상 하나로
-    compare_videos  두 소스를 나란히(또는 위아래로) 붙인 A/B 비교 영상
+    make_video      Combine a camera OpenGL render, an image sequence or a video file into one video
+    compare_videos  An A/B comparison video with two sources side by side (or stacked)
 
-영상 처리는 전부 `FFMPEG_BIN_PATH` 의 외부 ffmpeg 이 한다(ffmpeg.py 참고). 변수가
-없으면 두 툴 모두 아무것도 하기 전에 멈춘다.
+All video processing is done by the external ffmpeg at `FFMPEG_BIN_PATH` (see ffmpeg.py). Without the variable,
+both tools stop before doing anything.
 
-**결과물 영상은 ROP 으로 만든다.** source 를 생략하면 `/out` 에 OpenGL ROP 을
-만들거나 다시 써서(카메라·해상도·`$HIP/flip/<이름>.$F4.jpg`) 프레임을 굽고, 그
-시퀀스를 인코딩한다. ROP 이 씬에 남으므로 사람이 같은 프레임을 다시 뽑을 수 있다.
-뷰포트 flipbook 은 모델이 보는 확인용 캡처(viewport_snapshot, viewport_sequence)에만
-쓴다.
+**The output video is made through a ROP.** If source is omitted, an OpenGL ROP is made or rewritten in `/out`
+(camera, resolution, `$HIP/flip/<name>.$F4.jpg`) to bake the frames, and that
+sequence is encoded. The ROP stays in the scene, so a person can pull the same frames again.
+The viewport flipbook is used only for confirmation captures the model looks at (viewport_snapshot,
+viewport_sequence).
 
-스레드: 툴은 워커 스레드(affinity any)에서 돈다. 인코딩은 수십 초씩 걸리고,
-ROP 렌더는 프레임 수만큼 길어져 메인 스레드 한도(120초)를 넘기기 쉽다. 그래서
-`hou` 를 만지는 일(경로 전개, ROP 준비, 범위 렌더)만 조각내어 run_in_main_thread
-로 넘긴다. 조각 사이에 Houdini UI 도 멈추지 않는다.
+Threads: the tools run on a worker thread (affinity any). Encoding takes tens of seconds,
+and a ROP render grows with the frame count, easily exceeding the main thread limit (120 s). So
+only the work that touches `hou` (path expansion, ROP preparation, range render) is cut into pieces and
+handed to run_in_main_thread. The Houdini UI does not freeze between the pieces either.
 
-이미지 시퀀스는 concat 목록(ffconcat)으로 넘긴다. 파일 이름 패턴(image2)으로
-넘기면 빠진 프레임에서 읽기가 끝나 버리기 때문이다. 빠진 프레임은 앞 파일을 한
-번 더 적어 시간이 밀리지 않게 하고, 응답에 적는다.
+Image sequences are passed as a concat list (ffconcat). Passing a file name pattern (image2)
+would end reading at a missing frame. A missing frame writes the previous file once more
+so the timing does not slip, and is noted in the response.
 
-선형 이미지(EXR, HDR)는 `exposure` 와 `zscale` 로 sRGB 화면 밝기로 옮긴다.
-zscale 은 입력·출력의 transfer·primaries·matrix 를 전부 적어야 변환 경로를 찾는다
-(실측 - 하나라도 빠지면 "no path between colorspaces"). ffmpeg 7 에는 EXR
-디코더의 `-apply_trc` 옵션이 없다.
+Linear images (EXR, HDR) are moved to sRGB display brightness with `exposure` and `zscale`.
+zscale finds a conversion path only if the transfer, primaries and matrix of both input and output are all given
+(measured - if any is missing: "no path between colorspaces"). ffmpeg 7 has no `-apply_trc` option
+on the EXR decoder.
 """
 
 from __future__ import annotations
@@ -41,16 +41,16 @@ from houdini_mcp import AFFINITY_ANY, run_in_main_thread, tool, undoable
 from . import ffmpeg, paths, rop, viewport
 
 MAX_FRAMES = 2000
-"""소스 하나에서 받을 프레임 수 상한."""
+"""Upper limit on frames taken from one source."""
 
 MAX_FOREGROUND_FRAMES = 200
-"""source 를 생략했을 때 OpenGL ROP 으로 앞창에서 구울 프레임 수 상한."""
+"""Upper limit on frames to bake in the foreground with an OpenGL ROP when source is omitted."""
 
 VIDEO_EXTENSIONS = frozenset({".mp4", ".mov", ".mkv", ".webm", ".avi", ".gif"})
-"""영상 파일로 보는 소스 확장자. 나머지는 이미지 시퀀스로 본다."""
+"""Source extensions treated as video files. The rest are treated as image sequences."""
 
 LINEAR_EXTENSIONS = frozenset({".exr", ".hdr"})
-"""선형 값으로 저장되는 이미지. 화면 밝기로 옮겨야 한다."""
+"""Images stored as linear values. They must be moved to display brightness."""
 
 LINEAR_TO_SRGB = "zscale=tin=linear:t=iec61966-2-1:pin=709:p=709:min=709:m=709"
 
@@ -58,7 +58,7 @@ LAYOUTS = ("horizontal", "vertical")
 
 
 # --------------------------------------------------------------------------
-# 검사
+# Checks
 # --------------------------------------------------------------------------
 
 
@@ -102,12 +102,12 @@ def _is_video_file(source: str) -> bool:
 
 
 # --------------------------------------------------------------------------
-# 소스 - 메인 스레드에서 도는 조각
+# Source - pieces that run on the main thread
 # --------------------------------------------------------------------------
 
 
 def _frame_path(source: str, frame: float) -> Path:
-    """프레임 하나의 파일. `$F4` 는 Houdini 가, `%04d` 는 여기서 푼다."""
+    """File of one frame. `$F4` is expanded by Houdini and `%04d` here."""
     text = paths.PRINTF_TOKENS.sub(lambda match: match.group() % int(round(frame)), source)
     return paths.to_path(text, frame)
 
@@ -144,7 +144,7 @@ def _sequence_files(
             f"No files exist for frames {start:g}-{end:g}. First frame path: {found[0].as_posix()}"
         )
     missing = [frame for frame, ok in zip(frames, exists) if not ok]
-    # 빠진 프레임은 바로 앞(맨 앞이 빠졌으면 처음 있는 것) 파일로 채운다.
+    # A missing frame is filled with the file just before it (or the first existing one if the very first is missing).
     filled: list[Path] = []
     previous = found[exists.index(True)]
     for path, ok in zip(found, exists):
@@ -158,7 +158,7 @@ def _sequence_files(
 
 
 def _viewport_camera() -> str | None:
-    """GUI 뷰포트가 카메라로 보고 있으면 그 경로."""
+    """The path of the camera if the GUI viewport is looking through one."""
     if not hou.isUIAvailable():
         return None
     try:
@@ -169,7 +169,7 @@ def _viewport_camera() -> str | None:
 
 
 def _viewport_usd_camera() -> str | None:
-    """GUI 뷰포트가 USD 카메라 프림으로 보고 있으면 그 프림 경로(OBJ 카메라 노드면 None)."""
+    """The prim path if the GUI viewport is looking through a USD camera prim (None for an OBJ camera node)."""
     if not hou.isUIAvailable():
         return None
     try:
@@ -184,11 +184,11 @@ def _viewport_usd_camera() -> str | None:
 def _prepare_opengl_rop(
     name: str, camera: str | None, width: int, height: int, start: float | None, end: float | None
 ) -> dict[str, Any]:
-    """OpenGL ROP 을 만들거나 다시 쓰고 카메라·해상도·출력·범위를 건다."""
+    """Make or rewrite an OpenGL ROP and set camera, resolution, output and range."""
     usd_view = None if camera else _viewport_usd_camera()
     camera = camera or _viewport_camera()
     cam = hou.node(camera) if camera else None
-    # set_viewport_camera 와 같은 판정: 타입 이름이 cam 으로 시작해야 카메라다.
+    # Same decision as set_viewport_camera: the type name must start with cam to be a camera.
     if cam is None or not cam.type().name().startswith("cam"):
         cams = ", ".join(viewport._scene_cameras()) or "(none - create a cam with create_node)"
         usd_hint = (
@@ -226,11 +226,11 @@ def _prepare_opengl_rop(
 
 
 def _render_opengl_range(rop_path: str, frames: list[float]) -> list[Path]:
-    """OpenGL ROP 을 **한 번의 render() 호출로** 범위 전체를 굽는다.
+    """Bake the whole range with the OpenGL ROP **in a single render() call**.
 
-    프레임마다 render() 를 따로 부르면 hython 에서 두 번째 호출이 Vulkan 렌더러
-    안에서 죽는다(22.0.368 실측: GR_FillAttributesVK::createNormalAttribute 세그폴트).
-    범위를 한 번에 주면 멀쩡하다. 그래서 한 번에 굽고, 긴 범위는 앞에서 거절한다.
+    Calling render() separately per frame makes the second call die inside the Vulkan renderer in hython
+    (measured on 22.0.368: GR_FillAttributesVK::createNormalAttribute segfault).
+    Giving the range at once is fine. So it bakes at once, and long ranges are refused up front.
     """
     node = hou.node(rop_path)
     try:
@@ -245,12 +245,12 @@ def _render_opengl_range(rop_path: str, frames: list[float]) -> list[Path]:
 
 
 # --------------------------------------------------------------------------
-# 소스 준비 - 워커 스레드
+# Source preparation - worker thread
 # --------------------------------------------------------------------------
 
 
 class Source:
-    """ffmpeg 입력 하나. input_args 로 읽고, pre_filter 를 먼저 건다."""
+    """One ffmpeg input. Read with input_args, with pre_filter applied first."""
 
     def __init__(self, input_args: list[str], pre_filter: str, info: dict[str, Any], fps: float):
         self.input_args = input_args
@@ -276,8 +276,8 @@ def _concat_input(files: list[Path], fps: float, list_file: Path) -> list[str]:
     lines = ["ffconcat version 1.0"]
     for file in files:
         lines += [f"file {_concat_quote(file)}", f"duration {duration}"]
-    # 마지막 항목의 duration 은 다음 항목이 있어야 적용된다(concat demuxer 규약).
-    # 넘치는 한 프레임은 출력의 -frames:v 가 잘라낸다.
+    # The duration of the last item applies only if a next item exists (concat demuxer convention).
+    # The one extra frame that overflows is cut by -frames:v on the output.
     lines.append(f"file {_concat_quote(files[-1])}")
     list_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return ["-f", "concat", "-safe", "0", "-i", str(list_file)]
@@ -328,7 +328,7 @@ def _prepare_source(
 
 
 def _render_frames(render: dict[str, Any]) -> tuple[list[Path], dict[str, Any]]:
-    """OpenGL ROP 으로 범위를 굽는다. 렌더는 메인 스레드에서 한 번에 한다."""
+    """Bake the range with the OpenGL ROP. The render is done at once on the main thread."""
     files = run_in_main_thread(_render_opengl_range, render["rop"], render["frames"])
     return files, {
         "kind": "opengl_rop",
@@ -341,7 +341,7 @@ def _render_frames(render: dict[str, Any]) -> tuple[list[Path], dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# 인코딩
+# Encoding
 # --------------------------------------------------------------------------
 
 
@@ -395,7 +395,7 @@ def _even(value: float) -> int:
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 
@@ -453,7 +453,8 @@ def make_video(
         if not (16 <= width <= viewport.MAX_SIDE and 16 <= height <= viewport.MAX_SIDE):
             raise ValueError(f"Keep each resolution side between 16 and {viewport.MAX_SIDE}: {width}x{height}")
         name = re.sub(r"[^A-Za-z0-9_]", "_", target.name.split(".")[0]) or "video"
-        # ROP 을 만들고 거는 일은 씬을 바꾸므로 Undo 하나로 묶는다(렌더는 Undo 대상이 아니다).
+        # Creating and setting up the ROP changes the scene, so it is bundled into one Undo (the render is
+        # not subject to Undo).
         prepare = undoable("Prepare video ROP")(_prepare_opengl_rop)
         render = run_in_main_thread(prepare, name, camera, width, height, start, end)
 
@@ -545,7 +546,7 @@ def compare_videos(
     target = run_in_main_thread(paths.prepare_output, output, overwrite)
 
     def bounds(source: str) -> tuple[float | None, float | None]:
-        # start/end 는 이미지 시퀀스 소스에만 넘긴다. 영상 파일 소스는 전체를 쓴다.
+        # start/end are passed only to image sequence sources. A video file source uses the whole.
         return (None, None) if _is_video_file(source) else (start, end)
 
     with tempfile.TemporaryDirectory(prefix="hmcp_compare_") as tmp:
@@ -565,7 +566,8 @@ def compare_videos(
         expected = max(1, round(longest * fps))
         branches = []
         for index, (src, label, name) in enumerate(((src_a, label_a, "a"), (src_b, label_b, "b"))):
-            # 초 단위(stop_duration)로 늘리면 반올림으로 한 프레임이 모자란다(실측). 프레임 수로 준다.
+            # Extending by seconds (stop_duration) comes up one frame short because of rounding (measured).
+            # Give it by frame count.
             pad = expected - round(src.duration * fps)
             hold = f",tpad=stop_mode=clone:stop={pad}" if pad > 0 else ""
             text = _label_filter(label, font, label_height, work, f"label_{name}")

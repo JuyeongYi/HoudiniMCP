@@ -1,31 +1,33 @@
 """Run ROPs to bake caches, renders and exports: one generic run tool plus helpers shared by packs.
 
-프레임마다 파이썬 루프로 쿡하고 저장하는 대신 ROP 에 맡기면 둘을 얻는다.
-프레임 진행과 경로 전개를 Houdini 가 하고, 백그라운드 실행으로 메인 스레드
-120초 제한(`MainThreadTimeout`)을 피한다. 남는 ROP 은 씬에 그대로 있어서
-사용자가 같은 작업을 버튼으로 다시 돌릴 수 있다.
+Handing frames to a ROP instead of cooking and saving them in a Python loop gets you two things.
+Houdini does the frame progression and path expansion, and a background run avoids the
+main-thread 120 s limit (`MainThreadTimeout`). The leftover ROP stays in the scene, so the
+user can rerun the same job from the button.
 
-실측(Houdini 22.0.368):
+Measured (Houdini 22.0.368):
 
-- `executebackground` 는 hip 을 임시로 저장해 별도 프로세스를 띄운다.
-  **저장되지 않은 씬이면 모달 대화상자가 떠 메인 스레드를 막는다.** 그래서
-  걸기 전에 저장 상태를 본다.
-- `f1`/`f2`/`f3` 에는 기본으로 `$FSTART`/`$FEND` 식이 걸려 있다. 식을 지우지
-  않고 값을 넣으면 무시된다.
-- `execute` 는 버튼이다. 값을 set 하지 않고 눌러야 한다.
-- **`executebackground` 버튼은 누르면 아무 일도 하지 않는다**(22.0.368 실측:
-  임시 hip 도, 프로세스도, 에러도 없다). 그래서 백그라운드는 우리가 직접
-  `$HFS/bin/hython` 을 띄워 처리한다. 같은 씬을 `hbatch` 로 돌리면 정상으로
-  구워지므로 라이선스 문제는 아니다.
-- 출력 경로 파라미터에는 **원문**을 건다. 전개판을 넣으면 씬을 옮겼을 때 깨진다.
-- 백그라운드 프로세스는 **디스크의 씬**을 읽는다. 사용자의 씬 파일을 덮어쓰지
-  않도록 `hou.hipFile.saveAsBackup()` 으로 스냅샷을 떠서 잡 디렉토리로 옮기고,
-  백그라운드 쪽에서 `hou.hipFile.setName(원래 경로)` 로 `$HIP` 을 되돌린다
-  (실측: saveAsBackup 은 현재 이름과 "저장 안 됨" 표시를 건드리지 않고, setName
-  뒤에는 `$HIP` 이 원래 디렉토리로 풀린다).
-- 백그라운드로 띄운 작업은 잡 파일(`<tempdir>/houdini_mcp_jobs/<job>.json`)로 남긴다.
-  `job_status` 가 이것을 읽어 진행률·종료 여부·로그 끝을 준다. 규약은 팩끼리
-  공유하는 약속이라 다른 팩도 같은 모양으로 쓴다.
+- `executebackground` temporarily saves the hip and starts a separate process.
+  **For an unsaved scene a modal dialog appears and blocks the main thread.** So
+  the save state is checked before pressing it.
+- `f1`/`f2`/`f3` carry `$FSTART`/`$FEND` expressions by default. Setting a value
+  without clearing the expression is ignored.
+- `execute` is a button. Press it; do not set a value.
+- **Pressing the `executebackground` button does nothing** (measured in 22.0.368:
+  no temporary hip, no process, no error). So for background runs we start
+  `$HFS/bin/hython` ourselves. Running the same scene with `hbatch` bakes
+  correctly, so it is not a licensing problem.
+- Set the **raw** text on output path parameters. Putting the expanded form breaks
+  the scene when it is moved.
+- The background process reads the **scene on disk**. To avoid overwriting the
+  user's scene file, take a snapshot with `hou.hipFile.saveAsBackup()`, move it to
+  the job directory, and have the background side restore `$HIP` with
+  `hou.hipFile.setName(original path)` (measured: saveAsBackup does not touch the
+  current name or the "unsaved" marker, and after setName `$HIP` resolves to the
+  original directory).
+- Work started in the background leaves a job file (`<tempdir>/houdini_mcp_jobs/<job>.json`).
+  `job_status` reads it and reports progress, whether it finished, and the log tail.
+  The convention is a contract shared across packs, so other packs use the same shape.
 """
 
 from __future__ import annotations
@@ -49,15 +51,15 @@ from houdini_mcp import tool, undoable
 from . import paths
 
 FRAME_PARMS = ("f1", "f2", "f3")
-"""ROP 의 프레임 범위 파라미터. 기본값이 식이라 지우고 써야 한다."""
+"""Frame range parameters of a ROP. The defaults are expressions, so clear them before writing."""
 
 
 def require_saved_scene(action: str) -> str:
-    """백그라운드 실행 전 씬 상태를 본다. 한 번도 저장하지 않은 씬이면 막는다.
+    """Check the scene state before a background run. Blocks a scene that was never saved.
 
-    `executebackground` 는 현재 씬을 임시 파일로 저장해 띄우므로 저장하지 않은
-    변경도 함께 간다. 다만 한 번도 저장하지 않은 씬에서는 저장 위치를 묻는 모달
-    대화상자가 떠 메인 스레드가 멈춘다(실측).
+    `executebackground` saves the current scene to a temporary file and starts from
+    it, so unsaved changes go along too. But for a scene that was never saved, a modal
+    dialog asking where to save appears and freezes the main thread (measured).
     """
     path = hou.hipFile.path()
     if hou.hipFile.isNewFile() or not path:
@@ -70,9 +72,9 @@ def require_saved_scene(action: str) -> str:
 
 
 def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopNode:
-    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다.
+    """Reuse a ROP with the same name if there is one, otherwise create it.
 
-    같은 대상을 두 번 구울 때마다 `geometry1`, `geometry2` 가 쌓이지 않게 한다.
+    Keeps `geometry1`, `geometry2` from piling up every time the same target is baked twice.
     """
     network = hou.node(parent)
     if network is None:
@@ -95,7 +97,7 @@ def ensure_rop(parent: str, node_type: str, name: str, comment: str) -> hou.RopN
 
 
 def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
-    """출력 경로를 원문 그대로 건다. 디렉토리는 ROP 의 mkpath 가 만든다."""
+    """Set the output path as raw text. The ROP's mkpath creates the directory."""
     parm = rop.parm(parm_name)
     if parm is None:
         raise ValueError(
@@ -111,10 +113,10 @@ def set_output(rop: hou.RopNode, parm_name: str, file_path: str) -> str:
 
 
 def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: float = 1.0) -> dict[str, Any]:
-    """프레임 범위를 건다. start 가 없으면 현재 프레임 하나만 굽는다.
+    """Set the frame range. Without start, bake only the current frame.
 
-    `f1`/`f2`/`f3` 의 기본 식(`$FSTART`/`$FEND`)을 먼저 지운다. 지우지 않으면
-    값을 넣어도 식이 이긴다.
+    First clear the default expressions (`$FSTART`/`$FEND`) of `f1`/`f2`/`f3`. If they
+    are not cleared, the expression wins even when a value is set.
     """
     trange = rop.parm("trange")
     if start is None:
@@ -133,13 +135,13 @@ def set_range(rop: hou.RopNode, start: float | None, end: float | None, step: fl
         parm = rop.parm(parm_name)
         if parm is None:
             continue
-        parm.deleteAllKeyframes()  # 기본 식($FSTART 등)을 지운다. 안 지우면 값이 무시된다.
+        parm.deleteAllKeyframes()  # clear the default expression ($FSTART etc.); otherwise the value is ignored.
         parm.set(float(value))
     return {"mode": "range", "start": start, "end": end, "step": step}
 
 
 def press(rop: hou.RopNode, background: bool, action: str) -> dict[str, Any]:
-    """ROP 을 실행한다. background 면 hython 프로세스를 띄우고 바로 돌아온다."""
+    """Run the ROP. In background mode, start a hython process and return immediately."""
     if background:
         return launch(rop, action)
     try:
@@ -156,7 +158,7 @@ import hou
 
 config = json.loads(open(sys.argv[1], encoding="utf-8").read())
 hou.hipFile.load(config["snapshot"], suppress_save_prompt=True, ignore_load_warnings=True)
-# 스냅샷은 잡 디렉토리에 있다. 원래 이름으로 되돌려야 $HIP 이 사용자의 디렉토리로 풀린다.
+# The snapshot is in the job directory. Restore the original name so $HIP resolves to the user's directory.
 hou.hipFile.setName(config["scene"])
 node = hou.node(config["rop"])
 if node is None:
@@ -170,28 +172,28 @@ else:
     node.render(**kwargs)
 print("done", config["rop"])
 """
-"""백그라운드 프로세스가 도는 스크립트. hython 은 `-c` 대신 파일을 받는 편이
-따옴표 문제에서 자유롭다. 인자는 JSON 설정 파일 하나다."""
+"""Script the background process runs. hython takes a file rather than `-c`, which avoids
+quoting problems. The only argument is one JSON config file."""
 
 JOB_DIR_NAME = "houdini_mcp_jobs"
-"""잡 파일을 모으는 디렉토리 이름. 팩끼리 공유하는 규약이다(`tempfile.gettempdir()` 아래)."""
+"""Directory name where job files are collected. A convention shared across packs (under `tempfile.gettempdir()`)."""
 
 PROGRESS_REGEX = r"\((\d+) of (\d+)\)"
-"""`node.render(verbose=True)` 가 찍는 "(3 of 24)" 에서 진행률을 뽑는 식."""
+"""Regex that extracts progress from the "(3 of 24)" printed by `node.render(verbose=True)`."""
 
 RUNNING: dict[str, subprocess.Popen] = {}
-"""이 세션에서 띄운 프로세스. job_status 가 종료 코드를 읽는다(다른 세션 것은 pid 로만 본다)."""
+"""Processes started in this session. job_status reads their exit code (those of other sessions are seen by pid only)."""
 
 
 JOB_DIR_ENV = "HOUDINI_MCP_JOB_DIR"
 
 
 def job_dir() -> Path:
-    """잡 파일 디렉토리. HOUDINI_MCP_JOB_DIR 이 있으면 그곳, 없으면 `tempfile.gettempdir()` 아래.
+    """Job file directory. HOUDINI_MCP_JOB_DIR if set, otherwise under `tempfile.gettempdir()`.
 
-모든 팩이 같은 규칙으로 계산한다(팩끼리 import 하지 않으므로 이 함수는 팩마다 복사돼 있다).
-값은 패키지 JSON 에서 정한다 - 임시 폴더가 주기적으로 지워지는 머신이나 잡 기록을 프로젝트
-아래 남기고 싶을 때 쓴다.
+Every pack computes it with the same rule (packs do not import each other, so this function is copied per pack).
+The value is set in the package JSON - use it on machines where the temp folder is cleaned
+periodically, or when you want job records kept under the project.
 """
     raw = os.environ.get(JOB_DIR_ENV, "").strip()
     directory = Path(raw) if raw else Path(tempfile.gettempdir()) / JOB_DIR_NAME
@@ -200,18 +202,18 @@ def job_dir() -> Path:
 
 
 def write_job(record: dict[str, Any]) -> Path:
-    """잡 파일을 쓴다. job_status 가 읽는 규약 그대로."""
+    """Write a job file. Exactly the convention job_status reads."""
     target = job_dir() / f"{record['job']}.json"
     target.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     return target
 
 
 def snapshot_scene(work: Path) -> tuple[str, Path]:
-    """현재 씬을 사용자의 파일을 건드리지 않고 스냅샷으로 뜬다. (원래 경로, 스냅샷).
+    """Snapshot the current scene without touching the user's file. Returns (original path, snapshot).
 
-    saveAsBackup 은 `$HIP/backup/<이름>_bakN.hip` 에 쓴다. 잡 디렉토리로 옮기고,
-    이 호출이 backup 디렉토리를 새로 만들었으면 빈 디렉토리도 지운다(GUI 실측:
-    지우지 않으면 빈 `$HIP/backup` 이 남는다).
+    saveAsBackup writes to `$HIP/backup/<name>_bakN.hip`. Move it to the job directory,
+    and if this call created the backup directory anew, remove the empty directory too
+    (measured in the GUI: otherwise an empty `$HIP/backup` is left behind).
     """
     scene = hou.hipFile.path()
     backup_dir = Path(hou.text.expandString("$HIP")) / "backup"
@@ -223,7 +225,7 @@ def snapshot_scene(work: Path) -> tuple[str, Path]:
         try:
             backup.parent.rmdir()
         except OSError:
-            pass  # 비어 있지 않으면 남긴다.
+            pass  # keep it if it is not empty.
     return scene, snapshot
 
 
@@ -238,11 +240,11 @@ def launch(
     kind: str = "rop",
     expected: list[str] | None = None,
 ) -> dict[str, Any]:
-    """현재 씬의 스냅샷을 떠서 hython 으로 ROP 을 굽는 프로세스를 띄운다.
+    """Snapshot the current scene and start a process that bakes the ROP with hython.
 
-    사용자의 씬 파일은 덮어쓰지 않는다(스냅샷은 잡 디렉토리에 둔다). 완료를
-    기다리지 않는다. 잡 파일을 남기므로 `job_status(job)` 로 진행과 결과를 본다.
-    button 을 주면 render() 대신 그 버튼을 누른다(File Cache SOP 의 execute).
+    The user's scene file is not overwritten (the snapshot goes in the job directory). It
+    does not wait for completion. It leaves a job file, so use `job_status(job)` to see progress and result.
+    If button is given, press that button instead of render() (execute of a File Cache SOP).
     """
     require_saved_scene(action)
     hython = paths.require_hfs_bin("hython")
@@ -269,16 +271,16 @@ def launch(
             stdout=handle,
             stderr=subprocess.STDOUT,
             cwd=str(work),
-            # Windows 에서 콘솔 창이 뜨지 않게 한다. 다른 플랫폼에는 없는 플래그다.
+            # Keep a console window from appearing on Windows. The flag does not exist on other platforms.
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-            # POSIX 에서는 새 세션(프로세스 그룹 리더)으로 띄워 cancel_job 이 자식까지
-            # killpg 로 끊을 수 있게 한다. Windows 는 taskkill /T 가 트리를 끊는다.
+            # On POSIX start a new session (process group leader) so cancel_job can cut off
+            # the children with killpg. On Windows taskkill /T cuts the tree.
             start_new_session=sys.platform != "win32",
         )
     except OSError as exc:
         raise ValueError(f"Could not start {hython}: {exc}") from exc
     finally:
-        # 자식이 핸들을 물려받았으므로 여기서는 닫는다. 안 닫으면 세션 내내 새어 나간다.
+        # The child inherited the handle, so close it here. Otherwise it leaks for the whole session.
         handle.close()
     RUNNING[job_id] = process
     record = {
@@ -325,21 +327,21 @@ OUTPUT_PARMS = (
     "sopoutput1",
     "vm_uvoutputpicture1",
 )
-"""ROP 타입마다 출력 경로 파라미터 이름이 다르다(실측: karma/opengl=picture,
+"""The output path parameter name differs per ROP type (measured: karma/opengl=picture,
 Mantra=vm_picture, usdrender=outputimage(+lopoutput), geometry/filmboxfbx=sopoutput,
 alembic=filename, dop=dopoutput, comp=copoutput, usd=lopoutput, channel=chopoutput,
-baketexture=vm_uvoutputpicture1). 출력을 덮어쓸 때는 있는 것 중 앞의 것을, 결과를
-찾을 때는 **값이 있는** 앞의 것을 쓴다 - usdrender 의 lopoutput 은 내부 임시 USD 다.
+baketexture=vm_uvoutputpicture1). To overwrite the output use the first one present; to
+find the result use the first one that **has a value** - the lopoutput of usdrender is an internal temporary USD.
 
-타입마다 툴을 따로 두지 않는 이유다. 누르는 방법은 같고 이 이름만 다르다.
-deps 모듈의 "출력 경로" 판정도 이 목록을 쓴다.
+This is why there is no separate tool per type. The way to press is the same; only these names differ.
+The "output path" decision in the deps module also uses this list.
 """
 
 MAX_LISTED_OUTPUTS = 20
 
 
 def output_parm(rop: hou.RopNode) -> hou.Parm | None:
-    """출력 경로를 덮어쓸 파라미터. 있는 것 중 앞의 것."""
+    """Parameter whose output path to overwrite. The first one present."""
     for name in OUTPUT_PARMS:
         parm = rop.parm(name)
         if parm is not None:
@@ -348,7 +350,7 @@ def output_parm(rop: hou.RopNode) -> hou.Parm | None:
 
 
 def _written_parm(rop: hou.RopNode) -> hou.Parm | None:
-    """실제 결과가 나가는 파라미터. 값이 비어 있지 않은 앞의 것."""
+    """Parameter the actual result goes to. The first one with a non-empty value."""
     for name in OUTPUT_PARMS:
         parm = rop.parm(name)
         if parm is None:
@@ -362,7 +364,7 @@ def _written_parm(rop: hou.RopNode) -> hou.Parm | None:
 
 
 def expected_outputs(rop: hou.RopNode, start: float, end: float, step: float) -> list[str]:
-    """프레임마다 출력 경로를 풀어 본다. 같은 경로면 한 번만 담는다."""
+    """Try expanding the output path per frame. The same path is collected only once."""
     parm = _written_parm(rop)
     if parm is None:
         return []
@@ -380,14 +382,14 @@ def expected_outputs(rop: hou.RopNode, start: float, end: float, step: float) ->
 
 
 MAX_INSPECTED = 4
-"""열어서 내용을 볼 출력 파일 수. 시퀀스 전체를 읽으면 응답이 무거워진다."""
+"""Number of output files to open and inspect. Reading a whole sequence makes the response heavy."""
 
 IMAGE_EXTENSIONS = frozenset({".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pic", ".rat", ".hdr", ".tga"})
 GEOMETRY_SUFFIXES = (".bgeo.sc", ".bgeo.gz", ".bgeo", ".geo", ".obj", ".ply", ".abc")
 
 
 def _frame_window(node: hou.RopNode, frame_range: list[float] | None) -> tuple[dict[str, Any], float, float, float]:
-    """실행할 프레임 범위. 범위 없이 식($FSTART/$FEND)이 걸린 전체 범위는 거절한다."""
+    """Frame range to run. A full range with an expression ($FSTART/$FEND) and no explicit range is refused."""
     if frame_range:
         if len(frame_range) not in (1, 2, 3):
             raise ValueError(f"frame_range must be [start], [start, end] or [start, end, step]: {frame_range}")
@@ -465,7 +467,7 @@ def _inspect_geometry(path: Path) -> dict[str, Any]:
 
 
 def inspect_files(outputs: list[str], inspect: bool) -> list[dict[str, Any]]:
-    """출력 파일이 생겼는지 보고, 원하면 열어서 내용을 요약한다(검증용 재독)."""
+    """Check whether the output files exist and, if wanted, open them and summarize the content (re-read for verification)."""
     report: list[dict[str, Any]] = []
     inspected = 0
     for raw in outputs:
@@ -484,7 +486,7 @@ def inspect_files(outputs: list[str], inspect: bool) -> list[dict[str, Any]]:
                 elif _is_geometry(target):
                     entry["geometry"] = _inspect_geometry(target)
                     inspected += 1
-            except Exception as exc:  # noqa: BLE001 - 요약이 실패해도 파일이 있다는 사실은 준다
+            except Exception as exc:  # noqa: BLE001 - even if the summary fails, still report that the file exists
                 entry["inspect_failed"] = str(exc)[:200]
         report.append(entry)
     return report

@@ -1,14 +1,14 @@
 """Geometry analysis: attribute distribution stats, group members, prim intrinsics, change over time.
 
-geometry 모듈이 "몇 개, 어디, 무엇이 있나" 를 본다면 여기는 "어떻게 퍼져 있나,
-시간에 따라 어떻게 변하나" 를 본다. SOP 전용이 아니라 SOP 결과가 있는 모든 곳
-(DOP Import, SOP 레벨 솔버, OBJ 의 표시 SOP)에서 쓴다.
+Where the geometry module looks at "how many, where, what is there", this looks at "how it is
+spread, how it changes over time". It is not SOP-only; it is used everywhere a SOP result exists
+(DOP Import, SOP-level solvers, the display SOP of an OBJ).
 
-`attrib_stats`·`group_members`·`prim_intrinsics` 는 houdini_mcp_sop 에서 옮겨 왔다
-(툴 중복 불허 - 컨텍스트를 가리지 않으므로 base 가 맡는다). 코드는 복사다.
+`attrib_stats`, `group_members` and `prim_intrinsics` were moved from houdini_mcp_sop
+(duplicate tools are not allowed - base takes them since they are context-independent). The code is a copy.
 
-분포는 `*AsString` 벌크 읽기 + numpy 로 줄인다 - 점 10만 개를 파이썬 루프로
-돌지 않는다. 값 자체를 보내지 않고 통계·분위수·히스토그램만 보낸다.
+Distributions are reduced with `*AsString` bulk reads + numpy - 100k points are not
+walked with a Python loop. Values themselves are not sent; only stats, quantiles and histograms are.
 """
 
 from __future__ import annotations
@@ -25,12 +25,12 @@ from ._common import bbox_dict, jsonable, resolve_geometry, typeinfo
 from ._stats import DEFAULT_PERCENTILES, check_percentiles, component_stats, histogram
 
 MAX_BINS = 64
-"""히스토그램 구간 수 상한. 더 잘게 나눠 봐야 모델이 읽지 못한다."""
+"""Upper limit on histogram bins. Splitting finer would not be readable by the model anyway."""
 
 MAX_RANGES = 100
 MAX_INTRINSICS = 60
 MAX_FRAMES = 48
-"""geometry_over_time 이 한 번에 볼 프레임 수. 프레임마다 쿡하므로 상한을 둔다."""
+"""Number of frames geometry_over_time looks at once. A limit is set because it cooks per frame."""
 
 Owner = Literal["point", "prim", "vertex", "detail"]
 GroupType = Literal["point", "prim", "edge", "vertex"]
@@ -50,7 +50,7 @@ _GROUP_TYPES = {
 
 
 # --------------------------------------------------------------------------
-# 벌크 읽기와 통계
+# Bulk reads and stats
 # --------------------------------------------------------------------------
 
 
@@ -70,7 +70,7 @@ def _find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
 
 
 def _array(geo: hou.Geometry, owner: str, attrib: hou.Attrib) -> numpy.ndarray:
-    """수치 어트리뷰트를 (요소 수, 성분 수) 배열로. 바이트를 통째로 받아 꽂는다."""
+    """A numeric attribute as an (element count, component count) array. Takes the bytes wholesale and plugs them in."""
     data_type = attrib.dataType()
     name = attrib.name()
     if attrib.isArrayType():
@@ -93,7 +93,7 @@ def _array(geo: hou.Geometry, owner: str, attrib: hou.Attrib) -> numpy.ndarray:
 def _summarize(
     array: numpy.ndarray, bins: int, percentiles: Sequence[float] = DEFAULT_PERCENTILES
 ) -> dict[str, Any]:
-    """성분별 통계와 히스토그램. 성분이 여럿이면 크기(L2 노름)에도 통계를 낸다."""
+    """Per-component stats and histogram. With several components, also stats of the magnitude (L2 norm)."""
     count, size = array.shape
     if count == 0:
         return {"count": 0, "size": size, "components": [], "histogram": None}
@@ -111,7 +111,7 @@ def _summarize(
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 
@@ -188,9 +188,9 @@ def _stats_table(
     more_paths: list[str],
     frame: float | None,
 ) -> dict[str, Any]:
-    """노드마다 한 줄인 표. 히스토그램 없이 - 여러 노드를 나란히 견주기 위한 모양이다.
+    """A table with one line per node. No histogram - a shape for comparing several nodes side by side.
 
-    프레임 축은 geometry_over_time 이 맡는다(툴 중복 불허 - 시간에 따른 추이는 한 툴).
+    The frame axis is handled by geometry_over_time (duplicate tools are not allowed - the trend over time is one tool).
     """
     if owner == "detail":
         raise ValueError(
@@ -230,7 +230,7 @@ def _stats_table(
 
 
 def _fold(numbers: Sequence[int], limit: int) -> tuple[list[str], int]:
-    """연속된 번호를 "a-b" 로 접는다. (접은 것, 전체 범위 수)."""
+    """Fold consecutive numbers into "a-b". (folded form, total range count)."""
     spans: list[str] = []
     total = 0
     start = previous = None
@@ -306,7 +306,7 @@ def group_members(
     elif group_type == "prim":
         numbers = [p.number() for p in group.prims()]
     else:
-        # 버텍스는 프림 안의 선형 번호가 아니라 (프림, 몇 번째) 로 읽힌다. 선형 번호로 센다.
+        # A vertex is read as (prim, which one), not as a linear number within the prim. Count with the linear number.
         numbers = sorted(v.linearNumber() for v in group.vertices())
     spans, total = _fold(sorted(numbers), max_ranges)
     return {

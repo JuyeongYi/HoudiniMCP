@@ -1,23 +1,23 @@
 """Import FBX characters into KineFX and export them through a ROP.
 
-리깅·리타깃 작업 대부분은 FBX 캐릭터에서 시작해 FBX 캐릭터로 끝난다. File SOP 으로
-.fbx 를 읽으면 스켈레톤과 캡처가 빠진 메시만 나오므로, KineFX 전용 노드를 쓴다.
+Most rigging and retargeting work starts from an FBX character and ends in an FBX
+character. Reading an .fbx with a File SOP gives only a mesh without the skeleton and capture, so use the KineFX-specific nodes.
 
-실측(Houdini 22.0.368)으로 확인한 것:
+Confirmed by measurement (Houdini 22.0.368):
 
-- `kinefx::fbxcharacterimport` 는 출력이 셋이다 — 0 Rest Geometry(boneCapture 를
-  가진 스킨), 1 Capture Pose(바인드 포즈 스켈레톤), 2 Animated Pose.
-- **애니메이션만 든 FBX** 는 0·1 번 출력이 비고(노드 에러: "No shapes have been
-  imported") 2번만 나온다. 에러로 끝내지 않고 무엇이 비었는지 알려 준다.
-- Animated Pose 에는 `clipinfo` detail 딕셔너리가 붙는다. range 는 초 단위다.
-- 이 스켈레톤들에는 `parent_idx` 가 없다. 계층은 폴리라인에서 읽는다.
-- `kinefx::rop_fbxcharacteroutput`(SOP ROP)은 입력이 셋(스킨, 캡처 포즈, 애니
-  포즈)이고, `f1`/`f2` 에 `$FSTART`/`$FEND` 식이 걸려 있다. `cliprangemode` 메뉴는
-  useattrib / off(현재 프레임) / normal(범위) / on(범위만, 엄격)이다.
-- Apprentice 라이선스는 FBX 내보내기를 막는다("FBX export is not supported in
-  Houdini Apprentice"). 그 에러를 그대로 전한다.
+- `kinefx::fbxcharacterimport` has three outputs - 0 Rest Geometry (skin with
+  boneCapture), 1 Capture Pose (bind-pose skeleton), 2 Animated Pose.
+- For an **animation-only FBX**, outputs 0 and 1 are empty (node error: "No shapes have been
+  imported") and only 2 comes out. Instead of ending in an error, say what is empty.
+- The Animated Pose carries a `clipinfo` detail dictionary. The range is in seconds.
+- These skeletons have no `parent_idx`. The hierarchy is read from the polylines.
+- `kinefx::rop_fbxcharacteroutput` (a SOP ROP) has three inputs (skin, capture pose,
+  animation pose), and `f1`/`f2` carry `$FSTART`/`$FEND` expressions. The `cliprangemode`
+  menu is useattrib / off (current frame) / normal (range) / on (range only, strict).
+- An Apprentice license blocks FBX export ("FBX export is not supported in
+  Houdini Apprentice"). That error is passed through as is.
 
-디스크 출력은 ROP 으로만 한다(`CLAUDE.md`). ROP 은 이름과 코멘트를 달아 씬에 남긴다.
+Disk output goes only through a ROP (`CLAUDE.md`). The ROP is left in the scene with a name and a comment.
 """
 
 from __future__ import annotations
@@ -55,14 +55,14 @@ OUTPUT_ROLES = (
     (1, "capture_pose", "capture pose"),
     (2, "animated_pose", "animated pose"),
 )
-"""fbxcharacterimport 의 출력 번호와 역할. 역할 이름이 만드는 null 의 이름 끝이 된다."""
+"""Output indices and roles of fbxcharacterimport. The role name becomes the end of the created null's name."""
 
 MAX_NAMES = 20
 MOVE_EPSILON = 1e-4
 
 
 def _node_name(text: str) -> str:
-    """파일 이름을 노드 이름으로 쓸 수 있게 다듬는다."""
+    """Tidy a file name so it can be used as a node name."""
     cleaned = re.sub(r"[^A-Za-z0-9_]", "_", text).strip("_") or "character"
     return cleaned if not cleaned[0].isdigit() else f"char_{cleaned}"
 
@@ -83,7 +83,7 @@ def _require_file(raw: str, what: str) -> str:
 
 
 def _sop_container(parent: str, base: str, comment: str) -> hou.Node:
-    """SOP 을 만들 네트워크를 얻는다. /obj 같은 오브젝트 네트워크면 geo 를 하나 만든다."""
+    """Get the network to create the SOP in. If it is an object network such as /obj, create a geo."""
     network = hou.node(parent)
     if network is None:
         raise ValueError(
@@ -153,7 +153,7 @@ def import_character(
     anim_raw = _require_file(animation_file, "Animation FBX") if animation_file else None
     base = _node_name(name or _output.expand(raw).stem)
 
-    # /obj 를 주면 _sop_container 가 새 geo 를 만든다 - 그 안에는 사용자가 보던 노드가 없다.
+    # Given /obj, _sop_container creates a new geo - it has none of the nodes the user was looking at.
     parent_node = hou.node(parent)
     fresh_container = (
         parent_node is not None and parent_node.childTypeCategory() == hou.objNodeTypeCategory()
@@ -171,7 +171,7 @@ def import_character(
     try:
         importer.cook(force=True)
     except hou.Error:
-        # 애니메이션만 든 파일은 0·1 번 출력 때문에 노드가 에러를 낸다. 출력별로 본다.
+        # A file with animation only makes the node error because of outputs 0 and 1. Look per output.
         pass
 
     present = {
@@ -293,7 +293,7 @@ def _animation_brief(
 
 
 def _moving_joints(node: hou.SopNode, first: float, second: float) -> int:
-    """두 프레임 사이에 위치나 회전이 바뀐 조인트 수."""
+    """Number of joints whose position or rotation changed between two frames."""
     one = read_skeleton(node.geometryAtFrame(first), node.path())
     two = read_skeleton(node.geometryAtFrame(second), node.path())
     if one.count != two.count:
@@ -306,18 +306,18 @@ def _moving_joints(node: hou.SopNode, first: float, second: float) -> int:
 
 
 # --------------------------------------------------------------------------
-# 내보내기
+# Export
 # --------------------------------------------------------------------------
 
 
 def _sources(
     path: str, capture_pose: str | None, animated_pose: str | None
 ) -> tuple[tuple[hou.SopNode, int], tuple[hou.SopNode, int], tuple[hou.SopNode, int], bool]:
-    """스킨·캡처 포즈·애니 포즈 입력을 정한다. 마지막 값은 애니메이션이 있는지."""
+    """Decide the skin, capture pose and animation pose inputs. The last value is whether there is animation."""
     node = require_sop(path)
     if capture_pose is None:
         if node.type().maxNumOutputs() >= 3:
-            # fbxcharacterimport, characterio 처럼 캐릭터 세 출력을 한 노드가 낸다.
+            # One node, like fbxcharacterimport or characterio, outputs all three character streams.
             return (node, 0), (node, 1), (node, 2), True
         raise ValueError(
             f"{path} has a single output. Pass the bind-pose skeleton as capture_pose "
@@ -333,7 +333,7 @@ def _sources(
 
 
 def _ensure_exporter(parent: hou.Node, name: str, comment: str) -> tuple[hou.SopNode, bool]:
-    """이름이 같은 ROP 이 있으면 다시 쓰고, 없으면 만든다."""
+    """Reuse the ROP with the same name if there is one, otherwise create it."""
     existing = parent.node(name)
     if existing is not None:
         if existing.type().name() != EXPORTER:

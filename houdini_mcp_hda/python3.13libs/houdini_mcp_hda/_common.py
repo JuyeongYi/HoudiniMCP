@@ -1,27 +1,26 @@
 """Helpers shared across the whole pack; no tools here.
 
-네 가지를 모아 뒀다.
+Four things are collected here.
 
-1. **정의 해석** — 노드 경로나 노드 타입 이름을 받아 `hou.HDADefinition` 을
-   찾는다. 툴마다 같은 분기를 반복하지 않기 위해서다.
-2. **저장** — 정의를 고친 뒤 원래 .hda 파일에 다시 쓴다. 안 하면 세션이 끝날 때
-   변경이 사라진다.
-3. **인터페이스 요약** — `hou.ParmTemplateGroup` 을 폴더까지 재귀로 편다.
-   템플릿 하나의 요약은 이 팩 안의 `parmtemplate` 모듈이 한다(base 를 참조하지
-   않는다 - 팩 독립).
-4. **검증용 임시 컨테이너** — 카테고리별로 인스턴스를 놓을 수 있는 네트워크를
-   만든다. `check` 모듈이 쓴다.
+1. **Definition resolution** — takes a node path or a node type name and finds the `hou.HDADefinition`.
+   This is so that every tool does not repeat the same branching.
+2. **Saving** — after fixing a definition, write it back to the original .hda file. Without it
+   the change is lost when the session ends.
+3. **Interface summary** — expands a `hou.ParmTemplateGroup` recursively, down through folders.
+   The summary of a single template is done by the `parmtemplate` module inside this pack (it does not
+   reference base - pack independence).
+4. **Temporary container for validation** — makes a network where an instance can be placed for each
+   category. Used by the `check` module.
 
-실측 메모 (Houdini 22.0.368):
+Measurement notes (Houdini 22.0.368):
 
-- `createDigitalAsset` 은 `hou.Node` 가 아니라 `hou.OpNode` 에 있다.
-- `definition.version()` 은 타입 이름의 `::1.0` 과 **다른** 별도 메타데이터다.
-  타입 이름의 버전 성분은 `hou.hda.componentsFromFullNodeTypeName` 로 뽑는다.
-- 설치되지 않은 정의(`isInstalled() == False`)에 `save()` 를 하면
-  CreateScript/InternalFileOptions 같은 섹션이 **사라진다**. 그래서 저장 전에
-  설치 여부를 확인한다.
+- `createDigitalAsset` is on `hou.OpNode`, not `hou.Node`.
+- `definition.version()` is separate metadata **different** from the `::1.0` in the type name.
+  The version component of the type name is extracted with `hou.hda.componentsFromFullNodeTypeName`.
+- Calling `save()` on a definition that is not installed (`isInstalled() == False`) **removes** sections
+  such as CreateScript/InternalFileOptions. So the installed state is checked before saving.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/HDADefinition.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/HDADefinition.html
 """
 
 from __future__ import annotations
@@ -40,23 +39,23 @@ from .parmtemplate import (
 )
 
 EMBEDDED = "Embedded"
-"""hip 파일 안에 박힌 정의의 라이브러리 경로. 디스크 파일이 아니다."""
+"""Library path of a definition embedded in the hip file. It is not a file on disk."""
 
 TEMP_PREFIX = "hdamcp_tmp"
-"""검증용 임시 노드 이름 접두사. Houdini UI 에 뜨므로 영어로 둔다."""
+"""Name prefix of temporary nodes for validation. It shows in the Houdini UI, so it stays in English."""
 
 
 # --------------------------------------------------------------------------
-# 정의 해석
+# Definition resolution
 # --------------------------------------------------------------------------
 
 
 def require_definition(target: str) -> hou.HDADefinition:
-    """노드 경로나 노드 타입 이름으로 HDA 정의를 찾는다.
+    """Find an HDA definition by node path or node type name.
 
-    `/` 로 시작하면 노드 경로로, 아니면 노드 타입 이름으로 본다.
-    타입 이름은 `Sop/ns::name::1.0` 처럼 카테고리를 앞에 붙이거나, 이름만 줘도
-    모든 카테고리를 뒤진다.
+    If it starts with `/` it is treated as a node path, otherwise as a node type name.
+    A type name may be prefixed with a category like `Sop/ns::name::1.0`, or given as the
+    name alone, in which case all categories are searched.
     """
     if not target or not target.strip():
         raise ValueError(
@@ -91,10 +90,10 @@ def require_definition(target: str) -> hou.HDADefinition:
 
 
 def resolve_node_type(name: str) -> hou.NodeType:
-    """`Sop/ns::name::1.0` 또는 `ns::name::1.0` 을 `hou.NodeType` 으로.
+    """`Sop/ns::name::1.0` or `ns::name::1.0` as a `hou.NodeType`.
 
-    카테고리를 생략하면 모든 카테고리를 뒤진다. 여러 곳에 같은 이름이 있으면
-    어느 것인지 골라 달라고 알려 준다.
+    If the category is omitted, all categories are searched. If the same name exists in
+    several places, it asks you to choose which one.
     """
     categories = hou.nodeTypeCategories()
     head, sep, tail = name.partition("/")
@@ -128,7 +127,7 @@ def resolve_node_type(name: str) -> hou.NodeType:
 
 
 def require_node(path: str) -> hou.Node:
-    """노드 경로로 hou.Node 를 찾는다. HDA 인스턴스여야 하는 자리에서 쓴다."""
+    """Find a hou.Node by node path. Used where an HDA instance is required."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -139,7 +138,7 @@ def require_node(path: str) -> hou.Node:
 
 
 def require_hda_instance(path: str) -> tuple[hou.Node, hou.HDADefinition]:
-    """HDA 인스턴스 노드와 그 정의를 함께 찾는다. 편집 루프 툴들이 공통으로 쓴다."""
+    """Find an HDA instance node and its definition together. Shared by the edit loop tools."""
     node = require_node(path)
     definition = node.type().definition()
     if definition is None:
@@ -151,7 +150,7 @@ def require_hda_instance(path: str) -> tuple[hou.Node, hou.HDADefinition]:
 
 
 def type_components(definition: hou.HDADefinition) -> dict[str, str]:
-    """타입 이름을 성분으로 쪼갠다. `::` 로 문자열을 자르지 않는다."""
+    """Split a type name into components. Do not cut the string on `::`."""
     scope, namespace, core, version = hou.hda.componentsFromFullNodeTypeName(
         definition.nodeTypeName()
     )
@@ -161,7 +160,7 @@ def type_components(definition: hou.HDADefinition) -> dict[str, str]:
 def compose_type_name(
     name: str, namespace: str | None = None, version: str | None = None
 ) -> str:
-    """성분으로 전체 타입 이름을 만든다. 문자열을 이어 붙이지 않는다."""
+    """Build a full type name from components. Do not concatenate strings."""
     if not name or not name.strip():
         raise ValueError(
             "name is empty. Give a name that shows what the asset does, "
@@ -178,18 +177,18 @@ def compose_type_name(
 
 
 # --------------------------------------------------------------------------
-# 저장
+# Saving
 # --------------------------------------------------------------------------
 
 
 def persist(definition: hou.HDADefinition, template_node: hou.Node | None = None) -> str:
-    """고친 정의를 원래 라이브러리 파일에 다시 쓴다.
+    """Write the fixed definition back to the original library file.
 
-    `setParmTemplateGroup` 이나 `addSection` 은 메모리 안의 정의만 바꾼다.
-    저장하지 않으면 Houdini 를 닫을 때 사라진다.
+    `setParmTemplateGroup` or `addSection` only changes the definition in memory.
+    If it is not saved, it disappears when Houdini closes.
 
-    template_node 를 주면 그 인스턴스의 **내용물**(내부 노드)까지 함께 굽는다.
-    인터페이스만 고쳤으면 주지 않는다 — 엉뚱한 인스턴스의 내용이 정의를 덮는다.
+    If template_node is given, the **contents** (internal nodes) of that instance are baked in too.
+    If only the interface was fixed, do not give it — the contents of an unrelated instance would overwrite the definition.
     """
     path = definition.libraryFilePath()
     if not definition.isInstalled():
@@ -208,11 +207,11 @@ def persist(definition: hou.HDADefinition, template_node: hou.Node | None = None
 
 
 def require_hda_file(file_path: str, must_exist: bool = True) -> Path:
-    """.hda 파일 경로를 Path 로. 문자열을 손으로 조립하지 않는다."""
+    """The .hda file path as a Path. Do not assemble strings by hand."""
     if not file_path or not file_path.strip():
         raise ValueError("file_path is empty. Pass an .hda file path.")
     if not must_exist:
-        # 쓸 자리다. 풀리지 않는 변수가 있으면 엉뚱한 곳에 에셋을 굽는다.
+        # This is a place to write. If there is a variable that does not resolve, the asset is baked in the wrong place.
         paths.require_resolved(file_path)
     path = paths.to_path(file_path)
     if must_exist and not path.is_file():
@@ -224,7 +223,7 @@ def require_hda_file(file_path: str, must_exist: bool = True) -> Path:
 
 
 def require_directory(directory: str, must_exist: bool = True) -> Path:
-    """디렉토리 경로를 Path 로."""
+    """The directory path as a Path."""
     if not directory or not directory.strip():
         raise ValueError("directory is empty. Pass a directory path.")
     path = paths.to_path(directory)
@@ -237,21 +236,21 @@ def require_directory(directory: str, must_exist: bool = True) -> Path:
 
 
 # --------------------------------------------------------------------------
-# 인터페이스 요약
+# Interface summary
 # --------------------------------------------------------------------------
 
 
 def describe_group(group: hou.ParmTemplateGroup) -> list[dict[str, Any]]:
-    """파라미터 그룹을 폴더까지 재귀로 편다."""
+    """Expand a parameter group recursively, down through folders."""
     return [describe_entry(template) for template in group.parmTemplates()]
 
 
 def describe_entry(template: hou.ParmTemplate) -> dict[str, Any]:
-    """템플릿 하나를 요약한다. 폴더면 자식까지 내려간다.
+    """Summarize one template. If it is a folder, descends into the children.
 
-    램프는 폴더가 아니라 잎이다(`folder_children` 참고). 멀티파름 블록은
-    `kind="multiparm"` 으로, 인스턴스에 생기는 개수 파라미터 이름이 `name` 이고
-    `#` 이 든 자식은 인스턴스마다 번호가 붙는 틀이다.
+    A ramp is a leaf, not a folder (see `folder_children`). A multiparm block is
+    `kind="multiparm"`, where `name` is the name of the count parameter that appears on the instance, and
+    children containing `#` are templates that get a number per instance.
     """
     if is_multiparm(template):
         return {
@@ -282,12 +281,12 @@ def top_level_names(group: hou.ParmTemplateGroup) -> list[str]:
 
 
 def interface_parm_count(group: hou.ParmTemplateGroup) -> int:
-    """폴더를 뺀 실제 파라미터 개수. 램프·멀티파름 블록은 하나로 센다."""
+    """The real parameter count excluding folders. A ramp or multiparm block counts as one."""
     return sum(1 for _ in walk_leaves(group.parmTemplates()))
 
 
 def walk_leaves(templates):
-    """일반 폴더만 펼치고 잎 템플릿을 낸다. 램프·멀티파름 블록은 잎 하나다."""
+    """Expand only plain folders and yield leaf templates. A ramp or multiparm block is a single leaf."""
     for template in templates:
         children = folder_children(template)
         if children is not None:
@@ -297,12 +296,12 @@ def walk_leaves(templates):
 
 
 # --------------------------------------------------------------------------
-# 정의 요약
+# Definition summary
 # --------------------------------------------------------------------------
 
 
 def definition_summary(definition: hou.HDADefinition) -> dict[str, Any]:
-    """정의의 신원. 모든 툴이 결과에 이걸 붙여 무엇을 건드렸는지 알려 준다."""
+    """The identity of a definition. Every tool attaches this to its result to say what it touched."""
     return {
         "type_name": definition.nodeTypeName(),
         "components": type_components(definition),
@@ -315,7 +314,7 @@ def definition_summary(definition: hou.HDADefinition) -> dict[str, Any]:
 
 
 def instance_paths(definition: hou.HDADefinition, limit: int = 50) -> dict[str, Any]:
-    """이 정의를 쓰는 노드들. 지우거나 해제하기 전에 확인해야 한다."""
+    """Nodes that use this definition. Must be checked before deleting or uninstalling."""
     node_type = definition.nodeType()
     if node_type is None:
         return {"count": 0, "paths": []}
@@ -328,11 +327,11 @@ def instance_paths(definition: hou.HDADefinition, limit: int = 50) -> dict[str, 
 
 
 # --------------------------------------------------------------------------
-# 검증용 임시 컨테이너
+# Temporary container for validation
 # --------------------------------------------------------------------------
 
-# 카테고리 -> (임시 컨테이너를 만들 부모, 컨테이너 노드 타입).
-# 컨테이너 타입이 None 이면 그 부모 아래에 인스턴스를 바로 놓는다.
+# Category -> (the parent to make the temporary container under, the container node type).
+# If the container type is None, the instance is placed directly under that parent.
 CONTAINERS: dict[str, tuple[str, str | None]] = {
     "Sop": ("/obj", "geo"),
     "Dop": ("/obj", "dopnet"),
@@ -349,10 +348,10 @@ CONTAINERS: dict[str, tuple[str, str | None]] = {
 
 
 def make_container(category: str) -> tuple[hou.Node, hou.Node | None]:
-    """인스턴스를 놓을 자리를 만든다. (부모, 정리해야 할 임시 노드)를 준다.
+    """Make a place to put the instance. Gives (parent, temporary node to clean up).
 
-    임시 노드가 None 이면 부모는 원래 있던 것이므로 지우면 안 된다 — 그 경우
-    부른 쪽이 인스턴스만 지운다.
+    If the temporary node is None the parent is a pre-existing one and must not be deleted — in that case
+    the caller deletes only the instance.
     """
     if category not in CONTAINERS:
         raise ValueError(
@@ -370,7 +369,7 @@ def make_container(category: str) -> tuple[hou.Node, hou.Node | None]:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Attach a comment and make it visible in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 

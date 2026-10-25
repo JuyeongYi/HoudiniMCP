@@ -1,32 +1,32 @@
 """Export tools: write through ROPs and always re-read the result to verify it.
 
-기존 MCP 구현들은 ROP 을 만들고 렌더 버튼을 누른 뒤 `{"ok": true}` 를 돌려준다.
-파일이 비어 있어도 모델은 알 수 없다. 여기서는 포맷마다 맞는 리더로 다시 열어
-점·프리미티브 수를 대조하고, **안 맞으면 안 맞는다고 돌려준다.**
+Existing MCP implementations create a ROP, press the render button and return `{"ok": true}`.
+The model cannot tell even if the file is empty. Here the file is reopened with a reader that fits each format
+and the point/primitive counts are compared, and **if they do not match, it says they do not match.**
 
-쓰는 것은 전부 ROP 이다(CLAUDE.md "디스크로 나가는 결과물은 ROP 으로"). ROP 은
-이름과 코멘트를 달아 씬에 남으므로, 사람이 나중에 같은 출력을 버튼 하나로 다시
-돌릴 수 있다. 포그라운드와 백그라운드는 같은 ROP 을 쓰고 실행 방식만 다르다.
+Everything written is a ROP (CLAUDE.md "outputs that go to disk are made with a ROP"). A ROP is
+left in the scene with a name and a comment, so a person can later run the same output again with one button.
+Foreground and background use the same ROP; only the way it runs differs.
 
-| 포맷 | 쓰는 ROP | 검증하는 길 |
+| Format | ROP that writes | How it is verified |
 |---|---|---|
-| bgeo/geo/obj/ply/stl/vdb | `/out` Geometry ROP (`geometry`) | `hou.Geometry.loadFromFile` 로 재독 |
-| USD | `/stage` `usd_rop` (SOP 이면 `sopimport` 를 앞에 둔다) | `Usd.Stage.Open` + 프림/포인트 대조 |
-| Alembic | `/out` Alembic ROP (`alembic`) | `$HFS/bin/abcinfo` (파이썬 바인딩 없음) |
-| FBX | OBJ 는 `/out` `filmboxfbx`, SOP 은 그 옆의 `rop_fbx` | 파일 시그니처 + 크기 |
-| glTF | `/out` glTF ROP (`gltf`) | glTF JSON 을 읽어 메시·POSITION 수 |
+| bgeo/geo/obj/ply/stl/vdb | `/out` Geometry ROP (`geometry`) | reread with `hou.Geometry.loadFromFile` |
+| USD | `/stage` `usd_rop` (for a SOP, a `sopimport` is placed in front) | `Usd.Stage.Open` + prim/point comparison |
+| Alembic | `/out` Alembic ROP (`alembic`) | `$HFS/bin/abcinfo` (no Python binding) |
+| FBX | for OBJ `/out` `filmboxfbx`, for SOP the `rop_fbx` next to it | file signature + size |
+| glTF | `/out` glTF ROP (`gltf`) | read the glTF JSON for mesh / POSITION counts |
 
-`saveToFile` 과 Geometry ROP 은 `.usd` / `.abc` / `.fbx` / `.gltf` 를 받고도
-내용은 ASCII `.geo` 를 쓴다. 확장자만 바뀐 가짜 파일이 생기고, Houdini 로 다시
-읽으면 내용을 스니핑해서 읽히므로 왕복 검사로도 안 잡힌다. 그래서
-`write_geometry` 는 그 확장자들을 거부하고 전용 툴로 보낸다.
+`saveToFile` and the Geometry ROP accept `.usd` / `.abc` / `.fbx` / `.gltf` and still
+write ASCII `.geo` as the content. A fake file with only the extension changed is produced, and when reread in Houdini
+it is read by sniffing the content, so even a round-trip check does not catch it. So
+`write_geometry` rejects those extensions and sends them to the dedicated tools.
 
-Apprentice 라이선스는 Alembic·FBX 내보내기가 막혀 있다(실측 확인). 노드를
-만들어 놓고 실패하느니 먼저 알려 준다. glTF 와 USD 는 된다(USD 는 확장자가
-`.usdnc` 로 바뀐다 - usd.py 참고).
+The Apprentice license blocks Alembic and FBX export (confirmed by measurement). Rather than create the node and
+fail, say so beforehand. glTF and USD work (for USD the extension is changed to
+`.usdnc` - see usd.py).
 
-모듈은 포맷별로 나뉜다. 여기에는 네이티브 포맷(`write_geometry`)과
-`export_formats`, USD 는 usd.py, Alembic·FBX·glTF 는 interchange.py.
+Modules are split per format. Here are the native formats (`write_geometry`) and
+`export_formats`; USD is in usd.py, and Alembic, FBX and glTF are in interchange.py.
 """
 
 from __future__ import annotations
@@ -53,10 +53,10 @@ from ._common import (
 )
 
 MAX_REPORTED_FRAMES = 40
-"""응답에 프레임별 항목을 몇 개까지 담을지. 1000 프레임을 다 실으면 컨텍스트만 탄다."""
+"""How many per-frame entries to put in the response. Putting in all 1000 frames only burns context."""
 
 # --------------------------------------------------------------------------
-# 네이티브 지오메트리 포맷
+# Native geometry formats
 # --------------------------------------------------------------------------
 
 
@@ -151,7 +151,7 @@ def write_geometry(
         if frames is None
         else [paths.prepare_output(file_path, overwrite, frame) for frame in frames]
     )
-    # 쿡 에러를 ROP 을 돌리기 전에 드러낸다. ROP 에러보다 노드 에러가 읽기 쉽다.
+    # Surface cook errors before running the ROP. A node error is easier to read than a ROP error.
     geo = cooked_geometry(node)
 
     driver = rop.ensure_rop(rop.out_network(), "geometry", rop.rop_name(node, "geo"), note)

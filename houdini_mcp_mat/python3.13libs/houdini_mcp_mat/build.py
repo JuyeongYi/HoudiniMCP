@@ -1,29 +1,29 @@
 """Create materials (materialx / karma / usdpreview / principled).
 
-셰이더 노드를 잇고 끊는 것, 포트(입력·출력 이름과 타입)를 보는 것은 이 팩에
-전용 툴을 두지 않는다. 네트워크 종류를 가리지 않는 개념이라 base 가 맡는다
-(툴 중복 불허):
+Wiring and unwiring shader nodes, and looking at ports (input/output names and types), have no
+dedicated tool in this pack. They are concepts independent of the network type, so base handles them
+(no tool duplication):
 
-    잇기/끊기     base `connect_nodes` / `disconnect_input` — 포트 이름을 받고
-                  VOP 는 데이터 타입을 검사한다
-    포트 조회     base `node_info` 의 ports (인스턴스, 연결 상태 포함),
-                  `node_type_info` 의 ports (타입)
-    그래프 구조   base `network_graph` — 엣지에 포트 이름이 실린다
+    wire/unwire      base `connect_nodes` / `disconnect_input` - take port names and
+                     VOPs check the data type
+    port lookup      ports of base `node_info` (instances, including connection state),
+                     ports of `node_type_info` (types)
+    graph structure  base `network_graph` - port names are carried on the edges
 
-셰이더 파라미터 값(색·벡터 포함)도 base 의 `set_parms` 가 리스트 값을
-parmTuple 로 받는다.
+Shader parameter values (including colors and vectors) are also accepted by base's `set_parms`, which takes list values
+as a parmTuple.
 
-Houdini 22 의 머티리얼 계열은 넷이다 (실측으로 정리).
+There are four material families in Houdini 22 (sorted out by measurement).
 
-    materialx   mtlxstandard_surface + mtlxdisplacement. Karma 의 기본 경로이고
-                MaterialX 문서로 내보낼 수 있다. 기본값으로 쓴다.
-    karma       위에 kma_material_properties 를 더한 것. Karma 전용 속성을
-                걸 수 있지만 MaterialX 로 내보낼 수 없다 (실측 확인).
-    usdpreview  usdpreviewsurface. 상호운용·프리뷰용. 표현력이 가장 낮다.
-    principled  principledshader::2.0. renderMask 가 "VMantra OGL" 이다 —
-                Mantra 시절 경로다. 레거시 씬을 만질 때만 쓴다.
+    materialx   mtlxstandard_surface + mtlxdisplacement. Karma's default path, and
+                can be exported as a MaterialX document. Used as the default.
+    karma       the above plus kma_material_properties. Karma-specific properties
+                can be set but it cannot be exported to MaterialX (confirmed by measurement).
+    usdpreview  usdpreviewsurface. For interoperability / preview. Lowest expressiveness.
+    principled  principledshader::2.0. renderMask is "VMantra OGL" -
+                the Mantra-era path. Use only when touching legacy scenes.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations

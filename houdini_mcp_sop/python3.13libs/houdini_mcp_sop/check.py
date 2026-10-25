@@ -1,9 +1,9 @@
 """Tools that inspect existing SOPs: mesh validity, before/after cook comparison.
 
-이 팩의 조작 툴은 자기가 만든 노드만 전후를 비교해 준다. base 의
-create_node 나 사람이 만든 노드는 그 리포트가 없다. 여기 툴은 **어떤 SOP
-이든** 다시 쿡해서 같은 모양의 리포트를 낸다. 둘 다 읽기 전용이다 — 씬에
-노드를 만들지 않는다.
+The manipulation tools of this pack compare before/after only for nodes they created. Nodes made by base's
+create_node or by a person have no such report. The tools here recook **any
+SOP** and produce a report of the same shape. Both are read-only - they create no
+nodes in the scene.
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ from ._common import OWNERS, prim_type_counts, require_sop, snapshot
 from ._mesh import mesh_metrics, mesh_notes
 
 DEFAULT_TOLERANCE = 1e-4
-"""겹친 점·퇴화 판정 거리. 게임 에셋 크기(미터 단위)에서 눈에 안 보이는 틈."""
+"""Distance for judging overlapping points / degeneracy. A gap invisible at game asset scale (meters)."""
 
 
 def _output_geometry(node: hou.SopNode, output: int) -> hou.Geometry:
-    """쿡하고 output 번 출력의 지오메트리를 꺼낸다. 실패는 다음 행동과 함께 알린다."""
+    """Cook and fetch the geometry of the given output. Failures are reported with the next action."""
     outputs = max(1, node.type().maxNumOutputs())
     if not 0 <= output < outputs:
         raise ValueError(
@@ -186,7 +186,7 @@ def _reference(node: hou.SopNode, compare_to: str | None) -> hou.SopNode | None:
 
 
 def _layout(geo: hou.Geometry) -> dict[str, Any]:
-    """owner 별 어트리뷰트 이름과 그룹 이름. 전후 비교에 쓴다."""
+    """Attribute names and group names per owner. Used for before/after comparison."""
     getters = {
         "point": geo.pointAttribs,
         "prim": geo.primAttribs,
@@ -204,7 +204,7 @@ def _layout(geo: hou.Geometry) -> dict[str, Any]:
 
 
 def _layout_changes(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
-    """추가·삭제된 어트리뷰트와 그룹만 추린다. 바뀐 것이 없으면 빈 dict."""
+    """Pick out only the added/removed attributes and groups. Empty dict if nothing changed."""
     changes: dict[str, Any] = {}
     for owner in OWNERS:
         added = sorted(set(after[owner]) - set(before[owner]))

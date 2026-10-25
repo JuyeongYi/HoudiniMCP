@@ -1,9 +1,9 @@
-"""`diagnose.py` 와 `constraints.py` 가 함께 쓰는 헬퍼.
+"""Helpers shared by `diagnose.py` and `constraints.py`.
 
-TOOL_MODULES 에 없으므로 툴로 등록되지 않는다. 여기가 깨지면 이 모듈을 쓰는
-두 파일이 함께 죽는다 — 그래서 hou/numpy 조합 이상의 것은 넣지 않는다.
+It is not in TOOL_MODULES, so it is not registered as a tool. If this breaks, the
+two files that use this module die together - so nothing beyond a hou/numpy combination goes in.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ import numpy
 
 MAX_LIMIT = 50
 
-# SOP 레벨 "RBD Bullet Solver" SOP(타입 이름 rbdbulletsolver, 버전 접미사 포함)는
-# 확정 결정으로 지원하지 않는다 - DOP 을 안에 감춰 사용자가 dopnet 을 직접 못 본다
-# (실측: 내부에 /dopnet/bulletrbdsolver1(rigidbodysolver), /dopnet/constraintnetwork
-# 가 자동 생성된다). 대신 dopnet 안에 RBD Bullet Solver DOP 을 직접 놓고 그 출력이나
-# dopimport 로 나온 SOP 을 주면 된다.
+# The SOP-level "RBD Bullet Solver" SOP (type name rbdbulletsolver, including the version suffix) is
+# not supported, by settled decision - it hides a DOP inside so the user cannot see the dopnet directly
+# (measured: /dopnet/bulletrbdsolver1 (rigidbodysolver) and /dopnet/constraintnetwork
+# are created automatically inside). Instead, place an RBD Bullet Solver DOP directly inside a dopnet and give
+# its output, or the SOP that comes out of dopimport.
 _UNSUPPORTED_SOP_SOLVER_PREFIXES = ("rbdbulletsolver",)
 
 
@@ -61,24 +61,24 @@ def _geometry(node: hou.SopNode, output: int, frame: float | None = None) -> hou
 
 
 class Pieces(NamedTuple):
-    """조각마다 이름·중심·크기. 지오메트리 모양이 달라도 같은 꼴로 읽는다."""
+    """Name, center and size per piece. Read into the same shape even if the geometry layout differs."""
 
     names: list[str]
     centers: numpy.ndarray
     extents: numpy.ndarray | None
-    """bbox 크기(n, 3). 조각 모양이 없는 점 출력이면 None."""
+    """bbox size (n, 3). None for a point output that has no piece shape."""
     kind: str
     """packed / polygons / points"""
 
 
 def _pieces(geo: hou.Geometry, path: str) -> Pieces:
-    """RBD 조각을 읽는다. 세 모양을 받는다.
+    """Read the RBD pieces. Accepts three layouts.
 
-    - packed: assemble, 솔버 출력(packed 입력일 때). 프림 하나가 조각 하나.
-    - polygons: rbdmaterialfracture, voronoifracture 출력. 같은 name 프림이 조각 하나.
-      RBD Bullet Solver 는 이것을 스스로 packed 로 만든다(실측).
-    - points: DOP Import(Import Style=Create Points to Represent Objects) 출력.
-      점 하나가 조각 하나. 가장 가볍다.
+    - packed: assemble, solver output (when the input is packed). One prim is one piece.
+    - polygons: output of rbdmaterialfracture, voronoifracture. Prims with the same name are one piece.
+      The RBD Bullet Solver makes this packed by itself (measured).
+    - points: output of DOP Import (Import Style=Create Points to Represent Objects).
+      One point is one piece. The lightest.
     """
     total = geo.intrinsicValue("primitivecount")
     packed = geo.countPrimType(hou.primType.PackedPrim)
@@ -116,7 +116,7 @@ def _pieces(geo: hou.Geometry, path: str) -> Pieces:
 
 
 def _names(geo: hou.Geometry) -> list[str]:
-    """packed 프림마다 이름. 프림 name 이 없으면 그 프림의 점 name 을 쓴다."""
+    """Name per packed prim. If the prim has no name, use the name of that prim's point."""
     if geo.findPrimAttrib("name") is not None:
         return list(geo.primStringAttribValues("name"))
     if geo.findPointAttrib("name") is not None:
@@ -129,12 +129,12 @@ def _names(geo: hou.Geometry) -> list[str]:
 
 
 def _positions(geo: hou.Geometry) -> numpy.ndarray:
-    """packed 프림 하나에 점 하나다. 점 순서가 프림 순서와 같다."""
+    """One point per packed prim. The point order equals the prim order."""
     return numpy.asarray(geo.pointFloatAttribValues("P"), dtype=numpy.float64).reshape(-1, 3)
 
 
 def _sig(value: Any) -> float:
-    """유효숫자 4자리. 소수점 자리로 자르면 얇은 파편 부피가 0.0 으로 보인다."""
+    """Four significant digits. Truncating by decimal places makes the volume of a thin fragment look like 0.0."""
     return float(f"{float(value):.4g}")
 
 
@@ -155,46 +155,46 @@ def _matches(name: str, patterns: Sequence[str]) -> bool:
 
 
 # --------------------------------------------------------------------------
-# 제약 지오메트리 공통 — rbd_piece_stats 와 rbd_constraint_stats 가 함께 쓴다.
+# Shared by constraint geometry - used together by rbd_piece_stats and rbd_constraint_stats.
 # --------------------------------------------------------------------------
 
-# 실측(Houdini 22.0.368, rbdconstraintproperties): 조각(assemble 출력)을 입력 0
-# 에, connectadjacentpieces 출력을 입력 1("Constraint Geometry")에 물리고
-# 기본 파라미터로 두면 - UI 페인트 없이도 - 출력 1("Constraint Geometry")에
-# 제약 프림이 그대로 나온다. constrainttype=glue(기본) 면 constraint_name="Glue"
-# 와 프림 어트리뷰트 strength/propagate_rate/propagationiterations/
-# impulse_halflife 가 함께 실린다. hard 면 constraint_name="Hard" 와
-# cfm/erp/constraint_type/numiterations/disablecollisions, soft 면
-# constraint_name="Soft" 와 stiffness/dampingratio/numiterations/
-# enableplasticity/enableangular... 가 실린다. 점 name(조각 연결)도 출력 1에
-# 그대로 남아 있다 - 지워지지 않는다. (이전 버전의 "파라미터만으로는 안 채워진다"·
-# "Constraint Geometry 출력이 점 name 을 지운다" 는 주장은 잘못 측정한 것이었다 -
-# 입력을 0 하나에만 물리고 입력 1(Constraint Geometry)을 비워 둔 채 테스트해서
-# 프림이 하나도 안 나온 것뿐이었다.)
+# Measured (Houdini 22.0.368, rbdconstraintproperties): if pieces (assemble output) go into input 0,
+# the connectadjacentpieces output goes into input 1 ("Constraint Geometry"), and
+# default parameters are kept - even without UI painting - constraint prims come out as is on
+# output 1 ("Constraint Geometry"). With constrainttype=glue (default), constraint_name="Glue"
+# and the prim attributes strength/propagate_rate/propagationiterations/
+# impulse_halflife are carried together. With hard, constraint_name="Hard" and
+# cfm/erp/constraint_type/numiterations/disablecollisions; with soft,
+# constraint_name="Soft" and stiffness/dampingratio/numiterations/
+# enableplasticity/enableangular... are carried. The point name (piece connection) also
+# remains as is on output 1 - it is not erased. (The earlier version's claims that "it is not
+# filled by parameters alone" and "the Constraint Geometry output erases the point name" were mismeasured -
+# the test wired only input 0 and left input 1 (Constraint Geometry) empty, so
+# no prims came out at all.)
 CONSTRAINT_NAME_ATTRIB = "constraint_name"
 
-# 제약의 종류(glue/hard/soft/커스텀)를 나타내는 문자열 어트리뷰트 이름 후보.
-# constraint_name 이 정식 계약이다 - 이게 없으면 Bullet RBD Solver 가 쿡 에러로
-# "Missing constraint_name primitive attribute on constraints" 를 낸다. 프림
-# "name" 으로의 폴백은 코드로 직접 제약을 짓는 셋업(wrangle 로 s@constraint_name
-# 대신 s@name 을 거는 경우 등)을 겨냥한 것이지만, rbdconstraintsfromlines/
-# rbdconstraintsfromrules 가 실제로 이 폴백에 해당하는 값을 채우는지는 확인하지
-# 못했다 - 기본 파라미터로 두 노드를 실측해 보니 출력 1(Constraint Geometry)에
-# name 도 constraint_name 도 없었다(rbdconstraintsfromlines 는 어트리뷰트가
-# 아예 없었고, rbdconstraintsfromrules 는 restlength 뿐이었다). 그래서
-# constraint_type_values 는 이 폴백을 쓸 때 "조각 이름을 제약 종류로 오인할 수
-# 있다"는 힌트를 함께 낸다 - 확정 검증 전까지는 결과를 그대로 믿지 않는다.
+# Candidate names of the string attribute that marks the kind of constraint (glue/hard/soft/custom).
+# constraint_name is the proper contract - without it the Bullet RBD Solver gives a cook error
+# "Missing constraint_name primitive attribute on constraints". The fallback to the prim
+# "name" targets setups that build constraints directly in code (e.g. setting s@name instead of s@constraint_name
+# with a wrangle), but whether rbdconstraintsfromlines/
+# rbdconstraintsfromrules really fill a value that fits this fallback has not been confirmed
+# - measuring the two nodes with default parameters showed neither name nor constraint_name on
+# output 1 (Constraint Geometry) (rbdconstraintsfromlines had no attribute
+# at all, and rbdconstraintsfromrules had only restlength). So
+# constraint_type_values gives a hint together with this fallback, "the piece name may be
+# mistaken for the constraint kind" - until verification is settled, the result is not trusted as is.
 CONSTRAINT_TYPE_ATTRIBS = (CONSTRAINT_NAME_ATTRIB, "name")
 
-# 제약 하나의 강도(strength). 실측: glue 제약(rbdconstraintproperties 기본값)은
-# 프림 어트리뷰트 "strength" 를 직접 싣는다 - 파라미터로만 존재하는 게 아니다.
-# hard/soft 제약은 이름이 다른 파라미터(cfm/erp, stiffness/dampingratio)를 쓴다 -
-# TYPE_PARAM_ATTRIBS 참고.
+# Strength of one constraint (strength). Measured: a glue constraint (rbdconstraintproperties default)
+# carries the prim attribute "strength" directly - it does not exist only as a parameter.
+# hard/soft constraints use differently named parameters (cfm/erp, stiffness/dampingratio) -
+# see TYPE_PARAM_ATTRIBS.
 CONSTRAINT_STRENGTH_ATTRIBS = ("strength",)
 
-# constraint_name 값(소문자)별로 강도를 나타내는 프림 어트리뷰트 이름들. 전부
-# rbdconstraintproperties 의 constrainttype=glue/hard/soft 출력(1번, Constraint
-# Geometry)에서 실측(Houdini 22.0.368).
+# Prim attribute names that express strength, per constraint_name value (lowercase). All measured on the
+# constrainttype=glue/hard/soft output of rbdconstraintproperties (output 1, Constraint
+# Geometry) (Houdini 22.0.368).
 TYPE_PARAM_ATTRIBS: dict[str, tuple[str, ...]] = {
     "glue": ("strength", "propagate_rate"),
     "hard": ("cfm", "erp"),
@@ -213,17 +213,17 @@ def _string_attrib_values(geo: hou.Geometry, owner: str, name: str) -> list[str]
 
 
 def constraint_type_values(geo: hou.Geometry) -> tuple[str, list[str], bool] | None:
-    """제약마다 종류 문자열을 담은 프림 어트리뷰트를 찾는다. 못 찾으면 None.
+    """Find the prim attribute that holds the kind string for each constraint. None if not found.
 
-    프림에서만 찾는다 - 점에서는 안 본다. 제약 지오메트리의 점 "name" 은 거의
-    항상 조각 연결(어느 조각과 어느 조각을 잇는지)이지 제약 종류가 아니다.
-    여기서 점까지 뒤지면 조각 이름을 제약 종류로 오인하게 된다(실측 - 이 버그를
-    실제로 밟았다).
+    Look only in prims - not in points. The point "name" of constraint geometry is almost
+    always the piece connection (which piece joins which piece), not the constraint kind.
+    If points are searched here too, a piece name gets mistaken for a constraint kind (measured - this bug
+    was actually hit).
 
-    세 번째 값은 폴백(프림 "name") 을 썼는지다 - True 면 constraint_name 이
-    없어 "name" 으로 대신했다는 뜻이고, 이 폴백은 rbdconstraintsfromlines/
-    rbdconstraintsfromrules 에서 검증되지 않았다(CONSTRAINT_TYPE_ATTRIBS 주석
-    참고) - 호출부가 힌트를 달아야 한다.
+    The third value is whether the fallback (prim "name") was used - True means constraint_name was
+    absent and "name" was used instead, and this fallback has not been verified on rbdconstraintsfromlines/
+    rbdconstraintsfromrules (see the CONSTRAINT_TYPE_ATTRIBS comment)
+    - the caller must attach a hint.
     """
     for name in CONSTRAINT_TYPE_ATTRIBS:
         values = _string_attrib_values(geo, "prim", name)
@@ -239,15 +239,15 @@ def _attrib_values_at(geo: hou.Geometry, attrib: str, idx: numpy.ndarray) -> num
 
 
 def infer_constraint_type(geo: hou.Geometry, name: str, idx: numpy.ndarray) -> str | None:
-    """constraint_name 값 하나가 실제로 glue/hard/soft 중 무엇인지 정한다.
+    """Decide what one constraint_name value really is among glue/hard/soft.
 
-    rbdconstraintproperties 는 glue_constraintname/hard_constraintname/
-    soft_constraintname 으로 이름을 바꿀 수 있어(실측) 이름만으로는 모른다.
-    이름이 glue/hard/soft 면 그대로 믿고, 아니면 실린 파라미터로 가른다 -
-    합친(merge) 지오메트리에서는 다른 종류의 어트리뷰트도 기본값 0 으로 존재하므로
-    존재 여부가 아니라 그 프림들에서 0 이 아닌 값이 있는지로 본다.
+    rbdconstraintproperties can rename them with glue_constraintname/hard_constraintname/
+    soft_constraintname (measured), so the name alone does not tell.
+    If the name is glue/hard/soft, trust it as is; otherwise tell by the parameters carried -
+    in merged geometry, attributes of other kinds also exist with a default of 0, so look not at
+    whether they exist but at whether those prims have a non-zero value.
     strength → glue, stiffness/dampingratio → soft, cfm/erp → hard.
-    어느 것도 아니면 None(커스텀).
+    If none of them, None (custom).
     """
     lowered = name.lower()
     if lowered in TYPE_PARAM_ATTRIBS:
@@ -270,12 +270,12 @@ def constraint_type_indices(type_values: list[str]) -> dict[str, numpy.ndarray]:
 def constraint_param_distributions(
     geo: hou.Geometry, type_attrib: str, type_values: list[str]
 ) -> dict[str, dict[str, Any]]:
-    """constraint_name 값별로 추정 종류(inferred_type)와 그 종류의 파라미터 분포를 낸다.
+    """For each constraint_name value, give the inferred kind (inferred_type) and the distribution of that kind's parameters.
 
-    종류는 infer_constraint_type 으로 정한다 - 이름을 바꾼 hard 제약("wall_hard")도
-    cfm/erp 로 hard 로 잡힌다. 종류를 못 정하면 inferred_type=None 이고 파라미터는
-    비운다. type_attrib 이 constraint_name 이 아니면(name 폴백) 값이 실제 종류
-    이름과 안 맞을 수 있어 통째로 비운다.
+    The kind is decided by infer_constraint_type - a renamed hard constraint ("wall_hard") is
+    also caught as hard via cfm/erp. If the kind cannot be decided, inferred_type=None and the parameters are
+    left empty. If type_attrib is not constraint_name (the name fallback), the value may not match the
+    real kind name, so it is left entirely empty.
     """
     if type_attrib != CONSTRAINT_NAME_ATTRIB:
         return {}
@@ -291,7 +291,7 @@ def constraint_param_distributions(
 
 
 def constraint_strength_values(geo: hou.Geometry) -> tuple[str, numpy.ndarray] | None:
-    """제약마다 강도 float 어트리뷰트를 찾는다. 프림 우선, 없으면 점."""
+    """Find the strength float attribute for each constraint. Prims first, otherwise points."""
     for owner_check, getter in (
         ("prim", geo.findPrimAttrib), ("point", geo.findPointAttrib),
     ):
@@ -308,7 +308,7 @@ def constraint_strength_values(geo: hou.Geometry) -> tuple[str, numpy.ndarray] |
 
 
 def constraint_counts_per_piece(geo: hou.Geometry) -> dict[str, int]:
-    """제약 지오메트리에서 조각 이름(점 name)별 제약 개수. 제약 프림의 정점마다 1개."""
+    """Constraint count per piece name (point name) in the constraint geometry. 1 per vertex of a constraint prim."""
     if geo.findPointAttrib("name") is None:
         raise ValueError(
             "The constraint geometry points have no name, so it is unknown which piece each constraint attaches to. "

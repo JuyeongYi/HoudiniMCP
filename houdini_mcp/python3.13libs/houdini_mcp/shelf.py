@@ -1,10 +1,10 @@
-"""쉘프 "Houdini MCP" 의 버튼이 부르는 함수들. houdini_mcp/toolbar/houdini_mcp.shelf 참고.
+"""Functions called by the buttons of the "Houdini MCP" shelf. See houdini_mcp/toolbar/houdini_mcp.shelf.
 
-AUTO_ENABLE_HOUDINI_MCP=0 으로 자동 시작을 끈 사람이 필요할 때만 서버를 켜고 끄는 창구다.
-결과는 상태바와 대화상자로 알린다 - 쉘프 버튼을 누른 사람은 로그 파일을 보고 있지 않다.
-Houdini UI 에 뜨는 문구라 영어로 쓴다(CLAUDE.md).
+A window for people who turned off auto start with AUTO_ENABLE_HOUDINI_MCP=0 to turn the server on and off only when needed.
+Results are reported with the status bar and dialogs - the person who pressed a shelf button is not watching the log file.
+These strings appear in the Houdini UI, so they are written in English (CLAUDE.md).
 
-MCP 툴이 아니다(코어는 툴을 갖지 않는다). 레지스트리가 아니라 사람이 부른다.
+Not an MCP tool (the core owns no tools). It is called by a person, not through the registry.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ def _notify(message: str, severity: hou.severityType = hou.severityType.Message)
 
 
 def _server_module():
-    """서버 모듈. SDK 가 없거나 버전이 안 맞으면 설치 안내를 띄우고 None."""
+    """The server module. If the SDK is missing or the version does not match, show an install notice and return None."""
     try:
         from houdini_mcp import server
     except ImportError as exc:
@@ -36,7 +36,7 @@ def _server_module():
 
 
 def start() -> None:
-    """서버를 켠다. 이미 켜져 있으면 주소만 알린다."""
+    """Turn the server on. If already on, only report the address."""
     server = _server_module()
     if server is None:
         return
@@ -46,7 +46,7 @@ def start() -> None:
         return
     try:
         instance.start()
-    except Exception as exc:  # noqa: BLE001 - 버튼이 예외로 끝나면 사람은 원인을 못 본다
+    except Exception as exc:  # noqa: BLE001 - if the button ends with an exception, the person cannot see the cause
         hou.ui.displayMessage(
             "Failed to start the MCP server.",
             details=repr(exc),
@@ -57,7 +57,7 @@ def start() -> None:
     if instance.is_running:
         _notify(f"server started - {instance.url}")
     else:
-        # 포트를 다른 Houdini 가 쓰고 있으면 start() 가 경고만 남기고 돌아온다.
+        # If another Houdini is using the port, start() only leaves a warning and returns.
         _notify(
             f"server not started - port {instance.port} is used by another process. "
             f"Restart Houdini with a different HOUDINI_MCP_PORT.",
@@ -66,7 +66,7 @@ def start() -> None:
 
 
 def stop() -> None:
-    """서버를 끈다."""
+    """Turn the server off."""
     server = _server_module()
     if server is None:
         return
@@ -81,7 +81,7 @@ def stop() -> None:
 
 
 def toggle() -> None:
-    """꺼져 있으면 켜고, 켜져 있으면 주소를 보여 주고 끌지 묻는다."""
+    """Turn it on if off; if on, show the address and ask whether to turn it off."""
     server = _server_module()
     if server is None:
         return

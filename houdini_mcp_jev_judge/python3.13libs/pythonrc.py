@@ -1,6 +1,6 @@
-"""houdini_mcp_jev_judge 팩 등록 진입점.
+"""houdini_mcp_jev_judge pack registration entry point.
 
-서버 패키지가 없거나 깨져도 Houdini 기동을 막지 않는다.
+Even if the server package is missing or broken, it does not block Houdini startup.
 """
 
 try:
@@ -8,5 +8,5 @@ try:
     from houdini_mcp.pack import register_pack
 
     register_pack("houdini_mcp_jev_judge")
-except Exception as exc:  # noqa: BLE001 - 어떤 이유로든 Houdini 를 막지 않는다
-    print(f"houdini_mcp_jev_judge: 등록하지 못했습니다 ({exc})")
+except Exception as exc:  # noqa: BLE001 - never block Houdini, whatever the reason
+    print(f"houdini_mcp_jev_judge: could not register ({exc})")

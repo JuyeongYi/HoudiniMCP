@@ -1,8 +1,8 @@
 """Strand (guide / hair curve) statistics.
 
-커브 수, 길이 분포, 커브당 점 수, 폭 어트리뷰트 범위, 루트 퍼짐, 이상치를 한 번에
-돌려준다. 가닥마다의 길이·NaN 검사는 VEX(attribvop 동사)가 하고, 파이썬은 numpy 로
-요약만 한다 — 4만 가닥을 파이썬으로 돌지 않는다.
+Returns the curve count, length distribution, points per curve, width attribute ranges, root
+spread and outliers in one go. The per-strand length and NaN checks are done by VEX (the
+attribvop verb), and Python only summarizes with numpy - 40,000 strands are not looped in Python.
 """
 
 from __future__ import annotations
@@ -27,13 +27,13 @@ from ._common import (
 )
 
 DEFAULT_WIDTH_ATTRIBS = ("width", "pscale", "thickness")
-"""폭·두께로 흔히 쓰는 어트리뷰트. Hair Gen 은 width, 가이드 툴은 pscale 을 쓴다."""
+"""Attributes commonly used for width/thickness. Hair Gen uses width, guide tools use pscale."""
 
 ZERO_LENGTH_RATIO = 1e-6
-"""루트 bbox 대각선 대비 이 비율보다 짧은 가닥은 길이 0 으로 본다."""
+"""Strands shorter than this ratio of the root bbox diagonal are treated as length 0."""
 
-# 가닥마다 한 번 도는 프림 VEX. 길이는 점 사이 거리의 합으로 직접 잰다
-# (measuredperimeter 인트린식은 닫힌 폴리곤이면 둘레를 준다).
+# A prim VEX that runs once per strand. The length is measured directly as the sum of distances between points
+# (the measuredperimeter intrinsic gives the perimeter if the polygon is closed).
 _STRAND_VEX = """
 string tn = primintrinsic(0, "typename", @primnum);
 int closed = primintrinsic(0, "closed", @primnum);
@@ -59,7 +59,7 @@ v@__hair_root = n > 0 ? point(0, "P", pts[0]) : {0, 0, 0};
 
 
 def _width_report(geo, names: Sequence[str]) -> dict[str, Any]:
-    """폭 어트리뷰트별 범위. 점·프림 어느 쪽에 있든 찾는다."""
+    """Range per width attribute. Found whether it is on points or prims."""
     report: dict[str, Any] = {}
     for name in names:
         check_attrib_name(name, "width attribute")
@@ -117,7 +117,7 @@ def strand_stats(
         )
 
     measured = run_vex(_STRAND_VEX, [geo], "prim", group)
-    # 그룹에 든 프림이 없으면 VEX 가 한 번도 돌지 않아 어트리뷰트조차 생기지 않는다.
+    # If no prim is in the group VEX never runs, so not even the attribute gets created.
     if measured.findPrimAttrib("__hair_sel") is None or not (
         selected := prim_ints(measured, "__hair_sel") == 1
     ).any():

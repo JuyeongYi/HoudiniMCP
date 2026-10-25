@@ -1,16 +1,15 @@
 """Build the simulation network: dopnet, objects, forces, and the recipe table lookup.
 
-기존 구현의 `setup_pyro_sim()` 같은 매크로는 노드 열 개를 만들고 경로 하나만
-돌려준다. 무엇을 왜 만들었는지 모르면 모델은 고칠 수 없다. 여기서는 만든
-노드마다 역할과 건 파라미터를 붙여 돌려주고, 다음에 무엇을 하면 되는지를
-`next_steps` 로 준다.
+A macro like the existing implementations' `setup_pyro_sim()` makes ten nodes and returns
+a single path. Without knowing what was made and why, the model cannot fix it. Here, for
+every node made, we return its role and the parameters set, and give what to do next
+as `next_steps`.
 
-조립은 `doptoolutils` 의 셸프 매크로를 부르지 않고 직접 한다(셸프 문맥을
-요구해 MCP 에서 실패한다 - 실측). 오브젝트 타입별 솔버·소스·되읽기 방식은
-`_recipes` 의 표를 따르고, 그 표를 `dop_recipes` 로 미리 볼 수 있다.
+Assembly is done directly, without calling the shelf macros of `doptoolutils` (they
+require a shelf context and fail from MCP - measured). The per-object-type solver / source / readback
+method follows the table in `_recipes`, and that table can be previewed with `dop_recipes`.
 
-소스 연결(Volume Source / POP Source / Vellum Source)은 `sources.add_sim_source`
-가 한다.
+Source connection (Volume Source / POP Source / Vellum Source) is done by `sources.add_sim_source`.
 """
 
 from __future__ import annotations
@@ -41,13 +40,13 @@ from ._common import (
 )
 from ._recipes import FORCE_INPUTS, base_name, dop_type_exists, input_by_label, recipes
 
-# 시뮬 입력으로 쓰는 널 SOP 의 이름. 원본 SOP 을 직접 가리키지 않고 이 널을
-# 가리키면, 나중에 사이에 수정 SOP 을 끼워 넣어도 시뮬이 따라온다.
+# Name of the null SOP used as the sim input. If the sim points at this null instead of
+# the original SOP directly, it follows even if a modifier SOP is inserted in between later.
 TO_DOPS = "TO_DOPS"
 
 
 def _to_dops_null(source: hou.ObjNode) -> tuple[hou.SopNode, bool]:
-    """원본 오브젝트의 디스플레이 SOP 뒤에 시뮬 입력용 널을 둔다. 있으면 그대로 쓴다."""
+    """Put a null for the sim input after the original object's display SOP. Reuse it if it exists."""
     existing = source.node(TO_DOPS)
     if existing is not None:
         return existing, False
@@ -56,8 +55,8 @@ def _to_dops_null(source: hou.ObjNode) -> tuple[hou.SopNode, bool]:
     null = source.createNode("null", TO_DOPS)
     null.setFirstInput(display)
     set_comment(null, "Geometry handed to the DOP network")
-    # 표시 플래그는 원래 노드에 둔다. 널은 원본 체인 끝에 붙는 연결점일 뿐이라
-    # 사용자가 보던 것을 바꿀 이유가 없다.
+    # The display flag stays on the original node. The null is just a connection point at the end of the
+    # original chain, so there is no reason to change what the user was looking at.
     try:
         null.moveToGoodPosition()
     except hou.Error:
@@ -66,7 +65,7 @@ def _to_dops_null(source: hou.ObjNode) -> tuple[hou.SopNode, bool]:
 
 
 def _object_name(dop_object: hou.DopNode) -> str:
-    """DOP 오브젝트 노드가 만드는 시뮬 오브젝트 이름. 타입마다 파라미터 이름이 다르다."""
+    """Name of the sim object the DOP object node makes. The parameter name differs per type."""
     for parm_name in ("object_name", "objname"):
         parm = dop_object.parm(parm_name)
         if parm is not None:
@@ -75,7 +74,7 @@ def _object_name(dop_object: hou.DopNode) -> str:
 
 
 def _readback_parent(source: hou.ObjNode | None, dop_object: hou.DopNode) -> tuple[hou.ObjNode, bool]:
-    """되읽기 SOP 을 둘 오브젝트. 원본이 없으면 dopnet 옆에 geo 를 만든다."""
+    """Object to put the readback SOP in. If there is no original, create a geo next to the dopnet."""
     if source is not None:
         return source, False
     parent = dop_object.dopNetNode().parent()
@@ -88,10 +87,10 @@ def _readback_parent(source: hou.ObjNode | None, dop_object: hou.DopNode) -> tup
 
 
 def _finish_sop(node: hou.SopNode, display: bool) -> None:
-    """배치하고, display 면 표시 플래그를 옮긴다.
+    """Place it and, if display, move the display flag.
 
-    원본 오브젝트 안에 되읽기를 넣을 때는 옮기지 않는다 - 사용자가 보던 노드를 그대로
-    둔다. 되읽기 전용으로 새로 만든 오브젝트면 그 노드가 유일하므로 표시한다.
+    When putting the readback inside the original object, do not move it - leave the node the
+    user was looking at. For a newly created readback-only object, that node is the only one, so display it.
     """
     if display:
         node.setDisplayFlag(True)
@@ -103,10 +102,10 @@ def _finish_sop(node: hou.SopNode, display: bool) -> None:
 
 
 def _dop_import(parent: hou.ObjNode, dop_object: hou.DopNode, display: bool) -> hou.SopNode:
-    """지오메트리를 가진 오브젝트(강체·천·FLIP 파티클·POP)를 되읽는 DOP Import SOP.
+    """DOP Import SOP that reads back objects with geometry (rigid, cloth, FLIP particles, POP).
 
-    `dopobjscreatedby` 표현식으로 이 DOP 노드가 만든 오브젝트만 가져온다.
-    오브젝트 이름을 하드코딩하면 rbdpackedobject 처럼 여러 개를 만드는 노드에서 깨진다.
+    Only objects made by this DOP node are fetched, via the `dopobjscreatedby` expression.
+    Hardcoding the object name breaks on nodes that make several, like rbdpackedobject.
     """
     node = parent.createNode("dopimport", f"{dop_object.name()}_import")
     node.parm("doppath").set(dop_object.dopNetNode().path())
@@ -121,11 +120,11 @@ def _dop_import(parent: hou.ObjNode, dop_object: hou.DopNode, display: bool) -> 
 
 
 def _dop_import_fields(parent: hou.ObjNode, dop_object: hou.DopNode, display: bool) -> hou.SopNode:
-    """필드만 가진 컨테이너(스모크·파이로)를 되읽는 DOP Import Fields SOP.
+    """DOP Import Fields SOP that reads back containers with only fields (smoke, pyro).
 
-    컨테이너는 geometry() 가 None 이라 fetch 로는 빈 결과가 나온다(실측).
-    DOP Import Fields 는 기본 목록(density, vel, temperature, heat, fuel ...)을
-    오브젝트 이름(defobj)으로 가져온다.
+    A container's geometry() is None, so fetch gives an empty result (measured).
+    DOP Import Fields fetches the default list (density, vel, temperature, heat, fuel ...)
+    by object name (defobj).
     """
     node = parent.createNode("dopimportfield", f"{dop_object.name()}_fields")
     node.parm("doppath").set(dop_object.dopNetNode().path())
@@ -138,7 +137,7 @@ def _dop_import_fields(parent: hou.ObjNode, dop_object: hou.DopNode, display: bo
 def _wire_into_solver(
     dopnet: hou.Node, dop_object: hou.DopNode, solver: hou.DopNode, merge_objects: bool
 ) -> tuple[hou.DopNode | None, bool]:
-    """오브젝트를 솔버에 잇는다. 여러 오브젝트를 합치는 솔버면 merge 를 거친다."""
+    """Connect the object to the solver. If the solver merges several objects, go through a merge."""
     if not merge_objects:
         solver.setFirstInput(dop_object)
         return None, False
@@ -195,7 +194,7 @@ def create_dopnet(
 
     dopnet = container.createNode("dopnet", node_name=name)
     set_comment(dopnet, comment)
-    # 시뮬 컨테이너 자체는 뷰포트에 그릴 것이 없다. 결과는 되읽기 SOP 으로 본다.
+    # The sim container itself has nothing to draw in the viewport. Look at the result with the readback SOP.
     dopnet.setDisplayFlag(False)
     applied = set_parms(
         dopnet, {"startframe": start_frame, "substep": substeps, "cachemaxsize": cache_size_mb}
@@ -212,7 +211,7 @@ def create_dopnet(
     if gravity:
         force = create_in(dopnet, "gravity", "gravity_force", f"Gravity {gravity} on Y")
         force.parmTuple("force").set((0.0, gravity, 0.0))
-        # uniquedataname 을 꺼야 오브젝트마다 중력이 따로 붙지 않는다.
+        # uniquedataname must be turned off so gravity is not attached separately per object.
         force.parm("uniquedataname").set(0)
         force.setNextInput(merge)
         tail = force
@@ -388,7 +387,7 @@ def add_dop_object(
     if constraints_sop is not None:
         wanted["constraintsoppath"] = require_sop(constraints_sop, "constraints_sop").path()
 
-    # 오브젝트 타입마다 있는 파라미터가 다르다. 없는 것은 조용히 건너뛴다.
+    # The parameters that exist differ per object type. Those that do not exist are silently skipped.
     applied = set_parms(
         dop_object,
         {k: v for k, v in wanted.items() if v is not None and dop_object.parm(k) is not None},
@@ -471,7 +470,7 @@ def add_dop_object(
 
 
 def _pick_force_solver(net: hou.Node, target_solver: str | None, force_type: str) -> hou.DopNode:
-    """POP·가스 힘을 물 솔버. 주지 않았으면 힘 입력이 있는 솔버가 하나일 때 그것."""
+    """The solver that takes POP/gas forces. If not given, the one solver with a force input."""
     if target_solver:
         return require_dop_node(target_solver)
     candidates = [s for s in solver_nodes(net) if base_name(s.type().name()) in FORCE_INPUTS]
@@ -570,7 +569,7 @@ def add_dop_force(
         force.parm("group").set(affect_objects)
         applied["group"] = affect_objects
     if force.parm("uniquedataname") is not None:
-        # 오브젝트마다 같은 이름의 힘 데이터를 하나씩만 붙인다.
+        # Attach only one force data of the same name per object.
         force.parm("uniquedataname").set(0)
 
     force.setNextInput(tail)

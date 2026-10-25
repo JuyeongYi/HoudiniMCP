@@ -1,22 +1,22 @@
-"""houdini_mcp_sop 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_sop regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/package_order 가 쓰는 방식과 같다.
+It cannot be imported directly from the system python (there is no `hou`), so the test launches this file as
+a hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/package_order.
 
-여기서 확인하는 것은 "노드를 만들었다"가 아니라 **쿡한 결과가 기대한 값인가**다.
-Houdini 버전이 올라가면서 노드 타입이나 파라미터 이름이 바뀌면 여기서 깨진다.
+What is checked here is not "a node was created" but **whether the cooked result is the expected value**.
+If a node type or parameter name changes as the Houdini version goes up, it breaks here.
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다. 툴을 추가하고 시나리오에 넣는 것을 잊으면, 그 툴은
-미검증인 채로 조용히 배포된다 — 그것을 막으려는 것이다.
+**Every registered tool is called, without exception.** Tools that were not called are reported as
+`uncalled` and the test fails. If you add a tool and forget to put it in the scenario, that tool
+would be shipped silently unverified - this is meant to prevent that.
 
-기반 지오메트리(상자, 구, 선)는 hou 로 바로 만든다. 노드 하나를 놓는 래퍼 툴은 이 팩에서
-지웠다 - 사용자는 base 의 create_node + set_parms 로 같은 일을 한다.
+The base geometry (box, sphere, line) is created directly with hou. The wrapper tools that place a single node were
+removed from this pack - the user does the same job with base's create_node + set_parms.
 
-팩 독립(base 를 import 하지 않는다)은 test_sop_tools.py 가 소스를 읽어 확인한다.
-사용자 환경의 Houdini 패키지가 base 를 이미 올려 두었을 수 있어서, 여기서
-import 가 되는지로는 판정할 수 없다.
+Pack independence (not importing base) is checked by test_sop_tools.py by reading the source.
+A Houdini package in the user's environment may already have loaded base, so it cannot
+be judged by whether the import works here.
 """
 
 from __future__ import annotations
@@ -28,22 +28,22 @@ import traceback
 from pathlib import Path
 
 MARKER = "SOPTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the one line with this prefix is read by the test. Because it is mixed with Houdini's own output."""
 
 
 def _message(fn, **kwargs) -> str:
-    """실패해야 하는 호출의 에러 메시지. 실패하지 않으면 빈 문자열."""
+    """Error message of a call that must fail. Empty string if it does not fail."""
     try:
         fn(**kwargs)
-    except Exception as exc:  # 메시지 내용을 검사하려는 것이다.
+    except Exception as exc:  # we want to inspect the message content.
         return str(exc)
     return ""
 
 
 def _sop(network, node_type: str, name: str, source=None, **parms):
-    """SOP 하나를 만들어 잇고 파라미터를 건다. 튜플 값은 parmTuple 로 건다.
+    """Create a SOP, wire it and set parameters. Tuple values are set with parmTuple.
 
-    메뉴 파라미터는 토큰을 먼저 주고, 숫자만 받는 메뉴면 인덱스로 다시 건다.
+    For menu parameters, the token is given first, and for a menu that accepts only numbers it is retried with the index.
     """
     node = network.createNode(node_type, node_name=name)
     if source is not None:
@@ -61,7 +61,7 @@ def _sop(network, node_type: str, name: str, source=None, **parms):
 
 
 def _typeinfo(attrib) -> str:
-    """HOM 이 읽는 타입 정보(비어 있으면 none). 툴을 거치지 않고 직접 본다."""
+    """Type info as read by HOM (none if empty). Looked at directly without going through the tool."""
     return attrib.options().get("type") or "none"
 
 
@@ -83,13 +83,13 @@ def main() -> int:
     errors: dict[str, str] = {}
 
     def run(tool_name: str, **kwargs):
-        """툴 하나를 부르고 호출 여부를 기록한다.
+        """Call one tool and record that it was called.
 
-        툴들이 스스로 `name` 인자를 쓰므로 여기 파라미터는 tool_name 이어야 한다.
+        The tools use `name` as an argument themselves, so the parameter here must be tool_name.
         """
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test must know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             return None
         called.add(tool_name)
@@ -100,13 +100,13 @@ def main() -> int:
     network = hou.node(parent)
     tmp = Path(tempfile.mkdtemp())
 
-    # --- 기반 지오메트리 ----------------------------------------------------
+    # --- base geometry ----------------------------------------------------
     box = _sop(network, "box", "wall_body", size=(2.0, 2.0, 2.0), t=(0.0, 1.0, 0.0))
     sphere = _sop(network, "sphere", "window_cutter", type="poly",
                   rad=(0.3, 0.3, 0.3), t=(0.0, 1.0, 0.0))
     curve = _sop(network, "line", "tower_profile", points=3)
 
-    # --- 스키마: 원소마다 class·type 필수, typeinfo 는 선택 ----------------------
+    # --- schema: class and type required per element, typeinfo optional ----------------------
     create_schema = tool_schema("create_attributes")["input_schema"]
     typeinfo_schema = tool_schema("set_attrib_typeinfo")["input_schema"]
     spec_schema = create_schema.get("$defs", {}).get("AttributeSpec", {})
@@ -120,7 +120,7 @@ def main() -> int:
         .get("additionalProperties", {}).get("enum"),
     }
 
-    # --- 어트리뷰트 만들기: detail wrangle 하나, 어트리뷰트마다 {} 블록 -------------
+    # --- creating attributes: one detail wrangle, a {} block per attribute -------------
     tricky = 'brick "A" $HIP `echo x` C:\\tex'
     made = run("create_attributes", path=box.path(), comment="Copy and lookdev attributes",
                name="set_attribs", attributes=[
@@ -150,7 +150,7 @@ def main() -> int:
     out["create_blocks"] = hou.node(chain).parm("snippet").unexpandedString().count("\n{")
     out["create_class"] = hou.node(chain).parm("class").evalAsString()
     last = hou.node(chain).geometry()
-    # 결과가 아니라 지오메트리에서 직접 읽어 툴의 보고가 사실인지 본다.
+    # Read directly from the geometry, not from the result, to check that the tool's report is true.
     out["created_on_geometry"] = {
         "up": _typeinfo(last.findPointAttrib("up")),
         "N": _typeinfo(last.findPointAttrib("N")),
@@ -202,15 +202,15 @@ def main() -> int:
     exported = run("export_attribute", path=box.path(), name="P", file_path=str(tmp / "P"))
     out["export_attribute"] = {"shape": exported["shape"], "dtype": exported["dtype"]}
 
-    # --- 복사 -------------------------------------------------------------
+    # --- copy -------------------------------------------------------------
     display_before_copy = network.displayNode().path()
     copied = run("copy_to_points", source=sphere.path(), target=made["path"],
                  comment="Scatter cutters on wall points", name="copy_cutters")
     out["copy_to_points"] = {"inputs": copied["inputs"], "after": copied["after"]}
-    # 기본값(display=False)은 사용자가 보던 노드를 그대로 둔다.
+    # The default (display=False) leaves the node the user was looking at alone.
     out["display_kept_by_default"] = network.displayNode().path() == display_before_copy
 
-    # --- 합치기 -------------------------------------------------------------
+    # --- merge -------------------------------------------------------------
     colored = network.createNode("color", "cd_only_on_sphere")
     colored.setFirstInput(sphere)
     merged = run("merge_sops", inputs=[colored.path(), box.path()],
@@ -227,13 +227,13 @@ def main() -> int:
     )
 
     # --- UV ---------------------------------------------------------------
-    # UVUnwrap 은 육면 투영이라 상자가 면마다 아일랜드가 된다.
+    # UVUnwrap is a box projection, so each face of the box becomes an island.
     unwrapped = _sop(network, "uvunwrap", "uv_box", source=box)
     uv = run("uv_report", path=unwrapped.path())
     out["uv"] = {"owner": uv["owner"], "islands": uv["islands"], "count": uv["count"]}
     out["uv_missing_message"] = _message(call["uv_report"], path=box.path())
 
-    # --- 루프 블록 ----------------------------------------------------------
+    # --- loop blocks ----------------------------------------------------------
     pieces = run("create_loop_block", path=box.path(), comment="Per face loop",
                  kind="pieces", name="face_loop", display=True)
     pieces_end_is_display = hou.node(pieces["loop"]["end"]).isDisplayFlagSet()
@@ -256,14 +256,14 @@ def main() -> int:
         piece_attrib="no_such_attrib", name="bad_loop",
     )
 
-    # --- 검사 -------------------------------------------------------------
+    # --- inspection -------------------------------------------------------------
     closed = run("mesh_report", path=box.path())
     dropped = _sop(network, "blast", "drop_bottom", source=box, group="0", grouptype="prims")
     opened = run("mesh_report", path=dropped.path())
     inside_out = network.createNode("reverse", node_name="inside_out_wall")
     inside_out.setFirstInput(box)
     inverted = run("mesh_report", path=inside_out.path())
-    # 한 면만 뒤집으면 그 면의 네 에지가 이웃과 같은 방향이 된다.
+    # Flipping just one face makes its four edges run in the same direction as the neighbor.
     one_face = network.createNode("reverse", node_name="one_face_flipped")
     one_face.setFirstInput(box)
     one_face.parm("group").set("0")
@@ -288,7 +288,7 @@ def main() -> int:
         "notes": opened.get("notes", []),
     }
 
-    # 사람이(또는 base create_node 로) 만든 노드도 sop_report 로 전후를 본다.
+    # A node made by a person (or by base create_node) also gets before/after via sop_report.
     manual = network.createNode("attribcreate::2.0", node_name="manual_mass")
     manual.setFirstInput(box)
     manual.parm("name1").set("mass")
@@ -297,7 +297,7 @@ def main() -> int:
                          "compare_to": report["compare_to"], "cook_ok": report["cook_ok"]}
     standalone = run("sop_report", path=box.path())
     out["sop_report_generator"] = standalone["before"]
-    # 에지 베벨에 프림 번호 범위를 주면 쿡이 실패한다.
+    # Giving a prim number range to an edge bevel makes the cook fail.
     broken = network.createNode("polybevel", node_name="broken_bevel")
     broken.setFirstInput(box)
     broken.parm("grouptype").set("edges")
@@ -306,7 +306,7 @@ def main() -> int:
     out["sop_report_broken"] = {"cook_ok": broken_report["cook_ok"],
                                 "has_notes": bool(broken_report.get("notes"))}
 
-    # --- 질의 -------------------------------------------------------------
+    # --- queries -------------------------------------------------------------
     nearest = run("nearest_point", path=box.path(), position=[0, 3, 0], count=3)
     out["nearest"] = {"found": nearest["found"],
                       "first_distance": nearest["points"][0]["distance"]}
@@ -322,9 +322,9 @@ def main() -> int:
                                            prim_number=99)
     out["volume_missing_message"] = _message(call["volume_info"], path=box.path())
 
-    # --- 타입 정보 걸기 -------------------------------------------------------
-    # VEX 가 만든 어트리뷰트: rest / aim 은 타입 정보가 없고 int 는 integer 다(실측).
-    # facing 은 point 와 prim 양쪽에 있어 "class:name" 으로 골라야 한다.
+    # --- setting type info -------------------------------------------------------
+    # Attributes made by VEX: rest / aim have no type info and int is integer (measured).
+    # facing exists on both point and prim, so it must be picked with "class:name".
     vex_made = _sop(network, "attribwrangle", "vex_made_attribs", source=box,
                     snippet="v@rest = @P; v@aim = {1, 0, 0}; i@piece = @ptnum % 2; "
                             "v@facing = {0, 1, 0};")
@@ -386,7 +386,7 @@ def main() -> int:
         "dot_input": dot.inputItem().path(),
     }
 
-    # --- 실패 메시지와 되돌리기 ---------------------------------------------
+    # --- failure messages and rollback ---------------------------------------------
     display_before = network.displayNode().path()
     children_before = sorted(child.name() for child in network.children())
     out["bad_pivot_message"] = _message(
@@ -413,8 +413,8 @@ def main() -> int:
             comment="vector on a string", name="bad_string"),
     }
 
-    # 되읽기를 일부러 어긋나게 해서 노드를 만든 뒤의 실패를 낸다. 연결과 표시 플래그가
-    # 호출 전으로 돌아와야 한다.
+    # Make the read-back deliberately mismatch to produce a failure after the node is created. The connections and display flag
+    # must return to their state before the call.
     import houdini_mcp_sop.typeinfo as attribs_module
 
     original = attribs_module.type_info_of

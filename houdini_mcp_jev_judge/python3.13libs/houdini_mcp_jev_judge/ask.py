@@ -1,19 +1,19 @@
 """TypeSafe (System One) call gate and shared helpers (no tools).
 
-이 팩만 외부 API 를 쓴다. 그래서 두 가지를 꼭 지킨다.
+This is the only pack that uses an external API. So two things must be kept.
 
-1. **게이트.** `ENABLE_TYPESAFE_API=1` 과 `TYPESAFE_API_KEY` 가 있어야 부른다.
-   둘 다 Houdini 패키지 JSON 의 `env` 로 선언한다(`packages/houdini_mcp_jev_judge.json`).
-   없으면 아무것도 보내지 않고 설정 방법을 알려 준다.
-2. **워커 스레드에서 부른다.** 네트워크 왕복이 메인 스레드를 잡으면 Houdini 가
-   그동안 멈춘다. 이 팩의 툴은 affinity "any" 로 두고, `hou` 가 필요한 조각만
-   run_in_main_thread 로 넘긴다.
+1. **Gate.** It is called only when `ENABLE_TYPESAFE_API=1` and `TYPESAFE_API_KEY` are present.
+   Both are declared through the `env` of the Houdini package JSON (`packages/houdini_mcp_jev_judge.json`).
+   Without them nothing is sent and the setup method is explained.
+2. **Call from a worker thread.** If a network round trip occupies the main thread, Houdini
+   freezes in the meantime. This pack's tools are set to affinity "any", and only the pieces
+   that need `hou` are handed to run_in_main_thread.
 
-모델에게 사실을 만들게 하지 않는다. state 에는 우리가 이미 측정한 값만 넣는다.
-질문과 state 는 영어로 쓴다 - Jev 의 주 훈련 언어가 영어이고 CJK 는 정확도가
-낮다고 문서에 적혀 있다.
+The model is not made to invent facts. Only values we have already measured go into state.
+Questions and state are written in English - Jev's main training language is English, and the
+documentation says CJK has lower accuracy.
 
-문서: https://docs.typesafe.ai/llms.txt
+Docs: https://docs.typesafe.ai/llms.txt
 """
 
 from __future__ import annotations
@@ -26,22 +26,22 @@ ENV_ENABLE = "ENABLE_TYPESAFE_API"
 ENV_KEY = "TYPESAFE_API_KEY"
 
 ON = "1"
-"""켬/끔 환경변수는 0/1 만 쓴다 - 코어(houdini_mcp/envflag.py)와 같은 규칙. 팩은 코어 헬퍼를 import 하지 않는다."""
+"""On/off environment variables use only 0/1 - same rule as the core (houdini_mcp/envflag.py). Packs do not import core helpers."""
 
 DEFAULT_TIMEOUT = 30.0
-"""한 번 호출의 한도(초). 판정은 150ms 대라 넉넉하다."""
+"""Limit of one call (seconds). A judgement takes around 150ms, so this is generous."""
 
 NOISY_LOGGERS = ("typesafe_sdk",)
-"""호출마다 요청 한 줄씩을 INFO 로 찍는 로거. Houdini 콘솔이 이것으로 덮인다."""
+"""Loggers that print one request line per call at INFO. They would flood the Houdini console."""
 
 NOISY_PREFIXES = ("httpx", "httpcore")
-"""HTTP 계층 로거. 이름을 고정하지 않고 접두사로 잡는다.
+"""HTTP layer loggers. Matched by prefix instead of fixing the name.
 
-SDK 가 httpx 를 벤더링해 넣어 실제 로거 이름이 `httpx2` 였다(실측). 이름을
-박아 두면 SDK 가 판을 바꿀 때 조용히 다시 콘솔이 덮인다."""
+The SDK vendors httpx, so the actual logger name was `httpx2` (measured). If the name is
+hard-coded, the console quietly gets flooded again when the SDK changes versions."""
 
 ENV_VERBOSE = "HOUDINI_MCP_TYPESAFE_VERBOSE"
-"""1 이면 그 로그를 그대로 둔다. 통신을 들여다봐야 할 때만 쓴다."""
+"""If 1, leave those logs as they are. Use only when you need to look into the communication."""
 
 SETUP = (
     f"Set {ENV_ENABLE}=1 and {ENV_KEY} in the Houdini environment and restart Houdini. "
@@ -52,12 +52,12 @@ SETUP = (
 
 
 def quiet_http_logs() -> None:
-    """SDK 와 HTTP 계층의 요청 로그를 WARNING 으로 올린다.
+    """Raise the request logs of the SDK and the HTTP layer to WARNING.
 
-    판정 한 번에 두 줄씩 Houdini 콘솔에 쌓인다. 실패는 예외로 이미 모델에게
-    가므로 INFO 줄은 잃을 것이 없다. 들여다봐야 하면 HOUDINI_MCP_TYPESAFE_VERBOSE=1.
+    Otherwise two lines pile up in the Houdini console per judgement. Failures already reach the
+    model as exceptions, so nothing is lost by dropping the INFO lines. To look into it, use HOUDINI_MCP_TYPESAFE_VERBOSE=1.
 
-    typesafe_sdk 를 읽은 **뒤에** 부른다. 벤더링된 httpx 로거는 그때 생긴다.
+    Call it **after** reading typesafe_sdk. The vendored httpx logger is created then.
     """
     if os.environ.get(ENV_VERBOSE, "").strip() == ON:
         return
@@ -75,7 +75,7 @@ def enabled() -> bool:
 
 
 def require_client() -> Any:
-    """설정과 SDK 를 확인하고 클라이언트 클래스를 돌려준다."""
+    """Check the settings and the SDK and return the client class."""
     if not enabled():
         raise ValueError(f"TypeSafe judgment is disabled. {SETUP}")
     if not os.environ.get(ENV_KEY, "").strip():
@@ -92,7 +92,7 @@ def require_client() -> Any:
 
 
 def _answer_dict(answer: Any) -> dict[str, Any]:
-    """SDK 답을 평범한 dict 로. Choice/Score 는 확률과 신뢰도까지 담는다."""
+    """The SDK answer as a plain dict. For Choice/Score it also includes probabilities and confidence."""
     entry: dict[str, Any] = {"type": getattr(answer, "type", None)}
     for field in ("noul", "choice", "score", "confidence", "probabilities", "legend"):
         value = getattr(answer, field, None)
@@ -102,16 +102,16 @@ def _answer_dict(answer: Any) -> dict[str, Any]:
 
 
 def ask(state: Any, questions: dict[str, Any], model: str | None = None) -> dict[str, Any]:
-    """질문들을 한 번에 보내고 답을 dict 로 돌려준다.
+    """Send the questions in one go and return the answers as a dict.
 
-    질문은 서로를 보지 못하고 같은 state 에 대해 병렬로 평가된다. 그래서 묶어
-    보내는 편이 싸고 빠르다(문서의 parallel questions).
+    The questions cannot see each other and are evaluated in parallel against the same state. So
+    sending them bundled is cheaper and faster (parallel questions in the docs).
     """
     sdk = require_client()
     try:
         with sdk.TypeSafeClient(timeout=DEFAULT_TIMEOUT, model=model) as client:
             response = client.system_one(state=state, questions=questions)
-    except Exception as exc:  # noqa: BLE001 - SDK 예외 종류가 많다. 메시지를 그대로 전한다
+    except Exception as exc:  # noqa: BLE001 - the SDK has many exception kinds. Pass the message through as is
         raise ValueError(
             f"TypeSafe call failed: {type(exc).__name__}: {exc}. "
             f"Check the API key and the network."
@@ -131,11 +131,11 @@ def ask(state: Any, questions: dict[str, Any], model: str | None = None) -> dict
 
 
 def action_for(confidence: float | None, act: float = 0.8, review: float = 0.5) -> str:
-    """신뢰도를 행동으로 옮긴다. 문서의 세 구간 패턴이다.
+    """Turn confidence into an action. The three-band pattern of the docs.
 
-    act    - 그대로 써도 되는 답
-    review - 사람이나 추론 모델이 한 번 보는 게 좋은 답
-    ask    - 근거가 부족하다. 더 재거나 물어봐야 한다
+    act    - an answer that can be used as is
+    review - an answer that is better looked at once by a person or a reasoning model
+    ask    - the evidence is insufficient. Measure more or ask
     """
     if confidence is None:
         return "review"

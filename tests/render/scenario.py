@@ -1,27 +1,27 @@
-"""houdini_mcp_render 회귀 시나리오. hython 안에서 돈다.
+"""houdini_mcp_render regression scenario. Runs inside hython.
 
-시스템 python 에서 직접 import 할 수 없으므로(`hou` 가 없다) 테스트는 이 파일을
-hython 서브프로세스로 띄우고, 마지막에 찍는 JSON 한 줄을 읽어 검사한다.
-tests/chop 과 같은 방식이다.
+It cannot be imported directly from the system python (there is no `hou`), so the test launches this file as
+a hython subprocess and reads and checks the single JSON line printed at the end.
+Same approach as tests/chop.
 
-PYTHONPATH 에는 houdini_mcp(코어)와 houdini_mcp_render 만 올린다. **base 없이도
-팩이 돈다**는 것(팩 독립)을 이것으로 못 박는다.
+Only houdini_mcp (the core) and houdini_mcp_render are put on PYTHONPATH. This pins down that **the pack
+runs without base** (pack independence).
 
-확인하는 것:
+What is checked:
 
-  - set_render_settings 가 Karma Render Settings 를 만들고, 스테이지에서 다시 읽은
-    해상도·카메라·출력·AOV 가 요청과 같다
-  - start_render 가 USD Render ROP 을 씬에 남기고 백그라운드 hython 으로 렌더한다.
-    잡 파일 규약을 지키고, 로그에 ALF_PROGRESS 가 찍히고, 결과 EXR 이 생긴다
-  - .usd 파일도 USD Render ROP(Render Existing File)으로 렌더된다
-  - 사용자 .hip 을 덮어쓰지 않는다
-  - start_render 가 target 에 usdrender_rop 경로를 직접 받는다(잡 취소 자체는 base 의
-    cancel_job(job) 이 한다 - D6 감사 이후 render 자체 cancel_render 는 없앴다. render 는
-    잡 파일에 pid/pack/kind 를 남기는 것까지만 맡는다)
-  - image_info 가 통계·AOV·UDIM·용도 판정을 낸다
+    - set_render_settings creates a Karma Render Settings, and the resolution, camera, output and AOVs
+        read back from the stage match the request
+    - start_render leaves the USD Render ROP in the scene and renders with a background hython.
+        It keeps the job file convention, ALF_PROGRESS is printed in the log, and the result EXR appears
+    - a .usd file is also rendered by a USD Render ROP (Render Existing File)
+    - the user's .hip is not overwritten
+    - start_render takes a usdrender_rop path directly as target (cancelling the job itself is done by base's
+        cancel_job(job) - after the D6 audit render's own cancel_render was removed. render only takes care of
+        leaving pid/pack/kind in the job file)
+    - image_info produces statistics, AOVs, UDIM and usage judgments
 
-**등록된 툴을 하나도 빠짐없이 호출한다.** 호출되지 않은 툴은 `uncalled` 로
-보고되고 테스트가 실패한다.
+**Every registered tool is called, without exception.** Tools that were not called are reported as
+`uncalled` and the test fails.
 """
 
 from __future__ import annotations
@@ -34,14 +34,14 @@ import traceback
 from pathlib import Path
 
 MARKER = "RENDERTEST_JSON:"
-"""이 접두사가 붙은 줄 하나만 테스트가 읽는다. Houdini 자체 출력과 섞이기 때문."""
+"""Only the one line with this prefix is read by the test. Because it is mixed with Houdini's own output."""
 
 RES = (64, 48)
 JOB_TIMEOUT = 300.0
 
 
 def _wait_job(job_file: Path, timeout: float = JOB_TIMEOUT) -> dict:
-    """잡 파일에 exit_code 가 찍힐 때까지 기다린다(_reap 스레드가 쓴다)."""
+    """Wait until exit_code is stamped in the job file (written by the _reap thread)."""
     deadline = time.time() + timeout
     record: dict = {}
     while time.time() < deadline:
@@ -59,7 +59,7 @@ def _wait_job(job_file: Path, timeout: float = JOB_TIMEOUT) -> dict:
 def _message(fn, **kwargs) -> str:
     try:
         fn(**kwargs)
-    except Exception as exc:  # noqa: BLE001 - 메시지를 검사한다
+    except Exception as exc:  # noqa: BLE001 - we inspect the message
         return str(exc)
     return ""
 
@@ -80,7 +80,7 @@ def main() -> int:
     def run(tool_name: str, **kwargs):
         try:
             result = call[tool_name](**kwargs)
-        except Exception as exc:  # 어느 툴이 왜 깨졌는지 테스트가 알아야 한다.
+        except Exception as exc:  # the test must know which tool broke and why.
             errors[tool_name] = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()
             return None
@@ -97,7 +97,7 @@ def main() -> int:
     hip = tmp / "scene.hip"
     hou.hipFile.save(hip.as_posix())
 
-    # --- 스테이지 --------------------------------------------------------
+    # --- stage --------------------------------------------------------
     stage = hou.node("/stage")
     ball = stage.createNode("sphere", "ball")
     cam = stage.createNode("camera", "shot_cam")
@@ -107,7 +107,7 @@ def main() -> int:
     dome.setInput(0, cam)
     dome.setDisplayFlag(True)
 
-    # --- AOV 소스 -------------------------------------------------------
+    # --- AOV sources -------------------------------------------------------
     sources = run("list_aov_sources")
     crypto = run("list_aov_sources", renderer="karma", pattern="crypto")
     out["aov_sources"] = {
@@ -116,7 +116,7 @@ def main() -> int:
         "crypto": [r["name"] for r in crypto["render_vars"]],
     }
 
-    # --- 렌더 설정 쓰기 ---------------------------------------------------
+    # --- writing render settings ---------------------------------------------------
     picture = (out_dir / "beauty.$F4.exr").as_posix()
     created = run(
         "set_render_settings",
@@ -162,7 +162,7 @@ def main() -> int:
         call["set_render_settings"], lop=settings_path, comment="x", camera="/cameras/nope"
     )
 
-    # --- 읽기·점검 --------------------------------------------------------
+    # --- reading and checking --------------------------------------------------------
     read = run("render_settings", path=settings_path)
     out["render_settings"] = {"resolution": read["resolution"], "camera": read["camera"]}
     check = run("validate_render", path=settings_path)
@@ -170,7 +170,7 @@ def main() -> int:
     renderers = run("list_renderers")
     out["renderers"] = renderers["supported"]
 
-    # --- 백그라운드 렌더 (LOP) ------------------------------------------
+    # --- background render (LOP) ------------------------------------------
     hip_mtime = hip.stat().st_mtime
     started = run(
         "start_render",
@@ -201,12 +201,12 @@ def main() -> int:
         "trange": rop.evalParm("trange") if rop else None,
         "f1_expr": rop.parm("f1").keyframes() == () if rop else None,
     }
-    # 같은 LOP 으로 다시 걸면 ROP 을 다시 쓴다(쌓이지 않는다).
+    # Launching again with the same LOP reuses the ROP (they do not pile up).
     out["rop_count_before"] = len([n for n in stage.children() if n.type().name() == "usdrender_rop"])
 
-    # --- 백그라운드 렌더 (.usd 파일) -------------------------------------
+    # --- background render (.usd file) -------------------------------------
     usd_file = tmp / "exported_scene.usda"
-    hou.node(settings_path).stage().Flatten().Export(usd_file.as_posix())  # 테스트 입력 준비
+    hou.node(settings_path).stage().Flatten().Export(usd_file.as_posix())  # prepare the test input
     from_file = run(
         "start_render",
         target=usd_file.as_posix(),
@@ -224,11 +224,11 @@ def main() -> int:
         "expected": from_file["expected_outputs"],
     }
 
-    # --- ROP 경로를 직접 주는 경우 ------------------------------------------
-    # cancel_render 는 삭제됐다(D6 - base 의 cancel_job(job) 이 대신한다). 잡 취소
-    # 자체는 base 팩 테스트가 맡고, 여기서는 target 에 기존 ROP 경로를 직접 줬을 때
-    # source 가 "rop" 로 잡히고 잡 파일에 cancel_job 이 필요로 하는 필드(pid/pack/kind)가
-    # 그대로 남는지만 본다.
+    # --- when the ROP path is given directly ------------------------------------------
+    # cancel_render was removed (D6 - base's cancel_job(job) takes its place). Cancelling the job
+    # itself is covered by the base pack test; here we only check that when an existing ROP path is given directly as target,
+    # source is picked up as "rop" and the job file keeps the fields (pid/pack/kind) that cancel_job
+    # needs.
     rop_target_job = run(
         "start_render",
         target=started["rop"],
@@ -247,7 +247,7 @@ def main() -> int:
         call["start_render"], target=geo_rop.path(), comment="x"
     )
 
-    # --- 결과 이미지 ------------------------------------------------------
+    # --- result images ------------------------------------------------------
     first = (out_dir / "beauty.0001.exr").as_posix()
     info = run("image_info", path=first)
     header = run("image_info", path=(out_dir / "beauty.$F4.exr").as_posix(), frame=2, stats=False)
@@ -259,7 +259,7 @@ def main() -> int:
         "header_has_stats": "stats" in (header or {}),
         "header_aovs": [a["name"] for a in (header or {}).get("aovs", [])],
     }
-    # 텍스처 용도 판정용 입력(8비트 1채널 PNG)과 UDIM 타일 둘.
+    # Input for the texture usage judgment (8-bit 1-channel PNG) and two UDIM tiles.
     spec = oiio.ImageSpec(16, 16, 1, "uint8")
     for name in ("mask.png", "tex.1001.png", "tex.1002.png"):
         buf = oiio.ImageBuf(spec)
@@ -283,7 +283,7 @@ def main() -> int:
         "black": seq["black_frames"] if seq else None,
     }
 
-    # --- 저장 안 된 씬은 백그라운드로 못 돌린다 ---------------------------
+    # --- a scene that is not saved cannot run in the background ---------------------------
     hou.hipFile.clear(suppress_save_prompt=True)
     out["unsaved_message"] = _message(
         call["start_render"], target=usd_file.as_posix(), comment="x"

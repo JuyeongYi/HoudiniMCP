@@ -1,8 +1,8 @@
 """Composition arcs: references, payloads, sublayers, variants, inherits.
 
-읽기는 `Usd.PrimCompositionQuery` 로 한다. 쓰기는 각 아크에 해당하는 LOP 노드를
-만든다 - `reference`, `sublayer`, `setvariant`. 아크를 스테이지에 직접 박지 않는
-이유는 그것이 노드로 남지 않아 재쿡에 사라지기 때문이다.
+Reads use `Usd.PrimCompositionQuery`. Writes create the LOP node for each arc
+- `reference`, `sublayer`, `setvariant`. The reason arcs are not stamped directly into the stage
+is that they would not remain as nodes and would vanish on recook.
 """
 
 from __future__ import annotations
@@ -24,14 +24,14 @@ from .usdcommon import (
 DEFAULT_LOP = "/stage"
 
 ReferenceType = Literal["file", "payload", "prim", "inherit", "specialize"]
-"""`reference` LOP 의 reftype 토큰. 실측으로 확인한 것 그대로다."""
+"""The reftype tokens of the `reference` LOP. Exactly as confirmed by measurement."""
 
 REF_TYPES = get_args(ReferenceType)
 
 ArcType = Literal[
     "reference", "payload", "variant", "inherit", "specialize", "relocate", "root"
 ]
-"""`Pcp.ArcType*.displayName` 값(22.0.368 실측)."""
+"""`Pcp.ArcType*.displayName` values (measured on 22.0.368)."""
 
 
 @tool()
@@ -194,7 +194,7 @@ def add_reference(
                 f"To pull in a prim from the same stage, set reference_type to "
                 f"'prim' / 'inherit' / 'specialize' and pass source_prim."
             )
-        # 없는 파일을 걸면 조용히 빈 프림이 되므로 여기서 미리 잡는다.
+        # A missing file silently becomes an empty prim, so catch it here beforehand.
         try:
             paths.require_file(file_path)
         except ValueError as exc:
@@ -220,7 +220,7 @@ def add_reference(
     if from_file:
         created.parm("filepath1").set(paths.to_parm(file_path))
     if source_prim:
-        # 빈 문자열이 "아래 경로를 그대로 쓴다"는 뜻이다(automaticPrim/defaultPrim 아님).
+        # An empty string means "use the path below as is" (not automaticPrim/defaultPrim).
         created.parm("filerefprim1").set("")
         created.parm("filerefprimpath1").set(source_prim)
 

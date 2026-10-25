@@ -1,8 +1,8 @@
-"""wrangle 의 ch() 계열 호출을 스페어 파라미터로 만들고, ch() 참조가 풀리는지 보고,
-쓴 어트리뷰트의 간단한 통계를 낸다. 툴은 없다 - `wrangle` 모듈이 create_wrangle/
-update_wrangle/diagnose_wrangle 에서 쓴다.
+"""Turn a wrangle's ch()-family calls into spare parameters, check whether ch() references
+resolve, and compute simple statistics for the attributes written. It has no tools - the
+`wrangle` module uses it from create_wrangle/update_wrangle/diagnose_wrangle.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -15,23 +15,24 @@ import hou
 from .validate import ELEMENT_CLASSES
 
 _VALID_PARM_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-"""스페어 파라미터로 만들 수 있는 이름. Houdini 파라미터 이름 규칙과 같다 -
-문자/밑줄로 시작하고 문자·숫자·밑줄만. `/` 가 든 이름(`../ctrl/amp` 같은
-다른 노드 파라미터 경로)이나 공백이 든 이름은 여기 걸리지 않는다."""
+"""Names that can become spare parameters. Same as the Houdini parameter name rules -
+start with a letter/underscore, then only letters, digits and underscores. Names containing
+`/` (paths to another node's parameter like `../ctrl/amp`) or spaces do not match."""
 
 MAX_SUMMARY_ELEMENTS = 2_000_000
-"""어트리뷰트 통계를 낼 때 통째로 파이썬으로 끌어올 값 개수 상한. 넘으면 생략한다."""
+"""Upper limit on the number of values pulled wholesale into Python for attribute statistics. Skipped above it."""
 
 GENERATED_FOLDER_PREFIX = "folder_generatedparms_"
 GENERATED_LABEL = "Generated Channel Parameters"
-"""add_channel_parms 가 만드는 파라미터를 모아 두는 폴더. Houdini 의 "Create spare parameters"
-버튼(`vexpressionmenu._addSpareParmsToStandardFolder`, 22.0.368)과 같은 이름·라벨·모양이다 -
-`folder_generatedparms_<스니펫 파라미터>`, 머리 없는(blank) Simple 폴더, 스니펫 바로 앞. 그래서
-사람이 버튼을 다시 눌러도 같은 폴더를 쓴다. Houdini UI 에 뜨므로 영어로 둔다."""
+"""Folder that collects the parameters add_channel_parms creates. Same name, label and shape as
+Houdini's "Create spare parameters" button (`vexpressionmenu._addSpareParmsToStandardFolder`,
+22.0.368) - `folder_generatedparms_<snippet parameter>`, a headless (blank) Simple folder, right
+before the snippet. So a person pressing the button again uses the same folder. It shows up in the
+Houdini UI, so it stays in English."""
 
 CHANNEL_PARM_SIZES: dict[str, int] = {"chu": 2, "chv": 3, "chp": 4, "ch2": 4, "ch3": 9, "ch4": 16}
-"""ch 계열 함수가 만드는 float 파라미터의 성분 수. 없으면 1(실측, Houdini 의
-`vexpressionmenu.ch_size` 와 같다)."""
+"""Number of components of the float parameter that ch-family functions create. 1 if absent
+(measured; same as Houdini's `vexpressionmenu.ch_size`)."""
 
 _ATTRIB_FINDERS = {
     "point": lambda geo, name: geo.findPointAttrib(name),
@@ -48,20 +49,20 @@ _VALUE_GETTERS = {
     ("vertex", hou.attribData.Float): "vertexFloatAttribValues",
     ("vertex", hou.attribData.Int): "vertexIntAttribValues",
 }
-"""클래스별 값 무더기를 통째로 끌어오는 hou.Geometry 메서드 이름. detail 은
-값이 하나라 따로 다룬다."""
+"""Names of the hou.Geometry methods that pull a whole class's values at once. detail has a
+single value, so it is handled separately."""
 
 _COUNTERS = {"point": "pointCount", "prim": "primCount", "vertex": "vertexCount"}
 
 
-# ---- 어트리뷰트 통계 ------------------------------------------------------
+# ---- attribute statistics ------------------------------------------------
 
 
 def summarize_attrib(geo: hou.Geometry, run_over: str, name: str) -> dict[str, Any] | None:
-    """쓴 어트리뷰트 하나의 min/max/mean. 없으면 None.
+    """min/max/mean of one written attribute. None if absent.
 
-    run_over 클래스에서 먼저 찾고 다른 클래스로 떨어진다 - wrangle 은 대개 자기
-    run_over 클래스에 쓰지만 꼭 그런 것은 아니다.
+    Looks in the run_over class first, then falls back to the other classes - a wrangle
+    usually writes to its own run_over class, but not always.
     """
     order = [run_over] + [c for c in ELEMENT_CLASSES if c != run_over]
     for cls in order:
@@ -83,8 +84,8 @@ def summarize_attrib(geo: hou.Geometry, run_over: str, name: str) -> dict[str, A
         if getter_name is None:
             return {"class": cls, "count": count, "note": "String/dict attribute: no statistics computed."}
         if attrib.isArrayType():
-            # 배열 어트리뷰트는 *AttribValues 가 OperationFailed("Attribute must support tuple
-            # access")를 낸다(22.0 실측). 요약 하나 때문에 툴 전체가 실패하면 안 된다.
+            # For array attributes *AttribValues raises OperationFailed("Attribute must support tuple
+            # access") (measured in 22.0). One summary must not fail the whole tool.
             return {"class": cls, "count": count, "note": "Array attribute: no statistics computed."}
 
         size = attrib.size()
@@ -107,18 +108,17 @@ def summarize_attrib(geo: hou.Geometry, run_over: str, name: str) -> dict[str, A
     return None
 
 
-# ---- 스페어 파라미터 자동 생성 --------------------------------------------
+# ---- automatic spare parameter creation ----------------------------------
 
 
 def channel_parm_template(entry: dict[str, Any]) -> hou.ParmTemplate:
-    """channels() 항목 하나를 스페어 파라미터 템플릿으로.
+    """Turn one channels() entry into a spare parameter template.
 
-    Houdini UI 의 "Create Spare Parameters"(`vexpressionmenu.
-    createSpareParmsFromChCalls`, 실측)와 같은 타입 규칙을 따른다. 다만 그
-    함수는 이름 충돌이 있으면 `hou.ui.displayCustomConfirmation` 으로 확인
-    대화상자를 띄운다(실측) - MCP 호출은 사람이 지켜보며 누르고 있지 않으므로
-    여기서는 절대 그러지 않는다. 충돌은 만들지 않고 conflicts 로 알린다
-    (add_channel_parms 참고).
+    Follows the same type rules as the Houdini UI's "Create Spare Parameters"
+    (`vexpressionmenu.createSpareParmsFromChCalls`, measured). However, that function shows
+    a confirmation dialog via `hou.ui.displayCustomConfirmation` when names conflict
+    (measured) - an MCP call has no person watching and pressing buttons, so this never does
+    that. A conflict is not created and is reported via conflicts (see add_channel_parms).
     """
     name = entry["name"]
     function = entry["function"]
@@ -143,28 +143,28 @@ def channel_parm_template(entry: dict[str, Any]) -> hou.ParmTemplate:
 
 
 def is_local_name(name: str) -> bool:
-    """스페어 파라미터로 만들 수 있는 이름인지. `/` 가 든 경로나 공백 섞인
-    이름(`ch("../ctrl/amp")`, `ch("my amp")`)은 이 노드의 파라미터가 될 수
-    없으므로 False."""
+    """Whether the name can become a spare parameter. Paths containing `/` and names with
+    spaces (`ch("../ctrl/amp")`, `ch("my amp")`) cannot become parameters of this node, so
+    False."""
     return bool(_VALID_PARM_NAME.match(name))
 
 
 def _target_path(target: hou.Parm | hou.ParmTuple) -> str:
-    """파라미터(튜플)의 전체 경로. hou.ParmTuple 에는 path() 가 없다 - `chv("../ctrl/t")` 처럼
-    벡터 파라미터를 가리키면 AttributeError 로 툴 전체가 실패했다(툴 로그, 2026-10-06)."""
+    """Full path of a parameter (tuple). hou.ParmTuple has no path() - pointing at a vector
+    parameter like `chv("../ctrl/t")` used to fail the whole tool with AttributeError (tool log, 2026-10-06)."""
     if isinstance(target, hou.Parm):
         return target.path()
     return f"{target.node().path()}/{target.name()}"
 
 
 def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
-    """`/` 가 든 ch() 인자(다른 노드의 파라미터 경로)가 실제로 있는지 본다.
+    """Check whether a ch() argument containing `/` (a path to another node's parameter) exists.
 
-    `node.parm(path)` 는 절대·상대 경로를 모두 이 노드 기준으로 풀어 주지만,
-    그 결과를 "노드 본래 파라미터" 충돌로 잘못 보고하면 안 되므로(실제로는
-    다른 노드의 파라미터다) 여기서 따로 `hou.parm`(모듈 함수)으로 확인한다.
-    절대 경로(`/` 로 시작)는 그대로, 상대 경로는 이 노드 경로에 이어 붙여
-    `hou.node().parm()` 과 같은 방식으로 푼다.
+    `node.parm(path)` resolves both absolute and relative paths relative to this node, but
+    its result must not be misreported as a conflict with a "node's own parameter" (it is
+    actually another node's parameter), so this checks separately with `hou.parm` (the
+    module function). An absolute path (starting with `/`) is used as is; a relative path
+    is appended to this node's path and resolved the same way as `hou.node().parm()`.
     """
     target_path = name if name.startswith("/") else f"{node.path()}/{name}"
     target = hou.parm(target_path) or hou.parmTuple(target_path)
@@ -184,11 +184,11 @@ def resolve_external_ref(node: hou.Node, name: str) -> dict[str, Any]:
 def apply_channel_values(
     node: hou.Node, values: dict[str, Any]
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    """channel_values 로 받은 초기값을 건다.
+    """Apply the initial values received as channel_values.
 
-    없는 이름은 (skipped, ...) 로, 타입이 안 맞는 값은 (..., invalid) 로 모아
-    돌려준다 - 예외를 그대로 던지면 노드는 이미 만들어지고 연결까지 끝난
-    뒤라서 깨진 채로 씬에 남는다.
+    Unknown names are collected as (skipped, ...) and values of the wrong type as
+    (..., invalid) and returned - if the exception were thrown as is, the node would already
+    be created and wired up, and would stay in the scene broken.
     """
     skipped: list[str] = []
     invalid: list[dict[str, Any]] = []
@@ -214,7 +214,7 @@ def apply_channel_values(
 
 
 def _generated_folder(ptg: hou.ParmTemplateGroup, snippet_parm: str) -> hou.FolderParmTemplate:
-    """새 파라미터를 넣을 폴더. 없으면 Houdini 버튼처럼 스니펫 바로 앞에 만든다."""
+    """The folder for the new parameters. If absent, creates it right before the snippet, like the Houdini button."""
     folder = ptg.find(GENERATED_FOLDER_PREFIX + snippet_parm)
     if folder is not None:
         return folder
@@ -230,12 +230,13 @@ def _generated_folder(ptg: hou.ParmTemplateGroup, snippet_parm: str) -> hou.Fold
 
 
 def rebind_snippet(node: hou.Node, snippet_parm: str) -> bool:
-    """스니펫을 같은 값으로 다시 넣어 노드가 새 파라미터를 보게 한다. 다시 넣었으면 True.
+    """Re-enter the snippet with the same value so the node sees the new parameters. True if re-entered.
 
-    wrangle 은 코드를 넣을 때 있던 파라미터만 ch() 에 묶는다. 코드를 넣은 뒤 만든 스페어
-    파라미터는 값을 바꿔도 결과가 그대로다(22.0.368 실측: 0.5 -> 0.5, 다시 넣은 뒤 2.5).
-    Houdini 버튼도 같은 우회를 한다(vexpressionmenu, bug #123616). 키프레임·식이 걸린
-    스니펫은 다시 넣으면 그것을 지우므로 건드리지 않는다.
+    A wrangle binds only the parameters that existed when the code was entered to ch(). For
+    spare parameters made after the code was entered, changing the value leaves the result
+    unchanged (measured in 22.0.368: 0.5 -> 0.5, 2.5 after re-entering). The Houdini button
+    does the same workaround (vexpressionmenu, bug #123616). A snippet with keyframes or an
+    expression is left alone, because re-entering would erase them.
     """
     parm = node.parm(snippet_parm)
     if parm is None or parm.keyframes():
@@ -250,17 +251,17 @@ def add_channel_parms(
     values: dict[str, Any] | None,
     snippet_parm: str,
 ) -> dict[str, Any]:
-    """channels() 가 찾은 ch() 호출마다 스페어 파라미터를 만든다.
+    """Create a spare parameter for each ch() call that channels() found.
 
-    유효한 파라미터 이름(문자/숫자/밑줄, `/` 없음)만 스페어 파라미터로
-    만든다. `ch("../ctrl/amp")` 처럼 다른 노드를 가리키는 경로나
-    `ch("my amp")` 처럼 이름 자체가 유효하지 않은 것은 만들지 않고
-    `external_refs` 로 따로 돌려준다 - 이 노드에 만들 수 있는 파라미터가
-    아니기 때문이다.
+    Only valid parameter names (letters/digits/underscores, no `/`) become spare
+    parameters. Paths pointing to another node like `ch("../ctrl/amp")` and names that
+    are not valid in themselves like `ch("my amp")` are not created; they are returned
+    separately as `external_refs` - because they are not parameters that can be made on
+    this node.
 
-    노드 본래 파라미터나 타입이 다른 기존 스페어 파라미터, 그리고 코드 안에서
-    같은 이름을 모양이 다른 ch 함수로 읽는 것(chf("k") 와 chv("k"))은
-    건드리지 않고 conflicts 로 알린다.
+    Built-in node parameters, existing spare parameters of a different type, and reading
+    the same name in the code with differently shaped ch functions (chf("k") and chv("k"))
+    are left untouched and reported as conflicts.
     """
     if not channels:
         return {"created": [], "conflicts": [], "external_refs": [], "skipped_values": [], "invalid_values": []}
@@ -326,7 +327,7 @@ def add_channel_parms(
                     ),
                 }
             )
-        # 타입이 같으면 이미 만들어져 있는 것이니 손대지 않는다.
+        # If the type is the same it already exists, so leave it alone.
 
     if to_add:
         ptg = node.parmTemplateGroup()
@@ -356,10 +357,10 @@ def channel_report(
     values: dict[str, Any] | None,
     snippet_parm: str,
 ) -> dict[str, Any] | None:
-    """create_wrangle/update_wrangle 의 channel_parms 결과. 할 일이 없으면 None.
+    """The channel_parms result of create_wrangle/update_wrangle. None if there is nothing to do.
 
-    create 면 ch() 호출마다 스페어 파라미터를 만들고(add_channel_parms - 만들었으면 스니펫을
-    다시 넣는다), 아니면 values 만 기존 파라미터에 건다.
+    If create, creates a spare parameter per ch() call (add_channel_parms - re-enters the
+    snippet if any were created); otherwise only applies values to existing parameters.
     """
     if create and ch_calls:
         return add_channel_parms(node, ch_calls, values, snippet_parm)
@@ -375,15 +376,15 @@ def channel_report(
     }
 
 
-# ---- ch() 참조 확인 --------------------------------------------------------
+# ---- ch() reference checks -----------------------------------------------
 
 
 def missing_local(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
-    """ch() 가 가리키는데 이 노드에 없는 **로컬** 스페어 파라미터.
+    """**Local** spare parameters that ch() points at but this node lacks.
 
-    다른 노드를 가리키는 경로(`ch("../ctrl/amp")`)는 여기서 뺀다 -
-    create_channel_parms 로 이 노드에 만들어 봐야 그 참조가 풀리지 않는다.
-    그런 것은 unresolved_external 이 따로 본다.
+    Paths pointing at another node (`ch("../ctrl/amp")`) are excluded here - creating them
+    on this node with create_channel_parms would not make the reference resolve. Those are
+    handled separately by unresolved_external.
     """
     missing = []
     for channel in ch_calls:
@@ -396,8 +397,8 @@ def missing_local(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
 
 
 def unresolved_external(node: hou.Node, ch_calls: list[dict[str, Any]]) -> list[dict]:
-    """ch() 가 가리키는 것 중 이 노드의 스페어 파라미터가 될 수 없는 것
-    (다른 노드 경로, 또는 유효하지 않은 이름)이면서 실제로도 찾을 수 없는 것.
+    """ch() targets that cannot become spare parameters of this node (another node's path,
+    or an invalid name) and also cannot actually be found.
     """
     unresolved = []
     for channel in ch_calls:

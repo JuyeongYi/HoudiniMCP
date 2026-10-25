@@ -1,15 +1,15 @@
 """Validate that a rig is correct: hierarchy, names, joint orientation, skin weights, bind pose.
 
-조사한 기존 MCP 구현 다섯 중 **리그를 검증하는 것이 하나도 없다.** 전부 만들기만
-하고, 맞는지는 사람이 뷰포트에서 보고 판단해야 한다. 리깅에서 가장 값비싼 실수는
-"잘못된 채로 다음 단계로 넘어가는 것"이다 — 웨이트 합이 1이 아닌 것은 캐릭터가
-애니메이션에서 늘어난 뒤에야 눈에 띈다.
+Of the five existing MCP implementations surveyed, **none validates the rig.** They all
+only build, and a person has to look in the viewport to judge whether it is right. The
+costliest mistake in rigging is "moving on to the next stage while it is wrong" - a
+weight sum that is not 1 only shows once the character stretches in animation.
 
-검사는 전부 numpy 벌크 경로로 돈다. 점 10만 개짜리 캐릭터에서 파이썬 루프를
-돌면 검증 자체가 못 쓸 물건이 된다 (README 제3원칙).
+All checks run on the numpy bulk path. With a Python loop on a 100k-point character,
+the validation itself would become unusable (README principle 3).
 
-각 지적에는 **다음에 무엇을 할지**가 붙는다. "웨이트 합이 1이 아니다"로 끝내지
-않고 어느 툴로 어떻게 고치는지까지 적는다.
+Each finding comes with **what to do next**. It does not stop at "the weight sum is
+not 1" but says which tool fixes it and how.
 """
 
 from __future__ import annotations
@@ -35,16 +35,16 @@ WARNING = "warning"
 INFO = "info"
 
 BONE_EPSILON = 1e-6
-"""본 길이가 이보다 짧으면 부모와 겹친 것으로 본다."""
+"""A bone shorter than this is treated as overlapping its parent."""
 
 SCALE_TOLERANCE = 1e-3
-"""회전행렬 축 길이가 1 에서 이만큼 벗어나면 스케일이 섞인 것으로 본다."""
+"""If a rotation-matrix axis length deviates from 1 by this much, scale is considered mixed in."""
 
 BIND_TOLERANCE = 1e-3
-"""바인드 포즈와 현재 포즈가 이만큼 벌어지면 알려 준다."""
+"""Report when the bind pose and the current pose drift apart by this much."""
 
 MAX_NAMED = 20
-"""지적 하나에 이름을 몇 개까지 붙일지. 전부 보내면 컨텍스트만 태운다."""
+"""How many names to attach to one finding. Sending them all just burns context."""
 
 
 def _issue(
@@ -58,12 +58,12 @@ def _names(skeleton: Skeleton, indices: Any) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# 스켈레톤 검사
+# Skeleton checks
 # --------------------------------------------------------------------------
 
 
 def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
-    """계층이 끊겼는지, 루트가 여럿인지, 사이클이 있는지."""
+    """Whether the hierarchy is broken, whether there are several roots, whether there are cycles."""
     issues: list[dict[str, Any]] = []
     count = skeleton.count
 
@@ -151,7 +151,7 @@ def _check_hierarchy(skeleton: Skeleton) -> list[dict[str, Any]]:
 
 
 def _check_names(skeleton: Skeleton) -> list[dict[str, Any]]:
-    """이름이 유일한지, 비어 있지 않은지. 캡처와 리타깃이 이름으로 조인트를 찾는다."""
+    """Whether names are unique and non-empty. Capture and retargeting find joints by name."""
     issues: list[dict[str, Any]] = []
 
     empty = [i for i, name in enumerate(skeleton.names) if not name.strip()]
@@ -207,7 +207,7 @@ def _check_names(skeleton: Skeleton) -> list[dict[str, Any]]:
 
 
 def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
-    """조인트 방향(transform 어트리뷰트)이 일관된지. 전부 numpy 한 번에."""
+    """Whether joint orientation (transform attribute) is consistent. All in one numpy pass."""
     if skeleton.transforms is None:
         return [
             _issue(
@@ -290,7 +290,7 @@ def _check_transforms(skeleton: Skeleton) -> list[dict[str, Any]]:
 
 
 def _check_bones(skeleton: Skeleton) -> list[dict[str, Any]]:
-    """부모와 겹친 조인트. 길이 0인 본은 방향을 정의하지 못한다."""
+    """Joints overlapping their parent. A zero-length bone cannot define an orientation."""
     has_parent = skeleton.parents >= 0
     if not has_parent.any():
         return []
@@ -316,12 +316,12 @@ def _check_bones(skeleton: Skeleton) -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------------------
-# 스킨 검사
+# Skin checks
 # --------------------------------------------------------------------------
 
 
 def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]]:
-    """웨이트 합·영향 수·음수 웨이트. 전부 numpy 벌크."""
+    """Weight sum, influence count and negative weights. All numpy bulk."""
     issues: list[dict[str, Any]] = []
     if capture.point_count == 0:
         return [
@@ -420,7 +420,7 @@ def _check_weights(capture: Capture, max_influences: int) -> list[dict[str, Any]
 
 
 def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]:
-    """캡처된 조인트와 스켈레톤이 서로 맞는지, 바인드 포즈가 현재 포즈와 같은지."""
+    """Whether the captured joints and the skeleton match each other, and whether the bind pose equals the current pose."""
     issues: list[dict[str, Any]] = []
     skeleton_names = set(skeleton.names)
 
@@ -474,8 +474,8 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
             )
         )
 
-    # 바인드 포즈는 pCaptData 의 역 바인드 행렬에 들어 있다. 뒤집으면 캡처 당시의
-    # 조인트 월드 위치가 나온다(실측 확인).
+    # The bind pose is in the inverse bind matrices of pCaptData. Inverting gives the
+    # joint world positions at capture time (confirmed by measurement).
     bind = capture.bind_positions()
     if bind.size:
         index = {name: i for i, name in enumerate(skeleton.names)}
@@ -514,7 +514,7 @@ def _check_binding(skeleton: Skeleton, capture: Capture) -> list[dict[str, Any]]
 
 
 # --------------------------------------------------------------------------
-# 툴
+# Tools
 # --------------------------------------------------------------------------
 
 

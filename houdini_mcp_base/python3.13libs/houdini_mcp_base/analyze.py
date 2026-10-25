@@ -1,13 +1,13 @@
 """Scan a whole network: overview, cook chain, expensive nodes, scene snapshots and diffs.
 
-`explain_node` 가 노드 하나를 보는 것이라면 여기는 네트워크를 본다. 노드가
-서른 개쯤 되면 하나씩 물어보는 것으로는 전체 그림이 잡히지 않는다.
+If `explain_node` looks at one node, this looks at the network. With around
+thirty nodes, asking about them one by one does not give the whole picture.
 
-**추측하지 않는다.** 어느 노드가 비싼지는 이름이나 타입으로 짐작하지 않고
-`lastCookTime()` / `cookCount()` 를 읽는다. 실측값이 없으면(아직 쿡하지 않은
-노드) 그 사실을 그대로 알려 준다.
+**No guessing.** Which node is expensive is not guessed from names or types;
+`lastCookTime()` / `cookCount()` are read. If there is no measured value (a node
+not yet cooked), that fact is reported as is.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -23,13 +23,13 @@ from ._common import messages as _messages
 from ._common import network_annotations
 
 MAX_NODES = 500
-"""한 번에 훑을 노드 수 상한. 큰 씬을 통째로 뱉으면 읽히지 않는다."""
+"""Upper limit on nodes scanned at once. Dumping a whole large scene would go unread."""
 
 MAX_LIST = 40
-"""목록 하나에 담을 항목 수 상한."""
+"""Upper limit on items in one list."""
 
 _SNAPSHOTS: dict[str, dict[str, Any]] = {}
-"""`scene_snapshot` 이 남긴 것. 프로세스 안에서만 산다 - 씬에 저장되지 않는다."""
+"""What `scene_snapshot` leaves behind. Lives only inside the process - not saved in the scene."""
 
 
 def _require(path: str) -> hou.Node:
@@ -40,7 +40,7 @@ def _require(path: str) -> hou.Node:
 
 
 def _walk(root: hou.Node, depth: int) -> Iterator[tuple[hou.Node, int]]:
-    """root 아래 노드를 너비 우선으로, 깊이 제한을 두고 훑는다."""
+    """Scan nodes under root breadth-first with a depth limit."""
     stack: list[tuple[hou.Node, int]] = [(child, 1) for child in root.children()]
     seen = 0
     while stack:
@@ -105,7 +105,7 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
                 {"path": node.path(), "type": name, "comment": node.comment(), **messages}
             )
 
-    # 결과로 이어지는 것: 플래그가 걸린 노드와 그 조상 전부.
+    # Things leading to the result: flagged nodes and all their ancestors.
     outputs = [n for n in root.children() if _flag(n, "isDisplayFlagSet") or _flag(n, "isRenderFlagSet")]
     chain: set[str] = set()
     for anchor in outputs:
@@ -115,7 +115,7 @@ def network_overview(path: str = "/obj", depth: int = 1) -> dict[str, Any]:
         except hou.OperationFailed:
             pass
 
-    # 고아: 출력 체인 밖이면서 아무도 입력으로 쓰지 않는 노드.
+    # Orphans: nodes outside the output chain that nobody uses as an input.
     orphans = [
         {"path": n.path(), "type": n.type().name(), "comment": n.comment()}
         for n in root.children()
@@ -178,7 +178,7 @@ def cook_chain(path: str) -> dict[str, Any]:
     seen: set[str] = set()
 
     def visit(node: hou.Node) -> None:
-        # 입력을 먼저 다 훑고 자기를 담는다. 그러면 나온 순서가 곧 쿡 순서다.
+        # Scan the inputs fully first, then add itself. That makes the order produced the cook order.
         if node.path() in seen or len(order) >= MAX_NODES:
             return
         seen.add(node.path())
@@ -246,8 +246,8 @@ def find_expensive_nodes(
             continue
         try:
             count = count_fn()
-            # lastCookTime() 은 밀리초를 돌려준다(실측: cook_node 가 10.45 s 로 잰
-            # 체인의 노드가 9939 로 나왔다). 이름대로 초로 바꿔 돌려준다.
+            # lastCookTime() returns milliseconds (measured: a node in a chain that cook_node
+            # timed at 10.45 s showed up as 9939). Convert to seconds as the name says.
             seconds = time_fn() / 1000.0
         except hou.OperationFailed:
             continue
@@ -284,14 +284,14 @@ def find_expensive_nodes(
 
 
 def _snapshot(root: hou.Node, depth: int) -> dict[str, dict[str, Any]]:
-    """비교에 쓸 상태를 뜬다. 무엇이 바뀌면 알고 싶은지가 담는 것을 정한다."""
+    """Capture the state used for comparison. What you want to know changed decides what is stored."""
     state: dict[str, dict[str, Any]] = {}
     for node, _level in _walk(root, depth):
         state[node.path()] = {
             "type": node.type().name(),
             "comment": node.comment(),
             "inputs": [n.path() if n else None for n in node.inputs()],
-            # 기본값에서 벗어난 것만. 전부 담으면 스냅샷이 거대해진다.
+            # Only what deviates from the default. Storing everything makes the snapshot huge.
             "parms": {p.name(): p.eval() for p in node.parms() if not p.isAtDefault()},
         }
     return state

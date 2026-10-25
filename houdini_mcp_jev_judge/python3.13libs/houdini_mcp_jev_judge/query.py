@@ -1,46 +1,47 @@
 """Exposes the three answer types of TypeSafe (System One) as three tools.
 
-입력도 출력도 구조가 정해져 있으므로 쓰임마다 툴을 둘 필요가 없다. 전에는
-`judge_render`, `judge_flicker` 처럼 쓰임별 툴을 뒀는데 코드가 하는 일은 질문
-문구를 짜는 것뿐이었고, 그것은 그 자리의 맥락을 아는 부르는 쪽이 더 잘한다.
+Both input and output have a fixed structure, so there is no need for a tool per use case.
+Before, there were per-use-case tools such as `judge_render` and `judge_flicker`, but all the
+code did was compose the question text, and a caller that knows the context there does that better.
 
-    ask_noul    예/아니오. 답은 "예"의 확률이다. 신뢰도는 없다
-    ask_choice  정해진 선택지 중 하나. 선택지별 확률과 신뢰도가 온다
-    ask_score   순서가 있는 단계 위의 위치. 단계별 확률과 신뢰도가 온다
+    ask_noul    Yes/no. The answer is the probability of "yes". There is no confidence
+    ask_choice  One of fixed options. Per-option probabilities and confidence come back
+    ask_score   A position on ordered levels. Per-level probabilities and confidence come back
 
-셋 다 질문을 **여러 개 받는다.** 한 요청에 실려 같은 `state` 에 대해 병렬로
-평가되고, 질문끼리는 서로의 답을 보지 못한다. state 를 한 번만 보내므로 묶는
-편이 싸다 - 깜빡임 질문 5개를 묶으면 0.53초에 입력 2,145 토큰, 낱개로 5번
-부르면 2.79초에 9,109 토큰이었다(실측).
+All three **take several questions.** They ride in one request and are evaluated in parallel
+against the same `state`, and the questions cannot see each other's answers. State is sent
+only once, so bundling is cheaper - bundling 5 flicker questions took 0.53 seconds and 2,145
+input tokens, while calling them one by one 5 times took 2.79 seconds and 9,109 tokens (measured).
 
-한 번에 묶는 질문은 기준을 공유한다 - `ask_choice` 는 같은 선택지로, `ask_score`
-는 같은 단계로 여러 대상을 본다. 문서의 순위 매기기 패턴이 이 모양이다(같은
-기준으로 잰 값이라야 서로 비교된다). 기준이 다르면 툴을 나눠 부른다.
+Questions bundled in one go share a criterion - `ask_choice` looks at several targets with the
+same options and `ask_score` with the same levels. The ranking pattern of the docs has this
+shape (only values measured by the same criterion are comparable with each other). If the
+criteria differ, split the tool calls.
 
-## 질문을 쓰는 법 (성 파괴 씬 EXR 60프레임으로 실측)
+## How to write questions (measured with 60 frames of castle destruction scene EXR)
 
-1. **전제를 단정하지 않는다.** "이 프레임은 이웃과 밝기가 다르다. 깜빡임인가?"
-   라고 물으면 밝기가 같은 프레임도 깜빡임 0.76 이 나온다. "이웃과 비교해 보라"고
-   시키고 판단은 모델이 하게 두면 같은 데이터에서 0.16 으로 내려간다.
-2. **숫자의 단위와 인코딩을 state 에 적는다.** 선형 평균 0.09 인 정상 낮 렌더가
-   `too_dark` 0.83 으로 나왔다. "이 값은 씬 선형이고 디스플레이 값이 아니다"를
-   넣자 `looks_intended` 0.98 이 됐다.
-3. **선택지에 반대 방향과 "해당 없음"을 넣는다.** 어두움만 있고 밝음이 없으면
-   밝은 실패에 갈 곳이 없어 신뢰도가 0.37 로 주저앉는다.
-4. **질문 하나에 판단 하나.** 여러 질문이 같은 목록을 가리켜야 하면 그 목록을
-   `state` 에 둔다. 질문은 서로의 선택지를 보지 못한다.
-5. **영어로 쓴다.** Jev 의 주 훈련 언어다. state 의 키 이름도 영어로 둔다.
-6. **우리가 이미 내린 결론은 넣지 않는다.** `image_info` 의 `diagnosis` 처럼 고정
-   문턱값이 낸 답을 같이 주면 판정이 그쪽으로 끌려간다.
-7. **state 의 키 이름이 무엇을 가리키는지 말하게 한다.** `image_statistics` 를
-   `image_statistics_frame_30` 으로 바꾸고 질문에서도 그 프레임을 가리키자 같은
-   데이터에서 신뢰도가 0.55 에서 0.78 로 올랐다. 한 프레임인지 시퀀스 전체인지
-   모르면 모델이 그만큼을 덜어 낸다.
+1. **Do not assert the premise.** Asking "This frame differs in brightness from its neighbors.
+   Is it flicker?" gives flicker 0.76 even for frames with the same brightness. If you tell it
+   to "compare with the neighbors" and leave the judgement to the model, the same data drops to 0.16.
+2. **Write the unit and encoding of numbers in state.** A normal daytime render with linear mean
+   0.09 came out as `too_dark` 0.83. Adding "this value is scene-linear and not a display value"
+   made `looks_intended` 0.98.
+3. **Put the opposite direction and "not applicable" in the options.** If there is only dark and no
+   bright, a bright failure has nowhere to go and confidence collapses to 0.37.
+4. **One judgement per question.** If several questions must point at the same list, put that
+   list in `state`. Questions cannot see each other's options.
+5. **Write in English.** It is Jev's main training language. Keep the key names of state in English too.
+6. **Do not include conclusions we already reached.** If the answer a fixed threshold gave, such as
+   the `diagnosis` of `image_info`, is given together, the judgement is pulled toward it.
+7. **Make the state key name say what it refers to.** Changing `image_statistics` to
+   `image_statistics_frame_30` and pointing at that frame in the question raised confidence from
+   0.55 to 0.78 on the same data. If it does not know whether it is one frame or the whole
+   sequence, the model discounts by that much.
 
-같은 입력이면 답도 거의 같다(3회 반복에 편차 ±0.02). 신뢰도가 흔들리면 모델이
-아니라 state 나 선택지를 의심한다.
+The same input gives almost the same answer (deviation ±0.02 over 3 repeats). If confidence
+wavers, suspect the state or the options, not the model.
 
-문서: https://docs.typesafe.ai/primitives.md
+Docs: https://docs.typesafe.ai/primitives.md
 """
 
 from __future__ import annotations
@@ -52,11 +53,11 @@ from houdini_mcp import AFFINITY_ANY, tool
 from . import ask
 
 MAX_QUESTIONS = 16
-"""한 요청에 실을 질문 수. 병렬이라 느려지지 않지만 토큰은 질문마다 든다."""
+"""Number of questions to put in one request. Parallel so it does not slow down, but tokens are spent per question."""
 
 YES = 0.7
 NO = 0.3
-"""Noul 을 읽는 경계. 사이는 "반반"이지 "중간 정도"가 아니다."""
+"""The boundary for reading a Noul. In between is "half and half", not "so-so"."""
 
 STATE_HINT = (
     "state is empty. Put in the values the judgment is based on. If they still have to be "
@@ -65,7 +66,7 @@ STATE_HINT = (
 
 
 def _check(state: Any, questions: Any) -> tuple[Any, list[str]]:
-    """state 와 질문 목록을 다듬는다. 질문 하나만 줘도 받는다."""
+    """Tidy the state and the question list. Accepts a single question as well."""
     if isinstance(state, str):
         state = state.strip()
     if not state:
@@ -92,10 +93,10 @@ def _check(state: Any, questions: Any) -> tuple[Any, list[str]]:
 
 
 def _ask_all(state: Any, questions: list[str], spec_of, model: str | None) -> dict[str, Any]:
-    """질문들을 한 요청에 실어 보내고 순서대로 답을 돌려준다.
+    """Send the questions in one request and return the answers in order.
 
-    질문 id 는 코드가 답을 찾는 이름일 뿐 모델에게 가지 않는다. 그래서 자리
-    번호를 쓰고, 뜻은 질문 문장에 다 담는다.
+    A question id is only the name by which code finds the answer and does not go to the
+    model. So positional numbers are used, and the meaning is all put in the question sentence.
     """
     result = ask.ask(
         state, {f"q{index}": spec_of(question) for index, question in enumerate(questions)}, model=model

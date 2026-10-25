@@ -1,10 +1,10 @@
 """Helpers that read render settings from a USD stage and check it before rendering. No tools.
 
-파라미터 이름을 하드코딩하지 않는 이유가 여기 있다. `karmarendersettings` 의
-파라미터 이름은 버전이 올라가면 바뀌지만, 스테이지에 찍히는 `UsdRender`
-스키마는 USD 표준이라 바뀌지 않는다. 노드가 아니라 결과물(스테이지)을 본다.
+Here is the reason parameter names are not hardcoded. The parameter names of `karmarendersettings`
+change as the version goes up, but the `UsdRender` schema stamped on the stage
+is a USD standard and does not change. We look at the result (the stage), not the node.
 
-UsdRender 스키마: https://openusd.org/release/api/usd_render_page_front.html
+UsdRender schema: https://openusd.org/release/api/usd_render_page_front.html
 """
 
 from __future__ import annotations
@@ -17,14 +17,14 @@ from . import _paths as paths
 from ._common import writable_dir
 
 MAX_LISTED = 20
-"""예시로 보여줄 프림 개수. 전부 보내면 컨텍스트만 태운다."""
+"""Number of prims to show as examples. Sending them all would only burn context."""
 
 
-# ---- 스테이지 질의 ----------------------------------------------------
+# ---- stage queries ----------------------------------------------------
 
 
 def find_settings_prims(stage) -> list[str]:
-    """스테이지에 있는 RenderSettings 프림 전부."""
+    """All RenderSettings prims on the stage."""
     return [
         prim.GetPath().pathString
         for prim in stage.TraverseAll()
@@ -33,11 +33,11 @@ def find_settings_prims(stage) -> list[str]:
 
 
 def resolve_settings(stage, prim_path: str | None = None) -> UsdRender.Settings:
-    """쓸 RenderSettings 를 정한다.
+    """Decide which RenderSettings to use.
 
-    prim_path 를 주면 그것을, 아니면 스테이지 메타데이터의 기본 설정을 쓴다.
-    그것도 없고 후보가 여럿이면 고르라고 한다 - 아무거나 고르면 엉뚱한 것을
-    렌더한다.
+    If prim_path is given, that one; otherwise the default settings in the stage metadata.
+    If there is none of those either and there are several candidates, ask to pick one - picking an arbitrary one would
+    render the wrong thing.
     """
     if prim_path:
         prim = stage.GetPrimAtPath(Sdf.Path(prim_path))
@@ -81,12 +81,12 @@ def _targets(rel) -> list[str]:
 
 
 def value_now(attr) -> Any:
-    """어트리뷰트의 지금 값. 타임 샘플이 있으면 현재 프레임에서 읽는다.
+    """Current value of an attribute. If there are time samples, read at the current frame.
 
-    실측: Houdini 는 `$F4` 가 든 출력 경로처럼 시간에 따라 바뀌는 파라미터를 타임
-    샘플로 쓴다(productName 에 샘플 240개). 기본 시간으로 `Get()` 하면 빈 문자열이
-    나와 "출력 경로가 없다" 는 잘못된 진단을 낸다. USD 도 특정 시간에서는 타임
-    샘플이 기본값을 이긴다.
+    Measured: Houdini writes parameters that change over time, like an output path containing `$F4`, as time
+    samples (240 samples on productName). `Get()` at the default time returns an empty string
+    and yields the wrong diagnosis that "there is no output path". In USD too, at a specific time the time
+    sample wins over the default value.
     """
     if not attr:
         return None
@@ -98,7 +98,7 @@ def value_now(attr) -> Any:
 
 
 def _get(attr) -> Any:
-    """어트리뷰트 값을 JSON 으로 나갈 수 있는 형태로."""
+    """Attribute value in a form that can go out as JSON."""
     return _plain(value_now(attr))
 
 
@@ -116,7 +116,7 @@ def _plain(value: Any) -> Any:
 
 
 def describe_var(prim) -> dict[str, Any]:
-    """RenderVar(AOV) 하나."""
+    """One RenderVar (AOV)."""
     var = UsdRender.Var(prim)
     return {
         "prim": prim.GetPath().pathString,
@@ -127,7 +127,7 @@ def describe_var(prim) -> dict[str, Any]:
 
 
 def describe_product(stage, path: str) -> dict[str, Any]:
-    """RenderProduct 하나 - 어디에 무엇을 쓰는지."""
+    """One RenderProduct - what is written where."""
     prim = stage.GetPrimAtPath(Sdf.Path(path))
     if not prim or not prim.IsValid():
         return {"prim": path, "missing": True}
@@ -149,7 +149,7 @@ def describe_product(stage, path: str) -> dict[str, Any]:
 
 
 def describe_settings(stage, settings: UsdRender.Settings) -> dict[str, Any]:
-    """RenderSettings 하나를 통째로. 스키마가 정의한 것만 이름으로 읽는다."""
+    """One RenderSettings in full. Only what the schema defines is read by name."""
     product_paths = _targets(settings.GetProductsRel())
     return {
         "prim": settings.GetPath().pathString,
@@ -173,10 +173,10 @@ def describe_settings(stage, settings: UsdRender.Settings) -> dict[str, Any]:
 
 
 def _renderer_attrs(prim, limit: int = 40) -> dict[str, Any]:
-    """스키마 밖의, 실제로 값을 써 넣은 어트리뷰트들.
+    """Attributes outside the schema that actually have a value written.
 
-    `karma:global:samplesperpixel` 처럼 델리게이트가 읽는 설정이 여기 들어온다.
-    이름을 미리 알 필요 없이 "찍혀 있는 것"을 그대로 보여준다.
+    Settings the delegate reads, like `karma:global:samplesperpixel`, come in here.
+    Shows "what is stamped" as it is, without needing to know the names beforehand.
     """
     schema_names = set(UsdRender.Settings.GetSchemaAttributeNames(True))
     out: dict[str, Any] = {}
@@ -199,15 +199,15 @@ def stage_frame_range(stage) -> dict[str, Any]:
     }
 
 
-# ---- 렌더 전 점검 ------------------------------------------------------
+# ---- pre-render checks ------------------------------------------------------
 
 
 def expected_product_outputs(
     stage, settings_prim: str | None, frames: list[float] | None = None
 ) -> list[str]:
-    """RenderSettings 가 프레임마다 어디에 쓸 것이라고 말하는지(전개판). 모르면 빈 목록.
+    """Where RenderSettings says it will write per frame (expanded form). Empty list if unknown.
 
-    productName 은 `$F4` 때문에 프레임마다 다른 타임 샘플로 찍힌다. 프레임별로 읽는다.
+    productName is stamped as a different time sample per frame because of `$F4`. Read it per frame.
     """
     try:
         settings = resolve_settings(stage, settings_prim)
@@ -233,11 +233,11 @@ def expected_product_outputs(
 
 
 def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
-    """렌더를 걸기 전에 무엇이 빠졌는지 전부 훑는다.
+    """Sweep everything that is missing before launching a render.
 
-    렌더는 비싸다. 걸고 나서 새까만 것을 보고 알아차리는 대신, 걸기 전에
-    안다. errors 가 하나라도 있으면 렌더해 봐야 소용이 없고, warnings 는
-    나올 그림이 의도와 다를 수 있다는 뜻이다.
+    Rendering is expensive. Instead of noticing a pitch-black result after launching, know
+    before launching. If there is even one error, rendering is pointless, and warnings
+    mean the picture that comes out may differ from the intent.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -255,7 +255,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
         }
     facts["settings_prim"] = settings.GetPath().pathString
 
-    # 2. 해상도
+    # 2. Resolution
     resolution = value_now(settings.GetResolutionAttr())
     facts["resolution"] = _plain(resolution)
     if not resolution or min(resolution) <= 0:
@@ -264,7 +264,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             f"resolution to at least 1."
         )
 
-    # 3. 카메라
+    # 3. Camera
     camera_targets = _targets(settings.GetCameraRel())
     facts["camera"] = camera_targets
     cameras = [
@@ -292,7 +292,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
                     f"Available cameras: {', '.join(cameras) or 'none'}"
                 )
 
-    # 4. 라이트 - 없으면 husk 가 헤드라이트를 만들거나 새까맣게 나온다
+    # 4. Lights - if there are none, husk makes a headlight or the result comes out pitch black
     lights = [
         prim.GetPath().pathString
         for prim in stage.TraverseAll()
@@ -307,7 +307,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             "domelight or distantlight LOP."
         )
 
-    # 5. 렌더할 지오메트리
+    # 5. Geometry to render
     gprims = [
         prim
         for prim in stage.TraverseAll()
@@ -320,7 +320,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             "in with a sopimport or reference LOP."
         )
 
-    # 6. 머티리얼 바인딩
+    # 6. Material binding
     unbound = []
     for prim in gprims:
         binding = UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
@@ -335,7 +335,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             f"Assign one with assign_material (mat package)."
         )
 
-    # 7. 출력 경로
+    # 7. Output path
     products = []
     for path in _targets(settings.GetProductsRel()):
         info = describe_product(stage, path)
@@ -366,7 +366,7 @@ def render_checks(stage, settings_prim: str | None = None) -> dict[str, Any]:
             "Set an output path with set_render_settings(output=...)."
         )
 
-    # 8. 프레임 범위
+    # 8. Frame range
     facts["frame_range"] = stage_frame_range(stage)
 
     return {

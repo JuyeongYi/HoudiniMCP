@@ -1,36 +1,39 @@
-"""wrangle 이 새로 만든 어트리뷰트 중 type info 가 꼭 필요한데 비어 있는 것을 잡는다. 툴은 없다 -
-`wrangle` 모듈의 create_wrangle / update_wrangle / diagnose_wrangle 이 쓴다.
+"""Catch new attributes made by a wrangle that need type info but have it empty. It has no tools -
+used by create_wrangle / update_wrangle / diagnose_wrangle of the `wrangle` module.
 
-원칙: **어트리뷰트를 만드는 쪽이 type info 도 정한다** - create_attributes(sop 팩)는 데이터로,
-wrangle 은 자기 코드의 setattribtypeinfo 로(사용자 결정, 2026-10-06). 고치는 일이 wrangle 안에서
-끝나야 한다 - 앞에 노드를 끼우고 연결을 옮기게 하면 같은 입력을 읽던 다른 가지까지 바뀐다.
+Principle: **whoever creates the attribute also decides its type info** - create_attributes (sop pack) does
+it through data, a wrangle through the setattribtypeinfo in its own code (user decision, 2026-10-06). The fix
+must end inside the wrangle - if you insert a node in front and have the connections moved, other branches that
+read the same input change too.
 
-wrangle 은 어트리뷰트를 자유롭게 만들어도 된다. 막는 것은 하나뿐이다: 이름이 위치·방향·법선·
-방향(회전)·변환 행렬을 뜻하는 새 float 어트리뷰트(rest, restP, center, dir, aim, offset, tangentu,
-restN, orientation, xform ...)에 type info 가 없는 것. type info 가 없으면 Transform SOP 처럼
-지오메트리를 움직이는 노드가 그 값을 그대로 두므로 에러 없이 조용히 틀린다. 거절 메시지는 코드에
-넣을 setattribtypeinfo 줄을 그대로 준다. 색·UV(변환과 무관), 스칼라, int, 문자열, 배열, 뜻을 짐작할
-수 없는 이름은 막지 않는다. 모든 새 어트리뷰트를 막으면 모델이 돌아가다 더 많이 틀린다(2026-10-05).
+A wrangle may create attributes freely. Only one thing is blocked: a new float attribute whose name means
+position, direction, normal, orientation (rotation) or transform matrix (rest, restP, center, dir, aim, offset,
+tangentu, restN, orientation, xform ...) and that has no type info. Without type info, nodes that move
+geometry such as the Transform SOP leave the value as it is, so it is silently wrong with no error. The
+rejection message gives the setattribtypeinfo line to put in the code as is. Colors/UVs (unrelated to
+transforms), scalars, ints, strings, arrays and names whose meaning cannot be guessed are not blocked. If every
+new attribute were blocked, the model would go around it and get more wrong (2026-10-05).
 
-판단: 출력에는 있고 입력 0 에는 없는 어트리뷰트 중 type info 가 비었고, 이름으로 짐작한 값
-(`suggest`)이 변환이 바꾸는 것(TRANSFORMED)이며, 코드에 그 이름의 setattribtypeinfo 호출도 없으면
-거절한다. 코드의 호출을 읽는 까닭은 둘이다 - 'none' 은 HOM 에서 안 정한 것과 똑같이 보이고, 도는
-요소가 없으면(점 0 개) 호출이 실행되지 않아 결과에 나타나지 않는다.
+Judgement: among attributes that are in the output but not in input 0, reject those whose type info is empty,
+whose value guessed from the name (`suggest`) is one a transform changes (TRANSFORMED), and for which the code has
+no setattribtypeinfo call with that name either. There are two reasons for reading the calls in the code - 'none'
+looks the same in HOM as not set, and if there is no element to run over (0 points) the call does not execute
+and does not show up in the result.
 
-Houdini 22.0.368 실측(attribwrangle):
+Measured in Houdini 22.0.368 (attribwrangle):
 
-- 표준 이름(P, N, Cd, v, up, trans, orient, uv, w, 모든 int)만 자동으로 type info 를 받는다.
-  v@dir, v@rest, v@restP, 3@m3, 4@xform 처럼 지어 만든 이름은 비어 있다.
-- HOM 은 `attrib.options()["type"]` 로 읽는다. VEX 'integer' 는 'nonarithmetic_integer',
-  'integer-blend' 는 'arithmetic_integer' 로 보인다. 'none' 은 키가 없다(안 정한 것과 같다).
-- 이미 있는 어트리뷰트에 쓰면 새로 생기지 않고 type info 도 그대로다.
-- 바인딩은 도는 요소가 없어도 어트리뷰트를 만든다(점 0 개에서도 v@dir 이 생긴다).
-- 입력이 없는 wrangle 은 빈 지오에서 시작하고 출력에는 P 가 늘 있다.
-- 쿡 에러가 나면 geometry() 가 None 이다 - 그때는 검사하지 않는다(`Verdict.checked`).
-- 스니펫 문자열 파라미터의 evalAsString() 은 `$HIP` 같은 변수를 풀어 버린다. 코드를 되돌릴 때는
-  unexpandedString() 을 쓴다(`raw_code`).
+- Only standard names (P, N, Cd, v, up, trans, orient, uv, w, every int) get type info automatically.
+  Made-up names like v@dir, v@rest, v@restP, 3@m3, 4@xform are empty.
+- HOM reads it as `attrib.options()["type"]`. VEX 'integer' appears as 'nonarithmetic_integer', and
+  'integer-blend' as 'arithmetic_integer'. 'none' has no key (same as not set).
+- Writing to an existing attribute does not create a new one and the type info stays as is.
+- Bindings create the attribute even with no element to run over (v@dir is created even with 0 points).
+- A wrangle with no input starts from an empty geometry and the output always has P.
+- If there is a cook error, geometry() is None - nothing is checked then (`Verdict.checked`).
+- evalAsString() of the snippet string parameter expands variables like `$HIP`. When restoring the code, use
+  unexpandedString() (`raw_code`).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/Attrib.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/Attrib.html
 """
 
 from __future__ import annotations
@@ -45,8 +48,8 @@ from . import snippet
 from .validate import ELEMENT_CLASSES, vex_type
 
 TRANSFORMED = ("point", "vector", "normal", "quaternion", "matrix")
-"""변환이 값을 바꾸는 type info. 이름이 이 뜻인데 비어 있으면 거절한다. hpoint 는 이름으로 짐작하지
-않고, color / texturecoord 는 변환과 무관하므로 막지 않는다."""
+"""Type info that a transform changes the value of. If the name means this and it is empty, reject. hpoint is not
+guessed from the name, and color / texturecoord are unrelated to transforms so they are not blocked."""
 
 LOOKS_LIKE: dict[str, str] = {
     "point": "a position (moved, rotated and scaled with the geometry)",
@@ -55,26 +58,26 @@ LOOKS_LIKE: dict[str, str] = {
     "quaternion": "an orientation (rotated)",
     "matrix": "a transform (moved, rotated and scaled)",
 }
-"""모델에게 주는 한 줄 뜻."""
+"""A one-line meaning given to the model."""
 
 HOM_TO_VEX = {"nonarithmetic_integer": "integer", "arithmetic_integer": "integer-blend"}
-"""HOM options()['type'] 가 VEX 와 다르게 부르는 두 값(실측). 나머지는 이름이 같다."""
+"""Two values that HOM options()['type'] names differently from VEX (measured). The rest have the same names."""
 
 VOLUME_PREFIX = "volume"
-"""SOP 이면서 스니펫이 어트리뷰트가 아니라 볼륨을 쓰는 타입(실측: volumewrangle,
-volumevop, volumewranglecore). 이 접두사로 거른다."""
+"""Types that are SOPs but whose snippet writes a volume rather than attributes (measured: volumewrangle,
+volumevop, volumewranglecore). Filtered by this prefix."""
 
 ALWAYS_PRESENT = ("point", "P")
-"""입력이 없어도 출력에 늘 있는 것(실측). 새로 만든 것으로 세지 않는다."""
+"""Things always present in the output even with no input (measured). Not counted as newly created."""
 
 CLASS_ALIASES = {"primitive": "prim", "global": "detail"}
-"""setattribtypeinfo 가 받는 클래스 별칭(도움말 `_common#attribclass`)."""
+"""Class aliases setattribtypeinfo accepts (help `_common#attribclass`)."""
 
 _CODE_CALL = re.compile(
     r"\bsetattribtypeinfo\s*\(\s*[^,;]*?,\s*(?P<cls>[^,;]*?)\s*,\s*"
     r"(?P<quote>[\"'])(?P<name>[^\"']*)(?P=quote)"
 )
-"""코드 안의 setattribtypeinfo 호출. 이름이 문자열 리터럴일 때만 알 수 있다."""
+"""A setattribtypeinfo call in the code. Only known when the name is a string literal."""
 
 UNCHECKED_REASON = (
     "The node has cook errors, so the attributes it creates could not be read. Fix the errors "
@@ -82,15 +85,15 @@ UNCHECKED_REASON = (
 )
 
 MAX_LISTED = 20
-"""에러에 늘어놓을 어트리뷰트 수."""
+"""Number of attributes to list in the error."""
 
 
-# ---- 어트리뷰트 읽기 -------------------------------------------------------
+# ---- reading attributes ----------------------------------------------------
 
 
 @dataclass(frozen=True)
 class AttribInfo:
-    """지오메트리 어트리뷰트 하나와 그 타입 정보."""
+    """One geometry attribute and its type info."""
 
     cls: str
     name: str
@@ -100,7 +103,7 @@ class AttribInfo:
     array: bool
     vex_type: str
     typeinfo: str
-    """VEX 어휘. 빈 문자열이면 none(안 정한 것과 같다)."""
+    """VEX vocabulary. An empty string means none (same as not set)."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,7 +133,7 @@ def _hom_typeinfo(attrib: hou.Attrib) -> str:
 
 
 def read_attribs(geo: hou.Geometry) -> dict[tuple[str, str], AttribInfo]:
-    """클래스별 어트리뷰트를 (클래스, 이름) -> AttribInfo 로."""
+    """Attributes per class as (class, name) -> AttribInfo."""
     sources = (
         ("point", geo.pointAttribs),
         ("prim", geo.primAttribs),
@@ -167,7 +170,7 @@ def _geometry(node: hou.Node) -> hou.Geometry | None:
 
 
 def _messages(node: hou.Node, kind: str) -> list[str]:
-    """node.errors()/warnings() 중 비지 않은 것. 읽다가 실패하면 없는 것으로 본다."""
+    """The non-empty ones among node.errors()/warnings(). If reading fails, treated as none."""
     try:
         items = getattr(node, kind)() or ()
     except hou.OperationFailed:
@@ -176,10 +179,10 @@ def _messages(node: hou.Node, kind: str) -> list[str]:
 
 
 def _input_keys(node: hou.Node) -> frozenset[tuple[str, str]]:
-    """입력 0 의 (클래스, 이름). 연결이 없으면 비어 있다 - 출력의 모든 것이 새로 만든 것이다.
+    """(class, name) of input 0. Empty if there is no connection - everything in the output is newly created.
 
-    `inputs()[0].geometry()` 가 아니라 inputGeometry 를 쓴다 - 여러 출력을 가진 노드의
-    두 번째 출력에 물려 있어도 실제로 들어오는 지오메트리를 준다(미연결이면 None, 실측).
+    Uses inputGeometry rather than `inputs()[0].geometry()` - even when plugged into the second output
+    of a node with several outputs, it gives the geometry actually coming in (None if unconnected, measured).
     """
     getter = getattr(node, "inputGeometry", None)
     if getter is None:
@@ -199,7 +202,7 @@ def _input_node(node: hou.Node) -> hou.Node | None:
 
 
 def _created(node: hou.Node, geo: hou.Geometry) -> list[AttribInfo]:
-    """출력에는 있고 입력 0 에는 없는 어트리뷰트, 클래스·이름 순."""
+    """Attributes in the output but not in input 0, ordered by class and name."""
     keys = _input_keys(node)
     created = [
         attrib
@@ -210,7 +213,7 @@ def _created(node: hou.Node, geo: hou.Geometry) -> list[AttribInfo]:
 
 
 def applies_to(node: hou.Node) -> bool:
-    """SOP 의 지오메트리 wrangle 인지. 볼륨 wrangle, DOP/POP/CHOP wrangle, VOP 은 아니다."""
+    """Whether it is a SOP geometry wrangle. Not a volume wrangle, DOP/POP/CHOP wrangle, or VOP."""
     node_type = node.type()
     if node_type.category().name() != "Sop":
         return False
@@ -218,35 +221,35 @@ def applies_to(node: hou.Node) -> bool:
 
 
 def raw_code(parm: hou.Parm) -> str:
-    """변수를 풀지 않은 스니펫 원문. 키프레임·식이 걸려 있으면 평가한 값으로 물러선다."""
+    """The snippet text with variables left unexpanded. Falls back to the evaluated value if keyframes/expressions exist."""
     try:
         return parm.unexpandedString()
     except hou.OperationFailed:
         return parm.evalAsString()
 
 
-# ---- 이름으로 짐작하기 ------------------------------------------------------
+# ---- guessing from the name ------------------------------------------------
 
 _TOKEN = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
-"""이름을 낱말로 가른다: restP -> rest, P / dirToCenter -> dir, To, Center."""
+"""Split a name into words: restP -> rest, P / dirToCenter -> dir, To, Center."""
 
 _POSITION_SUFFIX = re.compile(r"[a-z0-9_]P$")
-"""restP, worldP, rest_P 처럼 위치를 뜻하는 접미사 P. UP 같은 대문자 낱말은 아니다."""
+"""A trailing P meaning position, as in restP, worldP, rest_P. Not an uppercase word like UP."""
 
 _DIRECTION = re.compile(r"^dir|dir(s|ection|ections)?$")
-"""dir, dirToCenter, direction, aimdir, updir. redirect 같은 낱말 안의 dir 은 아니다."""
+"""dir, dirToCenter, direction, aimdir, updir. Not the dir inside a word like redirect."""
 
 _COLOR_WORDS = frozenset({"cd", "col", "clr", "tint", "albedo", "rgb", "rgba"})
 _POINT_WORDS = frozenset({"rest", "pos", "position", "positions", "center", "centre", "centroid", "origin"})
 _VECTOR_WORDS = frozenset({"up", "vel", "velocity", "force", "accel", "side", "aim", "flow", "wind"})
 _VECTOR_PREFIXES = ("tangent", "bitangent", "binormal", "axis", "offset", "disp", "delta", "grad", "forward", "fwd")
-# pivot(Copy to Points 의 로컬 피벗), rot(orient 뒤의 로컬 회전), local 이 든 이름(localtransform 처럼
-# 부모 기준인 값)은 지오메트리를 따라 움직이면 안 되므로 짐작하지 않는다 - 잘못 짐작하면 거절이 틀린
-# type info 를 강요한다.
+# Names containing pivot (the local pivot of Copy to Points), rot (the local rotation after orient), or local (values
+# relative to a parent, like localtransform) must not move with the geometry, so they are not guessed - a wrong guess
+# makes the rejection force the wrong type info.
 
 
 def suggest(name: str, size: int) -> str:
-    """이름과 성분 수로 짐작한 type info. 모르면 "none". 거절은 TRANSFORMED 일 때만 한다."""
+    """The type info guessed from the name and component count. "none" if unknown. Reject only when it is TRANSFORMED."""
     lowered = name.lower()
     if "local" in lowered:
         return "none"
@@ -278,10 +281,10 @@ def suggest(name: str, size: int) -> str:
 
 
 def needs_typeinfo(attrib: AttribInfo) -> str | None:
-    """type info 가 꼭 필요한데 비었으면 짐작한 값, 아니면 None.
+    """The guessed value if type info is required but empty, otherwise None.
 
-    배열이 아닌 2 성분 이상 float 만 본다. 이미 type info 가 있으면(표준 이름, 코드의
-    setattribtypeinfo) 무엇이든 그대로 둔다.
+    Only non-array floats with 2 or more components are considered. If type info already exists (standard
+    name, setattribtypeinfo in the code), whatever it is is left as is.
     """
     if attrib.data != "float" or attrib.array or attrib.size < 2 or attrib.typeinfo:
         return None
@@ -290,10 +293,10 @@ def needs_typeinfo(attrib: AttribInfo) -> str | None:
 
 
 def code_declarations(code: str) -> set[tuple[str | None, str]]:
-    """코드 안의 setattribtypeinfo 호출이 정하는 (클래스, 이름). 클래스가 변수면 None(어느 클래스든).
+    """(class, name) set by setattribtypeinfo calls in the code. None if the class is a variable (any class).
 
-    주석은 가리고 문자열은 남긴 사본에서 찾는다 - 이름이 문자열 리터럴이기 때문이다. 값은 보지
-    않는다: 'none' 도 선언이다.
+    Searched in a copy with comments masked and strings kept - because the name is a string literal. The
+    value is not looked at: 'none' is also a declaration.
     """
     found: set[tuple[str | None, str]] = set()
     for match in _CODE_CALL.finditer(snippet.mask(code, strings=False)):
@@ -309,7 +312,7 @@ def code_declarations(code: str) -> set[tuple[str | None, str]]:
 
 
 def _missing(created: list[AttribInfo], code: str) -> list[tuple[AttribInfo, str]]:
-    """type info 가 꼭 필요한데 결과에도 없고 코드에서 정하지도 않은 것과 짐작한 값."""
+    """Those that need type info but lack it in the result and are not set in the code, with the guessed value."""
     declared = code_declarations(code)
     return [
         (attrib, value)
@@ -320,15 +323,15 @@ def _missing(created: list[AttribInfo], code: str) -> list[tuple[AttribInfo, str
     ]
 
 
-# ---- 거절 문구 -------------------------------------------------------------
+# ---- rejection text ----------------------------------------------------------
 
 
 def _fix(node: hou.Node, missing: list[tuple[AttribInfo, str]], retry: str) -> list[str]:
-    """고치는 법: 만드는 코드에 넣을 setattribtypeinfo 줄. 앞에서 만드는 길은 대안으로만 적는다.
+    """How to fix: the setattribtypeinfo lines to put in the creating code. Creating one in front is only an alternative.
 
-    retry 는 줄을 넣어 다시 부를 툴(create_wrangle / update_wrangle). 입력 0 이 있을 때만 대안을
-    적는다 - 거기에 create_attributes 노드를 두고 이 wrangle 하나만 그 노드에 잇는다(입력 노드의
-    다른 가지는 건드리지 않는다).
+    retry is the tool to call again with the lines in (create_wrangle / update_wrangle). The alternative is
+    given only when input 0 exists - put a create_attributes node there and connect only this one wrangle to
+    that node (other branches of the input node are not touched).
     """
     lines = [
         "The code that creates an attribute sets its type info. Add these lines to the code and "
@@ -381,24 +384,24 @@ def rejection_message(
     return "\n".join(lines)
 
 
-# ---- 검사 흐름 ---------------------------------------------------------------
+# ---- check flow ---------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class Verdict:
-    """enforce 의 결론. checked=False 면 쿡이 실패해 보지 못했다."""
+    """The conclusion of enforce. If checked=False, the cook failed and nothing could be seen."""
 
     checked: bool
     reason: str = ""
 
 
 def enforce(node: hou.Node, code: str, *, what: str, retry: str) -> Verdict:
-    """쿡해 보고, type info 가 꼭 필요한데 빈 새 어트리뷰트가 있으면 ValueError.
+    """Cook it, and raise ValueError if there are new attributes that need type info but are empty.
 
-    code 는 노드에 넣은 코드다 - 그 안의 setattribtypeinfo 호출도 선언으로 친다.
+    code is the code put into the node - setattribtypeinfo calls in it also count as declarations.
 
-    거절하면 호출한 쪽이 노드를 지우거나(create) 코드를 되돌린다(update). 쿡이 실패하면 출력을
-    읽을 수 없으므로 보지 않는다.
+    On rejection the caller deletes the node (create) or restores the code (update). If the cook fails the
+    output cannot be read, so nothing is checked.
     """
     try:
         node.cook(force=True)
@@ -414,7 +417,7 @@ def enforce(node: hou.Node, code: str, *, what: str, retry: str) -> Verdict:
 
 
 def report_fields(node: hou.Node, verdict: Verdict) -> dict[str, Any]:
-    """마지막 쿡 뒤에 읽는다: 새로 만든 어트리뷰트와 그 type info. 보지 못했으면 그 까닭."""
+    """Read after the last cook: new attributes and their type info. If it could not be seen, the reason."""
     if not verdict.checked:
         return {"typeinfo_check": {"checked": False, "reason": verdict.reason}}
     geo = _geometry(node)
@@ -424,7 +427,7 @@ def report_fields(node: hou.Node, verdict: Verdict) -> dict[str, Any]:
 
 
 def diagnose_fields(node: hou.Node, code: str) -> dict[str, Any]:
-    """이미 쿡한 노드에서 읽는다(쿡하지 않는다): 새로 만든 어트리뷰트와 type info 가 빠진 것."""
+    """Read from an already cooked node (does not cook): new attributes and those missing type info."""
     geo = _geometry(node)
     if geo is None:
         return {}

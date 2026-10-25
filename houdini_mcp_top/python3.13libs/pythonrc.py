@@ -1,11 +1,10 @@
-"""houdini_mcp_top 진입점. 툴을 레지스트리에 등록한다.
+"""houdini_mcp_top entry point. Registers the tools in the registry.
 
-pythonrc.py 는 HOUDINI_PATH 상의 모든 패키지에서 실행되고, 서버 패키지의
-uiready.py 보다 반드시 먼저 실행된다. 그래서 팩끼리의 로드 순서는 신경 쓸
-필요가 없다.
+pythonrc.py runs in every package on HOUDINI_PATH and always runs before the server
+package's uiready.py. So the load order between packs does not need attention.
 
-서버 패키지가 없거나 깨져 있어도 Houdini 기동을 막지 않는다. 그 경우 이 팩의
-툴만 빠진다.
+Even if the server package is missing or broken, it does not block Houdini startup. In that
+case only this pack's tools are missing.
 """
 
 import traceback
@@ -15,9 +14,9 @@ PACKAGE = "houdini_mcp_top"
 try:
     from houdini_mcp.pack import register_pack
 except Exception:
-    # ImportError 만이 아니라 무엇이든 잡는다. 서버 패키지가 깨져 있어도
-    # Houdini 는 정상적으로 떠야 한다.
-    print(f"[{PACKAGE}] houdini_mcp 를 읽지 못해 툴을 등록하지 않습니다.")
+    # Catch anything, not only ImportError. Houdini must start normally even if
+    # the server package is broken.
+    print(f"[{PACKAGE}] could not import houdini_mcp, so the tools are not registered.")
     traceback.print_exc()
 else:
     register_pack(PACKAGE)

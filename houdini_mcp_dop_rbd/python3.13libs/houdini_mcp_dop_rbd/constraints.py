@@ -1,27 +1,26 @@
 """Read RBD constraint geometry: tells glue/hard/soft apart, with strength and per-piece counts.
 
-`diagnose.rbd_piece_stats` 가 지금까지 모든 제약을 뭉뚱그려 'glue' 로 세던 것을
-고치는 툴이다(2026-09-28 감사 RBD-01). 제약 하나하나의 **종류**(glue/hard/soft/
-custom)와 강도 등 종류별 파라미터 분포, 조각별 연결 수를 준다.
+This tool fixes `diagnose.rbd_piece_stats` having counted every constraint lumped together as 'glue' until now
+(2026-09-28 audit RBD-01). It gives each constraint's **kind** (glue/hard/soft/
+custom), the distribution of per-kind parameters such as strength, and the connection count per piece.
 
-실측 메모 (Houdini 22.0.368, rbdconstraintproperties)
-- 정식 계약은 다음과 같다: 조각(assemble 등의 출력)을 입력 0 에, 제약 지오메트리
-  (connectadjacentpieces 등의 출력)를 입력 1("Constraint Geometry")에 물린다.
-  결과는 **출력 1**("Constraint Geometry")에서 읽는다 - 출력 0 은 그냥 조각을
-  통과시킨 것뿐이다.
-- 기본 파라미터만으로도(UI 페인트 없이) 출력 1 에 제약 프림이 그대로 나온다.
-  `constraint_name` 프림 문자열 어트리뷰트가 정식 계약이다 - 이게 없으면 Bullet
-  RBD Solver DOP 이 쿡 에러로 "Missing constraint_name primitive attribute on
-  constraints" 를 낸다. constrainttype=glue(기본)면 `constraint_name="Glue"` 와
-  프림 어트리뷰트 `strength`/`propagate_rate` 가 함께 실린다 - **강도는 파라미터
-  뿐 아니라 지오메트리에도 있다.** hard 면 `constraint_name="Hard"` 와
-  `cfm`/`erp`, soft 면 `constraint_name="Soft"` 와 `stiffness`/`dampingratio` 가
-  실린다.
-- 점 name(조각 연결)도 출력 1 에 그대로 남아 있다 - 지워지지 않는다.
-- 조각 연결(point "name")이 다른 후처리 단계(예: name 을 지우는 attribdelete)를
-  거치면 없어질 수 있다 - 하나가 없다고 나머지 결과까지 버리지 않는다.
+Measurement notes (Houdini 22.0.368, rbdconstraintproperties)
+- The proper contract is as follows: pieces (output of assemble etc.) go into input 0, and the constraint
+  geometry (output of connectadjacentpieces etc.) goes into input 1 ("Constraint Geometry").
+  The result is read from **output 1** ("Constraint Geometry") - output 0 is just the pieces
+  passed through.
+- With default parameters alone (no UI painting), constraint prims come out on output 1 as is.
+  The `constraint_name` prim string attribute is the proper contract - without it the Bullet
+  RBD Solver DOP gives a cook error "Missing constraint_name primitive attribute on
+  constraints". With constrainttype=glue (default) it carries `constraint_name="Glue"` and
+  the prim attributes `strength`/`propagate_rate` - **strength is in the geometry,
+  not only in parameters.** With hard it carries `constraint_name="Hard"` and
+  `cfm`/`erp`, with soft `constraint_name="Soft"` and `stiffness`/`dampingratio`.
+- The point name (piece connection) also remains as is on output 1 - it is not erased.
+- The piece connection (point "name") can disappear after passing through another post-processing step (e.g.
+  attribdelete that deletes name) - one missing does not make us discard the rest of the result.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -145,9 +144,9 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
                     "This geometry may not have gone through that node."
                 )
 
-    # 최상위 strength 는 glue 프림만으로 잰다. glue 와 hard/soft 를 합친 지오메트리
-    # 에서는 hard/soft 프림에도 strength 가 기본값 0 으로 생겨 분포가 약한 glue 처럼
-    # 아래로 끌린다. 종류를 모를 때(constraint_name 없음)만 전체 프림으로 잰다.
+    # The top-level strength is measured from glue prims only. In geometry that merges glue and hard/soft,
+    # hard/soft prims also get strength with a default of 0, so the distribution is pulled
+    # down like weak glue. Only when the kind is unknown (no constraint_name) is it measured over all prims.
     strength_found = constraint_strength_values(geo)
     result["strength_scope"] = None
     if strength_found is None:
@@ -170,9 +169,9 @@ def rbd_constraint_stats(path: str, output: int = 0, limit: int = 10) -> dict[st
             result["strength"] = _percentiles(values)
             result["strength_scope"] = "all"
 
-    # 조각 연결(point "name")은 constraint_name 과 다른 지오메트리 단계에서만
-    # 살아있는 경우가 있다 - 예를 들어 point name 을 지우는 후처리(attribdelete)를
-    # 거치면 없어진다. 하나가 없다고 나머지 결과까지 버리지 않는다.
+    # The piece connection (point "name") sometimes survives only at geometry stages other than
+    # constraint_name - for example it is gone after post-processing that deletes point name
+    # (attribdelete). One missing does not make us discard the rest of the result.
     try:
         per_piece = constraint_counts_per_piece(geo)
     except ValueError as exc:

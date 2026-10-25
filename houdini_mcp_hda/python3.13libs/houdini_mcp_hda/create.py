@@ -1,11 +1,11 @@
 """Bake subnets into digital assets and copy definitions to other files.
 
-기존 구현들은 `createDigitalAsset` 을 부르고 `{"path": ...}` 만 돌려줬다.
-여기서는 **구운 결과를 확인해서** 돌려준다 — 어떤 타입 이름으로 등록됐는지,
-정의가 설치됐는지, 인터페이스에 무엇이 올라왔는지, 입력이 몇 개인지.
-구운 다음 `validate_hda` 로 실제 인스턴스를 놓아 볼 수 있다.
+Existing implementations called `createDigitalAsset` and returned only `{"path": ...}`.
+Here the result is returned **after checking what was baked** — under what type name it was
+registered, whether the definition was installed, what appeared in the interface, and how many inputs it has.
+After baking, `validate_hda` can be used to place a real instance.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/OpNode.html
 """
 
 from __future__ import annotations
@@ -110,8 +110,8 @@ def create_hda(
     if icon:
         definition.setIcon(icon)
     if version:
-        # 타입 이름의 버전 성분과 정의 메타데이터의 version 은 별개다. 둘이
-        # 어긋나면 hda_info 를 읽는 쪽이 헷갈리므로 같이 맞춘다.
+        # The version component of the type name and the version of the definition metadata are separate. If the two
+        # drift apart, whoever reads hda_info gets confused, so they are set together.
         definition.setVersion(version)
     if icon or version:
         persist(definition)
@@ -183,7 +183,7 @@ def save_as_hda(
     else:
         new_name = definition.nodeTypeName()
 
-    # 문자열 비교(백슬래시 치환)가 아니라 Path 로 푼 뒤 비교한다. Embedded 는 파일이 아니다.
+    # Compare after resolving with Path, not by string comparison (backslash replacement). Embedded is not a file.
     same_file = (
         source_file != EMBEDDED and Path(source_file).resolve() == dest.resolve()
     )

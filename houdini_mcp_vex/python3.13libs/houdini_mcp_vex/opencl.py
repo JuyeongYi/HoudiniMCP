@@ -1,34 +1,33 @@
 """Diagnose OpenCL SOP kernels: compile errors and binding problems.
 
-groom 팩의 설계(무거운 계산은 VEX/OpenCL 로)가 이 팩에 두라고 한 자리다. VEX
-컴파일러(vcc)와 달리 OpenCL 커널은 노드를 쿡해야만 컴파일된다 - 별도 실행
-파일이 없다(실측: `$HFS/bin` 에 OpenCL 전용 컴파일러가 없다). 그래서
-validate.py 처럼 씬 밖에서 검증할 수 없고, 이 모듈은 노드를 쿡해서 진단한다.
+The groom pack's design (heavy computation goes to VEX/OpenCL) put this in this pack. Unlike
+the VEX compiler (vcc), an OpenCL kernel only compiles when a node is cooked - there is no
+separate executable (measured: `$HFS/bin` has no OpenCL-only compiler). So, unlike
+validate.py, it cannot be validated outside the scene, and this module diagnoses by cooking a node.
 
-Houdini 22.0.368 실측:
+Measured in Houdini 22.0.368:
 
-    kernel void k(int nelem, __global float3* P) { ... }   커널 함수
-    #bind point P float3                                    @-바인딩 pragma
-    #bind point &err float                                  & 는 쓰기(export)
-    #bind detail cluster_start int[] input=1                input= 은 입력 인덱스(기본 0)
-    #bind point Ps float3 name=P input=1                     name= 은 실제 어트리뷰트 이름 override
-    #bind parm ns int val=32                                 상수 파라미터
+    kernel void k(int nelem, __global float3* P) { ... }   kernel function
+    #bind point P float3                                    @-binding pragma
+    #bind point &err float                                  & means write (export)
+    #bind detail cluster_start int[] input=1                input= is the input index (default 0)
+    #bind point Ps float3 name=P input=1                     name= overrides the actual attribute name
+    #bind parm ns int val=32                                 constant parameter
 
-`usecode`(코드 스니펫 씀) 와 `atbinding`(@-바인딩 pragma 씀)를 켜고 커널을
-쓸 때, 커널 함수 이름은 **`kernelname` 파라미터 값과 정확히 같아야** 컴파일된다
-(실측: 다르면 `clCreateKernel (-46: CL_INVALID_KERNEL_NAME)`). 그리고 Bindings
-멀티파라미터는 기본값이 빈 항목 1개다(실측: `bindings=1`, `bindings1_name=""`)
-- @-바인딩 pragma 만 쓸 때 이걸 지우지 않으면(`bindings=0`) 코드가 완전히
-맞아도 `Binding named '' has invalid name.` 로 쿡이 막힌다. 이 두 함정이
-groom 팩 설계(groom.md)가 실측한 것과 같다.
+When `usecode` (use the code snippet) and `atbinding` (use @-binding pragmas) are turned on and a
+kernel is written, the kernel function name **must be exactly the same as the `kernelname` parameter
+value** to compile (measured: if different, `clCreateKernel (-46: CL_INVALID_KERNEL_NAME)`). And the
+Bindings multiparm defaults to one empty entry (measured: `bindings=1`, `bindings1_name=""`)
+- if you do not clear it (`bindings=0`) when using only @-binding pragmas, the cook is blocked with
+`Binding named '' has invalid name.` even if the code is perfectly right. These two pitfalls are the
+same as what the groom pack design (groom.md) measured.
 
-`#bind` 가 가리키는 어트리뷰트가 입력에 없으면 읽기(`name`)는 조용히 0 을
-주지만(경고 `No output attribute/volume/vdb specified.` 만 남는다), 쓰기
-(`&name`)는 쿡 에러 `Invalid attribute '<name>'` 로 막힌다(실측) - OpenCL SOP
-는 쓰기 바인딩도 이미 있는 어트리뷰트에만 쓸 수 있고, `input=` 을 음수로
-줘도 새 어트리뷰트를 만들어 주지 않는다.
+If the attribute `#bind` points at is not on the input, reading (`name`) quietly gives 0 (only the
+warning `No output attribute/volume/vdb specified.` remains), but writing (`&name`) is blocked by the
+cook error `Invalid attribute '<name>'` (measured) - the OpenCL SOP can write a write binding only to an
+already existing attribute, and even a negative `input=` does not create a new attribute.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -48,15 +47,14 @@ NODE_TYPE = "opencl"
 _KERNEL_DIAGNOSTIC = re.compile(
     r"<kernel>:(?P<line>\d+):(?P<column>\d+):\s*(?P<severity>error|warning|note):\s*(?P<message>[^\n]*)"
 )
-"""OpenCL 컴파일러(clang) 진단(실측). vcc 와 형식이 달라 별도 정규식을 쓴다.
+"""OpenCL compiler (clang) diagnostics (measured). The format differs from vcc, so a separate regex is used.
 
-실측: `node.errors()` 가 주는 줄은 `OpenCL Exception: <kernel>:2714:1: error:
-...` 처럼 `<kernel>:` 앞에 접두사가 붙는다 - `^` 로 줄 시작에 앵커하면 걸리지
-않는다. 그리고 `line`(2714)은 OpenCL SOP 가 헤더를 잔뜩 붙인 뒤의 생성된
-프로그램 줄 번호라서 사용자 kernelcode 의 줄 번호와 다르다(실측: 수천 줄
-차이). 대신 진단 바로 다음 줄에 clang 이 문제가 된 소스 줄을 그대로
-에코한다 - `_parse_kernel_diagnostics`/`_attach_source` 가 그 텍스트를 원본
-kernelcode 에서 찾아 진짜 줄 번호로 되짚는다."""
+Measured: the lines `node.errors()` gives carry a prefix before `<kernel>:`, as in `OpenCL Exception:
+<kernel>:2714:1: error: ...` - anchoring to the line start with `^` does not match. And `line` (2714) is the
+line number in the generated program after the OpenCL SOP attaches a lot of header, so it differs from the
+line number in the user's kernelcode (measured: a difference of thousands of lines). Instead, on the line
+right after the diagnostic clang echoes the problem source line as is - `_parse_kernel_diagnostics` /
+`_attach_source` find that text in the original kernelcode and trace back to the real line number."""
 
 _BIND = re.compile(
     r"^\s*#\s*bind\s+(?P<cls>point|prim|primitive|vertex|detail|parm)\s+"
@@ -67,11 +65,11 @@ _BIND = re.compile(
 _BIND_KV = re.compile(r"(?P<key>\w+)\s*=\s*(?P<value>\S+)")
 
 ATTRIB_CLASSES = ("detail", "primitive", "point", "vertex")
-"""bindings#_attribclass 메뉴 순서(실측). validate.ELEMENT_CLASSES 는 prim 을
-쓰지만 여기 메뉴 라벨은 primitive 다."""
+"""Order of the bindings#_attribclass menu (measured). validate.ELEMENT_CLASSES uses prim,
+but the menu label here is primitive."""
 
 MAX_ENTRIES = 32
-"""Bindings 멀티파라미터를 읽는 상한. 비정상적으로 많으면 여기서 멈춘다."""
+"""Upper limit when reading the Bindings multiparm. Stops here if there are abnormally many."""
 
 
 def _require_opencl(path: str) -> hou.Node:
@@ -87,12 +85,11 @@ def _require_opencl(path: str) -> hou.Node:
 
 
 def _parse_kernel_diagnostics(text: str) -> list[dict[str, Any]]:
-    """`node.errors()`/`node.warnings()` 텍스트에서 `<kernel>:` 진단을 뽑는다.
+    """Extract `<kernel>:` diagnostics from `node.errors()`/`node.warnings()` text.
 
-    `generated_line` 은 OpenCL SOP 가 헤더를 붙인 뒤의 줄 번호라 그대로는
-    쓸모가 없다 - 진단 바로 다음 줄에 clang 이 에코하는 소스 텍스트를
-    `_echoed_source` 에 남겨 `_attach_source` 가 사용자 kernelcode 에서 되짚게
-    한다.
+    `generated_line` is the line number after the OpenCL SOP attaches the header, so it is
+    useless as is - the source text clang echoes on the line right after the diagnostic is
+    saved in `_echoed_source` so that `_attach_source` can trace it back in the user's kernelcode.
     """
     lines = text.splitlines()
     diagnostics = []
@@ -112,17 +109,17 @@ def _parse_kernel_diagnostics(text: str) -> list[dict[str, Any]]:
 
 
 def _attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
-    """`_echoed_source` 를 사용자 kernelcode 에서 찾아 진짜 줄 번호를 붙인다.
+    """Find `_echoed_source` in the user's kernelcode and attach the real line number.
 
-    한 줄이 코드 안에서 유일하게 걸릴 때 `line` 을 확정한다. 같은 줄이 여러
-    번 나와 어느 쪽인지 모르는 진단은, 확정한 진단들이 가리키는 생성 줄
-    차이(헤더 길이)가 하나로 모이면 그 차이로 되짚는다. 그것도 안 되면 에코된
-    텍스트만 `source` 로 남기고 `line` 은 비워 둔다(`generated_line` 은 항상
-    남아 있다).
+    `line` is fixed when a line matches uniquely in the code. For a diagnostic whose line appears
+    several times so it is unclear which one, if the generated-line offsets (header length) that the
+    fixed diagnostics point to converge on one value, that offset is used to trace it back. If that
+    fails too, only the echoed text is left as `source` and `line` is left empty (`generated_line`
+    always remains).
     """
     lines = code.splitlines()
-    # @-바인딩 모드에서 clang 은 매크로로 바뀐 줄을 에코한다(`@P.set(q)` ->
-    # `AT_P_set(q)`, GUI 실측). 사용자 줄도 같은 모양으로 바꿔 대조한다.
+    # In @-binding mode clang echoes the line after macro replacement (`@P.set(q)` ->
+    # `AT_P_set(q)`, measured in the GUI). The user's lines are converted to the same shape to compare.
     expanded = [_expand_at_syntax(line).strip() for line in lines]
     offsets: set[int] = set()
     unresolved: list[dict[str, Any]] = []
@@ -143,8 +140,8 @@ def _attach_source(diagnostics: list[dict[str, Any]], code: str) -> None:
         else:
             diagnostic["source"] = stripped
             unresolved.append(diagnostic)
-    # 헤더는 사용자 코드 앞에 통째로 붙으므로 한 번의 쿡 안에서 줄 차이가
-    # 일정하다. 확정한 진단들이 같은 차이를 가리키면 나머지에도 적용한다.
+    # The header is attached wholesale before the user code, so the line offset is constant
+    # within one cook. If the fixed diagnostics point to the same offset, apply it to the rest too.
     if len(offsets) == 1:
         offset = offsets.pop()
         for diagnostic in unresolved:
@@ -159,13 +156,13 @@ _AT_NAME = re.compile(r"@(\w+)")
 
 
 def _expand_at_syntax(line: str) -> str:
-    """OpenCL SOP 의 @-바인딩 문법을 컴파일러가 보는 매크로 이름으로 바꾼다."""
+    """Convert the OpenCL SOP @-binding syntax to the macro names the compiler sees."""
     return _AT_NAME.sub(r"AT_\1", _AT_METHOD.sub(r"AT_\1_\2", line))
 
 
 def _parse_binds(code: str) -> list[dict[str, Any]]:
-    """커널 코드의 `#bind` pragma 를 읽는다. 실제로 컴파일러에 넘어가는 것과
-    별개로, 무엇을 바인딩하려 했는지 사람이 보기 좋게 요약한다."""
+    """Read the `#bind` pragmas of the kernel code. Separately from what is actually passed to the
+    compiler, summarize what was meant to be bound in a form that is easy for people to read."""
     entries = []
     for m in _BIND.finditer(code):
         rest = dict(_BIND_KV.findall(m.group("rest") or ""))
@@ -176,14 +173,14 @@ def _parse_binds(code: str) -> list[dict[str, Any]]:
                 "type": m.group("type"),
                 "write": bool(m.group("write")),
                 "input": int(rest["input"]) if "input" in rest else 0,
-                "attribute": rest.get("name"),  # name= 은 실제 어트리뷰트 이름 override
+                "attribute": rest.get("name"),  # name= overrides the actual attribute name
             }
         )
     return entries
 
 
 def _binding_multiparm(node: hou.Node) -> list[dict[str, Any]]:
-    """Bindings 멀티파라미터(UI 로 만든 바인딩)를 읽는다. #bind pragma 와 별개 경로다."""
+    """Read the Bindings multiparm (bindings made in the UI). A separate path from the #bind pragma."""
     count = node.parm("bindings").eval()
     entries: list[dict[str, Any]] = []
     if count <= 0:
@@ -276,10 +273,10 @@ def diagnose_opencl(path: str, input_path: str | None = None) -> dict[str, Any]:
             for bind in binds:
                 if bind["class"] == "parm" or bind["input"] != 0:
                     continue
-                # attribs 는 validate.ELEMENT_CLASSES 키("point"/"prim"/"vertex"/
-                # "detail")를 쓴다. #bind pragma 는 "primitive" 도 받아 주므로
-                # (실측) 조회용으로만 "prim" 에 맞춘다 - 보고용 class 라벨은
-                # pragma 가 실제로 쓴 이름을 그대로 남긴다.
+                # attribs uses the validate.ELEMENT_CLASSES keys ("point"/"prim"/"vertex"/
+                # "detail"). The #bind pragma also accepts "primitive"
+                # (measured), so it is mapped to "prim" only for lookup - the class label for reporting
+                # keeps the name the pragma actually used.
                 lookup_cls = "prim" if bind["class"] == "primitive" else bind["class"]
                 attrib_name = bind["attribute"] or bind["name"]
                 found = attrib_name in attribs.get(lookup_cls, {})
@@ -325,7 +322,7 @@ def _diagnosis(
     kernel_name: str,
     code: str,
 ) -> str:
-    """무엇부터 고쳐야 하는지 한 줄로."""
+    """One line on what to fix first."""
     errors = report.get("errors") or []
     if any("invalid name" in e.lower() for e in errors) and empty_bindings:
         indices = ", ".join(str(e["index"]) for e in empty_bindings)
@@ -344,18 +341,17 @@ def _diagnosis(
                 f"kernelname to the function name in the code."
             )
         return "OpenCL could not find the kernel (CL_INVALID_KERNEL_NAME). Make kernelname match the kernel function name."
-    # "Invalid attribute" 에러(실측: bindings=0 인데 #bind 가 입력에 없는
-    # 어트리뷰트를 가리킬 때)는 unresolved_binds 가 이미 어떤 바인딩·
-    # 어트리뷰트인지 정확히 짚고 있으므로, 아래 일반 에러 폴백보다 먼저 이
-    # 설명을 준다.
+    # The "Invalid attribute" error (measured: when bindings=0 and #bind points at an attribute
+    # not on the input) is already pinpointed by unresolved_binds (which binding and
+    # which attribute), so this explanation is given before the generic error fallback below.
     if report.get("unresolved_binds") and any("invalid attribute" in e.lower() for e in errors):
         names = ", ".join(b["attribute"] for b in report["unresolved_binds"])
         return (
             f"Bound attributes missing from the input: {names}. OpenCL cannot bind "
             f"attributes that do not exist - create them with an upstream wrangle."
         )
-    # 컴파일 에러는 node.errors() 한 항목에 여러 개가 뭉쳐 온다 - 개수는
-    # 파싱한 진단으로 세고, 첫 에러는 kernelcode 줄 번호로 짚는다.
+    # Several compile errors arrive lumped in one node.errors() item - the count is
+    # taken from the parsed diagnostics, and the first error is pinpointed by its kernelcode line number.
     compile_errors = [
         d for d in report.get("kernel_diagnostics") or [] if d["severity"] == "error"
     ]

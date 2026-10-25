@@ -1,21 +1,21 @@
 """Helpers shared by the whole pack. No tools here.
 
-네 가지를 모아 뒀다.
+Four groups of helpers.
 
-1. **노드 해석과 스냅샷** — SOP 경로를 받아 지오메트리를 꺼내고, 포인트·프림 수와
-   바운딩 박스를 찍는다.
-2. **조립과 리포트** — 입력 SOP 옆에 노드를 만들어 잇고(`build`), 쿡해서 전후를
-   비교한 결과를 만든다(`report`). 이 팩의 조작 툴은 전부 report 로 결과를 낸다.
-3. **실패 되돌리기** — `rollback_on_error` 가 툴이 실패하면 그 호출이 만든 노드를
-   지우고 디스플레이/렌더 플래그를 원래 노드로 돌려놓는다. 반쯤 만든 노드가
-   남으면 모델이 고쳐서 다시 부를 때마다 중복 노드가 쌓인다.
-4. **어트리뷰트 찾기와 벌크 읽기** — owner(point/prim/vertex/detail)별로 찾고,
-   `*AsString` 접근자로 바이트를 받아 numpy 로 꽂는다. 파이썬 점 루프를 돌지 않는다.
+1. **Node resolution and snapshots** - take a SOP path, fetch the geometry, and record point/prim counts and
+   the bounding box.
+2. **Assembly and report** - create and wire a node next to the input SOP (`build`), cook, and produce a
+   before/after comparison (`report`). Every manipulation tool of this pack returns its result via report.
+3. **Failure rollback** - when a tool fails, `rollback_on_error` deletes the nodes that call created and
+   restores the display/render flags to the original node. If half-built nodes were left behind, duplicate
+   nodes would pile up each time the model fixes the call and retries.
+4. **Attribute lookup and bulk reads** - look up by owner (point/prim/vertex/detail), receive bytes through the
+   `*AsString` accessors and load them into numpy. No Python per-point loops.
 
-파라미터 헬퍼(set_parms/set_menu)는 base 의 것과 비슷하지만 복사해서 둔다.
-팩은 서로 import 하지 않는다(코드 중복 허용).
+The parameter helpers (set_parms/set_menu) resemble base's but are copied here.
+Packs do not import each other (code duplication is allowed).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ Vec3 = Sequence[float]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
-# 벌크 접근자 이름표. owner 이름 -> (float 바이트, int 바이트)
+# Bulk accessor labels. owner name -> (float bytes, int bytes)
 _BULK = {
     "point": ("pointFloatAttribValuesAsString", "pointIntAttribValuesAsString"),
     "prim": ("primFloatAttribValuesAsString", "primIntAttribValuesAsString"),
@@ -40,7 +40,7 @@ _BULK = {
 
 OWNERS = tuple(_BULK) + ("detail",)
 
-# owner 이름 -> (어트리뷰트 검색, 어트리뷰트 목록). detail 은 HOM 에서 global 이다.
+# owner name -> (attribute lookup, attribute list). detail is global in HOM.
 _ATTRIB_ACCESS = {
     "point": ("findPointAttrib", "pointAttribs"),
     "prim": ("findPrimAttrib", "primAttribs"),
@@ -50,12 +50,12 @@ _ATTRIB_ACCESS = {
 
 
 # --------------------------------------------------------------------------
-# 노드 해석과 스냅샷
+# Node resolution and snapshots
 # --------------------------------------------------------------------------
 
 
 def require_sop(path: str) -> hou.SopNode:
-    """SOP 노드를 얻는다. 아니면 무엇을 주면 되는지 알려 주고 실패한다."""
+    """Get a SOP node. Otherwise fail and say what to pass instead."""
     node = hou.node(path)
     if node is None:
         raise ValueError(
@@ -71,7 +71,7 @@ def require_sop(path: str) -> hou.SopNode:
 
 
 def geometry_of(node: hou.SopNode) -> hou.Geometry:
-    """SOP 을 쿡해서 지오메트리를 꺼낸다. 쿡 실패는 노드 에러를 그대로 전한다."""
+    """Cook a SOP and fetch its geometry. A cook failure passes the node error through as is."""
     try:
         node.cook()
     except hou.Error as exc:
@@ -87,7 +87,7 @@ def geometry_of(node: hou.SopNode) -> hou.Geometry:
 
 
 def geometry_at(path: str) -> tuple[hou.SopNode, hou.Geometry]:
-    """경로 하나로 노드와 지오메트리를 함께 얻는다."""
+    """Get the node and its geometry together from one path."""
     node = require_sop(path)
     return node, geometry_of(node)
 
@@ -108,7 +108,7 @@ def _errors_text(node: hou.SopNode) -> str:
 
 
 def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
-    """바운딩 박스를 JSON 으로 낼 수 있는 모양으로."""
+    """Bounding box in a JSON-serializable shape."""
     if bbox.isValid():
         minvec, maxvec = bbox.minvec(), bbox.maxvec()
         size, center = bbox.sizevec(), bbox.center()
@@ -122,7 +122,7 @@ def bbox_dict(bbox: hou.BoundingBox) -> dict[str, list[float]]:
 
 
 def snapshot(geo: hou.Geometry) -> dict[str, Any]:
-    """전후 비교에 쓸 요약. 개수는 벌크 카운터로 얻어 점 루프를 피한다."""
+    """Summary used for before/after comparison. Counts come from bulk counters to avoid point loops."""
     return {
         "points": geo.pointCount(),
         "prims": geo.primCount(),
@@ -133,10 +133,10 @@ def snapshot(geo: hou.Geometry) -> dict[str, Any]:
 
 
 def prim_type_counts(geo: hou.Geometry) -> dict[str, int]:
-    """프림 종류별 개수. hou.primType 을 훑어 countPrimType 으로 센다.
+    """Count per primitive type. Walks hou.primType and counts with countPrimType.
 
-    `for prim in geo.prims()` 로 세면 프림 10만 개에 파이썬 루프가 돈다.
-    countPrimType 은 C++ 쪽에서 센다.
+    Counting with `for prim in geo.prims()` runs a Python loop over 100k prims.
+    countPrimType counts on the C++ side.
     """
     counts: dict[str, int] = {}
     for name in dir(hou.primType):
@@ -153,7 +153,7 @@ def prim_type_counts(geo: hou.Geometry) -> dict[str, int]:
 
 
 # --------------------------------------------------------------------------
-# 조립과 리포트
+# Assembly and report
 # --------------------------------------------------------------------------
 
 
@@ -165,13 +165,13 @@ def build(
     parms: dict[str, Any] | None = None,
     display: bool = False,
 ) -> hou.SopNode:
-    """입력 SOP 옆에 노드를 만들어 잇는다.
+    """Create a node next to the input SOP and wire it.
 
-    코멘트를 달고 네트워크 뷰에 보이게 한다. 디스플레이/렌더 플래그는 display=True
-    일 때만 새 노드로 옮긴다 - 기본은 지금 보이는 노드를 그대로 둔다(사용자가 merge
-    끝에 걸어 둔 플래그를 툴 호출마다 빼앗지 않게).
+    Sets a comment and shows it in the network view. The display/render flags move to the new node only when
+    display=True - by default the currently visible node is left alone (so that a flag the user set at the
+    end of a merge is not taken away on every tool call).
 
-    이름이 이미 있으면 Houdini 가 뒤에 숫자를 붙인다(22.0 실측: dup -> dup1).
+    If the name already exists Houdini appends a number (measured in 22.0: dup -> dup1).
     """
     require_comment(comment)
 
@@ -192,7 +192,7 @@ def build(
     try:
         node.moveToGoodPosition()
     except hou.Error:
-        # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
+        # Placement has no effect on the result. Even if it fails, do not fail the tool.
         pass
     if display:
         node.setDisplayFlag(True)
@@ -209,15 +209,15 @@ def require_comment(comment: str) -> None:
 
 
 def set_comment(node: hou.Node, comment: str) -> None:
-    """코멘트를 달고 네트워크 뷰에 보이게 한다."""
+    """Set a comment and show it in the network view."""
     node.setComment(comment.strip())
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
 
 def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
-    """값이 None 인 것은 건너뛴다. 벡터는 parmTuple 로 건다.
+    """Skip values that are None. Vectors are set through parmTuple.
 
-    벡터 파라미터에 스칼라를 주거나 개수가 틀리면 성분 이름을 알려 준다.
+    If a scalar is given for a vector parameter, or the count is wrong, tell the component names.
     """
     for name, value in parms.items():
         if value is None:
@@ -242,11 +242,11 @@ def set_parms(node: hou.Node, parms: dict[str, Any]) -> None:
 
 
 def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
-    """메뉴 파라미터를 토큰으로 건다. 잘못된 값이면 쓸 수 있는 값을 알려 준다.
+    """Set a menu parameter by token. On a wrong value, tell the usable values.
 
-    메뉴를 가진 파라미터가 전부 토큰을 받는 것은 아니다. `hou.MenuParmTemplate`
-    은 받지만 메뉴가 달린 `hou.IntParmTemplate`(Normal SOP 의 method 가 그렇다)은
-    숫자만 받는다. 그래서 실패하면 메뉴 인덱스로 다시 건다.
+    Not every parameter with a menu accepts tokens. `hou.MenuParmTemplate`
+    does, but a `hou.IntParmTemplate` with a menu (as the method of the Normal SOP is)
+    accepts only numbers. So on failure it retries with the menu index.
     """
     parm = node.parm(parm_name)
     if parm is None:
@@ -265,11 +265,11 @@ def set_menu(node: hou.Node, parm_name: str, token: str) -> None:
 
 
 def same_network(first: hou.Node, second: hou.Node) -> bool:
-    """두 노드가 같은 네트워크에 있는지. 경로로 비교한다.
+    """Whether two nodes are in the same network. Compared by path.
 
-    HOM 은 같은 노드에도 매번 새 래퍼 객체를 준다. `is` 로 부모를 비교하면 항상
-    다르다고 나온다(`==` 는 같은 노드면 True 다 - 22.0 실측). 경로 비교가 의도를
-    가장 분명히 드러낸다.
+    HOM hands out a new wrapper object every time, even for the same node. Comparing parents with `is` always
+    says they differ (`==` is True for the same node - measured in 22.0). A path comparison
+    shows the intent most clearly.
     """
     return first.parent().path() == second.parent().path()
 
@@ -277,10 +277,10 @@ def same_network(first: hou.Node, second: hou.Node) -> bool:
 def report(
     node: hou.SopNode, before: dict[str, Any], extra: dict[str, Any] | None = None
 ) -> dict[str, Any]:
-    """만든 노드를 쿡해서 전후를 비교한 결과를 만든다.
+    """Cook the created node and build the before/after comparison result.
 
-    조작 툴이 `{"ok": true}` 대신 돌려주는 것이 이것이다. 모델이 결과를 보고
-    다음을 정할 수 있어야 한다.
+    This is what the manipulation tools return instead of `{"ok": true}`. The model must be able to
+    look at the result and decide what to do next.
     """
     geo = geometry_of(node)
     after = snapshot(geo)
@@ -302,19 +302,19 @@ def report(
 
 
 # --------------------------------------------------------------------------
-# 실패 되돌리기
+# Failure rollback
 # --------------------------------------------------------------------------
 
 
 def rollback_on_error(arg: str) -> Callable[[F], F]:
-    """툴이 실패하면 그 호출이 만든 노드를 지우고 플래그를 되돌린다.
+    """When a tool fails, delete the nodes that call created and restore the flags.
 
-    `@undoable` 은 예외가 나도 되돌리지 않는다. 그래서 copy_to_points 에 틀린
-    토큰을 주면 디스플레이 플래그를 가져간 노드가 남고, 모델이 고쳐 다시 부르면
-    중복 노드가 쌓인다. 여기서 막는다.
+    `@undoable` does not undo when an exception is raised. So if copy_to_points is given a wrong
+    token, a node that took the display flag is left behind, and when the model fixes the call and retries,
+    duplicate nodes pile up. This prevents that.
 
-    노드를 지우고 플래그만 되돌린다. 툴이 다른 노드의 연결을 바꿨다면(아래로
-    끼워 넣기 등) 그 연결은 툴이 스스로 되돌린 뒤 예외를 다시 던져야 한다.
+    It only deletes nodes and restores flags. If the tool changed the connections of other nodes (inserting
+    below, etc.), the tool itself must restore those connections before re-raising the exception.
 
         @tool()
         @undoable("Copy to points")
@@ -322,8 +322,8 @@ def rollback_on_error(arg: str) -> Callable[[F], F]:
         def copy_to_points(source: str, ...):
 
     Args:
-        arg: 네트워크를 알아낼 인자 이름. SOP 경로면 그 부모, SOP 을 담는
-            네트워크 경로면 그 자신을 본다.
+        arg: Name of the argument that tells the network. For a SOP path, its parent is used; for the path of a
+            network containing SOPs, the network itself is used.
     """
 
     def decorate(fn: F) -> F:
@@ -363,7 +363,7 @@ def rollback_on_error(arg: str) -> Callable[[F], F]:
 
 def _network_of(path: Any) -> hou.Node | None:
     if isinstance(path, (list, tuple)):
-        # merge_sops 처럼 경로 목록을 받는 툴은 첫 경로의 네트워크를 본다.
+        # Tools that take a path list, like merge_sops, look at the network of the first path.
         path = path[0] if path else None
     if not isinstance(path, str) or not path:
         return None
@@ -410,24 +410,24 @@ def _discard_new_children(network: hou.Node, existing: set[str]) -> list[str]:
 
 
 # --------------------------------------------------------------------------
-# 벌크 어트리뷰트 읽기
+# Bulk attribute reads
 # --------------------------------------------------------------------------
 
 
 def lookup_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib | None:
-    """어트리뷰트를 찾는다. 없으면 None. owner 는 OWNERS 중 하나여야 한다."""
+    """Find an attribute. None if missing. owner must be one of OWNERS."""
     if owner not in _ATTRIB_ACCESS:
         raise ValueError(f"owner must be one of {', '.join(OWNERS)}: got {owner!r}")
     return getattr(geo, _ATTRIB_ACCESS[owner][0])(name)
 
 
 def attrib_names(geo: hou.Geometry, owner: str) -> list[str]:
-    """그 owner 에 있는 어트리뷰트 이름들(지오메트리 순서 그대로)."""
+    """Attribute names on that owner (in geometry order)."""
     return [a.name() for a in getattr(geo, _ATTRIB_ACCESS[owner][1])()]
 
 
 def find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
-    """어트리뷰트를 찾는다. 없으면 그 owner 에 무엇이 있는지 알려 준다."""
+    """Find an attribute. If missing, tell what that owner does have."""
     attrib = lookup_attrib(geo, owner, name)
     if attrib is None:
         existing = attrib_names(geo, owner)
@@ -439,10 +439,10 @@ def find_attrib(geo: hou.Geometry, owner: str, name: str) -> hou.Attrib:
 
 
 def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
-    """수치 어트리뷰트를 numpy 배열로. 문자열 어트리뷰트는 여기로 오지 않는다.
+    """Numeric attribute as a numpy array. String attributes do not come here.
 
-    `*AsString` 으로 바이트를 통째로 받아 `numpy.frombuffer` 로 꽂는다.
-    `pointFloatAttribValues` 보다 빠르고, 파이썬 튜플을 거치지 않는다.
+    Takes the bytes whole via `*AsString` and loads them with `numpy.frombuffer`.
+    Faster than `pointFloatAttribValues`, and it does not go through Python tuples.
     """
     attrib = find_attrib(geo, owner, name)
     data_type = attrib.dataType()
@@ -466,7 +466,7 @@ def attrib_array(geo: hou.Geometry, owner: str, name: str) -> numpy.ndarray:
 
 
 def vec3(value: Vec3 | None, default: tuple[float, float, float]) -> tuple[float, ...]:
-    """길이 3 시퀀스를 확인한다. 길이가 틀리면 무엇을 줘야 하는지 알려 준다."""
+    """Check a length-3 sequence. On a wrong length, tell what to pass."""
     if value is None:
         return default
     if len(value) != 3:

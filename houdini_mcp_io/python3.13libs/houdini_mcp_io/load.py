@@ -1,22 +1,22 @@
 """Import tools: bring files into the scene, and open a file to inspect it before importing.
 
-모듈 이름이 `import` 가 아닌 이유는 그것이 파이썬 예약어라 모듈로 쓸 수 없기
-때문이다.
+The module is not named `import` because that is a Python reserved word and cannot be used as
+a module.
 
-`probe_file` 이 이 모듈의 핵심이다. 기존 구현의 `probe_file` 은 경로와 확장자로
-추측한다. 여기서는 **실제로 연다** — USD 는 `pxr` 로, Alembic 은 `abcinfo` 로,
-지오메트리는 `hou.Geometry` 로. 임포트하기 전에 한 번 부르면 잘못된 파일을
-씬에 들이는 왕복이 없어진다.
+`probe_file` is the core of this module. The existing implementation's `probe_file` guesses from the path and extension.
+Here it **really opens** the file - USD with `pxr`, Alembic with `abcinfo`,
+geometry with `hou.Geometry`. Calling it once before importing removes the round trip of bringing a wrong file
+into the scene.
 
-이미지 파일은 `houdini_mcp_render` 의 `image_info` 가 해상도·채널·컬러스페이스까지
-읽는다. 여기서는 이미지라고 알려 주고 그쪽으로 보낸다.
+For image files, `image_info` of `houdini_mcp_render` reads up to resolution, channels and colorspace.
+Here it only says it is an image and sends the caller there.
 
-FBX 는 두 갈래다. 씬 FBX(카메라·라이트·오브젝트 계층)는 `import_fbx` 가
-`hou.hipFile.importFBX` 로 서브넷 하나에 들인다. 캐릭터 FBX(KineFX 스켈레톤·스킨·
-애니메이션)는 `houdini_mcp_rig` 의 `import_character` 가 맡는다. File SOP 과
-`hou.Geometry.loadFromFile` 은 FBX 를 **읽지 못한다**(22.0.368 실측: "Could not read
-from the specified file") — 그래서 `import_geometry` 는 .fbx 를 거절하고 두 툴로
-안내한다.
+FBX has two branches. A scene FBX (cameras, lights, object hierarchy) is brought by `import_fbx` into
+one subnet with `hou.hipFile.importFBX`. A character FBX (KineFX skeleton, skin,
+animation) is handled by `import_character` of `houdini_mcp_rig`. The File SOP and
+`hou.Geometry.loadFromFile` **cannot read** FBX (measured on 22.0.368: "Could not read
+from the specified file") - so `import_geometry` rejects .fbx and points to the two
+tools.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ IMAGE_SUFFIXES = (
 
 HDA_SUFFIXES = (".hda", ".otl", ".hdanc", ".otlnc", ".hdalc", ".otllc")
 
-# 확장자 -> 읽을 SOP 타입. 여기 없는 것은 File SOP 이 확장자를 보고 처리한다.
+# Extension -> SOP type to read with. For those not listed, the File SOP handles it by the extension.
 READER_SOPS = {
     ".abc": "alembic",
     ".usd": "usdimport",
@@ -61,7 +61,7 @@ READER_SOPS = {
     ".glb": "gltf",
 }
 
-# SOP 타입 -> 파일 경로 파라미터 이름.
+# SOP type -> file path parameter name.
 READER_FILE_PARM = {
     "alembic": "fileName",
     "usdimport": "filepath1",
@@ -70,8 +70,8 @@ READER_FILE_PARM = {
 }
 
 READER_SETUP = {"gltf": {"importnodegeometryas": 1}}
-"""리더별로 더 걸 파라미터. glTF SOP 은 기본이 packed 프림 하나라(실측: boombox.glb
-가 1점 1프림) 펼친 지오메트리로 바꿔야 점·프림 요약이 뜻을 갖는다."""
+"""Extra parameters to set per reader. The glTF SOP defaults to a single packed prim (measured: boombox.glb
+is 1 point, 1 prim), so it has to be changed to unpacked geometry for the point/prim summary to mean anything."""
 
 FBX_ROUTES = (
     "For scene FBX (cameras, lights, object hierarchy) use import_fbx; for character FBX "
@@ -110,7 +110,7 @@ def _classify(target: Path) -> str:
 def _probe_usd(target: Path, detail: bool) -> dict[str, Any]:
     try:
         from pxr import Usd, UsdGeom
-    except ImportError as exc:  # pragma: no cover - 번들에 항상 있다
+    except ImportError as exc:  # pragma: no cover - always in the bundle
         return {"opened": False, "error": f"pxr could not be imported: {exc}"}
 
     try:
@@ -144,8 +144,8 @@ def _probe_usd(target: Path, detail: bool) -> dict[str, Any]:
     info["prims"] = shown
     info["prims_truncated"] = max(0, total - len(shown))
     if detail:
-        # 참조가 실제로 풀렸는지 본다. 깨진 참조는 프림이 조용히 비는 식으로
-        # 드러나므로, 해석된 에셋 경로를 그대로 보여 준다.
+        # Check whether the references really resolved. A broken reference shows up as prims
+        # silently going empty, so show the resolved asset paths as they are.
         info["resolved_assets"] = [
             str(layer.realPath) for layer in stage.GetUsedLayers()[:MAX_LISTED]
         ]
@@ -153,7 +153,7 @@ def _probe_usd(target: Path, detail: bool) -> dict[str, Any]:
 
 
 def _probe_alembic(target: Path, detail: bool) -> dict[str, Any]:
-    from .interchange import alembic_points, parse_abcinfo  # 규칙을 한 곳에만 둔다
+    from .interchange import alembic_points, parse_abcinfo  # keep the rule in only one place
 
     args = ["-o", "-b", str(target)]
     if detail:
@@ -419,15 +419,15 @@ def import_geometry(
     for parm_name, value in READER_SETUP.get(sop_type, {}).items():
         reader.parm(parm_name).set(value)
     set_comment(reader, comment)
-    # 새로 만든 geo 안에는 보던 노드가 없으니 늘 표시한다. 기존 SOP 네트워크에 넣을 때는
-    # display=True 일 때만 옮긴다 - 사용자가 걸어 둔 표시 노드를 빼앗지 않는다.
+    # A newly made geo has no node being viewed, so always display. When putting into an existing SOP network,
+    # move it only if display=True - do not take away the display node the user set.
     if display or container is not None:
         reader.setDisplayFlag(True)
         reader.setRenderFlag(True)
     try:
         reader.moveToGoodPosition()
     except hou.Error:
-        # 배치는 결과에 영향이 없다. 실패해도 툴을 실패시키지 않는다.
+        # Placement does not affect the result. Even if it fails, the tool does not fail.
         pass
 
     result: dict[str, Any] = {
@@ -474,7 +474,7 @@ FBX_SUMMARY_TYPES = {
 
 
 def _fbx_node_name(target: Path, name: str | None) -> str:
-    """importFBX 는 서브넷 이름을 전체 경로로 짓는다(`C__Users_..._tri_fbx`). 줄인다."""
+    """importFBX names the subnet with the whole path (`C__Users_..._tri_fbx`). Shorten it."""
     if name:
         return name
     stem = re.sub(r"[^A-Za-z0-9_]", "_", target.stem).strip("_") or "scene"
@@ -637,7 +637,7 @@ def import_scene(
         overwrite_on_conflict: Overwrite nodes with the same path. Hard to undo, so it must
             be requested explicitly.
     """
-    # hou.hipFile 은 `$HIP` 원문을 받지 않는다(실측).
+    # hou.hipFile does not accept the original `$HIP` text (measured).
     target = paths.to_path(file_path)
     if not target.is_file():
         raise ValueError(
@@ -653,7 +653,7 @@ def import_scene(
             overwrite_on_conflict=overwrite_on_conflict,
         )
     except hou.LoadWarning as warning:
-        # 경고는 치명적이지 않다. 대개 없는 에셋 참조다. 그대로 알려 주고 계속한다.
+        # A warning is not fatal. Usually a missing asset reference. Report it as is and continue.
         warnings = str(warning)[:1500]
     except hou.OperationFailed as exc:
         raise ValueError(
@@ -678,7 +678,7 @@ def import_scene(
 
 
 def _network_census() -> dict[str, int]:
-    """주요 네트워크의 직계 자식 수. 합치기 전후를 비교하는 데 쓴다."""
+    """Number of direct children of the main networks. Used to compare before and after merging."""
     census: dict[str, int] = {}
     for path in ("/obj", "/out", "/mat", "/stage", "/ch", "/shop", "/tasks"):
         node = hou.node(path)

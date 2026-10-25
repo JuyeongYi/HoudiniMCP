@@ -1,24 +1,24 @@
 """Scene-wide attribute visualizer tools.
 
-지오메트리를 눈으로 확인할 때 형태만으로는 알 수 없는 것이 있다. 어트리뷰트가
-어떤 값으로 퍼져 있는지는 색으로 봐야 안다. 이 모듈은 뷰포트 비주얼라이저를
-붙여서, viewport_snapshot 으로 그 색을 볼 수 있게 한다.
+When checking geometry by eye, shape alone does not reveal everything. How an attribute is
+distributed across values can only be seen as color. This module attaches viewport visualizers
+so that viewport_snapshot can show that color.
 
-비주얼라이저는 **씬 전역(Scene 카테고리)만** 만든다 - Display Options 의
-Visualizers 탭에 있는 것으로, 어느 노드를 표시하든 동작한다. 노드에 붙는
-Node 카테고리는 쓰지 않는다(사용자 결정): 표시 노드를 바꿀 때마다 다시 붙여야
-하고, 어트리뷰트 하나를 여러 노드에서 번갈아 볼 수 없다.
+Only **scene-wide (Scene category)** visualizers are created - the ones in the Visualizers tab of
+Display Options, which work whichever node is displayed. The Node category, which attaches to a node, is not
+used (user decision): it would have to be re-attached every time the display node changes,
+and one attribute could not be viewed alternately across several nodes.
 
-`hou.viewportVisualizers` 는 UI 세션에만 있다. hython 에서는 아예 없으므로
-GUI 로 띄운 Houdini 에서만 쓸 수 있다.
+`hou.viewportVisualizers` exists only in a UI session. It does not exist at all in hython,
+so it can be used only in a Houdini launched with the GUI.
 
-vis_color 파라미터 값은 실측으로 확인했다.
+The vis_color parameter values were confirmed by measurement.
 
     class      vertex / point / primitive / detail / auto
     colortype  attribasis / attribramped / constant / random / attribrandom
     rangespec  auto / min-max / center-width
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ COLOR_TYPE = "vis_color"
 
 
 def _require_ui() -> Any:
-    """비주얼라이저 모듈을 얻는다. UI 세션에만 있다."""
+    """Get the visualizer module. It exists only in a UI session."""
     if not hou.isUIAvailable():
         raise RuntimeError(
             "No UI in this session, so visualizers are unavailable. "
@@ -60,7 +60,7 @@ def _describe(vis: Any) -> dict[str, Any]:
         "type": vis.type().name(),
         "active": bool(vis.isActive()),
     }
-    # vis_color 가 아니면 이 파라미터들이 없다.
+    # These parameters do not exist unless it is vis_color.
     for parm in ("attrib", "class", "colortype", "rangespec"):
         try:
             entry[parm] = vis.evalParmAsString(parm)

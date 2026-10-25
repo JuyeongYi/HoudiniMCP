@@ -1,19 +1,19 @@
 """Move data between CHOPs and parameters: bake to keyframes, export flag, import from parameters.
 
-세 경로가 있고, 셋 다 필요하다.
+There are three paths, and all three are needed.
 
-1. **키프레임으로 굽기** (`export_to_keyframes`) — 트랙 샘플을 읽어 파라미터에
-   키로 박는다. CHOP 과 끊어진 사본이라 CHOP 을 지워도 애니메이션이 남는다.
-2. **익스포트 플래그** (`set_chop_export`) — CHOP 이 파라미터를 계속 몬다.
-   살아 있는 연결이라 CHOP 을 고치면 바로 반영된다.
-3. **파라미터 끌어오기** (`import_from_parms`) — 이미 애니메이션된 파라미터를
-   CHOP 채널로 가져온다. 여기서부터 필터를 걸고 분석한다.
+1. **Bake to keyframes** (`export_to_keyframes`) - read the track samples and set them as
+   keys on a parameter. It is a disconnected copy from the CHOP, so the animation remains
+   even if the CHOP is deleted.
+2. **Export flag** (`set_chop_export`) - the CHOP keeps driving the parameter. It is a live
+   connection, so editing the CHOP is reflected immediately.
+3. **Pull parameters** (`import_from_parms`) - bring an already animated parameter into a
+   CHOP channel. From there, apply filters and analyze.
 
-채널 이름을 손으로 `name<i>` 에 써 넣으면 값이 전부 0 으로 나온다(실측).
-`hou.Parm.appendClip` 이 올바른 경로이고, SideFX 자신의 choptoolutils 도
-그것을 쓴다.
+Writing the channel name by hand into `name<i>` makes all values come out as 0 (measured).
+`hou.Parm.appendClip` is the correct path, and SideFX's own choptoolutils also uses it.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -28,15 +28,15 @@ from houdini_mcp import tool, undoable
 from . import _common as c
 
 VERIFY_SAMPLES = 16
-"""구운 뒤 CHOP 값과 파라미터 값을 몇 지점에서 맞춰 보는지."""
+"""At how many points the CHOP value and the parameter value are compared after baking."""
 
 
 def channel_parm_path(node: hou.ChopNode, name: str) -> str:
-    """CHOP 채널 이름을 파라미터 경로로 푼다. 익스포트 규칙과 같은 꼴을 받는다.
+    """Resolve a CHOP channel name to a parameter path. Accepts the same forms as the export rule.
 
-    실측한 규칙은 `/obj/box/tx`, `box:tx`, `box/tx` 셋 다 먹고 `tx` 는 안
-    먹는다는 것이다. 상대 이름은 **CHOP 네트워크의 부모**를 기준으로 푼다 —
-    /obj/shake_net/lag1 의 `box:tx` 는 /obj/box/tx 다.
+    The measured rule is that `/obj/box/tx`, `box:tx` and `box/tx` all work and `tx` does not.
+    A relative name is resolved relative to the **parent of the CHOP network** -
+    `box:tx` in /obj/shake_net/lag1 is /obj/box/tx.
     """
     reference = name.replace(":", "/")
     if reference.startswith("/"):
@@ -108,8 +108,8 @@ def export_to_keyframes(
 
         try:
             parm.deleteAllKeyframes()
-            # setKeyframes 는 한 번의 업데이트로 전체를 건다. setKeyframe 을
-            # 샘플마다 부르는 것보다 빠르다고 HOM 문서가 명시한다.
+            # setKeyframes sets everything in a single update. The HOM docs state it is faster than
+            # calling setKeyframe per sample.
             parm.setKeyframes(keys)
         except hou.PermissionError as exc:
             raise ValueError(
@@ -117,8 +117,8 @@ def export_to_keyframes(
                 f"Unlock the parameter (lock_parm) or the HDA first."
             ) from exc
 
-        # 구운 값이 원본과 맞는지 몇 지점에서 확인한다. 전 샘플을 다시 평가하면
-        # 그것 자체가 파이썬 루프라 검증이 굽기보다 비싸진다.
+        # Check at a few points that the baked values match the original. Re-evaluating all samples
+        # is itself a Python loop, so verification would cost more than the bake.
         probe = numpy.linspace(0, values.size - 1, min(VERIFY_SAMPLES, values.size))
         probe = probe.round().astype(numpy.int64)
         errors = [
@@ -191,8 +191,8 @@ def import_from_parms(
     resolved = [c.resolve_parm(ref) for ref in parms]
     node = c.build(net, "channel", comment, name)
 
-    # Channel CHOP 은 만들자마자 기본 채널 하나를 갖고 있다. appendClip 이
-    # 그 뒤에 붙으므로 미리 비운다.
+    # A Channel CHOP has one default channel as soon as it is created. appendClip appends after
+    # it, so clear it beforehand.
     node.parm("numchannels").set(0)
     for parm in resolved:
         try:

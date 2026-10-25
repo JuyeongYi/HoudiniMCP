@@ -1,24 +1,24 @@
 """Bake the simulation to .sim files through a Dynamics ROP, read it back, and check cache status.
 
-DOP 캐시는 SOP 캐시와 다르다. 지오메트리 한 프레임이 아니라 **시뮬 상태 전체**
-(오브젝트, 필드, 컨스트레인트, 솔버 내부 상태)를 담는다. 그래서 파일 하나에서
-이어서 풀 수 있다.
+A DOP cache differs from a SOP cache. It holds not one frame of geometry but the **entire
+sim state** (objects, fields, constraints, solver internal state). So a sim
+can be resumed from a single file.
 
-디스크 출력은 저장소 규칙대로 ROP 으로 한다: `/out` 의 Dynamics ROP(`dop`).
-포그라운드와 백그라운드가 **같은 ROP** 을 쓰고 실행 방식만 다르다. 씬에 ROP 이
-남으므로 사람이 나중에 버튼 하나로 같은 굽기를 다시 돌릴 수 있다.
+Disk output goes through a ROP per the repository rule: the Dynamics ROP (`dop`) in `/out`.
+Foreground and background use the **same ROP** and differ only in how they run. The ROP stays
+in the scene, so a person can rerun the same bake later with one button.
 
-실측(Houdini 22.0.368):
+Measured (Houdini 22.0.368):
 
-- Output DOP 의 `execute` 는 자기 f1/f2 를 무시하고 플레이바 범위를 굽는다(1~5 를
-  넣었더니 240 프레임). 쓰지 않는다.
-- Dynamics ROP 은 자기 f1/f2 를 지키고 **프레임마다 파일 하나**를 쓴다(substep=2 로
-  3~7 → 5개). `$SF` 는 시뮬 프레임이라 5, 7, 9 ... 로 매겨지므로 파일 이름을
-  계산해 맞히지 않고 디렉토리를 훑는다.
-- 포그라운드 굽기의 프레임별 리포트는 `addRenderEventCallback` 의 PostFrame 에서
-  모은다. 씬의 postframe 스크립트 파라미터는 건드리지 않는다.
-- 되읽기는 File DOP(`file`)을 read 모드로 체인 끝에 둔다. File DOP 의 `mode` 는
-  토큰을 받지 않는 정수 메뉴라(`set('read')` 가 TypeError) 인덱스로 건다.
+- The Output DOP's `execute` ignores its own f1/f2 and bakes the playbar range (giving 1-5
+  baked 240 frames). It is not used.
+- The Dynamics ROP respects its own f1/f2 and writes **one file per frame** (3-7 -> 5 with
+  substep=2). `$SF` is the sim frame, so it is numbered 5, 7, 9 ..., and the
+  directory is scanned rather than computing and guessing file names.
+- The per-frame report of a foreground bake is collected in `addRenderEventCallback`'s PostFrame.
+  The scene's postframe script parameter is not touched.
+- Reading back puts a File DOP (`file`) in read mode at the end of the chain. The File DOP's `mode` is
+  an integer menu that does not accept tokens (`set('read')` gives TypeError), so it is set by index.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ from ._common import create_in, described, require_comment, require_dopnet, set_
 from ._state import frame_record, summarize
 
 CACHE_NODE = "sim_cache"
-"""되읽기용 File DOP 의 이름. load_sim_cache 가 이 이름으로 찾고 만든다."""
+"""Name of the File DOP used for reading back. load_sim_cache finds and creates it by this name."""
 
 
 def _rop_name(net: hou.Node) -> str:
@@ -44,12 +44,12 @@ def _rop_name(net: hou.Node) -> str:
 
 
 def _written(pattern: str) -> list[dict[str, Any]]:
-    """패턴에 맞는 파일을 디스크에서 찾는다. $SF 번호를 계산해 맞히지 않는다."""
+    """Find the files matching the pattern on disk. Does not compute and guess the $SF numbers."""
     return [{"path": f.as_posix(), "bytes": f.stat().st_size} for f in _paths.resolve_files(pattern)]
 
 
 def _mode_token(node: hou.DopNode) -> str:
-    """File DOP 의 mode 를 사람이 읽는 토큰으로. 순서 메뉴라 eval 은 정수다."""
+    """File DOP's mode as a human-readable token. It is an ordered menu, so eval is an integer."""
     parm = node.parm("mode")
     items = parm.parmTemplate().menuItems()
     index = int(parm.eval())
@@ -57,7 +57,7 @@ def _mode_token(node: hou.DopNode) -> str:
 
 
 def _sim_rops(net: hou.Node) -> list[hou.RopNode]:
-    """이 dopnet 을 굽는 Dynamics ROP 들(/out 전체에서)."""
+    """Dynamics ROPs that bake this dopnet (across all of /out)."""
     found = []
     rop_type = hou.nodeType(hou.ropNodeTypeCategory(), "dop")
     for node in rop_type.instances() if rop_type else ():
@@ -68,7 +68,7 @@ def _sim_rops(net: hou.Node) -> list[hou.RopNode]:
 
 
 def _bake_foreground(driver: hou.RopNode, net: hou.Node, deep: bool, speed_limit: float) -> dict[str, Any]:
-    """ROP 을 앞창에서 굽고 PostFrame 마다 시뮬 상태를 기록한다."""
+    """Bake the ROP in the foreground and record the sim state at every PostFrame."""
     records: list[dict[str, Any]] = []
     began = {"t": time.perf_counter()}
 
@@ -154,11 +154,11 @@ def write_sim_cache(
     driver, made = _rop.ensure_rop("/out", "dop", _rop_name(net), comment.strip())
     driver.parm("doppath").set(net.path())
     _rop.set_output(driver, "dopoutput", full_pattern)
-    driver.parm("initsim").set(1)  # 굽기 전에 시뮬을 초기화한다. 앞선 캐시가 섞이지 않게.
+    driver.parm("initsim").set(1)  # initialize the sim before baking, so earlier caches do not mix in.
     if driver.parm("compresssims") is not None:
         driver.parm("compresssims").set(1 if compress else 0)
     if driver.parm("alfprogress") is not None:
-        driver.parm("alfprogress").set(1)  # 백그라운드 로그에 ALF_PROGRESS 가 찍히게.
+        driver.parm("alfprogress").set(1)  # so ALF_PROGRESS is printed in the background log.
     window = _rop.set_range(driver, float(start), float(end), 1.0)
     created = [described(driver, "Dynamics ROP that bakes the simulation to .sim files")] if made else []
 

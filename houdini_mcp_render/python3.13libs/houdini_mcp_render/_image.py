@@ -1,16 +1,16 @@
 """Helpers that actually read render result images with OpenImageIO. No tools.
 
-이 팩의 존재 이유가 이 파일이다. 렌더를 걸고 "끝났습니다" 로 돌려주면
-새까만 프레임이 나와도 아무도 모른다. 여기서 픽셀을 읽어 채널별 통계를 내고,
-검거나 NaN 이 섞였으면 그렇다고 말한다.
+This file is the reason this pack exists. If a render is launched and returned as "done",
+nobody notices even if a pitch-black frame comes out. Here the pixels are read to produce per-channel statistics, and
+if it is black or contains NaN, it says so.
 
-OpenImageIO 2.5.18.0 (Houdini 22.0 번들). 실측으로 확인한 것들:
+OpenImageIO 2.5.18.0 (bundled with Houdini 22.0). Confirmed by measurement:
 
-- `ImageBufAlgo.computePixelStats(buf)` 는 `PixelStats` 를 돌려준다.
-  필드는 min/max/avg/stddev/sum/sum2/nancount/infcount/finitecount 이고
-  전부 채널 수만큼의 리스트다.
-- `isConstantColor` 는 균일하면 색 튜플을, 아니면 None 을 돌려준다.
-- EXR 의 AOV 는 서브이미지로 나뉘어 들어가므로 서브이미지를 훑어야 전부 보인다.
+- `ImageBufAlgo.computePixelStats(buf)` returns `PixelStats`.
+    The fields are min/max/avg/stddev/sum/sum2/nancount/infcount/finitecount and
+    all are lists with one entry per channel.
+- `isConstantColor` returns a color tuple if uniform, otherwise None.
+- The AOVs of an EXR come split into subimages, so you must walk the subimages to see them all.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import Any
 import OpenImageIO as oiio
 
 MAX_CHANNELS = 32
-"""통계를 낼 채널 수 상한. AOV 가 많은 EXR 은 채널이 수십 개다."""
+"""Upper limit on the number of channels to compute statistics for. An EXR with many AOVs has dozens of channels."""
 
 MAX_SUBIMAGES = 64
 
@@ -36,23 +36,23 @@ INTERESTING_METADATA = (
     "frame",
     "Software",
 )
-"""렌더 결과를 판단하는 데 쓰이는 메타데이터만 골라 낸다."""
+"""Pick out only the metadata used to judge a render result."""
 
 BLACK_EPS = 1e-6
-"""이보다 작으면 0 으로 본다. half float 의 잡음을 검은색으로 잘못 읽지 않도록."""
+"""Anything below this is treated as 0. So that half-float noise is not misread as black."""
 
 DARK_EPS = 1e-3
 
 
 def open_buf(path: Path, subimage: int = 0) -> oiio.ImageBuf:
-    """이미지를 연다. 못 열면 OIIO 가 준 이유를 그대로 전한다."""
+    """Open the image. If it cannot be opened, pass on the reason given by OIIO as is."""
     buf = oiio.ImageBuf(str(path), int(subimage), 0)
     if not buf.initialized:
         raise ValueError(
             f"Could not open image: {path} - {buf.geterror() or 'unknown cause'}. "
             f"The render may not have finished, or the format may be unsupported."
         )
-    # ImageBuf 는 게으르게 읽는다. 통계를 내려면 픽셀이 실제로 있어야 한다.
+    # ImageBuf reads lazily. To compute statistics the pixels must actually be there.
     if not buf.read():
         raise ValueError(
             f"Could not read image pixels: {path} - {buf.geterror() or 'unknown cause'}"
@@ -61,7 +61,7 @@ def open_buf(path: Path, subimage: int = 0) -> oiio.ImageBuf:
 
 
 def subimages(path: Path) -> list[dict[str, Any]]:
-    """EXR 의 서브이미지(대개 AOV) 목록. 이름과 채널만 가볍게 읽는다."""
+    """List of subimages (usually AOVs) of an EXR. Lightly reads only names and channels."""
     inp = oiio.ImageInput.open(str(path))
     if inp is None:
         return []
@@ -83,7 +83,7 @@ def subimages(path: Path) -> list[dict[str, Any]]:
 
 
 def describe_spec(buf: oiio.ImageBuf) -> dict[str, Any]:
-    """해상도·채널·비트뎁스와, 판단에 쓸 만한 메타데이터."""
+    """Resolution, channels, bit depth, and metadata worth judging by."""
     spec = buf.spec()
     metadata = {}
     for attrib in spec.extra_attribs:
@@ -108,7 +108,7 @@ def describe_spec(buf: oiio.ImageBuf) -> dict[str, Any]:
 
 
 def channel_stats(buf: oiio.ImageBuf) -> list[dict[str, Any]]:
-    """채널마다 min/max/avg/stddev 와 NaN·Inf 개수."""
+    """min/max/avg/stddev and NaN/Inf counts per channel."""
     spec = buf.spec()
     stats = oiio.ImageBufAlgo.computePixelStats(buf)
     if stats is None:
@@ -131,7 +131,7 @@ def channel_stats(buf: oiio.ImageBuf) -> list[dict[str, Any]]:
 
 
 def diagnose(buf: oiio.ImageBuf, stats: list[dict[str, Any]]) -> list[str]:
-    """통계를 사람 말로 옮긴다. 여기가 "새까맣다"를 말하는 자리다."""
+    """Put the statistics into human words. This is where "pitch black" gets said."""
     notes: list[str] = []
     spec = buf.spec()
     alpha_index = spec.alpha_channel
@@ -191,7 +191,7 @@ def diagnose(buf: oiio.ImageBuf, stats: list[dict[str, Any]]) -> list[str]:
 
 
 def summarize(path: Path, subimage: int = 0, with_stats: bool = True) -> dict[str, Any]:
-    """이미지 하나를 통째로 설명한다. 스펙 + AOV + 통계 + 진단."""
+    """Describe one image in full. Spec + AOVs + statistics + diagnosis."""
     buf = open_buf(path, subimage)
     report: dict[str, Any] = {
         "file": path.as_posix(),
@@ -199,7 +199,7 @@ def summarize(path: Path, subimage: int = 0, with_stats: bool = True) -> dict[st
         "subimage": subimage,
     }
     report.update(describe_spec(buf))
-    # 결과 파일에 실제로 들어간 AOV. render_settings(쓰기로 한 것)와 대조한다.
+    # The AOVs actually contained in the result file. Cross-checked with render_settings (what was meant to be written).
     report["aovs"] = subimages(path)
     if with_stats:
         stats = channel_stats(buf)
@@ -208,7 +208,7 @@ def summarize(path: Path, subimage: int = 0, with_stats: bool = True) -> dict[st
     return report
 
 
-# ---- 텍스처 용도 판정 (houdini_mcp_mat 의 texture_info 에서 옮겨 왔다) ------
+# ---- texture usage judgment (moved over from texture_info of houdini_mcp_mat) ------
 
 USAGES = ("color", "scalar", "normal")
 
@@ -218,9 +218,9 @@ LOW_BITDEPTH = ("uint8", "int8", "uchar", "char")
 
 
 def usage_warnings(report: dict[str, Any], usage: str) -> list[str]:
-    """용도와 파일이 맞는지 본다. 렌더를 돌려야 드러나는 문제를 미리 잡는다.
+    """Check whether usage and file match. Catches problems that would only show up when the render runs.
 
-    report 는 summarize 의 결과다(channel_count, format, metadata 를 쓴다).
+    report is the result of summarize (it uses channel_count, format and metadata).
     """
     warnings: list[str] = []
     channels = int(report.get("channel_count") or 0)
@@ -268,7 +268,7 @@ def usage_warnings(report: dict[str, Any], usage: str) -> list[str]:
 
 
 def quick_level(path: Path) -> dict[str, Any]:
-    """시퀀스를 훑을 때 쓰는 가벼운 요약. 평균과 NaN 여부만."""
+    """Light summary used when walking a sequence. Only the average and whether there is NaN."""
     buf = open_buf(path, 0)
     spec = buf.spec()
     stats = oiio.ImageBufAlgo.computePixelStats(buf)
@@ -289,7 +289,7 @@ def quick_level(path: Path) -> dict[str, Any]:
 def thumbnail_png(
     path: Path, width: int, subimage: int = 0, exposure: float = 0.0
 ) -> bytes:
-    """썸네일 PNG 바이트. 선형 이미지는 sRGB 로 옮겨야 사람이 볼 수 있다."""
+    """Thumbnail PNG bytes. Linear images must be converted to sRGB for a person to see them."""
     buf = open_buf(path, subimage)
     spec = buf.spec()
     height = max(1, round(width * spec.height / max(1, spec.width)))
@@ -303,7 +303,7 @@ def thumbnail_png(
         if scaled is not None and scaled.initialized:
             small = scaled
 
-    # half/float 은 씬 리니어다. 그대로 8비트로 쓰면 어둡게 보인다.
+    # half/float is scene-linear. Writing it to 8 bits as is looks dark.
     if str(spec.format) in ("half", "float", "double"):
         converted = oiio.ImageBufAlgo.colorconvert(small, "linear", "sRGB")
         if converted is not None and converted.initialized:
@@ -321,7 +321,7 @@ def thumbnail_png(
 
 
 def compare(a: Path, b: Path, fail_threshold: float, warn_threshold: float) -> dict[str, Any]:
-    """두 이미지의 차이. 렌더를 고친 뒤 정말 달라졌는지 확인할 때 쓴다."""
+    """Difference between two images. Used to confirm that a render really changed after a fix."""
     buf_a = open_buf(a, 0)
     buf_b = open_buf(b, 0)
     spec_a, spec_b = buf_a.spec(), buf_b.spec()

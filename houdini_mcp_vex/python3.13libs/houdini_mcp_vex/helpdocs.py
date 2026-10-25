@@ -1,13 +1,12 @@
 '''Extracts function summaries and argument names from the installed help zips. No tools.
 
-vcc 의 `--list-context-json` 은 함수 시그니처를 주지만 **이름도 요약도 없다**
-(실측: `args` 는 `"const float"` 처럼 타입 문자열뿐이다 - reference.py 의
-`_signature` 가 그대로 보여 준다). 목적어로 함수를 찾으려면 다른 자료가
-필요하다.
+vcc's `--list-context-json` gives function signatures but **neither names nor summaries**
+(measured: `args` is only a type string like `"const float"` - reference.py's `_signature`
+shows it as is). To find a function by its purpose, other material is needed.
 
-Houdini 는 도움말을 위키 텍스트로 `$HFS/houdini/help/vex.zip` (VEX 함수,
-`functions/<name>.txt`) 과 `$HFS/houdini/help/expressions.zip` (HScript 식
-함수, `<name>.txt`)에 그대로 갖고 있다. 한 파일의 모양(실측, Houdini
+Houdini keeps its help as wiki text in `$HFS/houdini/help/vex.zip` (VEX functions,
+`functions/<name>.txt`) and `$HFS/houdini/help/expressions.zip` (HScript expression
+functions, `<name>.txt`). The shape of one file (measured, Houdini
 22.0.368):
 
     = noise =
@@ -21,20 +20,20 @@ Houdini 는 도움말을 위키 텍스트로 `$HFS/houdini/help/vex.zip` (VEX �
     :usage: `float noise(float pos)`
     :usage: `vector noise(vector pos)`
 
-    본문...
+    Body...
 
-`#type:` / `#context:` / `#tags:` / `#group:` 줄과 `= name =` 제목 줄은 순서가
-파일마다 다르다(실측). `"""..."""` 안이 한 줄 요약이고, `:usage:` 줄이 인자
-이름이 있는 시그니처다 - vcc 가 주지 않는 바로 그 정보다.
+The `#type:` / `#context:` / `#tags:` / `#group:` lines and the `= name =` title line vary in
+order from file to file (measured). The text inside `"""..."""` is the one-line summary, and the
+`:usage:` lines are signatures with argument names - exactly the information vcc does not give.
 
-**파일 이름을 정본으로 쓴다.** `= name =` 제목 줄은 가끔 다른 이름을 가리킨다
-(실측: `functions/pxnoise.txt` 의 제목은 `xnoise`, `fnv1a_hash.txt` 는
-`random_shash` - 별칭·리다이렉트 스텁으로 보인다). vcc 의 함수 이름과 맞아야
-찾아지므로 파일 이름을 쓴다.
+**The file name is the source of truth.** The `= name =` title line sometimes points at a
+different name (measured: the title of `functions/pxnoise.txt` is `xnoise`, and
+`fnv1a_hash.txt` is `random_shash` - they look like alias/redirect stubs). It must match
+vcc's function name to be found, so the file name is used.
 
-밑줄로 시작하는 파일(`_bias_variadic.txt` 등)은 여러 함수가 공유하는 옵션
-설명 조각이고, `functions/index.txt` 는 목록 페이지다 - 둘 다 함수가 아니므로
-색인에서 뺀다.
+Files starting with an underscore (`_bias_variadic.txt` etc.) are option description
+fragments shared by several functions, and `functions/index.txt` is a listing page - neither is
+a function, so both are left out of the index.
 '''
 
 from __future__ import annotations
@@ -57,17 +56,17 @@ _SKIP_STEMS = {"index"}
 
 @dataclass(frozen=True)
 class FunctionDoc:
-    """함수 도움말 한 편에서 뽑은 것."""
+    """What was extracted from one function help page."""
 
     name: str
     summary: str
     tags: tuple[str, ...]
     group: str | None
     context: str | None
-    """vex.zip 전용(`#context:` 값). expressions.zip 엔트리는 None."""
+    """vex.zip only (the `#context:` value). None for expressions.zip entries."""
     usages: tuple[str, ...]
-    """인자 이름이 있는 사용 예. `float noise(float pos)` 처럼 vcc 시그니처와
-    달리 이름이 남아 있다."""
+    """Usage examples with argument names. Unlike the vcc signature, e.g. `float noise(float pos)`,
+    the names are kept."""
 
 
 def _parse_entry(name: str, text: str) -> FunctionDoc:
@@ -87,7 +86,7 @@ def _parse_entry(name: str, text: str) -> FunctionDoc:
 
 
 def _build_index(zip_name: str, *, prefix: str = "") -> dict[str, FunctionDoc]:
-    """도움말 zip 하나를 통째로 읽어 함수 이름 -> FunctionDoc 으로."""
+    """Read a whole help zip and build function name -> FunctionDoc."""
     archive_path = _common.help_zip(zip_name)
     if archive_path is None:
         return {}
@@ -110,10 +109,10 @@ _expression_index: dict[str, FunctionDoc] | None = None
 
 
 def vex_docs() -> dict[str, FunctionDoc]:
-    """VEX 함수 도움말 색인. 프로세스 수명 동안 한 번만 zip 을 읽는다.
+    """Index of the VEX function help. Reads the zip only once per process lifetime.
 
-    zip 을 못 찾으면 빈 dict - 예외를 던지지 않는다. 호출한 쪽에서 비었으면
-    이유를 알려 준다(설치본이 이상한 것이지 코드가 틀린 게 아니다).
+    An empty dict if the zip is not found - no exception is raised. The caller reports
+    the reason when it is empty (the installation is odd, not the code wrong).
     """
     global _vex_index
     if _vex_index is None:
@@ -122,7 +121,7 @@ def vex_docs() -> dict[str, FunctionDoc]:
 
 
 def expression_docs() -> dict[str, FunctionDoc]:
-    """HScript 식 함수 도움말 색인. vex_docs 와 같은 캐시 방식."""
+    """Index of the HScript expression function help. Cached the same way as vex_docs."""
     global _expression_index
     if _expression_index is None:
         _expression_index = _build_index("expressions.zip")
@@ -134,17 +133,17 @@ def _words(text: str) -> list[str]:
 
 
 def _matches(words: list[str], doc: FunctionDoc) -> int:
-    """관련도 등급. 0 이 가장 관련 있고, 음수면 안 걸린 것이다.
+    """Relevance grade. 0 is the most relevant, and negative means no match.
 
-    낱말이 전부(AND) 걸리는 문서를 최상위로 준다. 인자 이름이 있는
-    `usages`(`vector noise(vector pos)`)도 검색 대상에 넣는다 - 목적어가
-    함수 요약이 아니라 인자 이름과 맞아떨어지는 경우가 있다(예:
-    "point cloud" 가 인자 이름에만 나오는 함수).
+    Documents where all the words match (AND) rank top. `usages` with argument names
+    (`vector noise(vector pos)`) are also searched - sometimes the purpose matches the
+    argument names rather than the function summary (e.g. a function where
+    "point cloud" appears only in argument names).
 
-    전부는 안 걸려도 일부가 걸리면 낮은 순위로나마 포함한다 - 요약이 짧아
-    질의 낱말이 전부 들어 있는 문서가 드물기 때문에, AND 만 쓰면 관련
-    함수를 통째로 놓친다(예: "random point" 가 인자 이름이 "position" 인
-    `random` 을 놓치는 것). 한 낱말도 안 걸리면 그때만 거른다.
+    Partial matches are included at a lower rank even if not all words match - summaries are
+    short, so documents that contain every query word are rare, and AND alone would miss
+    relevant functions wholesale (e.g. "random point" missing `random`, whose argument is
+    named "position"). Only when no word matches at all is it filtered out.
     """
     name = doc.name.lower()
     haystack = " ".join(
@@ -160,17 +159,17 @@ def _matches(words: list[str], doc: FunctionDoc) -> int:
     matched = sum(1 for word in words if word in haystack)
     if matched == 0:
         return -1
-    # 일부만 걸림: 걸린 낱말이 많을수록 앞으로, 그래도 전부 걸린 것(0~2)보다는 뒤로.
+    # Partial match: the more words matched the earlier, but still after the full matches (0-2).
     return 10 - matched
 
 
 def search(index: dict[str, FunctionDoc], query: str) -> list[FunctionDoc]:
-    """이름 -> 요약/태그/그룹/usages 순으로 걸리는 것을 찾는다.
+    """Find matches in the order name -> summary/tags/group/usages.
 
-    여러 낱말이 전부 걸리는 문서를 먼저 주고, 일부만 걸리는 문서도 뒤에
-    포함한다(완전히 하나도 안 걸리는 것만 뺀다). 이름이 걸리는 것을 항상
-    먼저 준다 - 정확한 이름을 아는 경우가 흔하기 때문이다. 그 안에서는 이름
-    알파벳 순.
+    Documents where all the words match come first, and partially matching documents are
+    included after them (only those matching nothing at all are dropped). Name matches
+    always come first - it is common to know the exact name. Within that, alphabetical
+    by name.
     """
     words = _words(query)
     if not words:
@@ -185,5 +184,5 @@ def search(index: dict[str, FunctionDoc], query: str) -> list[FunctionDoc]:
 
 
 def by_names(index: dict[str, FunctionDoc], names: Iterable[str]) -> list[FunctionDoc]:
-    """이름 목록 순서 그대로, 도움말이 있는 것만."""
+    """In the order of the name list, only those that have help."""
     return [index[name] for name in names if name in index]

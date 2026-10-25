@@ -2,23 +2,23 @@
 
 Works on the composed stage from `hou.LopNode.stage()` rather than LOP node parameters, so results reflect the actual values after sublayers, references, payloads, variants and inherits are combined.
 
-    stage        스테이지 조회 - 요약, 계층, 검색, 프림 상세(라이트면 light 섹션)
-    schema       USD 스키마 조회 - 프림 타입·API 스키마와 그 속성
-    attrs        USD 어트리뷰트 읽기·쓰기 - 여러 개를 노드 하나로, 정의한 API 스키마 적용
-    layers       레이어 스택과 값의 출처 추적 (prim_origin)
-    composition  컴포지션 아크 - 레퍼런스·페이로드·서브레이어·배리언트
-    layout       레이아웃 쓰기 - 프림 변환, 활성/비활성, SOP 들여오기
-    camera       USD 카메라 만들기와 프레이밍
-    lights       UsdLux 라이트 - 목록·만들기·링킹 (값 읽기는 prim_info, 고치기는 set_usd_attribute)
-    lightrig     검증용 기본 조명(대상·카메라 기준 3점 + 돔)
-    check        스테이지 검증
+        stage        stage queries - summary, hierarchy, search, prim details (a light gets a light section)
+        schema       USD schema queries - prim types, API schemas and their attributes
+        attrs        read/write USD attributes - several at once with one node, apply the defining API schema
+        layers       layer stack and tracing where a value comes from (prim_origin)
+        composition  composition arcs - references, payloads, sublayers, variants
+        layout       layout writes - prim transforms, active/inactive, bringing in SOPs
+        camera       creating and framing USD cameras
+        lights       UsdLux lights - list, create, link (read values via prim_info, edit via set_usd_attribute)
+        lightrig     default lighting for verification (3 points relative to target/camera + dome)
+        check        stage validation
 
-툴이 없는 공용 헬퍼는 TOOL_MODULES 에 넣지 않는다: usdcommon, _paths(경로),
-_schemas(스키마 레지스트리), _lightcommon(라이트 요약·prim_info 의 light 섹션).
-이 팩은 다른 툴 팩을 import 하지 않는다(팩 독립).
+Shared helpers without tools are not put in TOOL_MODULES: usdcommon, _paths (paths),
+_schemas (schema registry), _lightcommon (light summary / the light section of prim_info).
+This pack does not import other tool packs (pack independence).
 
-여기서 모듈을 import 하지 않는다. register_pack 이 TOOL_MODULES 를 읽어 하나씩
-격리해서 읽으므로, 모듈 하나가 깨져도 나머지 툴은 등록된다.
+Modules are not imported here. register_pack reads TOOL_MODULES and loads them one by
+one in isolation, so a broken module does not stop the other tools from registering.
 """
 
 TOOL_MODULES = (

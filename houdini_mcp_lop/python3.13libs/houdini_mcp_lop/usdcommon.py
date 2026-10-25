@@ -1,22 +1,22 @@
 """Helpers shared by the LOP tools (no tools here): node/stage resolution, JSON conversion, authoring via pythonscript LOPs.
 
-핵심은 다섯이다.
+There are five key points.
 
-    resolve_lop / stage_of   어느 LOP 노드의 어느 스테이지를 볼 것인가
-    jsonify                  pxr 값(Gf, Vt, Sdf)을 JSON 으로 나갈 수 있게
-    author_python            씬을 바꾸는 값 쓰기를 pythonscript LOP 로
-    insert_lop / place_lop   편집 노드를 하류 연결을 살려 끼워 넣기
-    set_usd_parm             USD 속성 이름으로 LOP 파라미터 걸기(_control 포함)
+    resolve_lop / stage_of   which stage of which LOP node to look at
+    jsonify                  make pxr values (Gf, Vt, Sdf) exportable as JSON
+    author_python            value writes that change the scene, via a pythonscript LOP
+    insert_lop / place_lop   insert an edit node while keeping downstream connections
+    set_usd_parm             set a LOP parameter by USD attribute name (including _control)
 
-**값을 쓰는 방법에 대하여.** `hou.LopNode.editableStage()` 는 Python LOP 의 쿡
-안에서만 유효하다. 일반 LOP 노드에서 부르면 예외도 없이 `None` 이 온다(실측).
-그래서 스테이지에 값을 쓰는 툴은 전부 `pythonscript` LOP 노드를 만들어 그 안에서
-쓴다. 이렇게 하면 (1) 편집이 노드로 남아 재쿡·Undo·저장이 자연스럽고,
-(2) 사용자가 무엇이 쓰였는지 코드로 볼 수 있고, (3) 스테이지를 몰래 오염시키지
-않는다.
+**About how values are written.** `hou.LopNode.editableStage()` is valid only inside the cook
+of a Python LOP. Called on an ordinary LOP node it returns `None` without any exception (measured).
+So every tool that writes values to the stage creates a `pythonscript` LOP node and
+writes inside it. This way (1) the edit remains as a node, so recook, Undo and save work naturally,
+(2) the user can see in the code what was written, and (3) the stage is not silently
+polluted.
 
-생성되는 코드는 이 팩을 import 하지 않는다. 팩이 없는 머신에서 씬을 열어도
-노드가 쿡돼야 하기 때문이다.
+The generated code does not import this pack. This is because the node must cook
+even when the scene is opened on a machine without the pack.
 """
 
 from __future__ import annotations
@@ -28,26 +28,26 @@ from typing import Any
 import hou
 
 HOUDINI_LAYER_INFO = "HoudiniLayerInfo"
-"""Houdini 가 레이어마다 심어 두는 장부 프림의 타입.
+"""The type of the bookkeeping prim Houdini plants in each layer.
 
-씬의 내용이 아니라 Houdini 의 내부 기록(어느 노드가 이 레이어를 만들었는지)이다.
-순회 결과에 섞이면 모델이 진짜 프림으로 착각하므로 걸러 낸다. 대신 그 정보는
-layer_brief 가 사람이 읽을 수 있는 이름으로 바꿔 준다.
+It is Houdini's internal record (which node made this layer), not scene content.
+If it were mixed into traversal results the model would mistake it for a real prim, so it is filtered out. That information is instead
+turned into a human-readable name by layer_brief.
 """
 
 MAX_ARRAY = 16
-"""배열 값을 JSON 으로 내보낼 때 남길 원소 수. 스테이지에는 원소 수십만 개짜리
-어트리뷰트가 흔하다. 전부 보내면 컨텍스트만 태운다."""
+"""Number of elements to keep when exporting an array value as JSON. Attributes with hundreds of thousands of
+elements are common on a stage. Sending them all only burns context."""
 
 
-# ---- 노드와 스테이지 --------------------------------------------------
+# ---- Nodes and stages ------------------------------------------------
 
 
 def resolve_lop(path: str) -> hou.LopNode:
-    """경로로 LOP 노드를 찾는다. LOP 네트워크를 주면 그 디스플레이 노드를 쓴다.
+    """Find a LOP node by path. If a LOP network is given, use its display node.
 
-    `/stage` 처럼 네트워크를 주는 것이 보통 쓰기 편하다 - 모델이 "지금 보이는
-    스테이지"를 그대로 가리킬 수 있다.
+    Giving a network such as `/stage` is usually the more convenient - the model can point at
+    "the stage currently visible" as it is.
     """
     node = hou.node(path)
     if node is None:
@@ -76,9 +76,9 @@ def resolve_lop(path: str) -> hou.LopNode:
 
 
 def stage_of(node: hou.LopNode, frame: float | None = None):
-    """노드의 출력 스테이지. 부르면 필요한 만큼 알아서 쿡된다(실측 확인).
+    """The node's output stage. Calling it cooks as much as needed by itself (confirmed by measurement).
 
-    쿡이 실패하면 `None` 이 오므로 여기서 걸러 무엇을 해야 하는지 알려 준다.
+    If the cook fails `None` comes back, so it is filtered here and what to do is reported.
     """
     stage = node.stage(frame=frame) if frame is not None else node.stage()
     if stage is None:
@@ -90,7 +90,7 @@ def stage_of(node: hou.LopNode, frame: float | None = None):
 
 
 def prim_at(stage, primpath: str):
-    """스테이지에서 프림을 꺼낸다. 없으면 무엇을 해야 하는지 알려 준다."""
+    """Take a prim out of the stage. If it does not exist, say what to do."""
     from pxr import Sdf
 
     if not Sdf.Path.IsValidPathString(primpath):
@@ -107,14 +107,14 @@ def prim_at(stage, primpath: str):
     return prim
 
 
-# ---- 값 변환 ----------------------------------------------------------
+# ---- Value conversion -------------------------------------------------
 
 
 def jsonify(value: Any, max_array: int = MAX_ARRAY) -> Any:
-    """pxr 값을 JSON 으로 나갈 수 있는 모양으로 바꾼다.
+    """Turn a pxr value into a shape that can go out as JSON.
 
-    Gf 벡터·행렬은 리스트로, Vt 배열은 잘라서 리스트로, Sdf.Path 와 Tf.Token 은
-    문자열로. 배열이 잘리면 `{"truncated": ...}` 로 감싸 원래 길이를 함께 준다.
+    Gf vectors and matrices as lists, Vt arrays truncated into lists, Sdf.Path and Tf.Token as
+    strings. If an array is truncated it is wrapped in `{"truncated": ...}` which also gives the original length.
     """
     from pxr import Gf, Sdf
 
@@ -127,8 +127,8 @@ def jsonify(value: Any, max_array: int = MAX_ARRAY) -> Any:
     if isinstance(value, (Sdf.Path, Sdf.ValueTypeName)):
         return str(value)
 
-    # Vt 배열에는 공통 베이스 클래스가 없다(pxr.Vt.Array 는 존재하지 않는다).
-    # 모듈과 이름으로 가른다.
+    # Vt arrays have no common base class (pxr.Vt.Array does not exist).
+    # Tell them apart by module and name.
     if type(value).__module__ == "pxr.Vt" and type(value).__name__.endswith("Array"):
         total = len(value)
         head = [jsonify(v, max_array) for v in value[:max_array]]
@@ -145,7 +145,7 @@ def jsonify(value: Any, max_array: int = MAX_ARRAY) -> Any:
     if isinstance(value, (list, tuple)):
         return [jsonify(v, max_array) for v in value]
 
-    # Gf.Vec*, Gf.Quat*, Gf.Range* 등 시퀀스로 풀리는 것들.
+    # Gf.Vec*, Gf.Quat*, Gf.Range* and the like, which unpack as sequences.
     try:
         return [jsonify(v, max_array) for v in value]
     except TypeError:
@@ -153,7 +153,7 @@ def jsonify(value: Any, max_array: int = MAX_ARRAY) -> Any:
 
 
 def brief_prim(prim) -> dict[str, Any]:
-    """프림 하나를 짧게. 목록에 쓴다."""
+    """One prim, briefly. Used in lists."""
     return {
         "path": str(prim.GetPath()),
         "name": prim.GetName(),
@@ -165,10 +165,10 @@ def brief_prim(prim) -> dict[str, Any]:
 
 
 def arc_brief(arc) -> dict[str, Any]:
-    """`Usd.CompositionArc` 하나를 요약한다.
+    """Summarize one `Usd.CompositionArc`.
 
-    레퍼런스·페이로드·배리언트·인헤릿·스페셜라이즈·서브레이어가 모두 여기로
-    나온다. 어느 레이어의 어느 프림을 어디에 끌어왔는지가 핵심이다.
+    References, payloads, variants, inherits, specializes and sublayers all come out
+    here. The key is which prim of which layer was pulled in, and where.
     """
     target_layer = arc.GetTargetLayer()
     introducing = arc.GetIntroducingLayer()
@@ -186,11 +186,11 @@ def arc_brief(arc) -> dict[str, Any]:
 
 
 def layer_brief(layer) -> dict[str, Any]:
-    """레이어 하나를 짧게. 익명 레이어는 husd 가 붙여 주는 이름을 쓴다.
+    """One layer, briefly. An anonymous layer uses the name husd attaches.
 
-    Houdini 의 LOP 스테이지는 레이어가 거의 다 익명이다. 그냥 identifier 를
-    보여 주면 `anon:0000000041645800:LOP` 같은 주소라 아무 쓸모가 없다.
-    `husd.GetLabelForLayer` 가 그 레이어를 만든 LOP 노드 경로를 붙여 준다.
+    Nearly every layer in a Houdini LOP stage is anonymous. Just showing the identifier
+    would be an address like `anon:0000000041645800:LOP`, which is of no use.
+    `husd.GetLabelForLayer` attaches the path of the LOP node that made that layer.
     """
     import husd
 
@@ -212,18 +212,18 @@ def layer_brief(layer) -> dict[str, Any]:
     }
 
 
-# ---- 씬을 바꾸는 경로 --------------------------------------------------
+# ---- Paths that change the scene ----------------------------------------
 
 _HEADER = "# Authored by houdini_mcp_lop. Edit freely - this is plain USD."
 
 
 def python_lop_code(body: str, spec: Any) -> str:
-    """pythonscript LOP 에 넣을 코드를 만든다.
+    """Build the code to put in a pythonscript LOP.
 
-    `spec` 은 JSON 으로 직렬화해 코드 안에 박는다. 이 팩을 import 하지 않는
-    자족적인 코드라, 팩이 없는 머신에서 씬을 열어도 쿡된다.
+    `spec` is serialized as JSON and embedded in the code. The code is self-contained and does not import
+    this pack, so it cooks even when the scene is opened on a machine without the pack.
     """
-    # json.dumps 는 따옴표를 이스케이프하므로 r\"\"\" ... \"\"\" 안에서 안전하다.
+    # json.dumps escapes quotes, so it is safe inside r\"\"\" ... \"\"\".
     payload = json.dumps(spec, indent=4)
     return f'{_HEADER}\nimport json\n\nfrom pxr import Sdf, Usd\n\nnode = hou.pwd()\nstage = node.editableStage()\nspec = json.loads(r"""{payload}""")\n\n{body}'
 
@@ -231,16 +231,16 @@ def python_lop_code(body: str, spec: Any) -> str:
 def insert_lop(
     lop: hou.LopNode, type_name: str, name: str, comment: str
 ) -> tuple[hou.LopNode, list[str]]:
-    """`lop` 바로 뒤에 노드를 끼워 넣는다. 만든 노드와 다시 이은 하류 노드들.
+    """Insert a node right after `lop`. The node made and the downstream nodes reconnected.
 
-    원래 `lop` 의 출력으로 가던 연결은 새 노드 뒤로 다시 잇는다(splice). 그래야
-    편집이 하류에 실제로 반영된다. 디스플레이 플래그도 따라온다.
+    Connections that originally went from `lop`'s output are reconnected after the new node (splice). That way
+    the edit is actually reflected downstream. The display flag follows too.
 
     Args:
-        lop: 편집의 입력이 될 LOP 노드.
-        type_name: 만들 LOP 노드 타입.
-        name: 새 노드 이름. 역할이 드러나게 짓는다.
-        comment: 노드 코멘트. 왜 이 노드가 있는지. Houdini 에 남으므로 영어로.
+        lop: The LOP node that will be the input of the edit.
+        type_name: The LOP node type to create.
+        name: The new node's name. Name it so the role is visible.
+        comment: The node comment. Why this node exists. It stays in Houdini, so in English.
     """
     parent = lop.parent()
     downstream = list(lop.outputConnections())
@@ -248,8 +248,8 @@ def insert_lop(
     node = parent.createNode(type_name, name)
     node.setInput(0, lop)
 
-    # 코멘트는 노드 생성 시점에 넣을 수 없다. 만든 직후에 달고 네트워크 뷰에도
-    # 보이게 한다.
+    # A comment cannot be set at node creation time. Set it right after creating, and make it
+    # visible in the network view too.
     node.setComment(comment)
     node.setGenericFlag(hou.nodeFlag.DisplayComment, True)
 
@@ -267,11 +267,11 @@ def insert_lop(
 
 
 def resolve_target(path: str) -> tuple[hou.Node, hou.LopNode | None]:
-    """새 LOP 노드를 둘 곳. (부모 네트워크, 입력이 될 LOP 노드 또는 None).
+    """Where to put a new LOP node. (parent network, the LOP node that will be the input or None).
 
-    LOP 노드를 주면 그 뒤에 끼운다. LOP 네트워크를 주면 디스플레이 노드 뒤에
-    끼우고, 네트워크가 비어 있으면(디스플레이 노드가 없으면) 입력 없이 만든다 -
-    빈 /stage 에 처음 카메라나 SOP 지오메트리를 들여올 때가 그렇다.
+    Given a LOP node, insert after it. Given a LOP network, insert after the display node,
+    and if the network is empty (no display node), create without an input -
+    that is the case when first bringing a camera or SOP geometry into an empty /stage.
     """
     node = hou.node(path)
     if node is None:
@@ -292,10 +292,10 @@ def resolve_target(path: str) -> tuple[hou.Node, hou.LopNode | None]:
 def place_lop(
     target: str, type_name: str, name: str, comment: str
 ) -> tuple[hou.LopNode, list[str]]:
-    """`target` 뒤에 노드를 끼우거나, 빈 네트워크면 입력 없이 만든다.
+    """Insert a node after `target`, or create it without an input if the network is empty.
 
-    insert_lop 과 같은 규칙(코멘트, splice, 디스플레이 플래그)을 따른다. 입력이
-    없는 경우에는 새 노드가 디스플레이 노드가 된다.
+    Follows the same rules as insert_lop (comment, splice, display flag). When there is no
+    input, the new node becomes the display node.
     """
     parent, source = resolve_target(target)
     if source is not None:
@@ -315,7 +315,7 @@ def author_python(
     comment: str,
     code: str,
 ) -> dict[str, Any]:
-    """`lop` 바로 뒤에 pythonscript LOP 을 끼워 넣어 스테이지에 값을 쓴다."""
+    """Insert a pythonscript LOP right after `lop` to write values to the stage."""
     node, rewired = insert_lop(lop, "pythonscript", name, comment)
     node.parm("python").set(code)
     return {"node": node, "rewired": rewired}
@@ -350,14 +350,14 @@ for item in spec:
     else:
         attr.Set(value, item["time"])
 '''
-"""어트리뷰트를 거는 pythonscript 본문.
+"""The pythonscript body that sets attributes.
 
-`spec` 은 {prim, name, type, value, time, apply?} 딕셔너리의 리스트다. 항목 하나가
-속성 하나이고, 리스트 전체가 노드 하나다(set_usd_attribute 의 values). 라이트
-속성도 결국 어트리뷰트라서 이 경로로 쓴다. `apply` 가 있으면 그 API 스키마(예:
-ShapingAPI)를 먼저 적용한다 - 셰이핑·섀도 속성은 API 가 붙어 있어야 렌더러가 읽는다.
-어느 API 를 적용할지는 툴이 스키마 레지스트리로 정해 spec 에 적어 둔다(생성 코드는
-이 팩을 import 하지 않는다). `hou.NodeError` 가 쿡 에러로 노드에 뜬다.
+`spec` is a list of {prim, name, type, value, time, apply?} dictionaries. One item is
+one attribute, and the whole list is one node (the values of set_usd_attribute). Light
+attributes are attributes after all, so they are written by this path. If `apply` is present, that API schema (e.g.
+ShapingAPI) is applied first - the renderer reads shaping/shadow attributes only when the API is attached.
+Which API to apply is decided by the tool from the schema registry and written into spec (the generated code does not
+import this pack). `hou.NodeError` shows up on the node as a cook error.
 """
 
 
@@ -369,7 +369,7 @@ def attr_spec(
     time: float | None = None,
     apply: str | None = None,
 ) -> dict[str, Any]:
-    """SET_ATTR_BODY 가 먹는 항목 하나."""
+    """One item that SET_ATTR_BODY consumes."""
     spec = {
         "prim": primpath,
         "name": name,
@@ -385,12 +385,12 @@ def attr_spec(
 def author_attributes(
     lop: hou.LopNode, name: str, comment: str, spec: list[dict[str, Any]]
 ) -> dict[str, Any]:
-    """어트리뷰트 여러 개를 한 노드로 건다."""
+    """Set several attributes with one node."""
     return author_python(lop, name, comment, python_lop_code(SET_ATTR_BODY, spec))
 
 
 def node_report(node: hou.LopNode, extra: dict[str, Any] | None = None) -> dict[str, Any]:
-    """만든 노드를 돌려줄 때 쓰는 공통 보고. 경고·에러를 반드시 함께 준다."""
+    """Common report used when returning the node that was made. Always give warnings and errors with it."""
     report: dict[str, Any] = {
         "node": node.path(),
         "type": node.type().name(),
@@ -403,20 +403,20 @@ def node_report(node: hou.LopNode, extra: dict[str, Any] | None = None) -> dict[
     return report
 
 
-# ---- USD 이름으로 LOP 파라미터 걸기 ------------------------------------
+# ---- Setting LOP parameters by USD name ---------------------------------
 
 CONTROL_SUFFIX = "_control"
-"""LOP 파라미터마다 붙는 짝 메뉴의 접미사. set / setnotauthored / block / none 등.
+"""Suffixes of the paired menu attached to each LOP parameter. set / setnotauthored / block / none etc.
 
-`none` 이면 값을 아무리 넣어도 스테이지에 쓰이지 않는다. 섀도 속성
-(`inputs:shadow:*`)과 Karma 전용 속성은 기본값이 `none` 이다(22.0.368 실측).
-짝 이름은 USD 이름에 접미사를 붙여 **인코딩한 것**이다:
+With `none`, no matter what value is put in, it is not written to the stage. Shadow attributes
+(`inputs:shadow:*`) and Karma-specific attributes default to `none` (measured on 22.0.368).
+The paired name is the USD name with the suffix added and then **encoded**:
 `hou.text.encode("inputs:intensity_control")` -> `xn__inputsintensity_control_jeb`.
 """
 
 
 def usd_parm_names(node: hou.Node) -> dict[str, str]:
-    """노드의 파라미터 이름 -> 디코딩한 USD 이름. `_control` 짝은 뺀다."""
+    """The node's parameter names -> decoded USD names. The `_control` partners are left out."""
     names: dict[str, str] = {}
     for parm_tuple in node.parmTuples():
         name = parm_tuple.name()
@@ -428,7 +428,7 @@ def usd_parm_names(node: hou.Node) -> dict[str, str]:
 
 
 def _parm_hint(node: hou.Node, usd_name: str) -> str:
-    """없는 USD 이름을 받았을 때 가까운 이름을 인코딩 규칙과 함께 알려 준다."""
+    """When an unknown USD name is received, tell the nearby names along with the encoding rule."""
     decoded = sorted(set(usd_parm_names(node).values()))
     close = difflib.get_close_matches(usd_name, decoded, n=5, cutoff=0.5)
     listed = ", ".join(
@@ -444,11 +444,11 @@ def _parm_hint(node: hou.Node, usd_name: str) -> str:
 
 
 def set_usd_parm(node: hou.Node, usd_name: str, value: Any) -> dict[str, Any]:
-    """USD 속성 이름으로 LOP 파라미터를 걸고, 짝 `_control` 을 set 으로 올린다.
+    """Set a LOP parameter by USD attribute name, and raise the paired `_control` to set.
 
-    인코딩된 이름(`xn__inputsintensity_i0a`)을 하드코딩하지 않고
-    `hou.text.encode` 로 만든다. 벡터는 `parmTuple` 로 건다. 무엇을 걸었는지
-    (인코딩된 이름, control 전후) 돌려준다.
+    The encoded name (`xn__inputsintensity_i0a`) is not hardcoded but made with
+    `hou.text.encode`. Vectors are set with `parmTuple`. Returns what was set
+    (the encoded name, control before and after).
     """
     encoded = hou.text.encode(usd_name)
     if isinstance(value, (list, tuple)):
@@ -483,13 +483,13 @@ def set_usd_parm(node: hou.Node, usd_name: str, value: Any) -> dict[str, Any]:
     return report
 
 
-# ---- 프림 선택과 바운드 --------------------------------------------------
+# ---- Prim selection and bounds ------------------------------------------
 
 
 def expand_pattern(
     node: hou.LopNode, pattern: str, include_inactive: bool = True
 ) -> list[str]:
-    """Houdini 프림 패턴을 실제 프림 경로 목록으로. 비면 무엇을 할지 알려 준다."""
+    """A Houdini prim pattern to the actual list of prim paths. If empty, say what to do."""
     rule = hou.LopSelectionRule()
     rule.setPathPattern(pattern)
     rule.setTraversalDemands(
@@ -513,9 +513,9 @@ def expand_pattern(
 
 
 def world_bound(stage, paths: list[str], frame: float | None = None):
-    """프림들의 월드 바운드 합. [min, max, center, radius] 또는 비었으면 None.
+    """Sum of the prims' world bounds. [min, max, center, radius], or None if empty.
 
-    radius 는 바운드 대각선의 절반 - 이 구 하나가 대상을 전부 담는다.
+    radius is half the bound's diagonal - this one sphere contains all the targets.
     """
     from pxr import Gf, Usd, UsdGeom
 
@@ -540,7 +540,7 @@ def world_bound(stage, paths: list[str], frame: float | None = None):
 
 
 def up_vector(stage) -> tuple[float, float, float]:
-    """스테이지 up axis 의 단위 벡터. Houdini 기본은 Y 다."""
+    """The unit vector of the stage's up axis. Houdini's default is Y."""
     from pxr import UsdGeom
 
     if UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z:
@@ -549,10 +549,10 @@ def up_vector(stage) -> tuple[float, float, float]:
 
 
 def look_at_rotation(eye, target, up) -> list[float]:
-    """-Z 축이 eye 에서 target 을 보게 하는 회전 [rx, ry, rz] (도, xyz 순서).
+    """Rotation [rx, ry, rz] (degrees, xyz order) that makes the -Z axis look from eye toward target.
 
-    카메라와 라이트 모두 로컬 -Z 로 본다. LOP 의 기본 변환 순서(srt, xyz)와 같은
-    순서로 뽑는다(22.0.368 실측: +Z 에서 원점을 보면 [0, 0, 0]).
+    Both cameras and lights look along local -Z. Extracted in the same order as LOP's default
+    transform order (srt, xyz) (measured on 22.0.368: looking at the origin from +Z gives [0, 0, 0]).
     """
     matrix = hou.hmath.buildRotateLookAt(
         hou.Vector3(eye), hou.Vector3(target), hou.Vector3(up)
@@ -563,7 +563,7 @@ def look_at_rotation(eye, target, up) -> list[float]:
 def set_xform_parms(
     node: hou.Node, translate: list[float] | None, rotate: list[float] | None
 ) -> None:
-    """LOP 의 변환 파라미터(tx..rz)를 건다. 벡터는 성분 이름으로 건다."""
+    """Set LOP's transform parameters (tx..rz). Vectors are set by component name."""
     for values, parms in (
         (translate, ("tx", "ty", "tz")),
         (rotate, ("rx", "ry", "rz")),

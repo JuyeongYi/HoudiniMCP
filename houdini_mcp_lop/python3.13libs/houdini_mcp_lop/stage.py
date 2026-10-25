@@ -1,15 +1,15 @@
 """Read-only queries on the composed USD stage: summary, hierarchy, search, prim details.
 
-읽기 전용이다. 전부 `hou.LopNode.stage()` 가 주는 `pxr.Usd.Stage` 를 본다.
-LOP 노드의 파라미터는 보지 않는다 - 파라미터는 컴포지션 이전의 지시문이지
-결과가 아니다.
+Read-only. Everything looks at the `pxr.Usd.Stage` that `hou.LopNode.stage()` gives.
+It does not look at LOP node parameters - parameters are instructions before composition, not
+the result.
 
-스테이지는 크다. 프림 수십만 개가 흔하므로 모든 순회 툴에 깊이·개수 제한을
-둔다. 제한에 걸리면 결과에 `truncated` 가 붙는다.
+Stages are big. Hundreds of thousands of prims are common, so every traversal tool has depth and count
+limits. When a limit is hit, `truncated` is attached to the result.
 
-라이트 프림이면 prim_info 가 `light` 섹션(값·셰이핑·섀도·링킹·월드 위치와 방향)을
-함께 준다. 라이트 전용 조회 툴을 따로 두지 않는다 - 한 프림을 보는 진입점은 하나다.
-섹션의 키는 USD 이름이라 그대로 set_usd_attribute(values=...)에 다시 넣을 수 있다.
+For a light prim, prim_info also gives a `light` section (values, shaping, shadow, linking, world position and direction).
+There is no separate light-specific query tool - there is one entry point for looking at a prim.
+The section's keys are USD names, so they can be fed back as is into set_usd_attribute(values=...).
 """
 
 from __future__ import annotations
@@ -31,20 +31,20 @@ from .usdcommon import (
 )
 
 DEFAULT_LOP = "/stage"
-"""LOP 네트워크 기본 경로. 네트워크를 주면 디스플레이 노드의 스테이지를 본다."""
+"""Default path of the LOP network. If a network is given, the display node's stage is used."""
 
 Traversal = Literal["default", "all", "defined", "active", "loaded"]
-"""find_prims 의 순회 조건. hou.lopTraversalDemands 에 대응한다."""
+"""Traversal conditions of find_prims. Corresponds to hou.lopTraversalDemands."""
 
 MAX_PROTOTYPES = 20
-"""prim_info 가 PointInstancer 의 프로토타입 경로를 돌려줄 상한."""
+"""Upper limit of PointInstancer prototype paths prim_info returns."""
 
 
 def _predicate(include_inactive: bool, include_unloaded: bool):
-    """`Usd.PrimRange` 에 줄 술어를 만든다.
+    """Build the predicate to give to `Usd.PrimRange`.
 
-    기본값은 `Usd.PrimDefaultPredicate` - 활성이고 정의됐고 로드된 프림만.
-    디버깅할 때는 비활성 프림도 봐야 한다.
+    The default is `Usd.PrimDefaultPredicate` - only active, defined and loaded prims.
+    When debugging, inactive prims need to be seen too.
     """
     from pxr import Usd
 
@@ -366,7 +366,7 @@ def prim_stats(
         "do_separate_purposes": True,
     }
     if primpath not in ("", "/"):
-        # 경로가 실제로 있는지 먼저 확인해야 빈 통계 대신 쓸모 있는 에러가 나간다.
+        # Check first that the path really exists, so a useful error goes out instead of empty statistics.
         prim_at(stage_of(node, frame), primpath)
         kwargs["primpath"] = primpath
     if frame is not None:

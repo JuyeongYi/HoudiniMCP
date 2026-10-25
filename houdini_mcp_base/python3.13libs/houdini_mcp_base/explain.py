@@ -1,15 +1,15 @@
 """Explain one node in a single call: type, comment, changed parameters, connections, errors, cook and geometry.
 
-노드 하나를 이해하려면 지금까지 다섯 번을 물어야 했다 - `node_info` 로 타입과
-연결을, `list_parms` 로 바뀐 값을, `node_type_info` 로 이게 무슨 노드인지,
-`node_errors` 로 왜 안 나오는지, `geometry_stats` 로 결과가 얼마나 나왔는지.
-왕복이 늘수록 모델이 다른 것을 놓친다.
+Understanding one node used to take five questions - `node_info` for the type and
+connections, `list_parms` for changed values, `node_type_info` for what node this is,
+`node_errors` for why nothing comes out, `geometry_stats` for how much result came out.
+The more round trips, the more the model misses.
 
-`explain_node` 는 그 다섯을 한 번에 모아 준다. **새 정보를 만들지 않는다** -
-기존 툴들이 읽는 것과 같은 것을 읽되 한 번의 호출로 합친다. 특정 항목만 자세히
-봐야 하면 그때 전용 툴을 부른다.
+`explain_node` gathers those five in one call. **It creates no new information** -
+it reads the same things the existing tools read, merged into a single call. If you need a
+particular item in detail, call the dedicated tool then.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -25,10 +25,10 @@ from ._common import messages as _messages
 from .context import _references
 
 MAX_PARMS = 60
-"""보여줄 비기본값 파라미터 수 상한. 이보다 많으면 list_parms 로 넘긴다."""
+"""Upper limit on non-default parameters shown. Beyond this, defer to list_parms."""
 
 MAX_HELP = 700
-"""타입 도움말을 몇 자까지 실을지. 노드가 무엇인지 알 정도면 된다."""
+"""How many characters of type help to include. Enough to tell what the node is."""
 
 
 def _require(path: str) -> hou.Node:
@@ -41,10 +41,10 @@ def _require(path: str) -> hou.Node:
 
 
 def _purpose(node: hou.Node, max_help: int) -> dict[str, Any]:
-    """이게 무슨 노드인지. 타입 라벨과 도움말 요약·태그·입력 설명.
+    """What node this is. Type label plus help summary, tags and input descriptions.
 
-    컴파일된 빌트인은 내장 도움말이 비어 있다(실측). 설치본의 nodes.zip 에서 읽는다
-    (helpdocs). 그것도 없으면 문서 URL 이라도 준다 - 없다고만 하면 다음에 할 일이 없다.
+    Compiled built-ins have empty built-in help (measured). Read it from nodes.zip of the install
+    (helpdocs). If that is missing too, at least give the doc URL - saying only "none" leaves nothing to do next.
     """
     node_type = node.type()
     out: dict[str, Any] = {"label": node_type.description()}
@@ -75,10 +75,10 @@ def _purpose(node: hou.Node, max_help: int) -> dict[str, Any]:
 
 
 def _changed_parms(node: hou.Node) -> dict[str, Any]:
-    """기본값에서 벗어난 파라미터만.
+    """Only parameters that deviate from the default.
 
-    노드마다 파라미터가 수백 개다. 전부 주면 읽히지 않고, 안 주면 이 노드가
-    무엇을 하는지 알 수 없다. 손댄 것이 곧 이 노드가 하는 일이다.
+    Each node has hundreds of parameters. Giving all of them is unreadable, and giving none
+    leaves what this node does unknown. What was touched is exactly what this node does.
     """
     changed: list[dict[str, Any]] = []
     for parm in node.parms():
@@ -87,7 +87,7 @@ def _changed_parms(node: hou.Node) -> dict[str, Any]:
             expression = parm.expression()
         except hou.OperationFailed:
             pass
-        # 식이 걸려 있으면 값이 기본값과 같아도 손댄 것이다.
+        # If an expression is attached, it counts as touched even when the value equals the default.
         if parm.isAtDefault() and not expression:
             continue
         entry: dict[str, Any] = {
@@ -114,7 +114,7 @@ def _changed_parms(node: hou.Node) -> dict[str, Any]:
 
 
 def _connections(node: hou.Node) -> dict[str, Any]:
-    """입출력 연결. 입력 이름표가 있으면 몇 번이 무엇인지 함께 준다."""
+    """Input/output connections. If input labels exist, also say which number is what."""
     try:
         labels = list(node.inputLabels())
     except hou.OperationFailed:
@@ -147,10 +147,10 @@ def _connections(node: hou.Node) -> dict[str, Any]:
 
 
 def _cook(node: hou.Node) -> dict[str, Any]:
-    """쿡 상태. 실측값만 담는다 - 없는 것은 넣지 않는다.
+    """Cook state. Contains only measured values - anything absent is not put in.
 
-    주의: 걸린 시간은 `cookTime()` 이 아니라 `lastCookTime()` 이다.
-    `cookTime` 은 이 버전의 HOM 에 없다(실측 확인).
+    Note: the elapsed time is `lastCookTime()`, not `cookTime()`.
+    `cookTime` does not exist in this version of HOM (confirmed by measurement).
     """
     out: dict[str, Any] = {}
     for key, attr in (
@@ -170,7 +170,7 @@ def _cook(node: hou.Node) -> dict[str, Any]:
 
 
 def _flags(node: hou.Node) -> dict[str, bool]:
-    """켜져 있는 플래그만. 전부 False 인 목록은 읽는 데 방해가 된다."""
+    """Only the flags that are on. A list where everything is False gets in the way of reading."""
     out: dict[str, bool] = {}
     for name, getter in (
         ("display", "isDisplayFlagSet"),
@@ -192,14 +192,14 @@ def _flags(node: hou.Node) -> dict[str, bool]:
 
 
 def _geometry(node: hou.Node) -> dict[str, Any] | None:
-    """결과 지오메트리 통계. 지오메트리가 없는 노드면 None."""
+    """Result geometry stats. None for a node with no geometry."""
     getter = getattr(node, "geometry", None)
     if getter is None:
         return None
     try:
         geo = getter()
     except hou.OperationFailed as exc:
-        # 쿡이 실패하면 지오메트리를 못 읽는다. 그 사실 자체가 정보다.
+        # If the cook fails, geometry cannot be read. That fact itself is information.
         return {"unavailable": str(exc).splitlines()[0][:300]}
     if geo is None:
         return None
@@ -260,7 +260,7 @@ def explain_node(path: str, max_help_chars: int = MAX_HELP) -> dict[str, Any]:
             "Add one with set_comment."
         )
 
-    # 입력 연결 말고 파라미터·식으로 거는 참조. 왜 그 결과가 나오는지 여기 있다.
+    # References made by parameters/expressions rather than input connections. Why that result appears is here.
     indirect = [ref for ref in _references(node) if ref["kind"] != "input"]
     if indirect:
         result["indirect_references"] = indirect

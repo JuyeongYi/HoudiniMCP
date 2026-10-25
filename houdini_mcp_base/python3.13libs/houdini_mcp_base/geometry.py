@@ -1,16 +1,16 @@
 """Inspect geometry: counts, bounding box, attributes, groups.
 
-만든 결과가 수치로 맞는지 확인할 때 쓴다. 눈으로 보는 것은 viewport 모듈의
-viewport_snapshot 이 맡는다. 분포 통계·그룹 멤버·인트린식·시간 추이는 geostats 모듈.
+Use this to check numerically that what was built is correct. Looking at it by eye is the job of viewport_snapshot
+in the viewport module. Distribution stats, group members, intrinsics and time trends are in the geostats module.
 
-받는 것: SOP 노드(SOP 레벨 솔버·DOP Import 포함). OBJ 노드를 주면 그 안의 표시
-SOP 을 읽는다. DOP 오브젝트는 houdini_mcp_dop 의 조회 툴로 본다.
+Accepts: SOP nodes (including SOP-level solvers and DOP Import). Given an OBJ node, it reads the display
+SOP inside it. Look at DOP objects with the query tools of houdini_mcp_dop.
 
-모든 툴이 `frame` 을 받는다. 주면 그 프레임을 쿡해서 읽고(`geometryAtFrame`),
-사용자의 현재 프레임은 바꾸지 않는다 - 애니메이션·시뮬 결과를 프레임 N 에서 수치로
-확인할 수 있다.
+Every tool accepts `frame`. When given, that frame is cooked and read (`geometryAtFrame`),
+and the user's current frame is not changed - animation and sim results can be
+checked numerically at frame N.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from houdini_mcp import tool
 from ._common import bbox_dict, jsonable, resolve_geometry, typeinfo
 
 MAX_SAMPLE = 200
-"""한 번에 돌려줄 요소 수 상한. 더 많으면 응답만 무거워지고 읽히지 않는다."""
+"""Upper limit on elements returned at once. More would only make the response heavy and go unread."""
 
 Owner = Literal["point", "prim", "vertex", "detail"]
 
@@ -33,7 +33,7 @@ PRIM_TYPES = tuple(
     for name in dir(hou.primType)
     if not name.startswith("_") and name != "thisown"
 )
-"""hou.primType 의 멤버 전부. countPrimType 이 받지 않는 것은 호출 때 걸러진다."""
+"""All members of hou.primType. Those countPrimType does not accept are filtered out at call time."""
 
 _COUNTS = {
     "point": "pointCount",
@@ -54,7 +54,7 @@ _BULK = {
 }
 
 def _attribs_of(geo: hou.Geometry, owner: str):
-    """에러 메시지에서 "있는 것" 을 보여 주려고 쓴다."""
+    """Used to show what exists in error messages."""
     return {
         "point": geo.pointAttribs,
         "prim": geo.primAttribs,
@@ -64,23 +64,23 @@ def _attribs_of(geo: hou.Geometry, owner: str):
 
 
 def _element_count(geo: hou.Geometry, owner: str) -> int:
-    """요소 수. points() 를 만들지 않고 센다 - 점 10만 개에서 차이가 크다."""
+    """Element count. Counts without building points() - the difference is large at 100k points."""
     return getattr(geo, _COUNTS[owner])()
 
 
 def _prim_type_counts(geo: hou.Geometry) -> dict[str, int]:
-    """프리미티브 종류별 개수.
+    """Count per primitive type.
 
-    countPrimType 은 C++ 에서 세므로 프리미티브 수와 무관하게 일정하다.
-    파이썬으로 prims() 를 돌면 프림 수에 비례한다(실측: 6,144 프림에서
-    11.7ms 대 0.3ms).
+    countPrimType counts in C++, so it is constant regardless of the primitive count.
+    Looping over prims() in Python is proportional to the prim count (measured: 11.7ms
+    versus 0.3ms at 6,144 prims).
     """
     counts: dict[str, int] = {}
     for name, value in PRIM_TYPES:
         try:
             total = geo.countPrimType(value)
         except TypeError:
-            # Unknown 처럼 셀 수 없는 멤버가 섞여 있다.
+            # Members that cannot be counted, like Unknown, are mixed in.
             continue
         if total:
             counts[name] = total
@@ -90,9 +90,9 @@ def _prim_type_counts(geo: hou.Geometry) -> dict[str, int]:
 def _array_values(
     geo: hou.Geometry, owner: str, attrib: hou.Attrib, start: int, count: int
 ) -> tuple[int, list[Any]]:
-    """배열 어트리뷰트(float[], int[], string[])는 벌크 읽기가 없어 요소별로 읽는다.
+    """Array attributes (float[], int[], string[]) have no bulk read, so they are read element by element.
 
-    count 는 최대 200 이라 요소별 호출도 감당할 만하다. vertex 는 프림을 돌며 센다.
+    count is at most 200, so per-element calls are affordable. For vertex, it counts while looping over prims.
     """
     total = _element_count(geo, owner)
     values: list[Any] = []
@@ -116,10 +116,10 @@ def _array_values(
 def _bulk_values(
     geo: hou.Geometry, owner: str, attrib: hou.Attrib, start: int, count: int
 ) -> tuple[int, list[Any]]:
-    """어트리뷰트 값을 벌크로 읽어 (전체 개수, 잘라낸 값들) 을 돌려준다.
+    """Read attribute values in bulk and return (total count, truncated values).
 
-    요소 하나씩 attribValue 를 부르지 않는다. 평평한 배열을 한 번에 받아
-    성분 수(size)로 묶는다.
+    Does not call attribValue per element. Receives the flat array in one go
+    and groups it by component count (size).
     """
     if attrib.isArrayType():
         return _array_values(geo, owner, attrib, start, count)

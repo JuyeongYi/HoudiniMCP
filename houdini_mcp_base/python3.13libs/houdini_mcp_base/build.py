@@ -1,14 +1,14 @@
 """Build several nodes, their parameters and their wiring in one atomic call.
 
-create_node 는 노드 하나를 만든다. 노드 셋 이상을 이어 붙일 때는 호출이 노드 수만큼
-늘고, 중간에 하나가 실패하면 반쯤 만든 네트워크가 남는다. 여기서는 한 번에 만들고,
-하나라도 실패하면 만든 것을 전부 지운다.
+create_node creates one node. When joining three or more nodes the number of calls grows with the node count,
+and if one fails midway a half-built network is left behind. Here everything is built in one call, and if
+any part fails everything that was made is deleted.
 
-순서: 노드를 전부 만든다(뒤에 나오는 노드를 앞에서 참조할 수 있게) -> 코멘트·파라미터
--> 연결 -> 표시 플래그 -> 배치. dry_run 은 같은 일을 끝까지 한 뒤 지운다. 타입 이름,
-파라미터 이름, 메뉴 값, 포트 타입까지 실제 Houdini 가 검증하게 하려면 그게 가장 확실하다.
+Order: create all nodes (so later nodes can be referenced earlier) -> comments and parameters
+-> connections -> display flags -> layout. dry_run does the same work to the end and then deletes it. That is
+the surest way to have the real Houdini validate type names, parameter names, menu values and even port types.
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/index.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/index.html
 """
 
 from __future__ import annotations
@@ -25,13 +25,13 @@ from ._nodeops import connect_one, move_display, node_report, type_failure
 from .parmset import apply_parms
 
 MAX_NODES = 64
-"""한 번에 만들 노드 수 상한. 넘으면 나눠 부른다."""
+"""Upper limit on nodes created in one call. If exceeded, split into several calls."""
 
 _KEYS = {"type", "name", "comment", "parms", "inputs", "display"}
 
 
 def _check_specs(parent: hou.Node, nodes: list[dict[str, Any]]) -> None:
-    """Houdini 를 건드리기 전에 잡을 수 있는 것: 빠진 키, 겹치는 이름."""
+    """What can be caught before touching Houdini: missing keys, duplicate names."""
     if not nodes:
         raise ValueError(
             'nodes is empty. E.g. [{"type": "box", "name": "wall_body", "comment": "Wall body"}]'
@@ -70,7 +70,7 @@ def _check_specs(parent: hou.Node, nodes: list[dict[str, Any]]) -> None:
 
 
 def _resolve_source(parent: hou.Node, created: dict[str, hou.Node], ref: Any, where: str) -> tuple[hou.Node, int | str]:
-    """입력 참조 -> (노드, 출력 포트). 이번 호출의 이름, 형제 이름, 절대 경로 순으로 찾는다."""
+    """Input reference -> (node, output port). Looked up by this call's names, sibling names, then absolute paths."""
     output: int | str = 0
     if isinstance(ref, dict):
         unknown = sorted(set(ref) - {"node", "output"})
@@ -90,7 +90,7 @@ def _resolve_source(parent: hou.Node, created: dict[str, hou.Node], ref: Any, wh
 
 
 def _wire(target: hou.Node, port: int | str, source: hou.Node, output: int | str, where: str) -> dict[str, Any]:
-    """connect_nodes 와 같은 규칙으로 잇는다 - 이름 포트, VOP/COP 타입 검사."""
+    """Connect with the same rules as connect_nodes - named ports, VOP/COP type checks."""
     try:
         made = connect_one(source, target, port, output)
     except ValueError as exc:
@@ -244,7 +244,7 @@ def create_network(
 
 
 def _wrap_in_box(parent: hou.Node, created: dict[str, hou.Node], title: str) -> Any:
-    """만든 노드를 제목 달린 네트워크 박스로 묶는다. 제목은 박스 코멘트로 보인다."""
+    """Group the created nodes into a titled network box. The title shows as the box comment."""
     title = title.strip()
     if not title:
         raise ValueError('box is empty. Give a title in English, e.g. "Wall body with crenellations".')
@@ -257,7 +257,7 @@ def _wrap_in_box(parent: hou.Node, created: dict[str, hou.Node], title: str) -> 
 
 
 def _end_reports(created: dict[str, hou.Node]) -> list[dict[str, Any]]:
-    """이번 호출 안에서 아무도 읽지 않는 노드(끝 노드)를 쿡해 요약한다."""
+    """Cook and summarize nodes nobody in this call reads (end nodes)."""
     made = set(created.values())
     ends = [node for node in created.values() if not any(out in made for out in node.outputs())]
     return [{"path": node.path(), **node_report(node)} for node in ends]

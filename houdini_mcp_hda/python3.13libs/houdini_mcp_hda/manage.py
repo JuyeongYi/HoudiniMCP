@@ -1,11 +1,11 @@
 """Install, uninstall and reload HDA libraries in the session and read what they contain.
 
-기존 구현들은 `installFile` 을 부르고 끝냈다. 여기서는 **설치하기 전에 파일 안을
-읽어**, 어떤 타입이 들어오는지와 이미 있는 타입을 덮어쓰는지를 함께 돌려준다.
-해제할 때는 살아 있는 인스턴스를 먼저 센다 — 쓰고 있는 에셋을 해제하면 그
-노드들이 정의 없는 껍데기가 되기 때문이다(실측으로 확인했다).
+Existing implementations called `installFile` and stopped. Here **the file is read before
+installing**, and it returns which types are coming in together with whether it would overwrite an existing type.
+When uninstalling, the live instances are counted first — uninstalling an asset in use turns those
+nodes into shells without a definition (confirmed by measurement).
 
-hou API 레퍼런스: https://www.sidefx.com/docs/houdini/hom/hou/hda.html
+hou API reference: https://www.sidefx.com/docs/houdini/hom/hou/hda.html
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ from ._common import (
     type_components,
 )
 
-# category -> Tab 메뉴 <contextNetType> 토큰. 실측(설치된 HDA 라이브러리의 실제
-# Tools.shelf 내용, Houdini 22.0.368) 으로 확인한 값이다.
+# category -> Tab menu <contextNetType> token. Values confirmed by measurement (the actual
+# Tools.shelf content of installed HDA libraries, Houdini 22.0.368).
 TAB_MENU_CONTEXT: dict[str, str] = {
     "Sop": "SOP",
     "Object": "OBJ",
@@ -45,10 +45,10 @@ TAB_MENU_CONTEXT: dict[str, str] = {
     "Top": "TOP",
 }
 
-# category -> Tab 메뉴 클릭 시 노드를 만드는 표준 툴 모듈. 번들 HDA(agentarcingcliplayer
-# 등 Dop, adjacency_attribsample 등 Cop)의 실제 Tools.shelf 를 hython 으로 읽어
-# doptoolutils/coptoolutils 도 있는 것을 확인했다 - 이전에는 이 둘이 없다고 보고
-# hou.pwd().createNode 로 대신했는데, 그건 틀린 가정이었다.
+# category -> the standard tool module that creates the node when the Tab menu is clicked. Reading the actual Tools.shelf of
+# bundled HDAs (Dop such as agentarcingcliplayer, Cop such as adjacency_attribsample) with hython confirmed that
+# doptoolutils/coptoolutils exist too - previously it was reported that these two did not exist and
+# hou.pwd().createNode was used instead, but that was a wrong assumption.
 TAB_MENU_TOOLUTILS: dict[str, str] = {
     "Sop": "soptoolutils",
     "Object": "objecttoolutils",
@@ -63,9 +63,9 @@ TAB_MENU_TOOLUTILS: dict[str, str] = {
     "Top": "toptoolutils",
 }
 
-# category -> viewer 쪽 <toolMenuContext name="..."> 값. 대부분 "viewer" 지만
-# Cop2 번들 HDA(anaglyph 등)는 실측 결과 "cop_viewer" 를 쓴다. 표에 없는 카테고리는
-# "viewer" 를 쓴다.
+# category -> the viewer-side <toolMenuContext name="..."> value. Mostly "viewer", but
+# the Cop2 bundled HDAs (anaglyph etc.) use "cop_viewer" as measured. Categories not in the table
+# use "viewer".
 VIEWER_CONTEXT_NAME: dict[str, str] = {
     "Cop2": "cop_viewer",
 }
@@ -94,7 +94,7 @@ def _brief(definition: hou.HDADefinition) -> dict[str, Any]:
 
 
 def _existing_type(definition: hou.HDADefinition) -> str | None:
-    """같은 타입 이름이 이미 다른 파일에서 오고 있으면 그 파일 경로."""
+    """If the same type name is already coming from another file, that file path."""
     category = definition.nodeTypeCategory()
     node_type = category.nodeTypes().get(definition.nodeTypeName())
     if node_type is None:
@@ -258,7 +258,7 @@ def list_installed_hdas(
         try:
             definitions = list(hou.hda.definitionsInFile(file_path))
         except hou.OperationFailed:
-            # 읽을 수 없는 라이브러리가 목록 전체를 막지 않게 한다.
+            # So that a library that cannot be read does not block the whole list.
             continue
 
         entries = []
@@ -342,11 +342,11 @@ def _xml_unescape(text: str) -> str:
 
 
 def _current_tab_menu(definition: hou.HDADefinition) -> tuple[bool, list[str]]:
-    """지금 Tools.shelf 에서 (숨김 여부, 하위 메뉴 경로) 를 읽는다.
+    """Read (hidden or not, submenu path) from the current Tools.shelf.
 
-    Tools.shelf 가 없으면 보임/최상위로 본다 - `create_hda` 가 처음 구울 때
-    아직 만들지 않는 상태다. `<contextNetType>` 이 하나도 없으면 어느
-    패인/네트워크에도 나타나지 않는다(실측) - 이걸로 hidden 을 판단한다.
+    If there is no Tools.shelf, it is seen as visible/top level - this is the state when `create_hda` first
+    bakes and has not made one yet. If there is no `<contextNetType>` at all it does not appear
+    in any pane/network (measured) - this is used to judge hidden.
     """
     sections = definition.sections()
     if "Tools.shelf" not in sections:
@@ -362,35 +362,35 @@ def _current_tab_menu(definition: hou.HDADefinition) -> tuple[bool, list[str]]:
 
 
 def _build_tools_shelf(category: str, submenu: list[str], hidden: bool) -> str:
-    """정의의 기본 Tab 메뉴 항목을 표준 Tools.shelf XML 로 다시 짠다.
+    """Rebuild the definition's default Tab menu entry as a standard Tools.shelf XML.
 
-    이 스키마는 손으로 지어낸 것이 아니다 - 이 기계에 설치된 Houdini 22.0.368
-    번들 HDA 의 실제 Tools.shelf 내용을 hython 으로 읽어 확인했다
+    This schema is not hand-invented - it was confirmed by reading, with hython, the actual Tools.shelf
+    content of the Houdini 22.0.368 bundled HDAs installed on this machine
     (Dop agentarcingcliplayer, Cop adjacency_attribsample, Cop2 anaglyph,
-    Chop constraintbegin 등). `hou.shelves.newTool(hda_definition=...)` 는
-    겉보기와 달리 정의 파일에 실제로 저장되지 않아(실측) 쓰지 않는다 - 섹션
-    텍스트를 직접 쓴다.
+    Chop constraintbegin, etc.). `hou.shelves.newTool(hda_definition=...)` is not used because,
+    unlike how it looks, it is not actually saved in the definition file (measured) - the section
+    text is written directly.
 
-    실측으로 확인한 것 두 가지가 이전 버전과 다르다:
+    Two things confirmed by measurement differ from the previous version:
 
-    1. `<contextNetType>` 은 `viewer` 쪽 toolMenuContext 에만 있다. `network`
-       쪽은 `<contextOpType>$HDA_TABLE_AND_NAME</contextOpType>` 만 갖고
-       `<contextNetType>` 이 없다(hidden 인 Chop/constraintbegin 도 마찬가지
-       - `<contextNetType>` 이 그대로 있는데 nt.hidden() 은 True 였다. 즉
-       Tools.shelf 의 `<contextNetType>` 유무와 `hou.NodeType.hidden()` 은
-       서로 다른 메커니즘이다).
-    2. 그래서 `hidden=True` 일 때는 `<contextNetType>` 만 비우는 게 아니라
-       `network` toolMenuContext 블록 자체를 통째로 뺀다 - 안 그러면
-       `<contextOpType>` 때문에 네트워크 뷰 Tab 메뉴에는 여전히 뜰 수 있다.
-    3. Cop2 는 viewer 쪽 이름이 "viewer" 가 아니라 "cop_viewer" 다
+    1. `<contextNetType>` exists only in the `viewer` toolMenuContext. The `network`
+       side has only `<contextOpType>$HDA_TABLE_AND_NAME</contextOpType>` and no
+       `<contextNetType>` (the same for the hidden Chop/constraintbegin
+       - `<contextNetType>` is still there yet nt.hidden() was True. That is, the presence of
+       `<contextNetType>` in Tools.shelf and `hou.NodeType.hidden()` are
+       different mechanisms).
+    2. So when `hidden=True`, it is not only `<contextNetType>` that is emptied; the whole
+       `network` toolMenuContext block is removed - otherwise it could still show up in the
+       network view Tab menu because of `<contextOpType>`.
+    3. For Cop2 the viewer-side name is "cop_viewer", not "viewer"
        (`VIEWER_CONTEXT_NAME`).
 
-    `hidden` 은 이 섹션(디스크에 저장, 설치·리로드 후에도 남는다)과 별개로
-    `set_hda_options` 가 `hou.NodeType.setHidden()` 도 함께 불러 이번 세션에
-    바로 반영한다(그쪽은 세션에만 남는다 - `decisions_notes` 참고).
+    Separately from this section (saved to disk, it remains after install/reload), `hidden` is also
+    applied to this session right away because `set_hda_options` also calls `hou.NodeType.setHidden()`
+    (that one remains only in the session - see `decisions_notes`).
 
-    한 번 부르면 Tools.shelf 전체를 이 템플릿으로 **덮어쓴다**. 손으로 더
-    복잡한 툴을 넣어 뒀다면 `set_hda_section` 으로 직접 관리하세요.
+    One call **overwrites** the whole Tools.shelf with this template. If you have put in a more
+    complex tool by hand, manage it directly with `set_hda_section`.
     """
     net_type = TAB_MENU_CONTEXT.get(category)
     if net_type is None:
