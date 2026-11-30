@@ -15,6 +15,14 @@
 
 CHOP channel analysis, filtering, transfer (CHOP <-> parameters) and channel/audio files. Channels come back as analysis results (stats, spikes, loops), not raw sample lists. KineFX animation is in the rig package.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`channel-analysis`](python3.13libs/houdini_mcp_chop/skills/channel-analysis/SKILL.md) | Analyse, filter, transfer and bake animation channels in Houdini with the chop package tools - channel statistics (including loop and spike detection), filters with before/after comparison, CHOP to keyframes, channel files and audio waveforms. Use when checking whether an animation loops, finding pops or jitter, smoothing motion, baking expressions or CHOPs to keys, or driving animation from audio. Not for KineFX skeleton animation (MotionClip, retargeting, character FBX) - that is the kinefx-apex-rigging skill (rig package). |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

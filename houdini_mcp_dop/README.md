@@ -15,6 +15,14 @@
 
 Solver-agnostic DOP tools: build a dopnet simulation, run it, and inspect what happened. Works on dopnet DOPs only; SOP-level solvers (Pyro/Vellum/FLIP/RBD Bullet Solver SOP) are not supported.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`dop-simulation-setup`](python3.13libs/houdini_mcp_dop/skills/dop-simulation-setup/SKILL.md) | Build, test, cache and debug Houdini simulations as DOP networks with the dop package tools - recipes per object type, objects, solvers, sources, forces, fields, low-resolution test runs, stepping, .sim caches through a Dynamics ROP and setup validation. Use when setting up any simulation (rigid bodies, pyro/smoke, FLIP, Vellum cloth, particles), when a simulation explodes, is empty or behaves unexpectedly, or when caching a simulation. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

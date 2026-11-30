@@ -28,7 +28,9 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
     Packages are registered as entries and are not loaded until you ask. Call this first when
     you need a capability that is not in your tool list, find the package whose tools cover it,
     then call load_package with its key. The tool names and summaries are listed even for
-    unloaded packages, so you can pick a package without loading it.
+    unloaded packages, so you can pick a package without loading it. `skills` are the URIs of
+    the skills that teach the package: load them the way your client loads MCP skills, or read
+    the URI as a resource if it has no skill support.
 
     A package marked `disabled` cannot be loaded in this session, and tools listed under
     `disabled_tools` are switched off (by the user's settings or a read-only session); do
@@ -44,6 +46,7 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
         if not status:
             _pack._require(package)  # raises with the list of valid keys
     records = {r.pack: r for r in _pack.pack_records()}
+    skill_uris = _pack.skill_uris()
     entries = []
     for entry in status:
         record = records.get(entry["pack"])
@@ -63,6 +66,9 @@ def get_entries(package: str | None = None) -> dict[str, Any]:
             item["tools"] = [{"name": n, "summary": summaries.get(n, "")} for n in entry["tools"]]
             if entry["disabled_tools"]:
                 item["disabled_tools"] = entry["disabled_tools"]
+        skill_key = _pack.CORE_KEY if entry["pack"] == policy.CORE_PACKAGE else entry["key"]
+        if skill_key in skill_uris:
+            item["skills"] = skill_uris[skill_key]
         if entry["failed"]:
             item["failed"] = entry["failed"]
         entries.append(item)

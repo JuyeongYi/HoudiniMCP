@@ -15,6 +15,14 @@
 
 General hair/groom inspection pack: strand statistics, groom-chain wiring validation, hair-card fit.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`groom-inspection`](python3.13libs/houdini_mcp_groom/skills/groom-inspection/SKILL.md) | Inspect Houdini grooms and hair cards with the groom package tools - strand counts, length and width distributions and bad strands, Guides/Skin/Skin VDB stream wiring along a groom chain, and how well a hair card mesh covers the source strands. Use when building or debugging a groom (Guide Groom, Guide Process, Hair Clump, Hair Gen), checking guides or hair before card generation, or comparing hair card results (Hair Card Generate, a hair card HDA, hand-made cards). |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

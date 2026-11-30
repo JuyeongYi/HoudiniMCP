@@ -15,6 +15,14 @@
 
 LOP / Solaris / USD tools: query and edit the composed USD stage (prims, attributes, layers, composition arcs, layout, cameras, lights, validation).
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`usd-stage-debugging`](python3.13libs/houdini_mcp_lop/skills/usd-stage-debugging/SKILL.md) | Inspect and edit USD stages in Solaris with the lop package tools - composed prims, attribute values and where they come from, schemas, layers, references, variants, layout (transforms, activation, SOP import), cameras, lights and light linking. Use when geometry, materials or lights are missing or wrong on a LOP stage, when SOP data does not arrive in USD, when laying out or lighting a shot, or before rendering a stage. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

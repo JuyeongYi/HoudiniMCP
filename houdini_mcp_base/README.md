@@ -15,6 +15,15 @@
 
 Foundation tools used in every context: scene and node inspection, node creation and wiring, parameters, errors, geometry stats, viewport, ROPs and scripting.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`scene-debugging`](python3.13libs/houdini_mcp_base/skills/scene-debugging/SKILL.md) | Find out why a Houdini scene is wrong, slow or broken using the base inspection tools - errors, cook order, expensive nodes, references in both directions, geometry over time, background jobs, snapshots and diffs. Use when a node errors or warns, output is empty or unexpected, cooking is slow, files are missing, a background render/cache did not finish, or you need to know what changed. |
+| [`visual-review`](python3.13libs/houdini_mcp_base/skills/visual-review/SKILL.md) | Check Houdini results visually - viewport snapshots, multi-frame sheets, free-orbit views, display overlays (point numbers, normals, backfaces), deliverable videos rendered through an OpenGL ROP, and A/B comparison videos. Use after building or changing geometry, simulations or materials, when the user asks to see a result, or to compare before/after versions of a fix. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

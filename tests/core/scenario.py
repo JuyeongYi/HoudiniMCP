@@ -122,6 +122,67 @@ def _modern_checks(server) -> dict[str, object]:
     return out
 
 
+def _skill_checks(server) -> dict[str, object]:
+    """The Skills extension over the real app, the way a client uses it: discover, list, get, then read every file.
+
+    Every file a manifest names is read and compared with its digest and size, because a client refuses a skill that
+    fails that comparison.
+    """
+    import asyncio
+    import base64
+    import hashlib
+
+    from starlette.testclient import TestClient
+
+    from houdini_mcp.localonly import HOST
+    from houdini_mcp.server import build_app
+
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": {"name": "t", "version": "1"}}
+    out: dict[str, object] = {}
+    saved = asyncio.get_event_loop_policy()
+    asyncio.set_event_loop_policy(asyncio.DefaultEventLoopPolicy())
+    try:
+        with TestClient(build_app(server, "/mcp", HOST), base_url="http://127.0.0.1:22926",
+                        client=("127.0.0.1", 50000)) as http:
+
+            def rpc(method: str, **params) -> dict:
+                headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+                           "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+                if "uri" in params:
+                    headers["Mcp-Name"] = params["uri"]
+                body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {**params, "_meta": meta}}
+                return http.post("/mcp", json=body, headers=headers).json()
+
+            out["capabilities"] = rpc("server/discover")["result"]["capabilities"]
+            listing = rpc("skills/list")["result"]
+            out["envelope"] = {key: listing.get(key) for key in ("resultType", "ttlMs", "cacheScope")}
+            out["skills"] = [entry["uri"] for entry in listing["skills"]]
+            got = [rpc("skills/get", uri=entry["uri"])["result"] for entry in listing["skills"]]
+            out["get_equals_list"] = [item["skill"] for item in got] == listing["skills"]
+            out["get_envelope"] = {key: got[0].get(key) for key in ("resultType", "ttlMs", "cacheScope")}
+            bad, mime_types = [], {}
+            for entry in listing["skills"]:
+                for item in entry["resources"]:
+                    contents = rpc("resources/read", uri=item["uri"])["result"]["contents"][0]
+                    data = contents["text"].encode("utf-8") if "text" in contents else base64.b64decode(contents["blob"])
+                    mime_types[item["uri"]] = contents["mimeType"]
+                    if len(data) != item["size"] or "sha256:" + hashlib.sha256(data).hexdigest() != item["digest"]:
+                        bad.append(item["uri"])
+            out["mismatched_files"], out["mime_types"] = bad, mime_types
+            out["listed_resources"] = sorted(r["uri"] for r in rpc("resources/list")["result"]["resources"])
+            missing = "skill://core/no-such-skill/SKILL.md"
+            out["unknown_codes"] = [rpc(method, uri=missing)["error"]["code"] for method in ("skills/get", "resources/read")]
+            # A file of a skill is not itself a skill, and a path may not climb out of the skill directory.
+            out["not_a_skill_code"] = rpc(
+                "skills/get", uri="skill://dop/dop-simulation-setup/vellum-cloth.md")["error"]["code"]
+            out["escape_code"] = rpc("resources/read", uri="skill://core/houdini-mcp-workflow/../../server.py")["error"]["code"]
+    finally:
+        asyncio.set_event_loop_policy(saved)
+    return out
+
+
 def main() -> int:
     import hou
 
@@ -129,16 +190,14 @@ def main() -> int:
     from houdini_mcp.adapter import ToolSync
     from houdini_mcp.pack import register_pack
     from houdini_mcp.registry import pack_status, tool_schema
-    from houdini_mcp.server import INSTRUCTIONS, _new_standard_loop
+    from houdini_mcp.server import INSTRUCTIONS, _new_standard_loop, create_mcp_server
 
     repo = Path(sys.argv[1])
     out: dict[str, object] = {"errors": {}}
     for pack in _packs(repo):
         register_pack(pack, load=True)
 
-    from mcp.server.mcpserver import MCPServer
-
-    server = MCPServer(name="core-test", instructions=INSTRUCTIONS)
+    server = create_mcp_server(INSTRUCTIONS)
     ToolSync(server, get_registry()).start()
     loop = _new_standard_loop()
     try:
@@ -154,6 +213,7 @@ def main() -> int:
 
     out["http"] = _http_checks(server)
     out["modern"] = _modern_checks(server)
+    out["skills"] = _skill_checks(server)
 
     tools = {}
     for item in listed:

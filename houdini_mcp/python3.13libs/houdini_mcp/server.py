@@ -47,6 +47,13 @@ Packages - load only what the task needs.
   unload_package frees a slot.
 - describe_tool shows a tool's full description and argument schema.
 
+Skills - how to work, not only what to call.
+- This server also serves skills: houdini-mcp-workflow holds the working rules for a live session (load
+  it at the start of a Houdini task), and each package has its own, named in get_entries and in the
+  load_package result. Load the one for a package before working with its tools.
+- Load them the way your client loads MCP skills. If it has no skill support, read the URI as a
+  resource: skill://core/houdini-mcp-workflow/SKILL.md.
+
 Discovery - look names up instead of guessing.
 - Node types: list_node_types(category, query) -> node_type_info(type) for parameter names and menu
   tokens before creating a node. After creating, parm_info / list_parms. Attributes: list_attributes.
@@ -86,7 +93,7 @@ When a tool lets you down.
   misled you, or you had to work around a missing tool (run_python, manual steps), call report_issue
   once for that problem, then carry on. Not for problems in the user's scene.
 """
-"""Frame of the server instructions. The only common guidance that clients without plugins (skills) also receive.
+"""Frame of the server instructions. The only common guidance that clients without skill support also receive.
 
 `{timeout}` is filled by build_instructions with the actual main thread limit. tests/core/test_tool_docs.py
 reads this constant via AST, so it is kept as a string literal.
@@ -337,6 +344,29 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def create_mcp_server(instructions: str) -> Any:
+    """The MCP server with the packs' skills attached (skillserver.py), without tools - ToolSync adds those.
+
+    Skills are extra guidance: if they cannot be attached (an SDK minor version may change the extension API), the
+    server still starts with its tools.
+    """
+    # Import here. If the module import itself failed when the SDK is missing,
+    # there would be no chance even to give the guidance message.
+    from mcp.server.mcpserver import MCPServer
+
+    info: dict[str, Any] = {"name": SERVER_NAME, "version": SERVER_VERSION, "instructions": instructions}
+    try:
+        from .skillserver import SkillsExtension
+
+        extension = SkillsExtension()
+        server = MCPServer(**info, extensions=[extension])
+        extension.attach(server)
+        return server
+    except Exception:  # noqa: BLE001
+        _log.exception("Skills are not served. The tools are not affected.")
+        return MCPServer(**info)
+
+
 def build_app(server: Any, path: str, host: str) -> Any:
     """HTTP app. Wrapped with a gate (LocalOnlyGate) that rejects requests from non-loopback addresses.
 
@@ -398,15 +428,7 @@ class HoudiniMCPServer:
             )
             return
 
-        # Import here. If the module import itself failed when the SDK is missing,
-        # there would be no chance even to give the guidance message.
-        from mcp.server.mcpserver import MCPServer
-
-        self._server = MCPServer(
-            name=SERVER_NAME,
-            version=SERVER_VERSION,
-            instructions=build_instructions(),
-        )
+        self._server = create_mcp_server(build_instructions())
 
         # Tool list change notification: declare the capability and insert the middleware that remembers sessions.
         try:

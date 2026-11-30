@@ -136,9 +136,21 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 ]
 ```
 
+## 스킬
+
+팩마다 툴을 언제·어떻게 쓰는지 알려 주는 스킬을 서버가 MCP Skills 확장(`io.modelcontextprotocol/skills`)으로
+제공한다. 서버에 연결하면 되고 따로 설치할 것은 없다. 팩별 목록은 각 팩의 README 에 있다.
+
+- Claude Code 는 2.1.331 이상에서 `<서버 이름>:<스킬>` 로 보인다(`.mcp.json` 의 서버 이름이 `houdini` 면
+  `houdini:render-and-verify`). `claude -p`·Agent SDK·클라우드 세션에서는 지원하지 않고, Team·Enterprise 는
+  조직이 켜야 한다.
+- 지원하지 않는 클라이언트는 `get_entries` 나 `load_package` 결과의 `skills` URI 를 리소스로 읽는다.
+- 올리지 않은 팩의 스킬도 보인다(스킬이 어느 팩을 올릴지 알려 준다). `HOUDINI_MCP_DISABLE_PACKAGES` 로 막은
+  팩의 스킬은 보이지 않는다.
+
 ## Claude Code 플러그인
 
-팩마다 툴을 언제·어떻게 쓰는지 알려 주는 스킬과 서브에이전트는 별도 마켓플레이스 저장소
+서브에이전트는 별도 마켓플레이스 저장소
 [houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace) 에 있다. 공통
 플러그인 `houdini-mcp` 가 MCP 서버 연결도 맡는다.
 
@@ -147,7 +159,7 @@ Houdini 를 두 개 띄울 때는 두 번째에 다른 포트를 준다(`HOUDINI
 /plugin install houdini-mcp@houdini-mcp
 ```
 
-프로젝트 `.mcp.json` 에도 같은 서버가 있으면 툴이 두 번 보이므로 한쪽만 쓴다.
+프로젝트 `.mcp.json` 에도 같은 서버가 있으면 툴과 스킬이 두 번 보이므로 한쪽만 쓴다.
 
 ## 툴 팩
 

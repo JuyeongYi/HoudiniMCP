@@ -48,7 +48,7 @@ import os
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import docstrings, policy
+from . import docstrings, policy, skills
 from .logs import get_logger, get_tool_logger
 from .registry import PackRecord, blocked_tools, get_pack, get_registry, pack_records, record_pack
 
@@ -60,6 +60,12 @@ MAX_ENV = "HOUDINI_MCP_MAX_PACKAGES"
 DEFAULT_MAX = 3
 
 MODULES_ATTR = "TOOL_MODULES"
+
+CORE_KEY = "core"
+"""Key of the core's own skills (skill://core/...). Packs use their short key."""
+
+_skill_problems: set[str] = set()
+"""Skill problems already logged. The skills are read on every listing, so each problem is reported once."""
 
 
 def short_key(package: str) -> str:
@@ -73,6 +79,32 @@ def max_packages() -> int:
     except ValueError:
         value = DEFAULT_MAX
     return max(value, 0)
+
+
+def served_skills() -> list[skills.Skill]:
+    """Skills of the core and of every registered pack, loaded or not. Packs that are denied are left out.
+
+    Read from disk on every call (see skillserver.py). A skill that cannot be served is logged and skipped.
+    """
+    sources = [(CORE_KEY, Path(__file__).parent / skills.SKILLS_DIR)]
+    sources += [(r.key, Path(r.skills_dir)) for r in pack_records() if r.skills_dir and not r.disabled]
+    found: list[skills.Skill] = []
+    for key, root in sources:
+        good, problems = skills.read_skills(key, root)
+        found += good
+        for problem in problems:
+            if problem not in _skill_problems:
+                _skill_problems.add(problem)
+                get_logger("skills").warning("Skill is not served: %s", problem)
+    return found
+
+
+def skill_uris() -> dict[str, list[str]]:
+    """Pack key -> URIs of its skills. Shown with the pack so the model finds the skill when it picks the pack."""
+    uris: dict[str, list[str]] = {}
+    for skill in served_skills():
+        uris.setdefault(skill.key, []).append(skill.uri)
+    return uris
 
 
 def loaded_optional() -> list[PackRecord]:
@@ -272,6 +304,9 @@ def _load_result(record: PackRecord, already: bool) -> dict[str, Any]:
         "loaded_packages": [r.key for r in loaded_optional()],
         "slots_left": max_packages() - len(loaded_optional()),
     }
+    uris = skill_uris().get(record.key)
+    if uris:
+        result["skills"] = uris
     if record.failed:
         result["failed"] = [dict(item) for item in record.failed]
     disabled = sorted(n for n, info in blocked_tools().items() if info["package"] == record.pack)
@@ -311,6 +346,8 @@ def _resolve_modules(
         record.failed.append({"module": "__init__", "error": f"{type(exc).__name__}: {exc}"})
         return None
     record.doc = docstrings.summary(pkg.__doc__ or "")
+    if pkg.__file__:
+        record.skills_dir = str(Path(pkg.__file__).parent / skills.SKILLS_DIR)
 
     if modules is not None:
         return [f"{package}.{name}" for name in modules]

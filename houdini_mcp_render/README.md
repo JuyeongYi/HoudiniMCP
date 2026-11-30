@@ -15,6 +15,14 @@
 
 Render tools: configure Karma render settings, validate, render in the background, and read the result images.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`render-and-verify`](python3.13libs/houdini_mcp_render/skills/render-and-verify/SKILL.md) | Set up, run and verify Houdini Karma renders with the render package tools - render settings and AOVs, pre-render validation, background renders through a USD Render ROP, progress via job_status, cancelling, and pixel-level checks of the results. Use whenever you configure, start, monitor or check a render, or when a render is black, missing frames, blocked or taking over Houdini. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

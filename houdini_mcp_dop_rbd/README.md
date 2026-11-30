@@ -15,6 +15,14 @@
 
 RBD specialist tools: inspect fracture pieces before a sim and read RBD simulations frame by frame. Targets Bullet RBD Solver DOPs inside a dopnet only.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`rbd-destruction`](python3.13libs/houdini_mcp_dop_rbd/skills/rbd-destruction/SKILL.md) | Set up and diagnose rigid-body destruction in Houdini with the dop_rbd package tools - fractured or stacked pieces, glue constraints, density and mass, pinned foundations, and frame-by-frame simulation reports. Use when building an RBD destruction, when pieces fall apart at frame one, the whole structure slides, nothing breaks, or you need to know what moved and broke when. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

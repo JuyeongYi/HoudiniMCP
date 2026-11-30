@@ -15,6 +15,14 @@
 
 Import/export pack: moves data between the scene and disk (native geometry, USD, Alembic, FBX, glTF, loading files).
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`export-and-verify`](python3.13libs/houdini_mcp_io/skills/export-and-verify/SKILL.md) | Export Houdini geometry and stages to disk through named ROPs and bring files in, verifying every file by reading it back, with the io package tools - native geometry caches, USD, Alembic, FBX, glTF, file probing, FBX scene import and scene merging. Use when writing geometry or USD for another tool, DCC or game engine, importing external files, or when an exported file looks empty or wrong elsewhere. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

@@ -15,6 +15,14 @@
 
 Houdini MCP - the MCP server and tool registry that run inside Houdini.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`houdini-mcp-workflow`](python3.13libs/houdini_mcp/skills/houdini-mcp-workflow/SKILL.md) | Working rules for driving a live Houdini session through the Houdini MCP tools. Use at the start of any Houdini task (building, editing, simulating, rendering, exporting) and whenever a Houdini MCP tool fails, times out, or the scene looks different from what you expected. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

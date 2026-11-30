@@ -31,13 +31,13 @@ CORE_PACKS = ("houdini_mcp_base",)
 RETURNS_HEADERS = ("Returns:", "Return:", "Yields:")
 
 
-def _load_docstrings():
-    """Read the server's docstring parser by path. Does not import the whole houdini_mcp package."""
+def _load_core_module(name: str):
+    """Read one of the server's standard-library-only modules by path. Does not import the whole houdini_mcp package."""
     libs = sorted((REPO / SERVER_PACKAGE).glob("python3.*libs"))
     if not libs:
         raise SystemExit(f"{SERVER_PACKAGE}: no python3.*libs directory.")
-    path = libs[-1] / SERVER_PACKAGE / "docstrings.py"
-    spec = importlib.util.spec_from_file_location("houdini_mcp_docstrings", path)
+    path = libs[-1] / SERVER_PACKAGE / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"houdini_mcp_{name}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     # dataclass looks up sys.modules[cls.__module__] when resolving string annotations.
@@ -46,7 +46,8 @@ def _load_docstrings():
     return module
 
 
-docstrings = _load_docstrings()
+docstrings = _load_core_module("docstrings")
+skills = _load_core_module("skills")
 
 
 @dataclass
@@ -89,6 +90,9 @@ class PackInfo:
     modules: list[ModuleInfo]
     json_name: str = ""
     """File names inside packages/. Optional packs end with `.json.example`."""
+
+    skills: list = field(default_factory=list)
+    """The skills the server serves for this pack (houdini_mcp/skills.py Skill)."""
 
     @property
     def tool_count(self) -> int:
@@ -209,6 +213,14 @@ def _tools_in(tree: ast.Module) -> list[ToolInfo]:
     return tools
 
 
+def _pack_skills(package_dir: Path, key: str) -> list:
+    """The pack's skills. A skill the server would skip stops the generator - the README must not hide it."""
+    found, problems = skills.read_skills(key, package_dir / skills.SKILLS_DIR)
+    if problems:
+        raise SystemExit("; ".join(["Skills that cannot be served", *problems]))
+    return found
+
+
 def load_pack(pack_json: Path) -> PackInfo:
     name = pack_json.name.removesuffix(OPTIONAL_SUFFIX).removesuffix(".json")
     libs = sorted((REPO / name).glob("python3.*libs"))
@@ -232,7 +244,8 @@ def load_pack(pack_json: Path) -> PackInfo:
         doc = ast.get_docstring(tree) or ""
         modules.append(ModuleInfo(module, docstrings.summary(doc), _tools_in(tree)))
     requires = json.loads(pack_json.read_text(encoding="utf-8")).get("requires", [])
-    return PackInfo(name, requires, ast.get_docstring(init_tree) or "", modules, pack_json.name)
+    pack_skills = _pack_skills(package_dir, name.removeprefix(f"{SERVER_PACKAGE}_"))
+    return PackInfo(name, requires, ast.get_docstring(init_tree) or "", modules, pack_json.name, pack_skills)
 
 
 def load_packs() -> list[PackInfo]:
@@ -265,7 +278,9 @@ def load_core() -> PackInfo:
         tools = _tools_in(tree)
         if tools:
             modules.append(ModuleInfo(path.stem, docstrings.summary(ast.get_docstring(tree) or ""), tools))
-    return PackInfo(SERVER_PACKAGE, [], ast.get_docstring(init_tree) or "", modules, f"{SERVER_PACKAGE}.json")
+    return PackInfo(SERVER_PACKAGE, [], ast.get_docstring(init_tree) or "", modules, f"{SERVER_PACKAGE}.json",
+                    _pack_skills(package_dir, "core"))
+
 
 # --------------------------------------------------------------------------
 # Rendering (English only - tool docstrings are in English. CLAUDE.md "text the model reads is in English")
@@ -279,6 +294,8 @@ LABELS = {
     ],
     "item": "Item", "value": "Value", "json": "Package JSON", "tools_count": "Tools",
     "modules": "Modules (`TOOL_MODULES`)", "overview": "Overview", "tool_list": "Tools",
+    "skill_list": "Skills", "skill": "Skill",
+    "skill_note": "Served to clients over MCP (Skills extension). They teach when and how to use the tools.",
     "undo_note": "Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).",
     "tool": "Tool", "module": "Module", "description": "Description", "undo": "Undo",
     "details": "Details by module", "no_description": "(no description)",
@@ -302,6 +319,17 @@ def _signature(tool: ToolInfo) -> str:
     return f"{tool.name}({', '.join(parts)})"
 
 
+def _render_skills(pack: PackInfo) -> list[str]:
+    if not pack.skills:
+        return []
+    lines = [f"## {LABELS['skill_list']}", "", LABELS["skill_note"], "",
+             f"| {LABELS['skill']} | {LABELS['description']} |", "|---|---|"]
+    for skill in pack.skills:
+        link = (skill.directory / skills.SKILL_FILE).relative_to(REPO / pack.name).as_posix()
+        lines.append(f"| [`{skill.name}`]({link}) | {_cell(skill.description)} |")
+    return [*lines, ""]
+
+
 def render(pack: PackInfo) -> str:
     label = LABELS
     # The overview carries only the first paragraph of the pack docstring. The first paragraph is the entry description (English), and what follows is
@@ -323,6 +351,7 @@ def render(pack: PackInfo) -> str:
         "",
         overview,
         "",
+        *_render_skills(pack),
         f"## {label['tool_list']}",
         "",
         label["undo_note"],
