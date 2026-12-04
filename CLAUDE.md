@@ -169,8 +169,11 @@ houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/skills/<스킬>/S
 - 프론트매터는 Agent Skills 표준 필드(`name`, `description`, `license`, `compatibility`)만, 한 줄에 큰따옴표
   문자열로 적는다. 언제 쓰는지도 `description` 에 넣는다(`when_to_use` 는 Claude 전용 필드다). `name` 은 폴더
   이름과 같고 팩 사이에서 겹치지 않는다.
-- Houdini 에서 실측한 것이나 툴이 스스로 말하는 것만 적는다. 툴 이름은 접두사 없이 맨 이름으로 적고, 인자를
-  나열하지 않는다(팩 README 가 있다).
+- Houdini 동작(노드 타입·파라미터 이름, 기본값, 결과)은 Houdini 에서 실측한 것이나 툴이 스스로 말하는 것만
+  적는다. 일반 CG 지식(PBR 값 범위, 엔진 예산, 텍셀 밀도 등)은 출처를 링크로 달면 적어도 된다(사용자 결정
+  2026-12-05). 툴 이름은 접두사 없이 맨 이름으로 적고, 인자를 나열하지 않는다(팩 README 가 있다).
+- 스킬을 쓰는 방법(배치, 설명문, 본문 모양, 실측 절차, 점검)은 코어 스킬 `pack-skill-authoring`
+  (`houdini_mcp/python3.13libs/houdini_mcp/skills/`)에 있다. 서버가 함께 제공하므로 설명문에 저장소 개발자용임을 밝혀 둔다.
 - **툴 이름이나 인자를 바꾸면 스킬도 같이 고친다.** `tests/core/test_skills.py` 가 스킬이 백틱으로 적은 이름을 툴
   목록과 대조한다. 툴이 아닌 이름은 그 파일의 `NOT_TOOLS` 에 적는다.
 - 스킬을 고치면 생성기를 다시 돌린다(팩 README 의 Skills 절).

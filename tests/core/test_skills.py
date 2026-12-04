@@ -45,6 +45,8 @@ NOT_TOOLS = {
     "missing_channel_parms", "unresolved_channel_refs",
     # report_issue kinds
     "wrong_result", "unclear_doc", "missing_tool",
+    # frontmatter fields skills.py refuses (named in pack-skill-authoring)
+    "when_to_use",
 }
 """Backticked snake_case names in skills that are deliberately not tools or arguments. Keep it short."""
 
@@ -162,7 +164,7 @@ class ServedSkillsTest(unittest.TestCase):
         pack.register_pack(self.PACKAGE)
         self.assertFalse(registry.get_pack(self.PACKAGE).loaded)
         self.assertEqual(pack.skill_uris()["zzskills"], ["skill://zzskills/demo-skill/SKILL.md"])
-        self.assertEqual(pack.skill_uris()[pack.CORE_KEY], ["skill://core/houdini-mcp-workflow/SKILL.md"])
+        self.assertIn("skill://core/houdini-mcp-workflow/SKILL.md", pack.skill_uris()[pack.CORE_KEY])
 
     def test_denied_pack(self) -> None:
         os.environ[policy.DISABLE_PACKAGES_ENV] = "zzskills"
@@ -175,7 +177,7 @@ class ServedSkillsTest(unittest.TestCase):
         pack.register_pack(self.PACKAGE)
         listed = {entry["package"]: entry for entry in entries.get_entries()["entries"]}
         self.assertEqual(listed[self.PACKAGE]["skills"], ["skill://zzskills/demo-skill/SKILL.md"])
-        self.assertEqual(listed["houdini_mcp"]["skills"], ["skill://core/houdini-mcp-workflow/SKILL.md"])
+        self.assertIn("skill://core/houdini-mcp-workflow/SKILL.md", listed["houdini_mcp"]["skills"])
         self.assertEqual(pack.load(self.PACKAGE)["skills"], ["skill://zzskills/demo-skill/SKILL.md"])
 
 

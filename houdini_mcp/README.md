@@ -22,6 +22,7 @@ Served to clients over MCP (Skills extension). They teach when and how to use th
 | Skill | Description |
 |---|---|
 | [`houdini-mcp-workflow`](python3.13libs/houdini_mcp/skills/houdini-mcp-workflow/SKILL.md) | Working rules for driving a live Houdini session through the Houdini MCP tools. Use at the start of any Houdini task (building, editing, simulating, rendering, exporting) and whenever a Houdini MCP tool fails, times out, or the scene looks different from what you expected. |
+| [`pack-skill-authoring`](python3.13libs/houdini_mcp/skills/pack-skill-authoring/SKILL.md) | For developers of the HoudiniMCP repository, not for scene work: write, extend or port a skill that a pack serves over MCP (SKILL.md inside the pack's Python package) - placement and extend-vs-new, the description that makes the model pick it, the body layout, measuring every Houdini fact in a live session, citing general CG knowledge, and the checks. Use when adding or revising a pack skill, or porting one from another DCC such as the Blender agent skills. |
 
 ## Tools
 
