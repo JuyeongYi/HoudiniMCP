@@ -15,6 +15,14 @@
 
 Copernicus (COP) tools: preview node output as images, read layer statistics, validate network wiring, and export layers to files through image ROPs. Legacy COP2 is not supported.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`copernicus-textures`](python3.13libs/houdini_mcp_cop/skills/copernicus-textures/SKILL.md) | Build procedural textures in Houdini Copernicus (copnet) and check them as images and statistics with the cop package tools, then export them correctly. Use when creating or editing COP networks, when a texture looks wrong in a render, when single-channel maps look black, or before exporting COP results to image files. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

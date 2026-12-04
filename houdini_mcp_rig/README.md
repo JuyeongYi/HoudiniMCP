@@ -15,6 +15,14 @@
 
 Rigging tools: skeletons, skin weights, APEX rig graphs, character FBX, motion clips, retargeting, rig validation.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`kinefx-apex-rigging`](python3.13libs/houdini_mcp_rig/skills/kinefx-apex-rigging/SKILL.md) | Build, animate and check character rigs in Houdini with the rig package tools - FBX character import and export, KineFX skeletons and poses, skin capture, weight analysis and repair, MotionClips, retargeting, APEX rig graphs (read, decompile, write via APEX Script) and rig validation. Use when importing or exporting an FBX character, creating or inspecting a skeleton, skinning a mesh, fixing weights or deformation problems, retargeting mocap, reading or writing APEX rigs, or validating a rig before export. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

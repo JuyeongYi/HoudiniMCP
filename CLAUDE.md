@@ -152,11 +152,35 @@ houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/__init__.py
 houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/<모듈>.py
 ```
 
-Claude Code 플러그인(스킬·서브에이전트)은 이 저장소에 두지 않는다. 별도 마켓플레이스 저장소
-[houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace) 의
-`plugins/houdini-mcp-<도메인>/` 에 있다. **툴 이름이나 인자를 바꾸면 그쪽 스킬도 같이 고치고**
-플러그인 `version` 을 올린다. 그쪽 `scripts/check_tools.py` 가 이 저장소의 툴 목록과 대조해
-어긋난 이름을 잡는다.
+### 스킬은 팩 안에 두고 서버가 제공한다
+
+툴을 언제·어떻게 쓰는지 알려 주는 스킬은 팩의 파이썬 패키지 안에 두고, 서버가 MCP Skills 확장
+(`io.modelcontextprotocol/skills`, SEP-2640)으로 제공한다. 팩 루트가 아니라 파이썬 패키지 안인 것은
+Houdini 가 `HOUDINI_PATH` 로 스캔하지 않게 하려는 것이다.
+
+```
+houdini_mcp_<도메인>/python3.13libs/houdini_mcp_<도메인>/skills/<스킬>/SKILL.md
+```
+
+- 파일 읽기는 코어 `skills.py`(표준 라이브러리만), 프로토콜은 `skillserver.py`(MCP SDK)가 맡는다. 팩은 파일만
+  두면 되고 등록 코드가 없다. URI 는 `skill://<팩 키>/<스킬>/<파일>`, 코어는 `skill://core/...` 다.
+- 팩을 올렸는지와 상관없이 제공한다 - 어느 팩을 올릴지 알려 주는 것이 스킬이다. 그래서 base 를 뺀 팩의
+  스킬은 앞머리에 `load_package("<키>")` 를 적는다. 거부된 팩의 스킬은 제공하지 않는다.
+- 프론트매터는 Agent Skills 표준 필드(`name`, `description`, `license`, `compatibility`)만, 한 줄에 큰따옴표
+  문자열로 적는다. 언제 쓰는지도 `description` 에 넣는다(`when_to_use` 는 Claude 전용 필드다). `name` 은 폴더
+  이름과 같고 팩 사이에서 겹치지 않는다.
+- Houdini 동작(노드 타입·파라미터 이름, 기본값, 결과)은 Houdini 에서 실측한 것이나 툴이 스스로 말하는 것만
+  적는다. 일반 CG 지식(PBR 값 범위, 엔진 예산, 텍셀 밀도 등)은 출처를 링크로 달면 적어도 된다(사용자 결정
+  2026-12-05). 툴 이름은 접두사 없이 맨 이름으로 적고, 인자를 나열하지 않는다(팩 README 가 있다).
+- 스킬을 쓰는 방법(배치, 설명문, 본문 모양, 실측 절차, 점검)은 코어 스킬 `pack-skill-authoring`
+  (`houdini_mcp/python3.13libs/houdini_mcp/skills/`)에 있다. 서버가 함께 제공하므로 설명문에 저장소 개발자용임을 밝혀 둔다.
+- **툴 이름이나 인자를 바꾸면 스킬도 같이 고친다.** `tests/core/test_skills.py` 가 스킬이 백틱으로 적은 이름을 툴
+  목록과 대조한다. 툴이 아닌 이름은 그 파일의 `NOT_TOOLS` 에 적는다.
+- 스킬을 고치면 생성기를 다시 돌린다(팩 README 의 Skills 절).
+
+Claude Code 플러그인은 이 저장소에 두지 않는다. 서버 연결과 서브에이전트는 별도 마켓플레이스 저장소
+[houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace) 에 있다. 툴 이름을 바꾸면 그쪽
+`scripts/check_tools.py` 를 돌려 서브에이전트를 맞추고, 고친 플러그인의 `version` 을 올린다.
 
 ## 툴 작성 규칙
 

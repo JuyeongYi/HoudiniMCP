@@ -15,6 +15,14 @@
 
 Material and look-dev tools: create, texture, assign, validate and save shaders.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`materialx-lookdev`](python3.13libs/houdini_mcp_mat/skills/materialx-lookdev/SKILL.md) | Create and debug MaterialX (and Karma/USD Preview) materials with the mat package tools - shader graphs, textures (including normal and displacement maps), color spaces and material assignment. Use when building or fixing materials, attaching textures, when renders show wrong colors, flat grey or missing bump/displacement, or when an assignment does not seem to apply. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

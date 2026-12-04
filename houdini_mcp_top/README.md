@@ -15,6 +15,14 @@
 
 TOP (PDG) tools: cook TOP networks (foreground, session-async or background hython), count work items by state, inspect why work items failed, and list schedulers. Building TOP networks is done with the base create_node / connect_nodes / set_parms.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`pdg-cooking`](python3.13libs/houdini_mcp_top/skills/pdg-cooking/SKILL.md) | Cook Houdini TOP (PDG) networks and find out why work items failed with the top package tools - generate, cook, dirty and cancel, in the foreground, asynchronously in the session or in a background hython, then status counts, failure causes grouped with commands, exit codes and log tails, per-item attributes and outputs, and scheduler slots. Use whenever you build or run a TOP network, a wedge or a batch of ROP fetches, or when work items fail, hang or cook slowly. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

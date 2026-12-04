@@ -8,6 +8,7 @@ and extracts tools/list through the real MCP SDK path. What is pinned here:
   - `typing.Literal` arguments go out as an enum in the schema.
   - registry.pack_status / tool_schema work to the contract agreed with base.
   - The tool names written in the server instructions are actually registered.
+  - The packs' skills are served through the Skills extension (the files themselves are checked in test_skills.py).
 
 If another pack is in the middle of filling in its Args sections, the argument description test may fail. The failure message
 gives the list of packs, tools and arguments.
@@ -143,6 +144,29 @@ class ToolDocsTest(unittest.TestCase):
         self.assertTrue(modern["discover_tools_list_changed"])
         # load_package reaches subscriptions/listen streams through the SDK subscription bus.
         self.assertEqual(modern["bus_events"], ["ToolsListChanged"])
+
+    def test_skills_extension(self) -> None:
+        """Skills extension (SEP-2640): declared, listed, and every file matches the manifest the client verifies it against."""
+        served = self.result["skills"]
+        self.assertEqual(served["capabilities"]["extensions"], {"io.modelcontextprotocol/skills": {}})
+        self.assertIn("resources", served["capabilities"])  # the extension requires it
+        for envelope in (served["envelope"], served["get_envelope"]):
+            self.assertEqual(envelope["resultType"], "complete")
+            self.assertIsInstance(envelope["ttlMs"], int)
+            self.assertIn(envelope["cacheScope"], ("public", "private"))
+        self.assertIn("skill://core/houdini-mcp-workflow/SKILL.md", served["skills"])
+        self.assertIn("skill://dop_rbd/rbd-destruction/SKILL.md", served["skills"])
+        self.assertTrue(served["get_equals_list"])
+        self.assertEqual(served["mismatched_files"], [])
+        self.assertEqual(set(served["mime_types"].values()), {"text/markdown"})
+        # Clients without the extension find the same files as plain resources.
+        self.assertEqual(served["listed_resources"], sorted(served["mime_types"]))
+
+    def test_skills_extension_errors(self) -> None:
+        served = self.result["skills"]
+        self.assertEqual(served["unknown_codes"], [-32602, -32602])
+        self.assertEqual(served["not_a_skill_code"], -32602)
+        self.assertEqual(served["escape_code"], -32602)
 
     def test_unknown_arguments_are_rejected(self) -> None:
         """A wrong argument name does not silently run with the default - the schema also has additionalProperties: false."""

@@ -324,6 +324,9 @@ class PackRecord:
     preload: str = ""
     """Pattern from HOUDINI_MCP_PRELOAD that matched this pack. pack.apply_preload loads in name order."""
 
+    skills_dir: str = ""
+    """Directory of the pack's skills (skills.py). Set even if the pack has none; empty if the pack cannot be imported."""
+
 
 _PACKS: dict[str, PackRecord] = {}
 

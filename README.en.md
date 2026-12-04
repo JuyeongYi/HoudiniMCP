@@ -144,10 +144,23 @@ Example - a read-only review session that preloads the sop package and hides `ru
 ]
 ```
 
+## Skills
+
+The server provides skills that teach when and how to use each pack's tools, through the MCP Skills extension
+(`io.modelcontextprotocol/skills`). Connecting to the server is enough; there is nothing to install. Each
+pack's README lists its skills.
+
+- Claude Code 2.1.331 or later shows them as `<server name>:<skill>` (`houdini:render-and-verify` when the
+  server is named `houdini` in `.mcp.json`). `claude -p`, the Agent SDK and cloud sessions do not support
+  them, and on Team and Enterprise the organization has to turn them on.
+- Other clients can read the `skills` URIs in the `get_entries` and `load_package` results as resources.
+- Skills of packages that are not loaded are visible too (a skill says which package to load). Skills of
+  packages disabled with `HOUDINI_MCP_DISABLE_PACKAGES` are not.
+
 ## Claude Code plugins
 
-Skills and subagents that teach when and how to use each pack's tools live in a separate marketplace
-repository, [houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace). The common
+Subagents live in a separate marketplace repository,
+[houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_marketplace). The common
 `houdini-mcp` plugin also provides the MCP server connection.
 
 ```text
@@ -155,7 +168,7 @@ repository, [houdini_mcp_marketplace](https://github.com/JuyeongYi/houdini_mcp_m
 /plugin install houdini-mcp@houdini-mcp
 ```
 
-If a project `.mcp.json` also connects the same server, the tools appear twice; use only one.
+If a project `.mcp.json` also connects the same server, the tools and skills appear twice; use only one.
 
 ## Tool packs
 

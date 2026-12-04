@@ -15,6 +15,14 @@
 
 SOP tool pack: merge and copy to points, loop blocks, attributes with explicit type info, and checks (mesh validity, UV quality, before/after cook reports, nearest/ray/volume queries). Single-node edits such as bevel, extrude, transform, boolean or UV projection need no tool here: use create_node + set_parms (base).
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`sop-procedural-modeling`](python3.13libs/houdini_mcp_sop/skills/sop-procedural-modeling/SKILL.md) | Build and edit SOP geometry procedurally - nodes from the base pack (create_network / create_node + set_parms), and the sop package tools for what generic creation cannot do: merge and copy-to-points with input reports, for-each loops, attributes with explicit type info, and mesh/UV/SOP reports and geometric queries - checking measured results after each step. Use when modelling in SOPs, preparing geometry for simulation or export, or fixing topology, groups, attribute meaning or UVs. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

@@ -15,6 +15,14 @@
 
 HDA authoring and management tools: bake subnets into digital assets, build their interface, install them and keep them under version control.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`hda-authoring`](python3.13libs/houdini_mcp_hda/skills/hda-authoring/SKILL.md) | Turn Houdini subnets into Digital Assets and maintain them with the hda package tools - collapse nodes into a subnet, create the asset, build the parameter interface, promote/edit inner parameters, unlock and re-save instance contents, edit sections and callbacks, set Tab-menu/input/label/icon options, install/reload, validate by cooking (including required-input wiring), and expand/collapse for Git. Use when packaging a network as an HDA, changing an HDA's interface, contents or scripts, or when an HDA fails to install, cook or validate. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).

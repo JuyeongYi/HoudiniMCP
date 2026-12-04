@@ -15,6 +15,14 @@
 
 VEX tools: write wrangles, compile-check VEX without nodes (vcc), look up VEX functions, diagnose OpenCL kernels.
 
+## Skills
+
+Served to clients over MCP (Skills extension). They teach when and how to use the tools.
+
+| Skill | Description |
+|---|---|
+| [`vex-wrangle-authoring`](python3.13libs/houdini_mcp_vex/skills/vex-wrangle-authoring/SKILL.md) | Write, compile-check and debug VEX wrangle code and OpenCL SOP kernels with the vex package tools (vex_function_info, expression_function_info, validate_vex, create_wrangle, update_wrangle, diagnose_wrangle, diagnose_opencl). Use whenever you write VEX or VEXpression code for Houdini, when a wrangle or OpenCL SOP errors, or when iterative point operations (relaxation, smoothing) are needed. |
+
 ## Tools
 
 Tools marked ✓ in the Undo column change the scene; one call is one undo step (`@undoable`).
